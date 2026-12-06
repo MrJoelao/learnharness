@@ -21,3 +21,52 @@ Concretely: first investigate and plan rigorously (asking the user design questi
 # Electron rules
 
 Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-security.md`](docs/electron-security.md) first. Skip it for any other change.
+
+# Verify your work
+
+`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs `typecheck`, `lint`, `check:generated` and `test:changed`, keeps going after a failure, and prints the tail of each failing step. A Stop hook will run it automatically when code files change.
+
+- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed file, it prints a hint and exits 0. Green does not mean tested: run the area script for the code you touched.
+- Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
+
+| Area | Script |
+| --- | --- |
+| Settings, models, file access | `npm run test:settings` |
+| Chat, side chat | `npm run test:chat` |
+| Notes | `npm run test:notes` |
+| Workspaces, Study Hub | `npm run test:workspaces` |
+| Directory, sources | `npm run test:directory` |
+| Plugins | `npm run test:plugins` |
+| Sidebar, archive | `npm run test:sidebar` |
+| SVG | `npm run test:svg` |
+| Providers, subscriptions | `npm run test:providers` |
+| Graph, topics, chains, layout | `npm run test:graph` |
+
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It takes about 2 minutes and needs Chrome (set `CHROME_PATH` if it is not found). Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
+- To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+
+# Generated files
+
+`docs/plugin-api/` is generated. Never edit it by hand. Run `npm run generate:plugin-api` and commit the result. `npm run check:generated` fails when the committed files drift.
+
+# Lint baseline
+
+ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import law, React hooks rules, `lh/pill-class` and `lh/theme-tokens`. Existing violations are frozen in `eslint-suppressions.json`.
+
+- Never add entries to `eslint-suppressions.json`. Do not run `eslint --suppress-all` or `--suppress-rule` to silence new code.
+- After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
+- Never add `eslint-disable` comments to get around these rules without the user's approval.
+
+# Tests and fixtures
+
+- Never hand-edit golden fixtures to make a test pass. See [`tests/fixtures/golden-data/README.md`](tests/fixtures/golden-data/README.md).
+- Never delete or skip a failing test to get green. Ask the user.
+
+# Code map
+
+Boundaries: [`docs/architecture.md`](docs/architecture.md). Setup and workflow: [`docs/development.md`](docs/development.md). Lint enforces the layers:
+
+- `components/` imports only the `@/src/core` barrel.
+- `app/` imports only the `@/src/core` and `@/src/server` barrels.
+- `src/core/` is pure: no imports from `src/agent`, `src/server` or `src/store`.
+- `src/agent/` never imports `src/server` or `src/store`; its dependencies arrive through factories.
