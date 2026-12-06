@@ -7,7 +7,7 @@ import { type E2EContext, type PageWatch, openWatchedPage, startContext } from "
 
 const UI_TIMEOUT = 30_000;
 
-describe("e2e smoke", { timeout: 900_000 }, () => {
+describe("e2e smoke", { timeout: 600_000 }, () => {
 	let ctx: E2EContext;
 
 	before(async () => {

@@ -87,6 +87,12 @@ function runVerify(root, command) {
 		let stderr = "";
 		let settled = false;
 		const killGroup = () => {
+			if (child.pid === undefined) return;
+			if (process.platform === "win32") {
+				// Negative pids (process groups) don't exist on Windows; taskkill /T kills the cmd.exe -> npm -> node tree.
+				spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+				return;
+			}
 			try {
 				process.kill(-child.pid, "SIGKILL");
 			} catch {}
