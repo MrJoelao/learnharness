@@ -118,5 +118,5 @@ XDG_CONFIG_HOME="$SCRATCH/xdg" LH_DEV_URL="http://localhost:$PORT" npx electron 
 - Raw `next dev` (or `npx next dev`) skips core-plugin staging, so `core-plugins/` is missing or stale. Always go through `npm run dev`.
 - Ambient keys win over saved keys. Without `LH_IGNORE_ENV_KEYS=1` a "fresh" instance silently uses the developer's keys from the shell or `.env.local`.
 - Stale server after plugin edits: there is no plugin hot reload. Restart.
-- `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). Restore it with `git restore next-env.d.ts` before committing unless your change is about it.
+- `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). `instance.sh stop` (and `start` failure cleanup) restores it automatically; if running `next dev` manually, restore it with `git restore next-env.d.ts` before committing unless your change is about it.
 - Other external effects are not isolated by the scratch dir: file tools can read anything the user can, and Claude Code uses its native profile. Use synthetic fixtures, never personal files.

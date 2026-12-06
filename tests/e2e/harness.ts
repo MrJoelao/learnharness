@@ -99,6 +99,19 @@ export async function startContext(): Promise<E2EContext> {
 	fs.mkdirSync(dataDir);
 	fs.writeFileSync(authFile, "{}");
 
+	const nextEnvPath = path.join(ROOT, "next-env.d.ts");
+	const nextEnvSnapshot = fs.existsSync(nextEnvPath) ? fs.readFileSync(nextEnvPath, "utf8") : null;
+	const restoreNextEnv = () => {
+		if (nextEnvSnapshot === null) return;
+		try {
+			if (fs.readFileSync(nextEnvPath, "utf8") !== nextEnvSnapshot) {
+				fs.writeFileSync(nextEnvPath, nextEnvSnapshot, "utf8");
+			}
+		} catch {
+			/* ignore if unreadable */
+		}
+	};
+
 	const port = await freePort();
 	const baseUrl = `http://localhost:${port}`;
 	let log = "";
@@ -116,13 +129,47 @@ export async function startContext(): Promise<E2EContext> {
 
 	let browser: Browser | undefined;
 	let stopped = false;
+
+	const cleanupSync = () => {
+		if (stopped) return;
+		stopped = true;
+		const browserPid = browser?.process()?.pid;
+		if (browserPid) {
+			try {
+				process.kill(browserPid, "SIGKILL");
+			} catch {
+				/* already gone */
+			}
+		}
+		killTree(child, "SIGKILL");
+		fs.rmSync(tmp, { recursive: true, force: true });
+		restoreNextEnv();
+	};
+
+	const onExit = () => cleanupSync();
+	const onSigint = () => {
+		cleanupSync();
+		process.exit(130);
+	};
+	const onSigterm = () => {
+		cleanupSync();
+		process.exit(143);
+	};
+	process.once("exit", onExit);
+	process.once("SIGINT", onSigint);
+	process.once("SIGTERM", onSigterm);
+
 	const stop = async () => {
 		if (stopped) return;
 		stopped = true;
+		process.off("exit", onExit);
+		process.off("SIGINT", onSigint);
+		process.off("SIGTERM", onSigterm);
 		await browser?.close().catch(() => undefined);
 		killTree(child, "SIGTERM");
 		if (!(await waitForExit(child, 5000))) killTree(child, "SIGKILL");
 		fs.rmSync(tmp, { recursive: true, force: true });
+		restoreNextEnv();
 	};
 
 	try {

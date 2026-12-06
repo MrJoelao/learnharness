@@ -76,6 +76,9 @@ cmd_start() {
 	mkdir -p "$scratch/data" "$scratch/shots"
 	echo '{}' > "$scratch/auth.json"
 	chmod 600 "$scratch/auth.json"
+	if [ -f "$ROOT/next-env.d.ts" ]; then
+		cp "$ROOT/next-env.d.ts" "$scratch/next-env.d.ts.orig"
+	fi
 	cd "$ROOT"
 	if $sample_modes; then seed_sample_modes "$scratch/data"; fi
 
@@ -93,10 +96,12 @@ cmd_start() {
 		if ! kill -0 "$(cat "$scratch/server.pid")" 2>/dev/null; then
 			echo "error: server exited; tail of $scratch/server.log:" >&2
 			tail -30 "$scratch/server.log" >&2
+			stop_scratch "$scratch"
 			exit 1
 		fi
 		if [ "$waited" -ge "$READY_TIMEOUT" ]; then
 			echo "error: not ready after ${READY_TIMEOUT}s; see $scratch/server.log" >&2
+			stop_scratch "$scratch"
 			exit 1
 		fi
 		sleep 2
@@ -104,6 +109,7 @@ cmd_start() {
 	done
 	if ! kill -0 "$(cat "$scratch/server.pid")" 2>/dev/null; then
 		echo "error: our server exited but something else answers on $port; see $scratch/server.log" >&2
+		stop_scratch "$scratch"
 		exit 1
 	fi
 	echo "PORT=$port"
@@ -111,9 +117,8 @@ cmd_start() {
 	echo "SCRATCH=$scratch"
 }
 
-cmd_stop() {
-	local scratch="${1:?usage: instance.sh stop SCRATCH}"
-	case "$scratch" in "${TMPDIR:-/tmp}"/lh-run.*) ;; *) echo "error: refusing to touch $scratch" >&2; exit 2 ;; esac
+stop_scratch() {
+	local scratch="$1"
 	if [ -f "$scratch/server.pid" ]; then
 		local pid
 		pid="$(cat "$scratch/server.pid")"
@@ -124,7 +129,18 @@ cmd_stop() {
 		done
 		kill -KILL -- "-$pid" 2>/dev/null || true
 	fi
+	if [ -f "$scratch/next-env.d.ts.orig" ]; then
+		if [ ! -f "$ROOT/next-env.d.ts" ] || ! cmp -s "$scratch/next-env.d.ts.orig" "$ROOT/next-env.d.ts"; then
+			cp "$scratch/next-env.d.ts.orig" "$ROOT/next-env.d.ts"
+		fi
+	fi
 	rm -rf "$scratch"
+}
+
+cmd_stop() {
+	local scratch="${1:?usage: instance.sh stop SCRATCH}"
+	case "$scratch" in "${TMPDIR:-/tmp}"/lh-run.*) ;; *) echo "error: refusing to touch $scratch" >&2; exit 2 ;; esac
+	stop_scratch "$scratch"
 	echo "stopped; removed $scratch"
 }
 

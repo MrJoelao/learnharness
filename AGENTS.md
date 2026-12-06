@@ -44,7 +44,7 @@ A PostToolUse hook lints each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file with 
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It takes about 2 minutes and needs Chrome (set `CHROME_PATH` if it is not found). Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It takes ~2–2.5 min (run with a long command timeout ≥ 300s; interrupted runs clean up automatically) and needs Chrome (set `CHROME_PATH` if it is not found). Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
 
 # Generated files
