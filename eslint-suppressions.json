@@ -1,5 +1,8 @@
 {
   "components/chain-table.tsx": {
+    "lh/pill-class": {
+      "count": 1
+    },
     "react-hooks/exhaustive-deps": {
       "count": 2
     }

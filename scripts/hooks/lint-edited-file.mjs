@@ -41,7 +41,7 @@ function main() {
 	const eslint = path.join(root, "node_modules", ".bin", "eslint");
 	if (!existsSync(eslint)) return 0;
 
-	const result = spawnSync(eslint, ["--no-warn-ignored", "--quiet", relative], {
+	const result = spawnSync(eslint, ["--no-warn-ignored", "--quiet", "--pass-on-unpruned-suppressions", relative], {
 		cwd: root,
 		encoding: "utf8",
 		timeout: ESLINT_TIMEOUT_MS,

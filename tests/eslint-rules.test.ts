@@ -49,6 +49,12 @@ tester.run("lh/pill-class", pillClass, {
 		"<span className={`rounded-${shape} px-2`} />",
 		// Not a class context.
 		`const label = "rounded-full px-2";`,
+		// A wrapping pill uses min-height (docs/pill-buttons.md, the --py row).
+		`<button className="lh-pill min-h-8 flex-wrap border" />`,
+		// Trailing round button: concentric end padding with calc() (the doc's remove-button rule).
+		`<span className="lh-pill pr-[calc((var(--pill)-1rem)/2-var(--bw))]" />`,
+		`<span className={cn("lh-pill", onRemove && "pr-[calc((var(--pill)-1rem)/2-var(--bw))]")} />`,
+		`<span className="lh-pill pe-[calc((var(--pill)-1rem)/2-var(--bw))]" />`,
 	],
 	invalid: [
 		{ code: `<button className="rounded-full px-3 py-1 text-xs" />`, errors: [{ messageId: "useLhPill" }] },
@@ -65,6 +71,9 @@ tester.run("lh/pill-class", pillClass, {
 		{ code: `<button className="lh-pill h-7 border" />`, errors: [{ messageId: "pillOverride" }] },
 		{ code: `<button className={cn("lh-pill", "px-3")} />`, errors: [{ messageId: "pillOverride" }] },
 		{ code: `<button className="lh-pill rounded-md" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<button className="lh-pill p-2" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<button className="lh-pill pl-3" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<button className="lh-pill pr-2" />`, errors: [{ messageId: "pillOverride" }] },
 		// A callback inside a className is checked on its own, once.
 		{ code: `<div className={items.map((i) => cn("rounded-full px-2", i))} />`, errors: [{ messageId: "useLhPill" }] },
 	],

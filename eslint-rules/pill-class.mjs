@@ -12,8 +12,11 @@ import { classContextVisitor, splitClasses, splitVariant, targetsOtherElement } 
  * toggles. They carry no horizontal padding, or they are sized as a square
  * (`size-*`, `aspect-square`), so they never match.
  *
- * A class list that already uses `lh-pill` must not add `h-*`, `px-*`,
- * `py-*` or `rounded-*` (the doc's Usage section).
+ * A class list that already uses `lh-pill` must not add `h-*`, `p-*`,
+ * `px-*`, `py-*`, `pl-*`, `pr-*`, `ps-*`, `pe-*` or `rounded-*` (the doc's
+ * Usage section). The one exception is a trailing end padding with a `calc()`
+ * arbitrary value (`pr-[calc(…)]`, `pe-[calc(…)]`): the doc's concentric
+ * remove-button padding.
  *
  * Variants that style another element (`*:`, `[&>span]:`,
  * `[&::-webkit-slider-thumb]:`) are ignored; `hover:`, `sm:` and the like
@@ -23,7 +26,12 @@ import { classContextVisitor, splitClasses, splitVariant, targetsOtherElement } 
 const FULLY_ROUNDED = /^rounded-(full|\[(9{3,}|\d{4,})px\])$/;
 const HORIZONTAL_PADDING = /^(px|pl|pr|ps|pe)-(?!0$)/;
 const SQUARE = /^(size-|aspect-square$)/;
-const FORBIDDEN_WITH_PILL = /^(h|px|py|rounded)-|^rounded$/;
+const FORBIDDEN_WITH_PILL = /^(h|p|px|py|pl|pr|ps|pe|rounded)-|^rounded$/;
+const TRAILING_CALC_PADDING = /^(pr|pe)-\[.*calc\(/;
+
+function isPillOverride(utility) {
+	return FORBIDDEN_WITH_PILL.test(utility) && !TRAILING_CALC_PADDING.test(utility);
+}
 
 function selfUtilities(pieces) {
 	const utilities = [];
@@ -55,7 +63,7 @@ export default {
 		return classContextVisitor((node, pieces) => {
 			const utilities = selfUtilities(pieces);
 			if (utilities.includes("lh-pill")) {
-				const override = utilities.find((u) => FORBIDDEN_WITH_PILL.test(u));
+				const override = utilities.find(isPillOverride);
 				if (override) context.report({ node, messageId: "pillOverride", data: { utility: override } });
 				return;
 			}
