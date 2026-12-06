@@ -3,18 +3,22 @@
  * Claude Code Stop hook: run `npm run verify` when code changed, block stopping while it fails.
  *
  * Skips when nothing code-related changed, or when the working-tree fingerprint equals the one of
- * the last passing verify of this session. Blocks at most MAX_BLOCKS consecutive times per session,
- * then lets the agent stop with a warning. That cap bounds the loop, so `stop_hook_active` is not
- * used to short-circuit (it would limit the agent to a single retry).
+ * the last passing verify of this session. Blocks at most MAX_BLOCKS consecutive times per
+ * fingerprint, then lets the agent stop with a warning; new edits (a different fingerprint) reset
+ * the counter. That cap bounds the loop, so `stop_hook_active` is not used to short-circuit (it
+ * would limit the agent to a single retry).
+ * `session-start` mode (SessionStart hook) records the starting HEAD so commits made before the
+ * first Stop are verified.
  * Never crashes the session: any internal failure exits 0.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 const CODE_FILE = /\.(?:ts|tsx|js|mjs|cjs|jsx|css|json)$/;
+const IGNORED_FILE = /(?:^|\/)next-env\.d\.ts$/;
 const MAX_BLOCKS = 3;
 const TAIL_LINES = 60;
 const VERIFY_TIMEOUT_MS = 280_000;
@@ -58,7 +62,7 @@ function changedCodeFiles(status) {
 	for (const entry of status.split("\0")) {
 		if (entry.length < 4) continue;
 		const file = entry.slice(3);
-		if (CODE_FILE.test(file)) files.push({ file, untracked: entry.startsWith("??") });
+		if (CODE_FILE.test(file) && !IGNORED_FILE.test(file)) files.push({ file, untracked: entry.startsWith("??") });
 	}
 	return files;
 }
@@ -66,7 +70,7 @@ function changedCodeFiles(status) {
 function fingerprint(root, head, changed) {
 	const hash = createHash("sha256");
 	hash.update(head);
-	hash.update(git(root, ["diff", "HEAD"]) ?? "");
+	hash.update(git(root, ["diff", "HEAD", "--", ".", ":(exclude,glob)**/next-env.d.ts"]) ?? "");
 	for (const { file } of changed.filter((entry) => entry.untracked).sort((a, b) => a.file.localeCompare(b.file))) {
 		hash.update(`\0${file}\0`);
 		try {
@@ -76,21 +80,53 @@ function fingerprint(root, head, changed) {
 	return hash.digest("hex");
 }
 
+function runVerify(root) {
+	return new Promise((resolve) => {
+		const child = spawn("npm", ["run", "verify"], { cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		const killGroup = () => {
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch {}
+		};
+		const done = (value) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			killGroup();
+			resolve({ stdout, stderr, ...value });
+		};
+		const timer = setTimeout(() => done({ status: null, error: new Error("timed out") }), VERIFY_TIMEOUT_MS);
+		child.stdout.on("data", (chunk) => (stdout += chunk));
+		child.stderr.on("data", (chunk) => (stderr += chunk));
+		child.on("error", (error) => done({ status: null, error }));
+		child.on("close", (status) => done({ status }));
+	});
+}
+
 function emit(json) {
 	process.stdout.write(`${JSON.stringify(json)}\n`);
 }
 
-function main() {
+async function main() {
 	const payload = readPayload();
 	const cwd = typeof payload.cwd === "string" ? payload.cwd : process.cwd();
 	const root = git(cwd, ["rev-parse", "--show-toplevel"])?.trim();
 	if (!root) return 0;
 	const head = git(root, ["rev-parse", "HEAD"])?.trim();
-	const status = git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
-	if (!head || status === null) return 0;
+	if (!head) return 0;
 
 	const file = statePath(payload.session_id ?? "unknown");
 	const state = loadState(file);
+	if (process.argv[2] === "session-start") {
+		if (state.baselineHead === undefined) saveState(file, { ...state, baselineHead: head });
+		return 0;
+	}
+
+	const status = git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
+	if (status === null) return 0;
 	const referenceHead = state.passHead ?? state.baselineHead;
 	if (state.baselineHead === undefined) state.baselineHead = head;
 
@@ -102,14 +138,16 @@ function main() {
 		return 0;
 	}
 
-	const result = spawnSync("npm", ["run", "verify"], {
-		cwd: root,
-		encoding: "utf8",
-		timeout: VERIFY_TIMEOUT_MS,
-		maxBuffer: 64 * 1024 * 1024,
-	});
+	if (state.failFp !== undefined && state.failFp !== fp) state.blocks = 0;
+	if (state.failFp === fp && (Number(state.blocks) || 0) >= MAX_BLOCKS) {
+		saveState(file, state);
+		emit({ systemMessage: "Warning: `npm run verify` is still failing on unchanged code; the Stop hook is no longer blocking. Run `npm run verify` and fix the failures." });
+		return 0;
+	}
+
+	const result = await runVerify(root);
 	if (result.error || result.status === null) {
-		emit({ systemMessage: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "timed out"}). Run it manually.` });
+		emit({ systemMessage: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}). Run it manually.` });
 		return 0;
 	}
 	if (result.status === 0) {
@@ -121,13 +159,13 @@ function main() {
 	const tail = output.split("\n").slice(-TAIL_LINES).join("\n");
 	const blocks = Number(state.blocks) || 0;
 	if (blocks >= MAX_BLOCKS) {
-		saveState(file, state);
+		saveState(file, { ...state, failFp: fp });
 		emit({
 			systemMessage: `Warning: \`npm run verify\` is still failing after ${MAX_BLOCKS} blocked stops; the Stop hook is no longer blocking. Run \`npm run verify\` and fix the failures.\n${tail}`,
 		});
 		return 0;
 	}
-	saveState(file, { ...state, blocks: blocks + 1 });
+	saveState(file, { ...state, failFp: fp, blocks: blocks + 1 });
 	emit({
 		decision: "block",
 		reason: `\`npm run verify\` failed (block ${blocks + 1}/${MAX_BLOCKS}). Fix the failures below, then finish.\n${tail}`,
@@ -136,7 +174,7 @@ function main() {
 }
 
 try {
-	process.exitCode = main() ?? 0;
+	process.exitCode = (await main()) ?? 0;
 } catch {
 	process.exitCode = 0;
 }
