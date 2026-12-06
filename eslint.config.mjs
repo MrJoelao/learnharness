@@ -2,11 +2,27 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextPlugin from "@next/eslint-plugin-next";
 import tsParser from "@typescript-eslint/parser";
 import importPlugin from "eslint-plugin-import";
+import reactHooks from "eslint-plugin-react-hooks";
+import lhPlugin from "./eslint-rules/index.mjs";
 
 /**
- * ESLint with one job here: ENFORCE THE IMPORT LAW (the shell/core
- * architecture, docs/architecture.md). Everything else stays out of the
- * way — this is not a style linter.
+ * ESLint enforces written project rules, not taste. Formatting and general
+ * style stay out of the way. The rules:
+ *
+ *   1. THE IMPORT LAW (the shell/core architecture, docs/architecture.md),
+ *      below.
+ *   2. React hooks: rules-of-hooks + exhaustive-deps (components/, app/ —
+ *      the only React code). The React Compiler rules stay off.
+ *   3. lh/pill-class: fully rounded text elements use `.lh-pill`
+ *      (docs/pill-buttons.md). Local plugin in eslint-rules/.
+ *   4. lh/theme-tokens: no Tailwind palette or literal colors in class lists
+ *      and JSX style objects; theme tokens only (docs/themes.md).
+ *
+ * Existing violations of 2-4 are frozen in eslint-suppressions.json (ESLint
+ * bulk suppressions): new ones fail. After fixing some, shrink the baseline
+ * with `npm run lint:prune-suppressions`.
+ *
+ * The import law:
  *
  *   components/**  →  "@/src/core"  (the pure core barrel) — ONLY
  *   app/**         →  "@/src/core" + "@/src/server" (the server barrel) — ONLY
@@ -69,6 +85,22 @@ export default defineConfig([
 					],
 				},
 			],
+		},
+	},
+	{
+		files: ["components/**/*.{ts,tsx}", "app/**/*.{ts,tsx}"],
+		plugins: { "react-hooks": reactHooks },
+		rules: {
+			"react-hooks/rules-of-hooks": "error",
+			"react-hooks/exhaustive-deps": "error",
+		},
+	},
+	{
+		files: ["{components,app,src,lib,plugins,examples}/**/*.{js,mjs,ts,tsx}"],
+		plugins: { lh: lhPlugin },
+		rules: {
+			"lh/pill-class": "error",
+			"lh/theme-tokens": "error",
 		},
 	},
 ]);
