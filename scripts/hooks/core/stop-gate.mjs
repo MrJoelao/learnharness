@@ -1,6 +1,5 @@
-#!/usr/bin/env node
 /**
- * Claude Code Stop hook: run `npm run verify` when code changed, block stopping while it fails.
+ * Agent-agnostic stop gate: run `npm run verify` when code changed, block stopping while it fails.
  *
  * Skips when nothing code-related changed, or when the working-tree fingerprint equals the one of
  * the last passing verify of this session. Blocks at most MAX_BLOCKS consecutive times per
@@ -10,9 +9,8 @@
  * State is kept per repo root and per ref. A ref seen for the first time is baselined at the merge-base
  * with the previous ref's baseline (HEAD when none), so new branches with commits are verified while
  * plain branch switches are not.
- * `session-start` mode (SessionStart hook) records the starting HEAD so commits made before the
- * first Stop are verified.
- * Never crashes the session: any internal failure exits 0.
+ * `sessionStart` records the starting HEAD so commits made before the first stop check are verified.
+ * No stdin/stdout: adapters own the protocol. Never throws: any internal failure allows.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,15 +23,8 @@ const IGNORED_FILE = /(?:^|\/)next-env\.d\.ts$/;
 const MAX_BLOCKS = 3;
 const TAIL_LINES = 60;
 const VERIFY_TIMEOUT_MS = 280_000;
-
-function readPayload() {
-	try {
-		const parsed = JSON.parse(readFileSync(0, "utf8"));
-		return parsed && typeof parsed === "object" ? parsed : {};
-	} catch {
-		return {};
-	}
-}
+const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify"];
+const ALLOW = { action: "allow" };
 
 function git(cwd, args) {
 	const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 20_000, maxBuffer: 64 * 1024 * 1024 });
@@ -83,9 +74,9 @@ function fingerprint(root, head, changed) {
 	return hash.digest("hex");
 }
 
-function runVerify(root) {
+function runVerify(root, command) {
 	return new Promise((resolve) => {
-		const child = spawn("npm", ["run", "verify"], { cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
@@ -109,32 +100,51 @@ function runVerify(root) {
 	});
 }
 
-function emit(json) {
-	process.stdout.write(`${JSON.stringify(json)}\n`);
-}
-
-async function main() {
-	const payload = readPayload();
-	const cwd = typeof payload.cwd === "string" ? payload.cwd : process.cwd();
+function loadContext(sessionId, cwd) {
 	const root = git(cwd, ["rev-parse", "--show-toplevel"])?.trim();
-	if (!root) return 0;
+	if (!root) return undefined;
 	const head = git(root, ["rev-parse", "HEAD"])?.trim();
-	if (!head) return 0;
-
-	const file = statePath(payload.session_id ?? "unknown");
+	if (!head) return undefined;
+	const file = statePath(sessionId ?? "unknown");
 	const loaded = loadState(file);
 	const roots = loaded.roots && typeof loaded.roots === "object" ? loaded.roots : {};
 	const entry = roots[root] && typeof roots[root].refs === "object" ? roots[root] : undefined;
 	const refs = { ...entry?.refs };
 	const ref = git(root, ["symbolic-ref", "-q", "HEAD"])?.trim() || `HEAD@${head}`;
 	const persist = (refState) => saveState(file, { roots: { ...roots, [root]: { lastRef: ref, refs: { ...refs, [ref]: refState } } } });
-	if (process.argv[2] === "session-start") {
-		if (entry === undefined) persist({ baselineHead: head });
-		return 0;
+	return { root, head, entry, refs, ref, persist };
+}
+
+/**
+ * @param {{ sessionId?: string, cwd: string }} input
+ * @returns {void}
+ */
+export function sessionStart({ sessionId, cwd }) {
+	try {
+		const ctx = loadContext(sessionId, cwd);
+		if (ctx && ctx.entry === undefined) ctx.persist({ baselineHead: ctx.head });
+	} catch {}
+}
+
+/**
+ * @param {{ sessionId?: string, cwd: string, verifyCommand?: string[] }} input
+ * @returns {Promise<{ action: "allow" | "block" | "warn", reason?: string, message?: string }>}
+ */
+export async function stopCheck(input) {
+	try {
+		return await stopCheckUnsafe(input);
+	} catch {
+		return ALLOW;
 	}
+}
+
+async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_COMMAND }) {
+	const ctx = loadContext(sessionId, cwd);
+	if (!ctx) return ALLOW;
+	const { root, head, entry, refs, ref, persist } = ctx;
 
 	const status = git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
-	if (status === null) return 0;
+	if (status === null) return ALLOW;
 	let state = refs[ref];
 	if (state === undefined) {
 		const lastBaseline = refs[entry?.lastRef]?.baselineHead;
@@ -147,24 +157,25 @@ async function main() {
 	const fp = fingerprint(root, head, changed);
 	if (state.passFp === fp || (changed.length === 0 && !headMoved)) {
 		persist(state);
-		return 0;
+		return ALLOW;
 	}
 
 	if (state.failFp !== undefined && state.failFp !== fp) state.blocks = 0;
 	if (state.failFp === fp && (Number(state.blocks) || 0) >= MAX_BLOCKS) {
 		persist(state);
-		emit({ systemMessage: "Warning: `npm run verify` is still failing on unchanged code; the Stop hook is no longer blocking. Run `npm run verify` and fix the failures." });
-		return 0;
+		return {
+			action: "warn",
+			message: "Warning: `npm run verify` is still failing on unchanged code; the Stop hook is no longer blocking. Run `npm run verify` and fix the failures.",
+		};
 	}
 
-	const result = await runVerify(root);
+	const result = await runVerify(root, verifyCommand);
 	if (result.error || result.status === null) {
-		emit({ systemMessage: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}). Run it manually.` });
-		return 0;
+		return { action: "warn", message: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}). Run it manually.` };
 	}
 	if (result.status === 0) {
 		persist({ baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0 });
-		return 0;
+		return ALLOW;
 	}
 
 	const output = `${result.stdout}${result.stderr}`.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trimEnd();
@@ -172,21 +183,14 @@ async function main() {
 	const blocks = Number(state.blocks) || 0;
 	if (blocks >= MAX_BLOCKS) {
 		persist({ ...state, failFp: fp });
-		emit({
-			systemMessage: `Warning: \`npm run verify\` is still failing after ${MAX_BLOCKS} blocked stops; the Stop hook is no longer blocking. Run \`npm run verify\` and fix the failures.\n${tail}`,
-		});
-		return 0;
+		return {
+			action: "warn",
+			message: `Warning: \`npm run verify\` is still failing after ${MAX_BLOCKS} blocked stops; the Stop hook is no longer blocking. Run \`npm run verify\` and fix the failures.\n${tail}`,
+		};
 	}
 	persist({ ...state, failFp: fp, blocks: blocks + 1 });
-	emit({
-		decision: "block",
+	return {
+		action: "block",
 		reason: `\`npm run verify\` failed (block ${blocks + 1}/${MAX_BLOCKS}). Fix the failures below, then finish.\n${tail}`,
-	});
-	return 0;
-}
-
-try {
-	process.exitCode = (await main()) ?? 0;
-} catch {
-	process.exitCode = 0;
+	};
 }
