@@ -24,9 +24,7 @@ Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-se
 
 # Verify your work
 
-`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs `typecheck`, `lint`, `check:generated` and `test:changed`, keeps going after a failure, and prints the tail of each failing step. A Stop hook runs it automatically when code files change.
-
-A PostToolUse hook lints each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file with ESLint right after the edit and feeds any errors back to you.
+`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs `typecheck`, `lint`, `check:generated` and `test:changed`, keeps going after a failure, and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
 - `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed file, it prints a hint and exits 0. Green does not mean tested: run the area script for the code you touched.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
@@ -46,6 +44,20 @@ A PostToolUse hook lints each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file with 
 
 - `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It takes ~2–2.5 min (run with a long command timeout ≥ 300s; interrupted runs clean up automatically) and needs Chrome (set `CHROME_PATH` if it is not found). Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+
+## Automatic checks
+
+Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify` and sends the failures back. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning.
+
+| Agent | Config | Per-file lint | Stop gate | Notes |
+| --- | --- | --- | --- | --- |
+| Claude Code | `.claude/settings.json` | `Edit`, `Write`, `MultiEdit`. Errors go back to the model | `decision: block` | Cap warning via `systemMessage` |
+| Codex | `.codex/hooks.json` | `apply_patch`. Errors arrive as `additionalContext`, the edit stands | `decision: block` | Shell edits are not linted, the Stop gate catches them |
+| Antigravity | `.agents/hooks.json` | `write_file`, `edit_file`. Errors replace the tool result, which says the edit was applied | `decision: continue` | Cap warning on stderr only. Not tested live |
+
+- Codex ignores project config until the project is trusted, then asks you to approve each hook. Review them with `/hooks`. For `codex exec`, pass `--trust`, plus `--dangerously-bypass-hook-trust` if the hooks were never approved. Editing a hook voids its approval.
+- Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
+- Hook logic lives in `scripts/hooks/core/` (`lint-file.mjs`, `stop-gate.mjs`). The files in `scripts/hooks/adapters/` only translate each agent's payloads, so change behavior in core.
 
 # Generated files
 
