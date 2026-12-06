@@ -7,6 +7,8 @@
  * fingerprint, then lets the agent stop with a warning; new edits (a different fingerprint) reset
  * the counter. That cap bounds the loop, so `stop_hook_active` is not used to short-circuit (it
  * would limit the agent to a single retry).
+ * State is kept per repo root. A HEAD change with a clean tree that is not a descendant of the
+ * reference HEAD (or a branch change) is a context switch: rebaseline, no verify.
  * `session-start` mode (SessionStart hook) records the starting HEAD so commits made before the
  * first Stop are verified.
  * Never crashes the session: any internal failure exits 0.
@@ -119,28 +121,38 @@ async function main() {
 	if (!head) return 0;
 
 	const file = statePath(payload.session_id ?? "unknown");
-	const state = loadState(file);
+	const loaded = loadState(file);
+	const roots = loaded.roots && typeof loaded.roots === "object" ? loaded.roots : {};
+	const ref = git(root, ["symbolic-ref", "-q", "HEAD"])?.trim() ?? "";
+	const persist = (entry) => saveState(file, { roots: { ...roots, [root]: entry } });
 	if (process.argv[2] === "session-start") {
-		if (state.baselineHead === undefined) saveState(file, { ...state, baselineHead: head });
+		if (roots[root] === undefined) persist({ baselineHead: head, ref });
 		return 0;
 	}
 
 	const status = git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
 	if (status === null) return 0;
+	let state = roots[root] ?? { baselineHead: head, ref };
 	const referenceHead = state.passHead ?? state.baselineHead;
-	if (state.baselineHead === undefined) state.baselineHead = head;
-
 	const changed = changedCodeFiles(status);
+	const headMoved = referenceHead !== head;
+	if (headMoved && changed.length === 0) {
+		const descendant = git(root, ["merge-base", "--is-ancestor", referenceHead, head]) !== null;
+		if (!descendant || state.ref !== ref) {
+			persist({ baselineHead: head, ref });
+			return 0;
+		}
+	}
+	state = { ...state, ref };
 	const fp = fingerprint(root, head, changed);
-	const headMoved = referenceHead !== undefined && referenceHead !== head;
 	if (state.passFp === fp || (changed.length === 0 && !headMoved)) {
-		saveState(file, state);
+		persist(state);
 		return 0;
 	}
 
 	if (state.failFp !== undefined && state.failFp !== fp) state.blocks = 0;
 	if (state.failFp === fp && (Number(state.blocks) || 0) >= MAX_BLOCKS) {
-		saveState(file, state);
+		persist(state);
 		emit({ systemMessage: "Warning: `npm run verify` is still failing on unchanged code; the Stop hook is no longer blocking. Run `npm run verify` and fix the failures." });
 		return 0;
 	}
@@ -151,7 +163,7 @@ async function main() {
 		return 0;
 	}
 	if (result.status === 0) {
-		saveState(file, { baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0 });
+		persist({ baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0, ref });
 		return 0;
 	}
 
@@ -159,13 +171,13 @@ async function main() {
 	const tail = output.split("\n").slice(-TAIL_LINES).join("\n");
 	const blocks = Number(state.blocks) || 0;
 	if (blocks >= MAX_BLOCKS) {
-		saveState(file, { ...state, failFp: fp });
+		persist({ ...state, failFp: fp });
 		emit({
 			systemMessage: `Warning: \`npm run verify\` is still failing after ${MAX_BLOCKS} blocked stops; the Stop hook is no longer blocking. Run \`npm run verify\` and fix the failures.\n${tail}`,
 		});
 		return 0;
 	}
-	saveState(file, { ...state, failFp: fp, blocks: blocks + 1 });
+	persist({ ...state, failFp: fp, blocks: blocks + 1 });
 	emit({
 		decision: "block",
 		reason: `\`npm run verify\` failed (block ${blocks + 1}/${MAX_BLOCKS}). Fix the failures below, then finish.\n${tail}`,
