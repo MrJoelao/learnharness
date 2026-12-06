@@ -17,6 +17,7 @@
 		"build": "npm run plugins:build-core && npm run plugins:build-authoring && next build",
 		"start": "next start -H localhost",
 		"test": "node scripts/run-tests.mjs",
+		"test:e2e": "tsx --test --test-concurrency=1 --test-timeout=600000 tests/e2e/*.e2e.ts",
 		"test:changed": "node scripts/test-changed.mjs",
 		"test:settings": "node scripts/run-tests.mjs tests/settings*.test.ts* tests/file-access-settings.test.ts tests/models-settings-repair.test.ts tests/render-settings.test.*",
 		"test:chat": "node scripts/run-tests.mjs tests/chat*.test.ts* tests/side-chat*.test.ts*",
