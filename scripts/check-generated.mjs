@@ -2,11 +2,13 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DOCS_REL = "docs/plugin-api";
 const DOCS_DIR = path.join(ROOT, "docs", "plugin-api");
+const STDERR_TAIL_LINES = 20;
 
 function snapshotDir(dir) {
 	const files = new Map();
@@ -56,50 +58,92 @@ function diffSnapshots(before, after) {
 	return { added, removed, changed };
 }
 
-function runNode(scriptArgs, label) {
+function formatCmd(scriptArgs) {
+	return [
+		"node",
+		...scriptArgs.map((arg) => {
+			const rel = path.relative(ROOT, arg);
+			return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : arg;
+		}),
+	].join(" ");
+}
+
+function runGenerator(scriptArgs) {
 	const result = spawnSync(process.execPath, scriptArgs, {
 		cwd: ROOT,
-		stdio: "inherit",
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
 	});
-	if (result.error) throw result.error;
-	if (result.status !== 0) {
-		throw new Error(`${label} failed with exit code ${result.status}`);
+	if (!result.error && result.status === 0) {
+		if (result.stdout) process.stdout.write(result.stdout);
+		if (result.stderr) process.stderr.write(result.stderr);
+		return true;
+	}
+
+	const exitLabel =
+		result.status !== null
+			? `exit ${result.status}`
+			: result.signal
+				? `signal ${result.signal}`
+				: `error ${result.error?.message ?? "unknown"}`;
+	console.error(`[check:generated] generator failed: ${formatCmd(scriptArgs)} (${exitLabel})`);
+	const stderr = result.stderr?.trimEnd();
+	if (stderr) {
+		const tail = stderr.split("\n").slice(-STDERR_TAIL_LINES).join("\n");
+		console.error(tail);
+	} else if (result.error) {
+		console.error(result.error.message);
+	}
+	return false;
+}
+
+function main() {
+	const before = snapshotDir(DOCS_DIR);
+	const tempDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-check-generated-"));
+
+	try {
+		if (!runGenerator([path.join(ROOT, "scripts", "build-plugin-types.mjs")])) {
+			return 2;
+		}
+		if (
+			!runGenerator([
+				path.join(ROOT, "scripts", "build-plugin-api-reference.mjs"),
+				path.join(ROOT, "dist", "plugin-sdk"),
+				tempDir,
+			])
+		) {
+			return 2;
+		}
+
+		const after = snapshotDir(tempDir);
+		const { added, removed, changed } = diffSnapshots(before, after);
+
+		if (added.length === 0 && removed.length === 0 && changed.length === 0) {
+			console.log("[check:generated] OK: all tracked generated files are up to date.");
+			return 0;
+		}
+
+		fs.rmSync(DOCS_DIR, { recursive: true, force: true });
+		fs.cpSync(tempDir, DOCS_DIR, { recursive: true });
+
+		console.error("[check:generated] Drift detected in tracked generated files:");
+		for (const file of added) {
+			console.error(`  A ${DOCS_REL}/${file}`);
+		}
+		for (const file of changed) {
+			console.error(`  M ${DOCS_REL}/${file}`);
+		}
+		for (const file of removed) {
+			console.error(`  D ${DOCS_REL}/${file}`);
+		}
+
+		console.error(
+			"\nRegenerated files have been left in place. Review the changes and commit the result.",
+		);
+		return 1;
+	} finally {
+		fs.rmSync(tempDir, { recursive: true, force: true });
 	}
 }
 
-const before = snapshotDir(DOCS_DIR);
-
-runNode([path.join(ROOT, "scripts", "build-plugin-types.mjs")], "build-plugin-types");
-fs.rmSync(DOCS_DIR, { recursive: true, force: true });
-runNode(
-	[
-		path.join(ROOT, "scripts", "build-plugin-api-reference.mjs"),
-		path.join(ROOT, "dist", "plugin-sdk"),
-		DOCS_DIR,
-	],
-	"build-plugin-api-reference",
-);
-
-const after = snapshotDir(DOCS_DIR);
-const { added, removed, changed } = diffSnapshots(before, after);
-
-if (added.length === 0 && removed.length === 0 && changed.length === 0) {
-	console.log("[check:generated] OK: all tracked generated files are up to date.");
-	process.exit(0);
-}
-
-console.error("[check:generated] Drift detected in tracked generated files:");
-for (const file of added) {
-	console.error(`  A ${DOCS_REL}/${file}`);
-}
-for (const file of changed) {
-	console.error(`  M ${DOCS_REL}/${file}`);
-}
-for (const file of removed) {
-	console.error(`  D ${DOCS_REL}/${file}`);
-}
-
-console.error(
-	"\nRegenerated files have been left in place. Review the changes and commit the result.",
-);
-process.exit(1);
+process.exit(main());
