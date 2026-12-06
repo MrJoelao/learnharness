@@ -247,3 +247,75 @@ test("malformed stdin and unknown events always exit 0", () => {
 		assert.equal(res.stdout, "");
 	}
 });
+
+test("post-tool-use emits nothing when the tool call failed (payload.error set)", () => {
+	const { repo, agentsDir } = makeRepo({ eslintExit: 1 });
+	const res = runAdapter(
+		"post-tool-use",
+		{
+			conversationId: newConversationId(),
+			workspacePaths: [repo],
+			hookEventName: "PostToolUse",
+			cwd: repo,
+			error: "target not found in file",
+			toolCall: { id: "toolu_e", name: "edit_file", args: { Path: "a.ts", Target: "zzz", Replacement: "2" } },
+		},
+		{ cwd: agentsDir },
+	);
+	assert.equal(res.status, 0);
+	assert.equal(res.stdout, "");
+});
+
+function stopPayload(repo: string, conversationId: string, extra: object): object {
+	return { conversationId, workspacePaths: [repo], hookEventName: "Stop", cwd: repo, executionNum: 0, continuationActive: false, ...extra };
+}
+
+test("stop skips the gate unless the agent stopped normally and is fully idle", () => {
+	const cases: object[] = [
+		{ terminationReason: "USER_CANCELED", fullyIdle: true },
+		{ terminationReason: "ERROR", fullyIdle: true, error: "boom" },
+		{ terminationReason: "MAX_TOKEN_BUDGET_EXCEEDED", fullyIdle: true },
+		{ terminationReason: "NO_TOOL_CALL", fullyIdle: false },
+	];
+	for (const extra of cases) {
+		const { repo, agentsDir, binDir } = makeRepo({ npmExit: 1 });
+		const logFile = path.join(repo, "npm.log");
+		fs.writeFileSync(path.join(binDir, "npm"), `#!/bin/sh\necho ran >> "${logFile}"\necho "verify failed boom"\nexit 1\n`, { mode: 0o755 });
+		const conversationId = newConversationId();
+		runAdapter("session-start", { conversationId, workspacePaths: [repo], hookEventName: "SessionStart", cwd: repo }, { cwd: agentsDir, binDir });
+		fs.writeFileSync(path.join(repo, "a.ts"), "export const a = 2;\n");
+		const res = runAdapter("stop", stopPayload(repo, conversationId, extra), { cwd: agentsDir, binDir });
+		assert.equal(res.status, 0, JSON.stringify(extra));
+		assert.equal(res.stdout, "", JSON.stringify(extra));
+		assert.equal(fs.existsSync(logFile), false, `verify ran for ${JSON.stringify(extra)}`);
+	}
+});
+
+test("stop with NO_TOOL_CALL and failing verify returns decision continue", () => {
+	const { repo, agentsDir, binDir } = makeRepo({ npmExit: 1 });
+	const conversationId = newConversationId();
+	runAdapter("session-start", { conversationId, workspacePaths: [repo], hookEventName: "SessionStart", cwd: repo }, { cwd: agentsDir, binDir });
+	fs.writeFileSync(path.join(repo, "a.ts"), "export const a = 2;\n");
+	const res = runAdapter("stop", stopPayload(repo, conversationId, { terminationReason: "NO_TOOL_CALL", fullyIdle: true }), {
+		cwd: agentsDir,
+		binDir,
+	});
+	assert.equal(res.status, 0);
+	assert.equal((JSON.parse(res.stdout) as { decision?: string }).decision, "continue");
+});
+
+test("post-tool-use resolves a relative Path via the git toplevel when no cwd or workspacePaths are given", () => {
+	const { repo, agentsDir } = makeRepo({ eslintExit: 1 });
+	const res = runAdapter(
+		"post-tool-use",
+		{
+			conversationId: newConversationId(),
+			hookEventName: "PostToolUse",
+			cwd: "",
+			toolCall: { id: "toolu_g", name: "edit_file", args: { Path: "a.ts", Target: "1", Replacement: "2" } },
+		},
+		{ cwd: agentsDir },
+	);
+	assert.equal(res.status, 0);
+	assert.match((JSON.parse(res.stdout) as { overwriteResult?: string }).overwriteResult ?? "", /ESLint reported errors/);
+});

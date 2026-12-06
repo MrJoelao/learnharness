@@ -4,6 +4,7 @@
  * Maps Antigravity's camelCase stdin JSON to the normalized core inputs and core results back to Antigravity's protocol.
  * Never crashes the session: any internal failure exits 0.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { lintFile } from "../core/lint-file.mjs";
 import { sessionStart, stopCheck } from "../core/stop-gate.mjs";
@@ -28,7 +29,17 @@ function cwdOf(payload) {
 	if (Array.isArray(payload.workspacePaths) && typeof payload.workspacePaths[0] === "string" && payload.workspacePaths[0].length > 0) {
 		return payload.workspacePaths[0];
 	}
-	return process.cwd();
+	return gitToplevel(process.cwd()) ?? process.cwd();
+}
+
+function gitToplevel(dir) {
+	try {
+		const res = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8", timeout: 5000 });
+		const top = res.status === 0 ? res.stdout.trim() : "";
+		return top.length > 0 ? top : null;
+	} catch {
+		return null;
+	}
 }
 
 function sessionIdOf(payload) {
@@ -37,6 +48,7 @@ function sessionIdOf(payload) {
 }
 
 function postToolUse(payload) {
+	if (typeof payload.error === "string" && payload.error.length > 0) return 0;
 	if (!FILE_WRITE_TOOLS.has(payload.toolCall?.name)) return 0;
 	const filePath = payload.toolCall?.args?.Path;
 	if (typeof filePath !== "string" || filePath.length === 0) return 0;
@@ -55,7 +67,14 @@ function overwriteResultFor(lintMessage, filePath) {
 	return `The edit to ${relative} was applied. ESLint reported errors in that file — fix them before finishing:\n${lintOutput}`;
 }
 
+// terminationReason is documented on every Stop payload; if it is missing we still run the gate.
+function shouldGate(payload) {
+	if (payload.terminationReason !== undefined && payload.terminationReason !== "NO_TOOL_CALL") return false;
+	return payload.fullyIdle !== false;
+}
+
 async function stop(payload) {
+	if (!shouldGate(payload)) return 0;
 	const result = await stopCheck({ sessionId: sessionIdOf(payload), cwd: cwdOf(payload) });
 	if (result.action === "block") emit({ decision: "continue", reason: result.reason });
 	else if (result.action === "warn" && result.message) process.stderr.write(`${result.message}\n`);
