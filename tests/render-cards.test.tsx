@@ -404,13 +404,6 @@ describe("AnsweredCard: the explain variant", () => {
 // ─── probe-phase naming (owner, 2026-10-09): the probe/recall rename —
 //     both surfaces carry the tool's OWN name ────────────────────────────
 
-describe("probe-phase naming: Probe/Recall labels", () => {
-
-
-
-
-});
-
 // ─── the two roles in the UI (predict vs check, owner 2026-10-03) ─────────
 // Predictions arrive OPEN before the teaching; checks arrive collapsed after
 // it. The answered card tells them apart (eyebrow) and tucks a prediction's

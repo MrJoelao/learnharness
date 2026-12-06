@@ -545,6 +545,7 @@ test("a bare-only rejection may finish with ordinary text instead of an MCP retr
 		{ name: "a prefixed retry rejected before MCP admission", lines: [...toToolUseMessage([retry]), rejectBareCall(retry)], error: /refused.*before MCP admission/ },
 		{ name: "missing MCP identity", lines: [...toToolUseMessage([retry]), JSON.stringify({ fake: "call", name: retry.name, arguments: retry.arguments })], error: /compatibility error.*claudecode\/toolUseId/ },
 		{ name: "mismatched MCP identity", lines: [...toToolUseMessage([retry]), callTool({ ...retry, id: "toolu_not_the_retry" })], error: /does not match its streamed tool intent/ },
+		{ name: "mismatched MCP arguments", lines: [...toToolUseMessage([retry]), callTool({ ...retry, arguments: { path: "different" } })], error: /does not match its streamed tool intent/ },
 		{ name: "a terminal CLI error", lines: [JSON.stringify({ type: "result", is_error: true, result: "Synthetic CLI failure" })], error: /Synthetic CLI failure/ },
 		{ name: "CLI exit before correction", lines: [exitWith(1, "")], error: /exited with code 1/ },
 	];
@@ -1082,30 +1083,22 @@ test("worker releases its only permit before tools but continues in the same Cla
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-for (const outcome of ["cancel"] as Array<"stop" | "cancel" | "error">) {
-	test(`worker retires its parked Claude child on ${outcome} between requests`, { timeout: 8000 }, async t => {
-		const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
-		const controller = new AbortController();
-		let requests = 0;
-		const run = runSubagent([offlineWorkerTool(async () => {
-			const call = getOnlyCall(calls);
-			assert.equal(call.child.signalCode, null);
-			if (outcome === "cancel") {
-				controller.abort();
-				await assertCleanedUp(call); // Must retire even before the tool returns.
-			}
-			return "result";
-		})], {
-			engine: { model: getModel(), streamFn: admittedClaude(runClaude) }, systemPrompt: "Offline", prompt: "Offline", maxTurns: 3,
-			abortSignal: controller.signal, shouldStop: () => outcome === "stop",
-			beforeRequest: () => { if (++requests > 1 && outcome === "error") throw new Error("fixture preparation failed"); },
-		});
-		if (outcome === "cancel") await assert.rejects(run, { name: "AbortError" });
-		else if (outcome === "error") await assert.rejects(run, /fixture preparation failed/);
-		else await run;
-		await assertCleanedUp(getOnlyCall(calls));
+test("worker retires its parked Claude child on cancel between requests", { timeout: 8000 }, async t => {
+	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
+	const controller = new AbortController();
+	const run = runSubagent([offlineWorkerTool(async () => {
+		const call = getOnlyCall(calls);
+		assert.equal(call.child.signalCode, null);
+		controller.abort();
+		await assertCleanedUp(call); // Must retire even before the tool returns.
+		return "result";
+	})], {
+		engine: { model: getModel(), streamFn: admittedClaude(runClaude) }, systemPrompt: "Offline", prompt: "Offline", maxTurns: 3,
+		abortSignal: controller.signal,
 	});
-}
+	await assert.rejects(run, { name: "AbortError" });
+	await assertCleanedUp(getOnlyCall(calls));
+});
 
 test("a worker continuation waits for admission; cancellation retires the parked child without invoking transport", { timeout: 8000 }, async t => {
 	singleWorkerSlot(t);
@@ -1390,7 +1383,7 @@ test("a malformed JSON event shape fails the turn rather than escaping the readl
 });
 
 
-for (const change of ["model", "authentication environment", "routing environment"] as Array<"model" | "effort" | "system prompt" | "tool schema" | "tool description" | "history" | "authentication environment" | "routing environment">) {
+for (const change of ["model", "effort", "system prompt", "tool schema", "authentication environment", "routing environment"] as const) {
 	test(`a changed ${change} prevents reuse of a held process`, async (t) => {
 		const read: ToolUse = { id: `toolu_reuse_${change}`, name: "read", arguments: { path: "a" } };
 		const waiting = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
@@ -1403,13 +1396,12 @@ for (const change of ["model", "authentication environment", "routing environmen
 			t.after(() => { if (saved === undefined) delete process.env[name]; else process.env[name] = saved; });
 			process.env[name] = change === "authentication environment" ? "changed-cli-auth" : "http://127.0.0.1:1/changed-routing";
 		}
-		const messages = [change === "history" ? { ...HI, content: "replacement history after compaction" } : HI, message, toToolResult(read, "A")];
+		const messages = [HI, message, toToolResult(read, "A")];
 		const context = normalizeContext({
 			systemPrompt: change === "system prompt" ? "Changed tutor instructions" : "You are a tutor.",
 			messages,
 			tools: [{ ...READ_TOOL,
 				...(change === "tool schema" ? { parameters: { type: "object", properties: { path: { type: "string" } } } } : {}),
-				...(change === "tool description" ? { description: "Changed description" } : {}),
 			}],
 		});
 		const model = change === "model" ? CLAUDE_CODE_MODELS[1]! : getModel();
@@ -1424,7 +1416,7 @@ for (const change of ["model", "authentication environment", "routing environmen
 	});
 }
 
-for (const identicalHistory of [true]) test(`one registered stream isolates two sessions with colliding tool IDs and ${identicalHistory ? "identical" : "different"} histories`, async (t) => {
+test("one registered stream isolates two sessions with colliding tool IDs and identical histories", async (t) => {
 	const call: ToolUse = { id: "toolu_shared_singleton", name: "read", arguments: { path: "same" } };
 	const one = createFakeRun(t, [...toToolUseMessage([call]), callTool(call), REPLY]);
 	const two = createFakeRun(t, [...toToolUseMessage([call]), callTool(call), REPLY]);
@@ -1435,7 +1427,7 @@ for (const identicalHistory of [true]) test(`one registered stream isolates two 
 		return run.runClaude(args, options);
 	});
 	const historyOne = [HI];
-	const historyTwo: Message[] = identicalHistory ? [HI] : [{ role: "user", content: "another conversation", timestamp: 0 }];
+	const historyTwo: Message[] = [HI];
 	const messageOne = await runTurn(stream, historyOne, { sessionId: "chat-one" });
 	const messageTwo = await runTurn(stream, historyTwo, { sessionId: "chat-two" });
 	// B returns first while A is earlier in the registry: IDs and even full

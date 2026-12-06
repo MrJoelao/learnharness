@@ -286,9 +286,6 @@ describe("parseCompactionSettingsBody (owner round 14)", () => {
 	});
 });
 
-describe("SETTINGS_SECTIONS (the route's section map)", () => {
-});
-
 describe("parseModelsSettingsBody (model slots wave, 2026-09-20)", () => {
 	it("parses the three slot tiers — model required, level rides (BYOK, owner 2026-09-22)", () => {
 		const r = parseModelsSettingsBody({

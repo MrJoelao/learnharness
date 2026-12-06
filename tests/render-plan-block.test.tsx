@@ -227,10 +227,6 @@ describe("plan block layout fits any font (#671)", () => {
 	});
 });
 
-describe("plan block render", () => {
-
-});
-
 describe("plan popup (live derivation)", () => {
 	function messages(): PopupMessage[] {
 		return [

@@ -158,12 +158,6 @@ describe("Restore to selector lists only active valid destination folders", () =
 	});
 });
 
-describe("Dedicated Archive Page rendering", () => {
-});
-
-describe("Contextual Sidebar Behavior", () => {
-});
-
 describe("Archive Main Content Destination Scoping and Breadcrumbs", () => {
 	const now = new Date().toISOString();
 	const rootFolder: ChatFolder = { id: "f_root", name: "Science", parentId: null, createdAt: now, archivedAt: now };

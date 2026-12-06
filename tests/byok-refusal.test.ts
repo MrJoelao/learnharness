@@ -108,10 +108,6 @@ describe("isModelsRefusal — the job-record matcher", () => {
 	});
 });
 
-describe("providerKeyMissing — the envelope factory (provider-key interlude, 2026-09-25)", () => {
-
-});
-
 describe("parseProviderKeyRefusal — the send refusal detector's twin (zero-keys wave)", () => {
 	it("reads the envelope's own code + invariant tail — the wording can never drift client-side", () => {
 		const REFUSED = JSON.stringify(providerKeyMissing("openrouter", ["strong"]));

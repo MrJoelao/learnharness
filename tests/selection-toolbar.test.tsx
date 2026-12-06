@@ -28,9 +28,6 @@ describe("SelectionToolbarButtons", () => {
 	});
 });
 
-describe("toolbar button surface", () => {
-});
-
 describe("runSelectionAction", () => {
 	it("reports done only when the action handled the selection", () => {
 		assert.equal(runSelectionAction(action({ onSelect: () => true }), capture), true);

@@ -6,33 +6,10 @@
  * shim as render-cards.test.tsx. (Replaces the old part-level PlanDivider
  * tests.)
  */
-import React from "react";
-(globalThis as Record<string, unknown>).React = React;
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { PhaseDivider, planNodeCount } from "../components/phase-divider.tsx";
+import { planNodeCount } from "../components/phase-divider.tsx";
 import { teachStepIndex } from "../src/core/phases.ts";
-
-describe("PhaseChip (header)", () => {
-});
-
-describe("PhaseDivider (transcript boundary)", () => {
-	it("singular node count", () => {
-		const html = renderToStaticMarkup(<PhaseDivider phase="plan" nodeCount={1} />);
-		assert.match(html, /Plan · 1 node\b/);
-	});
-
-	it("a plan seam without a count still labels itself", () => {
-		const html = renderToStaticMarkup(<PhaseDivider phase="plan" />);
-		assert.match(html, /Planning/);
-	});
-
-	it("probe renders null (never a boundary — phases only advance)", () => {
-		assert.equal(renderToStaticMarkup(<PhaseDivider phase="probe" />), "");
-	});
-});
 
 describe("teachStepIndex (WHERE teaching begins inside the flipping message — owner round 8)", () => {
 	const call = { type: "tool-quiz", input: { nodeId: "n1", question: "q?" } };

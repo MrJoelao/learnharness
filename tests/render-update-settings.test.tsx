@@ -74,9 +74,6 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-describe("version and contextual copy", () => {
-});
-
 describe("General update rows", () => {
 	it("unpackaged/unavailable updater shows the version-only surface", async () => {
 		const b = bridge(state({ status: "disabled" })); const host = await mount(<UpdateSettings {...props} />);

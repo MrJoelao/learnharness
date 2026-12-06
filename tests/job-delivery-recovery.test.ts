@@ -145,7 +145,7 @@ test("repeated recovery behind a question yields one handed and one durable mark
 	assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "delivered");
 });
 
-for (const refused of [409]) test(`duplicate during a ${refused} wake retains one logical owner`, async () => {
+for (const refused of [409, 403]) test(`duplicate during a ${refused} wake retains one logical owner`, async () => {
 	const owner = chat(); const { steer } = pending(owner.id);
 	let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
 	let attempts = 0;
@@ -160,8 +160,29 @@ for (const refused of [409]) test(`duplicate during a ${refused} wake retains on
 	await until(() => attempts === 1);
 	assert.strictEqual(deliverJobResult(steer), first, "wake cargo is still in the registry");
 	release();
+	if (refused === 403) {
+		await delay(30);
+		const next = agent(); assert(beginTurn(owner.id)); registerLiveAgent(owner.id, next.value);
+		assert.equal(next.handed.length, 1);
+		persist(owner.id, next.handed); unregisterLiveAgent(owner.id); settleSteers(owner.id, next.handed); endTurn(owner.id);
+	}
 	await first;
 	assert.equal(stores.chatStore.getChat(owner.id)!.messages.filter((message) => message.id === steer.id).length, 1);
+});
+
+test("failed start stays quiet across sweeps, then joins a learner run", async () => {
+	const owner = chat(); const { job, steer } = pending(owner.id);
+	let attempts = 0; setTurnRunner(async () => { attempts++; return 503; });
+	const delivery = deliverJobResult(steer); await until(() => attempts === 1); await delay(30);
+	sweep(); sweep(); await delay(900);
+	assert.equal(attempts, 1);
+	assert.equal(stores.jobStore.getJob(job.id)!.status, "done");
+	assert.equal(stores.jobStore.getJob(job.id)!.error, undefined);
+	assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "pending");
+	const next = agent(); assert(beginTurn(owner.id)); registerLiveAgent(owner.id, next.value);
+	assert.equal(next.handed.length, 1);
+	persist(owner.id, next.handed); unregisterLiveAgent(owner.id); settleSteers(owner.id, next.handed); endTurn(owner.id);
+	await delivery;
 });
 
 test("a racing foreground settlement cannot release an outstanding staged wake", async () => {

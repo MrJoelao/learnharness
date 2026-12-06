@@ -378,9 +378,6 @@ describe("grep (pi port)", () => {
 	});
 });
 
-describe("read (home-anchored re-port)", () => {
-});
-
 describe("abort plumbing (the 2026-09-19 cascade fix)", () => {
 	it("walkFiles stops promptly when the signal aborts mid-walk", async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-fs-abort-"));

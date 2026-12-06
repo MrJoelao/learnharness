@@ -36,9 +36,6 @@ const part = (over: Partial<ArtifactPartProps["part"]>): ArtifactPartProps["part
 
 // ── the dock ─────────────────────────────────────────────────────────────────
 
-describe("PracticeDock", () => {
-});
-
 // ── the transcript cards ─────────────────────────────────────────────────────
 
 describe("the practice transcript cards", () => {

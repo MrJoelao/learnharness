@@ -224,10 +224,6 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 	});
 });
 
-describe("nextOverrides — the rebind persistence map", () => {
-
-});
-
 describe("classifyKeys — the Keys section's two-group projection", () => {
 	const synth = (id: string, present = false): AuthKeyStatus => ({
 		id,
@@ -286,11 +282,6 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 		const out = classifyKeys([], undefined);
 		assert.deepEqual(out.addable, []);
 	});
-});
-
-describe("keyStatusLine — the minimal at-a-glance state", () => {
-
-
 });
 
 describe("first-run gate — slotsConfigured + setupStage (model-slots wave)", () => {

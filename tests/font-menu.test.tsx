@@ -52,23 +52,6 @@ describe("composeFontFamily — null/blank = the factory family, otherwise verba
 	});
 });
 
-describe("the curated dev-browser fallback", () => {
-});
-
-describe("FontMenuList (thin SSR)", () => {
-
-
-});
-
-describe("the appearance section's font control (thin SSR)", () => {
-
-});
-
-describe("the emphasis-ink factory ruling (globals.css)", () => {
-
-
-});
-
 describe("customFamilyFor — the single-field custom escape (2026-09-26)", () => {
 	const families = ["Arial", "CMU Serif", "Georgia", "Menlo"];
 

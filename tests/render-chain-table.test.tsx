@@ -95,9 +95,6 @@ function render(props: Partial<React.ComponentProps<typeof ChainTableBody>> = {}
 	return renderToStaticMarkup(React.createElement(ChainTableBody, { ...BASE, ...props }));
 }
 
-describe("shared tree presentation", () => {
-});
-
 describe("ChainTableBody — clusters (the outermost layer)", () => {
 	it("collapsed by default: cluster rows render, chain rows do not", () => {
 		const html = render();
@@ -133,9 +130,6 @@ describe("ChainTableBody — clusters (the outermost layer)", () => {
 		assert.ok(html.includes("2026-09-20"), "the newest-member date");
 		assert.ok(html.includes(">notes</span>"), "the notes kind tag");
 	});
-});
-
-describe("ChainTableBody — THE shared TopBar + the lines law (owner, round 2)", () => {
 });
 
 describe("ChainTableBody — chain rows (chips + connectors)", () => {

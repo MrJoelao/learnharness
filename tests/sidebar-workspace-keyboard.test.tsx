@@ -961,6 +961,3 @@ describe("LH-WS-04: Workspace and Chat Rename Event Synchronization", () => {
 		}
 	});
 });
-
-describe("WorkspaceRow and RenameWorkspaceRow trailing icon layout", () => {
-});

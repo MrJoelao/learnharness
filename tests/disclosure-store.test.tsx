@@ -66,9 +66,6 @@ const keyboardToggle = (kind: DisclosureKind) =>
 const setExpandByDefault = (expandByDefault: ExpandByDefault) =>
 	act(async () => live.onAppearanceChange({ expandByDefault }));
 
-describe("blocks start at their Start expanded setting", () => {
-});
-
 describe("keyboard toggles and setting changes", () => {
 	it("a toggle sets every row for this page load; a setting change takes over again", async () => {
 		const rows = (count: number) => Array.from({ length: count }, (_, i) => (

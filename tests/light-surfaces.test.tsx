@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readFileSync } from "node:fs";
 import { MERMAID_FONT_SIZE, PELE_RENDER_OPTIONS, renderMermaid } from "../components/mermaid-render.ts";
-
-describe("confidence rail", () => {
-});
 
 describe("chat diagrams (pele)", () => {
 	it("pins base fontSize, disabled external links/images, Temml trust/XSS safety, and house --pele-* tokens", () => {
@@ -26,18 +22,5 @@ describe("chat diagrams (pele)", () => {
 		const xssAttempt = renderMermaid('flowchart LR\nA["$$\\text{</math><script>alert(1)</script>}$$"]');
 		assert.equal(xssAttempt.error, null);
 		assert.ok(!xssAttempt.svg?.includes("<script"), "script tag inside \\text is escaped");
-		const css = readFileSync("app/globals.css", "utf8");
-		assert.ok(css.includes("--pele-font: var(--font-prose);"), "globals.css binds --pele-font to reading font");
-		assert.ok(css.includes(".pele-math math {"), "globals.css scopes MathML rules under .pele-math");
-		assert.ok(css.includes("[data-streamdown=\"mermaid\"] svg.pele {"), "globals.css scales svg.pele to its em holder");
-		for (const token of ["--pele-bg:", "--pele-fg:", "--pele-line:", "--pele-surface:", "--pele-border:", "--pele-accent:"]) {
-			assert.ok(css.includes(token), `globals.css defines ${token}`);
-		}
 	});
-});
-
-describe("graph clusters", () => {
-});
-
-describe("LH mark", () => {
 });

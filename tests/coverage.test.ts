@@ -235,6 +235,3 @@ describe("batchTag — deterministic, ref-stable, mutation-sensitive", () => {
 		assert.notEqual(batchTag(slots), batchTag(mutated));
 	});
 });
-
-describe("the all-sessions coverage GET is dead (extraction-UX close-out, 2026-09-24)", () => {
-});

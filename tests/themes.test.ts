@@ -114,9 +114,6 @@ describe("effectiveColors — overrides over the theme", () => {
 	});
 });
 
-describe("graph edges", () => {
-});
-
 describe("exportThemeFile", () => {
 	it("is the theme with every override applied, all 12 keys", () => {
 		const out = exportThemeFile(mocha, { colors: { warning: "#fab387" } });
