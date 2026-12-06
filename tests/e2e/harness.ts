@@ -91,6 +91,22 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 	});
 }
 
+const WARM_UP_ROUTES = ["/chat/new", "/study-hub"];
+const WARM_UP_TIMEOUT_MS = 180_000;
+
+// `next dev` compiles client chunks and API routes on first request; load each route once so tests run warm.
+// networkidle2, not networkidle0: the app keeps the /api/events SSE stream open.
+async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
+	for (const route of WARM_UP_ROUTES) {
+		const page = await browser.newPage();
+		try {
+			await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle2", timeout: WARM_UP_TIMEOUT_MS });
+		} finally {
+			await page.close().catch(() => undefined);
+		}
+	}
+}
+
 export async function startContext(): Promise<E2EContext> {
 	const chromePath = findChrome();
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-e2e-"));
@@ -194,6 +210,7 @@ export async function startContext(): Promise<E2EContext> {
 			headless: true,
 			args: ["--no-sandbox", "--disable-gpu"],
 		});
+		await warmUp(browser, baseUrl);
 	} catch (error) {
 		await stop();
 		throw error;

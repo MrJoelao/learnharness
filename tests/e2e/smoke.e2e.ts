@@ -7,12 +7,12 @@ import { type E2EContext, type PageWatch, openWatchedPage, startContext } from "
 
 const UI_TIMEOUT = 30_000;
 
-describe("e2e smoke", { timeout: 600_000 }, () => {
+describe("e2e smoke", { timeout: 900_000 }, () => {
 	let ctx: E2EContext;
 
 	before(async () => {
 		ctx = await startContext();
-	}, { timeout: 300_000 });
+	}, { timeout: 540_000 });
 
 	after(async () => {
 		await ctx?.stop();
@@ -28,8 +28,10 @@ describe("e2e smoke", { timeout: 600_000 }, () => {
 		}
 	}
 
+	// concurrency 2 (networkidle2): the /api/events SSE stream (components/server-events.tsx) never closes, and after
+	// page.reload() Puppeteer still counts the pre-reload stream as in flight. With 0 it waits ~25s for the streams to drop.
 	async function settle(page: Page): Promise<void> {
-		await page.waitForNetworkIdle({ idleTime: 500, timeout: UI_TIMEOUT });
+		await page.waitForNetworkIdle({ idleTime: 500, concurrency: 2, timeout: UI_TIMEOUT });
 	}
 
 	it("chat: composer renders and accepts typed text", async () => {

@@ -82,7 +82,7 @@ function fingerprint(root, head, changed) {
 
 function runVerify(root, command) {
 	return new Promise((resolve) => {
-		const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
@@ -187,13 +187,6 @@ async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_
 	const output = `${result.stdout}${result.stderr}`.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trimEnd();
 	const tail = output.split("\n").slice(-TAIL_LINES).join("\n");
 	const blocks = Number(state.blocks) || 0;
-	if (blocks >= MAX_BLOCKS) {
-		persist({ ...state, failFp: fp });
-		return {
-			action: "warn",
-			message: `Warning: \`npm run verify\` is still failing after ${MAX_BLOCKS} blocked stops; the Stop hook is no longer blocking. Run \`npm run verify\` and fix the failures.\n${tail}`,
-		};
-	}
 	persist({ ...state, failFp: fp, blocks: blocks + 1 });
 	return {
 		action: "block",
