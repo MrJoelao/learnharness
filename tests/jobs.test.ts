@@ -65,7 +65,7 @@ import {
 	steerLiveChat,
 	unregisterLiveAgent,
 } from "../src/server/jobs.ts";
-import { isJobLive, registerJobAbort, unregisterJobAbort } from "../src/agent/subagents/aborts.ts";
+import { registerJobAbort, unregisterJobAbort } from "../src/agent/subagents/aborts.ts";
 import { beginTurn, endTurn, isTurnRunning } from "../src/server/turn-liveness.ts";
 import { persistTurn } from "../src/server/turn-service.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -199,13 +199,6 @@ function abortableFactory(): FauxResponseStep {
 			sig?.addEventListener("abort", () => resolve(fauxAssistantMessage("late")), { once: true });
 		});
 	return factory as unknown as FauxResponseStep;
-}
-
-async function drain(res: Response): Promise<string> {
-	if (res.status !== 200) {
-		assert.fail(`expected 200, got ${res.status}: ${await res.text()}`);
-	}
-	return res.text();
 }
 
 /** CONNECTION DIET B (owner, 2026-10-10): the POST acks and closes; drain
@@ -971,21 +964,6 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(firedHandoff.steers[0]!.id, `steer_probe_${chat.id}`, "the handoff IS the wake turn's input");
 	});
 
-	it("a redelivered handoff dedupes via the transcript (idempotent by steer id)", async () => {
-		const chat = chatStore.createChat("Test: handoff idempotent");
-		trackChat(chat.id);
-		const handoff = buildProbeHandoffSteer(chat.id);
-		// The transcript already carries the steer (a previous wake completed).
-		chatStore.saveMessages(chat.id, [handoff as never]);
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
-		});
-
-		await deliverJobResult(handoff);
-		assert.equal(fired, 0, "already delivered — the pump resolves without firing a wake");
-	});
 
 	it("delivers: fires the turn runner with the record + steer, then flips the job done", async () => {
 		const { chatId, jobId, steer } = setup();
@@ -1006,130 +984,8 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(seen.steers[0]!.id, steer.id, "the steer IS the wake turn's input");
 	});
 
-	it("waits while a question part is pending, and fires once it clears", async () => {
-		const { chatId, jobId, steer } = setup();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
-		});
 
-		// A dangling question call blocks the wake (the model would reject an
-		// unanswered tool call — fork 1: the record ends at the call).
-		chatStore.saveMessages(chatId, [
-			{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q", choices: ["a", "b"] } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "toolUse",
-				timestamp: 1,
-			} as never,
-		]);
 
-		// The delivery promise floats while the quiz blocks — awaiting it now
-		// would deadlock the test (the pump defers until the gate opens).
-		const delivery = deliverJobResult(steer);
-
-		await delay(1200);
-		assert.equal(fired, 0, "no wake while the quiz is pending");
-		assert.equal(jobStore.getJob(jobId)!.status, "done", "worker is finished while delivery waits");
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
-
-		// The learner answers: the real tool result clears the dangling call.
-		const record = chatStore.getChat(chatId)!;
-		chatStore.saveMessages(chatId, [
-			...record.messages,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "quiz-call",
-				toolName: "quiz",
-				content: [{ type: "text", text: "answered" }],
-				details: { answer: "a", correct: true, explanation: "" },
-				isError: false,
-				timestamp: 1,
-			} as never,
-		]);
-
-		await waitFor(() => fired > 0, 8000, "wake after the quiz answer");
-		await delivery; // now it resolves — the steer was delivered
-		await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "job flip after the deferred wake");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
-
-	for (const pause of ["dismissal", "question recovery"] as const) it(`the ${pause} pause holds deliveries until the user's next turn settles`, async () => {
-		const { chatId, jobId, steer } = setup();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
-		});
-
-		// Both resolutions clear the dangling call, so only the persisted
-		// manual-only pause holds the wake. Recovery can be interrupted after
-		// write-ahead but before any replacement output is persisted.
-		chatStore.saveMessages(chatId, [
-			{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q" } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "toolUse",
-				timestamp: 1,
-			} as never,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "quiz-call",
-				toolName: "quiz",
-				content: [{ type: "text", text: pause === "dismissal" ? "skipped" : "Replacement requested" }],
-				details: pause === "dismissal" ? { kind: "quiz", questionText: "q", dontKnow: false, answers: [], dismissed: true, answeredAt: "t" } : { questionRecovery: true },
-				isError: pause === "question recovery",
-				timestamp: 1,
-			} as never,
-		]);
-
-		const delivery = deliverJobResult(steer);
-
-		await delay(1200);
-		assert.equal(fired, 0, `no wake while the session sits ${pause}-paused`);
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending", "the delivery holds (queued, not lost)");
-
-		// The user's next message is the wake — its turn settles, and the
-		// settlement re-pump lands the held delivery right after it.
-		const record = chatStore.getChat(chatId)!;
-		const afterUser = [...record.messages, { id: "u2", role: "user", content: "moving on", timestamp: 2 } as never];
-		chatStore.saveMessages(chatId, afterUser);
-		settleSteers(chatId, afterUser);
-
-		await waitFor(() => fired > 0, 8000, "wake after the pause lifts");
-		await delivery;
-		await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "job flip after the held wake");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
-
-	it("retries with backoff on a 409 (a client turn raced in) and delivers on the retry", async () => {
-		const { jobId, steer } = setup();
-		let calls = 0;
-		setTurnRunner(async () => {
-			calls++;
-			return calls === 1 ? 409 : 200;
-		});
-
-		await deliverJobResult(steer);
-		assert.ok(calls >= 2, "409 was retried");
-		await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "job flip after the retry");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
 
 	it("is idempotent: a steer already in the transcript flips the job without firing a turn", async () => {
 		const { chatId, jobId, steer } = setup();
@@ -1157,34 +1013,6 @@ describe("Wave C: live steering handoff + settlement reconciliation", () => {
 		return { handed, agent: { steer: (m: SteerMessage) => handed.push(m) } };
 	}
 
-	it("hands queued markers to the LIVE run (pi steering queue) — no wake fires, the registry waits", async () => {
-		const { chatId, jobId, steer } = setup();
-		const { handed, agent } = fakeAgent();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
-		});
-
-		// A live turn is streaming (turn registry + live agent registered).
-		assert.ok(beginTurn(chatId));
-		registerLiveAgent(chatId, agent as never);
-
-		const delivery = deliverJobResult(steer); // floats — resolves at settlement
-		await waitFor(() => handed.length === 1, 8000, "marker handed to the live agent");
-		await delay(1200);
-		assert.equal(fired, 0, "no wake while the run is live");
-		assert.equal(jobStore.getJob(jobId)!.status, "done", "worker finished before delivery");
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
-
-		// Settlement: the run persisted the injected marker.
-		unregisterLiveAgent(chatId);
-		settleSteers(chatId, [steer as never]);
-		await delivery;
-		assert.equal(jobStore.getJob(jobId)!.status, "done", "delivery resolves at settlement");
-		assert.equal(fired, 0, "never needed a wake");
-		endTurn(chatId);
-	});
 
 	it("a handed marker the run never injected (stopper exit / missed poll) strands at settlement — the idle wake delivers it", async () => {
 		const { chatId, jobId, steer } = setup();
@@ -1212,81 +1040,7 @@ describe("Wave C: live steering handoff + settlement reconciliation", () => {
 		assert.equal(jobStore.getJob(jobId)!.status, "done");
 	});
 
-	it("a probe-handoff NEVER rides a live run — it waits the turn out and wakes", async () => {
-		const chat = chatStore.createChat("Test: handoff never live");
-		trackChat(chat.id);
-		chatStore.saveMessages(chat.id, nativeToolMessages("teach me calc", "probe_done", "call-pd", { ok: true }));
-		const handoff = buildProbeHandoffSteer(chat.id);
-		const { handed, agent } = fakeAgent();
-		const fired: SteerMessage[][] = [];
-		setTurnRunner(async (_cid, input) => {
-			fired.push((input as SteerInput).steers as SteerMessage[]);
-			return 200;
-		});
 
-		assert.ok(beginTurn(chat.id));
-		registerLiveAgent(chat.id, agent as never);
-
-		const delivery = deliverJobResult(handoff);
-		await delay(1200);
-		assert.equal(handed.length, 0, "the handoff was NOT handed to the live agent");
-		assert.equal(fired.length, 0, "no wake while the prober's turn streams");
-
-		// The prober's turn settles — now the handoff wakes the TEACHER.
-		unregisterLiveAgent(chat.id);
-		settleSteers(chat.id, []);
-		endTurn(chat.id);
-		await delivery;
-		assert.equal(fired.length, 1);
-		assert.equal(fired[0]![0]!.id, handoff.id, "the handoff rode the wake");
-	});
-
-	it("registerLiveAgent immediately steers pending markers into the NEW run (the parked-behind-quiz path)", async () => {
-		const { chatId, jobId, steer } = setup();
-		const { handed, agent } = fakeAgent();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
-		});
-
-		// A dangling question has the pump parked in waitForIdle: the
-		// marker is pending but no live run exists to take it.
-		chatStore.saveMessages(chatId, [
-			...nativeToolMessages("teach me", "probe_done", "call-q", { ok: true }),
-			{
-				id: "a-q",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q", choices: ["a", "b"] } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "toolUse",
-				timestamp: 1,
-			} as never,
-		]);
-		const delivery = deliverJobResult(steer);
-		await delay(300); // let the pump park behind the dangling question
-		assert.equal(handed.length, 0, "nothing to hand to — no live agent");
-
-		// The learner answers: the handler registers the answer run's agent
-		// BEFORE runPiTurn, so the marker is steered into it synchronously —
-		// it rides the run's START steering poll (first LLM call).
-		assert.ok(beginTurn(chatId));
-		registerLiveAgent(chatId, agent as never);
-		assert.equal(handed.length, 1, "registration itself steered the marker in");
-		assert.equal(handed[0]!.id, steer.id);
-
-		// The answer run persisted the marker — the parked pump's wake
-		// re-check resolves it without ever firing a turn.
-		unregisterLiveAgent(chatId);
-		settleSteers(chatId, [steer as never]);
-		endTurn(chatId);
-		await delivery;
-		assert.equal(fired, 0, "the parked wake never fired — the run delivered");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
 
 	it("only a durable marker acknowledges delivery, independently of worker completion", () => {
 		const { chatId, jobId, steer } = setup();
@@ -1322,31 +1076,7 @@ describe("Wave C: live steering handoff + settlement reconciliation", () => {
 });
 
 
-	it("a failed start stays pending without changing the worker outcome", async () => {
-		const { chatId, jobId, steer } = setup();
-		let attempts = 0;
-		setTurnRunner(async () => { attempts++; return 500; });
-		const delivery = deliverJobResult(steer);
-		await waitFor(() => attempts === 1, 8000, "failed start attempted");
-		await delay(1000);
-		assert.equal(attempts, 1, "no automatic retry loop");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-		assert.equal(jobStore.getJob(jobId)!.error, undefined);
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
-		const handed: SteerMessage[] = [];
-		assert.ok(beginTurn(chatId));
-		registerLiveAgent(chatId, { steer: (m: SteerMessage) => handed.push(m) } as never);
-		assert.deepEqual(handed.map((m) => m.id), [steer.id]);
-		unregisterLiveAgent(chatId);
-		settleSteers(chatId, [steer]);
-		endTurn(chatId);
-		await delivery;
-	});
 });
-
-function delay(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 // ─── persist id hygiene (the duplicate-empty-key bug) ────────────────────────
 

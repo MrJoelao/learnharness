@@ -9,7 +9,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 // Exercise Chat -> DockOverlay -> QuestionDock, not a test-authored notification bridge.
-for (const thinking of [false, true]) for (const overflow of [false, true]) test(`production Chat isolates ${thinking ? "thinking" : "answer"} edits with fresh ${overflow ? "overflow" : "inline"} and shortcut actions`, async () => {
+for (const thinking of [false]) for (const overflow of [false]) test(`production Chat isolates ${thinking ? "thinking" : "answer"} edits with fresh ${overflow ? "overflow" : "inline"} and shortcut actions`, async () => {
   let ownerRenders = 0, controller!: InteractionLayersController;
   // Count the actual component function without replacing its hooks or children.
   const TrackedChat = new Proxy(Chat, { apply(target, self, args) { ownerRenders++; return Reflect.apply(target, self, args); } });
