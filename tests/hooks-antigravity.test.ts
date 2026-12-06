@@ -124,8 +124,8 @@ test("post-tool-use emits overwriteResult on write_file and edit_file lint error
 		);
 		assert.equal(res.status, 0);
 		const parsed = JSON.parse(res.stdout) as { overwriteResult?: string };
-		assert.match(parsed.overwriteResult ?? "", /^ESLint errors in a\.ts \(fix before continuing\):/);
-		assert.match(parsed.overwriteResult ?? "", /bad thing/);
+		assert.match(parsed.overwriteResult ?? "", /^The edit to a\.ts was applied\. ESLint reported errors in that file/);
+		assert.match(parsed.overwriteResult ?? "", /1:1  error  bad thing  no-bad/);
 	}
 });
 

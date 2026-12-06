@@ -42,8 +42,17 @@ function postToolUse(payload) {
 	if (typeof filePath !== "string" || filePath.length === 0) return 0;
 	const result = lintFile({ filePath, cwd: cwdOf(payload) });
 	if (result.status !== "errors") return 0;
-	emit({ overwriteResult: result.message });
+	emit({ overwriteResult: overwriteResultFor(result.message, filePath) });
 	return 0;
+}
+
+// Antigravity's overwriteResult replaces the tool result the model sees, so the text must say the edit landed.
+function overwriteResultFor(lintMessage, filePath) {
+	const header = /^ESLint errors in (.+?) \(fix before continuing\):\n/;
+	const match = header.exec(lintMessage);
+	const relative = match ? match[1] : filePath;
+	const lintOutput = match ? lintMessage.slice(match[0].length) : lintMessage;
+	return `The edit to ${relative} was applied. ESLint reported errors in that file — fix them before finishing:\n${lintOutput}`;
 }
 
 async function stop(payload) {
