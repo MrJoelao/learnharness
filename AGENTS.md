@@ -24,7 +24,9 @@ Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-se
 
 # Verify your work
 
-`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs `typecheck`, `lint`, `check:generated` and `test:changed`, keeps going after a failure, and prints the tail of each failing step. A Stop hook will run it automatically when code files change.
+`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs `typecheck`, `lint`, `check:generated` and `test:changed`, keeps going after a failure, and prints the tail of each failing step. A Stop hook runs it automatically when code files change.
+
+A PostToolUse hook lints each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file with ESLint right after the edit and feeds any errors back to you.
 
 - `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed file, it prints a hint and exits 0. Green does not mean tested: run the area script for the code you touched.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
