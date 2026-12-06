@@ -691,33 +691,31 @@ before(() => {
 		fs.writeFileSync(path.join(home, fixture.file), fixture.source);
 	}
 	const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
-	const check = spawnSync(
-		process.execPath,
-		[
-			tsc,
-			"--noEmit",
-			"--strict",
-			"--skipLibCheck",
-			"false",
-			"--allowImportingTsExtensions",
-			"--target",
-			"ES2022",
-			"--lib",
-			"ES2023,DOM,DOM.Iterable",
-			"--module",
-			"ESNext",
-			"--moduleResolution",
-			"bundler",
-			...FIXTURES.map((fixture) => fixture.file),
-		],
-		{ cwd: home, encoding: "utf8", timeout: 120_000 },
-	);
-	tscStatus = check.status;
-	tscOutput = `${check.stdout ?? ""}${check.stderr ?? ""}`;
-	diagnostics = parseTscDiagnostics(
-		tscOutput,
-		FIXTURES.map((fixture) => fixture.file),
-	);
+	const optionGroups = [
+		{
+			files: FIXTURES.filter((fixture) => fixture.file === "core.mts" || fixture.file === "question.mts" || fixture.file === "submission.mts"),
+			args: ["--noEmit", "--strict", "--skipLibCheck", "--allowImportingTsExtensions", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler"],
+		},
+		{
+			files: FIXTURES.filter((fixture) => fixture.file !== "core.mts" && fixture.file !== "question.mts" && fixture.file !== "submission.mts"),
+			args: ["--noEmit", "--strict", "--skipLibCheck", "false", "--allowImportingTsExtensions", "--target", "ES2022", "--lib", "ES2023,DOM,DOM.Iterable", "--module", "ESNext", "--moduleResolution", "bundler"],
+		},
+	];
+	let statuses: number[] = [];
+	let outputs: string[] = [];
+	let allFiles: string[] = [];
+	let combinedOutput = "";
+	for (const group of optionGroups) {
+		const files = group.files.map((fixture) => fixture.file);
+		allFiles.push(...files);
+		const check = spawnSync(process.execPath, [tsc, ...group.args, ...files], { cwd: home, encoding: "utf8", timeout: 120_000 });
+		statuses.push(check.status ?? -1);
+		outputs.push(`${check.stdout ?? ""}${check.stderr ?? ""}`);
+		combinedOutput += outputs.at(-1);
+	}
+	tscStatus = statuses.every((status) => status === 0) ? 0 : 1;
+	tscOutput = combinedOutput;
+	diagnostics = parseTscDiagnostics(tscOutput, allFiles);
 });
 
 after(() => {

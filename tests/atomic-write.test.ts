@@ -17,6 +17,7 @@ import { removeLeftoverTemps, writeFileAtomicSync } from "../src/store/atomic-wr
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-atomic-write-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
+const onWindows = { skip: process.platform !== "win32" && "Windows rename semantics" };
 
 function target(name: string, text?: string, folder = "case-"): string {
 	const dir = fs.mkdtempSync(path.join(root, folder));
@@ -154,6 +155,25 @@ describe("writeFileAtomicSync", () => {
 
 
 
+	it("Windows: read-only files fail at once, like in-place writes", onWindows, () => {
+		const file = target("record.json", "old");
+		fs.chmodSync(file, 0o444);
+		const started = Date.now();
+		assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
+		assert.ok(Date.now() - started < 50, "no waiting on read-only files");
+		fs.chmodSync(file, 0o666);
+		assert.equal(fs.readFileSync(file, "utf-8"), "old");
+		assert.deepEqual(temps(file), []);
+	});
+
+	it("folders in the way fail at once", () => {
+		const file = target("record.json");
+		fs.mkdirSync(file);
+		const started = Date.now();
+		assert.throws(() => writeFileAtomicSync(file, "new"));
+		assert.ok(Date.now() - started < 50, "no waiting on folders");
+		assert.deepEqual(temps(file), []);
+	});
 	it("rename replaces a symlink without changing its referent", (t) => {
 		const real = target("real.json", "old");
 		const link = path.join(path.dirname(real), "link.json");

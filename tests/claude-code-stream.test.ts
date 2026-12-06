@@ -540,6 +540,7 @@ test("a bare-only rejection may finish with ordinary text instead of an MCP retr
 	const failures = [
 		{ name: "an unknown native Bash call", lines: toBareToolUseMessage([{ ...retry, name: "Bash" }]), error: /unsupported native tool/ },
 		{ name: "a bare tool absent from the current declarations", lines: toBareToolUseMessage([{ ...retry, name: "send_to_user" }]), error: /unsupported native tool/ },
+		{ name: "an empty tool-use batch in the next message", lines: toToolUseMessage([]), error: /invalid tool batch/ },
 		{ name: "duplicate corrected intent IDs", lines: toToolUseMessage([retry, retry]), error: /invalid tool batch/ },
 		{ name: "a prefixed retry with no MCP request", lines: [...toToolUseMessage([retry]), exitWith(1, "")], error: /exited with code 1/ },
 		{ name: "a prefixed retry rejected before MCP admission", lines: [...toToolUseMessage([retry]), rejectBareCall(retry)], error: /refused.*before MCP admission/ },
@@ -1383,7 +1384,7 @@ test("a malformed JSON event shape fails the turn rather than escaping the readl
 });
 
 
-for (const change of ["model", "effort", "system prompt", "tool schema", "authentication environment", "routing environment"] as const) {
+for (const change of ["model", "effort", "system prompt", "tool schema", "history", "authentication environment", "routing environment"] as const) {
 	test(`a changed ${change} prevents reuse of a held process`, async (t) => {
 		const read: ToolUse = { id: `toolu_reuse_${change}`, name: "read", arguments: { path: "a" } };
 		const waiting = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
@@ -1396,7 +1397,7 @@ for (const change of ["model", "effort", "system prompt", "tool schema", "authen
 			t.after(() => { if (saved === undefined) delete process.env[name]; else process.env[name] = saved; });
 			process.env[name] = change === "authentication environment" ? "changed-cli-auth" : "http://127.0.0.1:1/changed-routing";
 		}
-		const messages = [HI, message, toToolResult(read, "A")];
+		const messages = [change === "history" ? { ...HI, content: "replacement history after compaction" } : HI, message, toToolResult(read, "A")];
 		const context = normalizeContext({
 			systemPrompt: change === "system prompt" ? "Changed tutor instructions" : "You are a tutor.",
 			messages,

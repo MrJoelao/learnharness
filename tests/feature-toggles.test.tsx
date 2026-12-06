@@ -1,9 +1,5 @@
-import React from "react";
-(globalThis as Record<string, unknown>).React = React;
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { _resetGeneralSettingsForTest, _setGeneralSettingsForTest } from "../components/settings/general-settings.ts";
 import { parseGeneralSettingsBody } from "../src/server/settings-body.ts";
 import { resolveSettings, FACTORY_SETTINGS, CURRENT_SETTINGS_VERSION } from "../src/core/index.ts";
 
