@@ -10,7 +10,7 @@
 # --sample-modes seeds data/ like scripts/dev-test-ui.sh (the four example study
 # modes, enabled and trusted) without copying the real user profile.
 
-set -euo pipefail
+set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 READY_TIMEOUT="${READY_TIMEOUT:-240}"
@@ -73,6 +73,7 @@ cmd_start() {
 
 	local scratch
 	scratch="$(mktemp -d "${TMPDIR:-/tmp}/lh-run.XXXXXX")"
+	trap 'stop_scratch "$scratch"; exit 1' ERR INT TERM
 	mkdir -p "$scratch/data" "$scratch/shots"
 	echo '{}' > "$scratch/auth.json"
 	chmod 600 "$scratch/auth.json"
@@ -112,6 +113,7 @@ cmd_start() {
 		stop_scratch "$scratch"
 		exit 1
 	fi
+	trap - ERR INT TERM
 	echo "PORT=$port"
 	echo "URL=$url"
 	echo "SCRATCH=$scratch"
