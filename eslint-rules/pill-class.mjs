@@ -16,7 +16,8 @@ import { classContextVisitor, splitClasses, splitVariant, targetsOtherElement } 
  * `px-*`, `py-*`, `pl-*`, `pr-*`, `ps-*`, `pe-*` or `rounded-*` (the doc's
  * Usage section). The one exception is a trailing end padding with a `calc()`
  * arbitrary value (`pr-[calc(…)]`, `pe-[calc(…)]`): the doc's concentric
- * remove-button padding.
+ * remove-button padding, `pr-[calc((--pill - button size) / 2 - --bw)]`
+ * written with the --pill and --bw variables, without a variant prefix.
  *
  * Variants that style another element (`*:`, `[&>span]:`,
  * `[&::-webkit-slider-thumb]:`) are ignored; `hover:`, `sm:` and the like
@@ -26,11 +27,12 @@ import { classContextVisitor, splitClasses, splitVariant, targetsOtherElement } 
 const FULLY_ROUNDED = /^rounded-(full|\[(9{3,}|\d{4,})px\])$/;
 const HORIZONTAL_PADDING = /^(px|pl|pr|ps|pe)-(?!0$)/;
 const SQUARE = /^(size-|aspect-square$)/;
-const FORBIDDEN_WITH_PILL = /^(h|p|px|py|pl|pr|ps|pe|rounded)-|^rounded$/;
-const TRAILING_CALC_PADDING = /^(pr|pe)-\[.*calc\(/;
+const FORBIDDEN_WITH_PILL = /^(h|p|px|py|pt|pb|pl|pr|ps|pe|rounded)-|^rounded$/;
+const TRAILING_BUTTON_PADDING = /^(pr|pe)-\[calc\(\(var\(--pill\)-[^)]+\)\/2-var\(--bw\)\)\]$/;
 
-function isPillOverride(utility) {
-	return FORBIDDEN_WITH_PILL.test(utility) && !TRAILING_CALC_PADDING.test(utility);
+function isPillOverride({ utility, bare }) {
+	if (!FORBIDDEN_WITH_PILL.test(utility)) return false;
+	return !(bare && TRAILING_BUTTON_PADDING.test(utility));
 }
 
 function selfUtilities(pieces) {
@@ -38,7 +40,7 @@ function selfUtilities(pieces) {
 	for (const piece of pieces) {
 		for (const token of splitClasses(piece.value)) {
 			const { variants, utility } = splitVariant(token);
-			if (!targetsOtherElement(variants)) utilities.push(utility);
+			if (!targetsOtherElement(variants)) utilities.push({ utility, bare: variants === "" });
 		}
 	}
 	return utilities;
@@ -61,10 +63,11 @@ export default {
 	},
 	create(context) {
 		return classContextVisitor((node, pieces) => {
-			const utilities = selfUtilities(pieces);
+			const tokens = selfUtilities(pieces);
+			const utilities = tokens.map((t) => t.utility);
 			if (utilities.includes("lh-pill")) {
-				const override = utilities.find(isPillOverride);
-				if (override) context.report({ node, messageId: "pillOverride", data: { utility: override } });
+				const override = tokens.find(isPillOverride);
+				if (override) context.report({ node, messageId: "pillOverride", data: { utility: override.utility } });
 				return;
 			}
 			if (!utilities.some((u) => FULLY_ROUNDED.test(u))) return;

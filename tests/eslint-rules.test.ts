@@ -74,6 +74,17 @@ tester.run("lh/pill-class", pillClass, {
 		{ code: `<button className="lh-pill p-2" />`, errors: [{ messageId: "pillOverride" }] },
 		{ code: `<button className="lh-pill pl-3" />`, errors: [{ messageId: "pillOverride" }] },
 		{ code: `<button className="lh-pill pr-2" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<button className="lh-pill pt-1" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<button className="lh-pill pb-2" />`, errors: [{ messageId: "pillOverride" }] },
+		// Only the documented trailing-button formula may use calc() padding.
+		{ code: `<span className="lh-pill pr-[calc(2px)]" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<span className="lh-pill pe-[calc(0px)]" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<span className="lh-pill pr-[max(4rem,calc(1px))]" />`, errors: [{ messageId: "pillOverride" }] },
+		{ code: `<span className="lh-pill hover:pr-[calc(30px)]" />`, errors: [{ messageId: "pillOverride" }] },
+		{
+			code: `<span className="lh-pill hover:pr-[calc((var(--pill)-1rem)/2-var(--bw))]" />`,
+			errors: [{ messageId: "pillOverride" }],
+		},
 		// A callback inside a className is checked on its own, once.
 		{ code: `<div className={items.map((i) => cn("rounded-full px-2", i))} />`, errors: [{ messageId: "useLhPill" }] },
 	],
