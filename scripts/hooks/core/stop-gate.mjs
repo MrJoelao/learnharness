@@ -13,8 +13,8 @@
  * No stdin/stdout: adapters own the protocol. Never throws: any internal failure allows.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -46,9 +46,15 @@ function loadState(file) {
 }
 
 function saveState(file, state) {
+	const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
 	try {
-		writeFileSync(file, JSON.stringify(state));
-	} catch {}
+		writeFileSync(tmp, JSON.stringify(state));
+		renameSync(tmp, file);
+	} catch {
+		try {
+			rmSync(tmp, { force: true });
+		} catch {}
+	}
 }
 
 function changedCodeFiles(status) {

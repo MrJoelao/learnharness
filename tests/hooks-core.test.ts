@@ -121,6 +121,18 @@ test("stop gate allows outside a git repo", async () => {
 	assert.deepEqual(await stopCheckTyped({ sessionId: newSession(), cwd: dir, verifyCommand: FAIL }), { action: "allow" });
 });
 
+test("stop gate state writes leave valid JSON and no temp files", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	for (let i = 0; i < 2; i++) await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL });
+	const state = JSON.parse(fs.readFileSync(path.join(os.tmpdir(), `lh-stop-verify-${sessionId}.json`), "utf8"));
+	assert.equal(typeof state.roots, "object");
+	const leftovers = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(`lh-stop-verify-${sessionId}`) && name.endsWith(".tmp"));
+	assert.deepEqual(leftovers, []);
+});
+
 function makeLintRepo(eslintExit: number): string {
 	const dir = makeRepo();
 	const bin = path.join(dir, "node_modules", ".bin");

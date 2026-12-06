@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/scripts/hooks/adapters/codex.mjs\" session-start",
+            "command": "sh -c 'r=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$r/scripts/hooks/adapters/codex.mjs\" ] || exit 0; exec node \"$r/scripts/hooks/adapters/codex.mjs\" session-start'",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/scripts/hooks/adapters/codex.mjs\" post-tool-use",
+            "command": "sh -c 'r=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$r/scripts/hooks/adapters/codex.mjs\" ] || exit 0; exec node \"$r/scripts/hooks/adapters/codex.mjs\" post-tool-use'",
             "timeout": 60,
             "statusMessage": "Linting edited files..."
           }
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/scripts/hooks/adapters/codex.mjs\" stop",
+            "command": "sh -c 'r=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$r/scripts/hooks/adapters/codex.mjs\" ] || exit 0; exec node \"$r/scripts/hooks/adapters/codex.mjs\" stop'",
             "timeout": 300,
             "statusMessage": "Running npm run verify..."
           }
