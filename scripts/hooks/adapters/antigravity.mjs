@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+/**
+ * Antigravity hook adapter: `node antigravity.mjs session-start|post-tool-use|stop`.
+ * Maps Antigravity's camelCase stdin JSON to the normalized core inputs and core results back to Antigravity's protocol.
+ * Never crashes the session: any internal failure exits 0.
+ */
+import { readFileSync } from "node:fs";
+import { lintFile } from "../core/lint-file.mjs";
+import { sessionStart, stopCheck } from "../core/stop-gate.mjs";
+
+const FILE_WRITE_TOOLS = new Set(["write_file", "edit_file"]);
+
+function readPayload() {
+	try {
+		const parsed = JSON.parse(readFileSync(0, "utf8"));
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+function emit(json) {
+	process.stdout.write(`${JSON.stringify(json)}\n`);
+}
+
+function cwdOf(payload) {
+	if (typeof payload.cwd === "string" && payload.cwd.length > 0) return payload.cwd;
+	if (Array.isArray(payload.workspacePaths) && typeof payload.workspacePaths[0] === "string" && payload.workspacePaths[0].length > 0) {
+		return payload.workspacePaths[0];
+	}
+	return process.cwd();
+}
+
+function sessionIdOf(payload) {
+	const raw = typeof payload.conversationId === "string" && payload.conversationId.length > 0 ? payload.conversationId : "unknown";
+	return `agy:${raw}`;
+}
+
+function postToolUse(payload) {
+	if (!FILE_WRITE_TOOLS.has(payload.toolCall?.name)) return 0;
+	const filePath = payload.toolCall?.args?.Path;
+	if (typeof filePath !== "string" || filePath.length === 0) return 0;
+	const result = lintFile({ filePath, cwd: cwdOf(payload) });
+	if (result.status !== "errors") return 0;
+	emit({ overwriteResult: result.message });
+	return 0;
+}
+
+async function stop(payload) {
+	const result = await stopCheck({ sessionId: sessionIdOf(payload), cwd: cwdOf(payload) });
+	if (result.action === "block") emit({ decision: "continue", reason: result.reason });
+	else if (result.action === "warn" && result.message) process.stderr.write(`${result.message}\n`);
+	return 0;
+}
+
+async function main() {
+	const event = process.argv[2];
+	const payload = readPayload();
+	if (event === "post-tool-use") return postToolUse(payload);
+	if (event === "session-start") {
+		sessionStart({ sessionId: sessionIdOf(payload), cwd: cwdOf(payload) });
+		return 0;
+	}
+	if (event === "stop") return stop(payload);
+	return 0;
+}
+
+try {
+	process.exitCode = (await main()) ?? 0;
+} catch {
+	process.exitCode = 0;
+}
