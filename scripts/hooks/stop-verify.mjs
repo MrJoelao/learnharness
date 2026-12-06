@@ -7,8 +7,9 @@
  * fingerprint, then lets the agent stop with a warning; new edits (a different fingerprint) reset
  * the counter. That cap bounds the loop, so `stop_hook_active` is not used to short-circuit (it
  * would limit the agent to a single retry).
- * State is kept per repo root. A HEAD change with a clean tree that is not a descendant of the
- * reference HEAD (or a branch change) is a context switch: rebaseline, no verify.
+ * State is kept per repo root and per ref. A ref seen for the first time is baselined at the merge-base
+ * with the previous ref's baseline (HEAD when none), so new branches with commits are verified while
+ * plain branch switches are not.
  * `session-start` mode (SessionStart hook) records the starting HEAD so commits made before the
  * first Stop are verified.
  * Never crashes the session: any internal failure exits 0.
@@ -123,27 +124,26 @@ async function main() {
 	const file = statePath(payload.session_id ?? "unknown");
 	const loaded = loadState(file);
 	const roots = loaded.roots && typeof loaded.roots === "object" ? loaded.roots : {};
-	const ref = git(root, ["symbolic-ref", "-q", "HEAD"])?.trim() ?? "";
-	const persist = (entry) => saveState(file, { roots: { ...roots, [root]: entry } });
+	const entry = roots[root] && typeof roots[root].refs === "object" ? roots[root] : undefined;
+	const refs = { ...entry?.refs };
+	const ref = git(root, ["symbolic-ref", "-q", "HEAD"])?.trim() || `HEAD@${head}`;
+	const persist = (refState) => saveState(file, { roots: { ...roots, [root]: { lastRef: ref, refs: { ...refs, [ref]: refState } } } });
 	if (process.argv[2] === "session-start") {
-		if (roots[root] === undefined) persist({ baselineHead: head, ref });
+		if (entry === undefined) persist({ baselineHead: head });
 		return 0;
 	}
 
 	const status = git(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
 	if (status === null) return 0;
-	let state = roots[root] ?? { baselineHead: head, ref };
+	let state = refs[ref];
+	if (state === undefined) {
+		const lastBaseline = refs[entry?.lastRef]?.baselineHead;
+		const base = lastBaseline && git(root, ["merge-base", "HEAD", lastBaseline])?.trim();
+		state = { baselineHead: base || head };
+	}
 	const referenceHead = state.passHead ?? state.baselineHead;
 	const changed = changedCodeFiles(status);
 	const headMoved = referenceHead !== head;
-	if (headMoved && changed.length === 0) {
-		const descendant = git(root, ["merge-base", "--is-ancestor", referenceHead, head]) !== null;
-		if (!descendant || state.ref !== ref) {
-			persist({ baselineHead: head, ref });
-			return 0;
-		}
-	}
-	state = { ...state, ref };
 	const fp = fingerprint(root, head, changed);
 	if (state.passFp === fp || (changed.length === 0 && !headMoved)) {
 		persist(state);
@@ -163,7 +163,7 @@ async function main() {
 		return 0;
 	}
 	if (result.status === 0) {
-		persist({ baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0, ref });
+		persist({ baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0 });
 		return 0;
 	}
 
