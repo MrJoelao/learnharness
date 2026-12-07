@@ -99,16 +99,18 @@ function runGenerator(scriptArgs) {
 
 function main() {
 	const before = snapshotDir(DOCS_DIR);
-	const tempDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-check-generated-"));
+	const tmpBase = fs.realpathSync(os.tmpdir());
+	const tempDir = fs.mkdtempSync(path.join(tmpBase, "lh-check-generated-"));
+	const tempTypesDir = fs.mkdtempSync(path.join(tmpBase, "lh-check-generated-types-"));
 
 	try {
-		if (!runGenerator([path.join(ROOT, "scripts", "build-plugin-types.mjs")])) {
+		if (!runGenerator([path.join(ROOT, "scripts", "build-plugin-types.mjs"), tempTypesDir])) {
 			return 2;
 		}
 		if (
 			!runGenerator([
 				path.join(ROOT, "scripts", "build-plugin-api-reference.mjs"),
-				path.join(ROOT, "dist", "plugin-sdk"),
+				tempTypesDir,
 				tempDir,
 			])
 		) {
@@ -140,6 +142,7 @@ function main() {
 		return 1;
 	} finally {
 		fs.rmSync(tempDir, { recursive: true, force: true });
+		fs.rmSync(tempTypesDir, { recursive: true, force: true });
 	}
 }
 
