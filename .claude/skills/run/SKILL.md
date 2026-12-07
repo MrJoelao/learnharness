@@ -44,7 +44,9 @@ SCRATCH=/tmp/lh-run.V2wR5j
 
 Keep `SCRATCH`; you need it to stop. On failure it prints the tail of `server.log`; still run `stop` on that `SCRATCH`.
 
-`--sample-modes` gives the same plugin set as `npm run dev:test-ui` (concurrency-lab, multi-mode, algo-visualizer, quantum-sim, enabled and trusted) inside the scratch dir. Use it for Study Hub or plugin-view work. Do not run `npm run dev:test-ui` itself: it copies the real profile from `~/.config/LearnHarness-forked/data` into `.fresh-data/`, uses the repo-root `auth.json`, keeps env keys, and its trust-seeding step currently crashes on Node 26 type stripping.
+`--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Study Hub or plugin-view work. It never copies a real profile or auth file. The old `dev:test-ui` script is retired; do not use it.
+
+The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TELEMETRY_DISABLED`) is defined once in `scripts/isolated-env.mjs`, shared with `tests/e2e/harness.ts`; `node scripts/isolated-env.mjs --data-dir D --auth-file F` prints it as `export` lines.
 
 Without bash (or to do it by hand), the equivalent is:
 
@@ -118,5 +120,5 @@ XDG_CONFIG_HOME="$SCRATCH/xdg" LH_DEV_URL="http://localhost:$PORT" npx electron 
 - Raw `next dev` (or `npx next dev`) skips core-plugin staging, so `core-plugins/` is missing or stale. Always go through `npm run dev`.
 - Ambient keys win over saved keys. Without `LH_IGNORE_ENV_KEYS=1` a "fresh" instance silently uses the developer's keys from the shell or `.env.local`.
 - Stale server after plugin edits: there is no plugin hot reload. Restart.
-- `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). `instance.sh stop` (and `start` failure cleanup) restores it automatically; if running `next dev` manually, restore it with `git restore next-env.d.ts` before committing unless your change is about it.
+- `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). `instance.sh stop` (and `start` failure cleanup) restores it automatically, but only if it still holds what Next wrote during your run (a concurrent session's change is left alone); if running `next dev` manually, restore it with `git restore next-env.d.ts` before committing unless your change is about it.
 - Other external effects are not isolated by the scratch dir: file tools can read anything the user can, and Claude Code uses its native profile. Use synthetic fixtures, never personal files.

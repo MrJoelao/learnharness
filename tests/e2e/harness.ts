@@ -5,36 +5,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import { findChrome, isolatedEnv } from "../../scripts/isolated-env.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const READY_TIMEOUT_MS = 240_000;
-
-const CHROME_CANDIDATES = [
-	"/usr/bin/google-chrome",
-	"/usr/bin/google-chrome-stable",
-	"/usr/bin/chromium",
-	"/usr/bin/chromium-browser",
-	"/snap/bin/chromium",
-	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-	"/Applications/Chromium.app/Contents/MacOS/Chromium",
-];
-
-export function findChrome(): string {
-	const fromEnv = process.env.CHROME_PATH;
-	if (fromEnv) {
-		if (!fs.existsSync(fromEnv)) {
-			throw new Error(`CHROME_PATH is set but does not exist: ${fromEnv}`);
-		}
-		return fromEnv;
-	}
-	const found = CHROME_CANDIDATES.find((candidate) => fs.existsSync(candidate));
-	if (!found) {
-		throw new Error(
-			`No Chrome/Chromium found. Set CHROME_PATH or install one of: ${CHROME_CANDIDATES.join(", ")}`,
-		);
-	}
-	return found;
-}
 
 function freePort(): Promise<number> {
 	return new Promise((resolve, reject) => {
@@ -46,21 +20,6 @@ function freePort(): Promise<number> {
 			srv.close(() => resolve(port));
 		});
 	});
-}
-
-const AMBIENT_SECRET_ENV = /(API_KEY|ACCESS_KEY|SECRET|_TOKEN|_AUTH|CREDENTIALS)/i;
-
-function isolatedEnv(dataDir: string, authFile: string): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = { NODE_ENV: "development" };
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value === undefined || key === "NODE_ENV" || AMBIENT_SECRET_ENV.test(key)) continue;
-		env[key] = value;
-	}
-	env.LH_DATA_DIR = dataDir;
-	env.LH_AUTH_FILE = authFile;
-	env.LH_IGNORE_ENV_KEYS = "1";
-	env.NEXT_TELEMETRY_DISABLED = "1";
-	return env;
 }
 
 export type E2EContext = {
@@ -117,10 +76,14 @@ export async function startContext(): Promise<E2EContext> {
 
 	const nextEnvPath = path.join(ROOT, "next-env.d.ts");
 	const nextEnvSnapshot = fs.existsSync(nextEnvPath) ? fs.readFileSync(nextEnvPath, "utf8") : null;
+	// Content Next wrote during our run; restore only if nobody changed it since (concurrent sessions).
+	let nextEnvWritten: string | null = null;
 	const restoreNextEnv = () => {
 		if (nextEnvSnapshot === null) return;
 		try {
-			if (fs.readFileSync(nextEnvPath, "utf8") !== nextEnvSnapshot) {
+			const current = fs.readFileSync(nextEnvPath, "utf8");
+			if (current === nextEnvSnapshot) return;
+			if (nextEnvWritten === null || current === nextEnvWritten) {
 				fs.writeFileSync(nextEnvPath, nextEnvSnapshot, "utf8");
 			}
 		} catch {
@@ -133,7 +96,7 @@ export async function startContext(): Promise<E2EContext> {
 	let log = "";
 	const child: ChildProcess = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
 		cwd: ROOT,
-		env: isolatedEnv(dataDir, authFile),
+		env: isolatedEnv({ dataDir, authFile }),
 		detached: true,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -211,6 +174,11 @@ export async function startContext(): Promise<E2EContext> {
 			args: ["--no-sandbox", "--disable-gpu"],
 		});
 		await warmUp(browser, baseUrl);
+		try {
+			nextEnvWritten = fs.readFileSync(nextEnvPath, "utf8");
+		} catch {
+			/* no next-env.d.ts */
+		}
 	} catch (error) {
 		await stop();
 		throw error;

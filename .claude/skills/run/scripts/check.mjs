@@ -16,17 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
-
-const CHROME_CANDIDATES = [
-	process.env.CHROME_PATH,
-	"/usr/bin/google-chrome",
-	"/usr/bin/google-chrome-stable",
-	"/usr/bin/chromium",
-	"/usr/bin/chromium-browser",
-	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-	"/Applications/Chromium.app/Contents/MacOS/Chromium",
-	"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-];
+import { findChrome } from "../../../../scripts/isolated-env.mjs";
 
 // Expected on a scratch instance with no keys: no favicon route, and dictation
 // token minting answers 503 without DEEPGRAM_API_KEY.
@@ -51,9 +41,11 @@ function parseArgs(argv) {
 }
 
 const opts = parseArgs(process.argv.slice(2));
-const executablePath = CHROME_CANDIDATES.find((p) => p && fs.existsSync(p));
-if (!executablePath) {
-	console.error("No Chrome/Chromium found; set CHROME_PATH.");
+let executablePath;
+try {
+	executablePath = findChrome();
+} catch (e) {
+	console.error(e.message);
 	process.exit(2);
 }
 fs.mkdirSync(opts.out, { recursive: true });

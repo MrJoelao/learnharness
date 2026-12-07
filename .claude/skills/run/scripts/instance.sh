@@ -7,8 +7,11 @@
 # start creates SCRATCH=$(mktemp -d) holding data/ (LH_DATA_DIR), auth.json ({},
 # LH_AUTH_FILE), server.log, server.pid and shots/, then runs `npm run dev`.
 # Env keys are hidden (LH_IGNORE_ENV_KEYS=1).
-# --sample-modes seeds data/ like scripts/dev-test-ui.sh (the four example study
-# modes, enabled and trusted) without copying the real user profile.
+# --sample-modes seeds data/ with the four example study modes (enabled and
+# trusted); it never copies a real user profile or auth file.
+# The isolation env comes from scripts/isolated-env.mjs (single source).
+# next-env.d.ts is restored on stop only if it still holds what Next wrote
+# during our run (recorded once the server answers).
 
 set -Eeuo pipefail
 
@@ -81,14 +84,12 @@ cmd_start() {
 		cp "$ROOT/next-env.d.ts" "$scratch/next-env.d.ts.orig"
 	fi
 	cd "$ROOT"
+	# Output is fixed `export KEY='quoted'` lines from our own script, safe to eval.
+	eval "$(node "$ROOT/scripts/isolated-env.mjs" --data-dir "$scratch/data" --auth-file "$scratch/auth.json")"
 	if $sample_modes; then seed_sample_modes "$scratch/data"; fi
 
 	# setpgrp (portable setsid): own process group, so stop can kill npm -> next -> workers together.
-	perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' env \
-		"LH_DATA_DIR=$scratch/data" \
-		"LH_AUTH_FILE=$scratch/auth.json" \
-		"LH_IGNORE_ENV_KEYS=1" \
-		"NEXT_TELEMETRY_DISABLED=1" \
+	perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' \
 		npm run dev -- --port "$port" > "$scratch/server.log" 2>&1 < /dev/null &
 	echo $! > "$scratch/server.pid"
 
@@ -112,6 +113,9 @@ cmd_start() {
 		stop_scratch "$scratch"
 		exit 1
 	fi
+	if [ -f "$ROOT/next-env.d.ts" ]; then
+		cp "$ROOT/next-env.d.ts" "$scratch/next-env.d.ts.ran"
+	fi
 	trap - ERR INT TERM
 	echo "PORT=$port"
 	echo "URL=$url"
@@ -130,8 +134,10 @@ stop_scratch() {
 		done
 		kill -KILL -- "-$pid" 2>/dev/null || true
 	fi
-	if [ -f "$scratch/next-env.d.ts.orig" ]; then
-		if [ ! -f "$ROOT/next-env.d.ts" ] || ! cmp -s "$scratch/next-env.d.ts.orig" "$ROOT/next-env.d.ts"; then
+	# Restore only if the file still equals what Next wrote in our run (.ran); if
+	# someone else changed it since, leave it. Without .ran (start failed early) fall back to "differs from orig".
+	if [ -f "$scratch/next-env.d.ts.orig" ] && ! cmp -s "$scratch/next-env.d.ts.orig" "$ROOT/next-env.d.ts" 2>/dev/null; then
+		if [ ! -f "$scratch/next-env.d.ts.ran" ] || cmp -s "$scratch/next-env.d.ts.ran" "$ROOT/next-env.d.ts" 2>/dev/null; then
 			cp "$scratch/next-env.d.ts.orig" "$ROOT/next-env.d.ts"
 		fi
 	fi
