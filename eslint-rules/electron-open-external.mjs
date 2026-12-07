@@ -1,11 +1,26 @@
 /**
  * lh/electron-open-external — docs/electron-security.md.
  *
- * `shell.openExternal(...)` (including `electron.shell.openExternal(...)` and
- * a destructured `openExternal` from `shell`) may be called only inside
- * approved functions listed in the rule's `allow` option. Renderer-originated
- * links must go through `openExternalLink`.
+ * Any member access to `openExternal` on `shell` (including `electron.shell`,
+ * aliases of `shell`, or destructured `openExternal` bindings) is reported
+ * unless it is the direct callee of a call inside an approved function for
+ * that file in the rule's `allow` option. Renderer-originated links must go
+ * through `openExternalLink`.
  */
+
+import path from "node:path";
+
+function normalizePath(p) {
+	return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function repoRelativeFile(context) {
+	const filename = context.filename ?? "";
+	if (!filename || filename === "<input>" || filename === "<text>") return "";
+	const cwd = context.cwd ?? process.cwd();
+	const rel = path.isAbsolute(filename) ? path.relative(cwd, filename) : filename;
+	return normalizePath(rel);
+}
 
 function propertyName(node) {
 	if (!node.computed && node.property.type === "Identifier") return node.property.name;
@@ -19,6 +34,11 @@ function keyName(prop) {
 	return null;
 }
 
+function importedName(spec) {
+	if (spec.type !== "ImportSpecifier") return null;
+	return spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
+}
+
 function isRequireCall(node, moduleName) {
 	return (
 		node.type === "CallExpression" &&
@@ -30,43 +50,6 @@ function isRequireCall(node, moduleName) {
 	);
 }
 
-function isElectronExpr(node) {
-	return (node.type === "Identifier" && node.name === "electron") || isRequireCall(node, "electron");
-}
-
-function isShellExpr(node) {
-	if (node.type === "Identifier" && node.name === "shell") return true;
-	if (isRequireCall(node, "shell")) return true;
-	return node.type === "MemberExpression" && propertyName(node) === "shell" && isElectronExpr(node.object);
-}
-
-function patternBindsOpenExternal(pattern, localName) {
-	if (pattern.type !== "ObjectPattern") return false;
-	for (const prop of pattern.properties) {
-		if (prop.type !== "Property" || keyName(prop) !== "openExternal") continue;
-		const target = prop.value.type === "AssignmentPattern" ? prop.value.left : prop.value;
-		if (target.type === "Identifier" && target.name === localName) return true;
-	}
-	return false;
-}
-
-function patternBindsShellOpenExternal(pattern, localName) {
-	if (pattern.type !== "ObjectPattern") return false;
-	for (const prop of pattern.properties) {
-		if (prop.type !== "Property" || keyName(prop) !== "shell") continue;
-		if (patternBindsOpenExternal(prop.value, localName)) return true;
-	}
-	return false;
-}
-
-function isDestructuredFromShell(declarator, localName) {
-	const { init, id } = declarator;
-	if (!init) return false;
-	if (isShellExpr(init) && patternBindsOpenExternal(id, localName)) return true;
-	if (isElectronExpr(init) && patternBindsShellOpenExternal(id, localName)) return true;
-	return false;
-}
-
 function findVariable(scope, name) {
 	for (let s = scope; s; s = s.upper) {
 		const variable = s.set.get(name);
@@ -75,32 +58,135 @@ function findVariable(scope, name) {
 	return null;
 }
 
-function isDestructuredOpenExternalCall(callee, sourceCode) {
-	if (callee.type !== "Identifier") return false;
-	const variable = findVariable(sourceCode.getScope(callee), callee.name);
-	if (!variable) return false;
-	return variable.defs.some((def) => {
-		if (def.type === "ImportBinding") {
-			return (
-				def.parent?.type === "ImportDeclaration" &&
-				def.parent.source.value === "shell" &&
-				def.node.type === "ImportSpecifier" &&
-				(def.node.imported.type === "Identifier" ? def.node.imported.name : def.node.imported.value) === "openExternal"
-			);
-		}
-		if (def.type === "Variable" && def.node.type === "VariableDeclarator") {
-			return isDestructuredFromShell(def.node, def.name.name);
-		}
-		return false;
-	});
+function patternBoundIdentifiers(pattern, propName) {
+	const ids = [];
+	if (pattern.type !== "ObjectPattern") return ids;
+	for (const prop of pattern.properties) {
+		if (prop.type !== "Property" || keyName(prop) !== propName) continue;
+		const target = prop.value.type === "AssignmentPattern" ? prop.value.left : prop.value;
+		if (target.type === "Identifier") ids.push(target);
+	}
+	return ids;
 }
 
-function isOpenExternalCall(callNode, sourceCode) {
-	const { callee } = callNode;
-	if (callee.type === "MemberExpression" && propertyName(callee) === "openExternal") {
-		return isShellExpr(callee.object);
+function patternBindsProperty(pattern, propName, localName) {
+	return patternBoundIdentifiers(pattern, propName).some((id) => id.name === localName);
+}
+
+function patternNestedPropertyIdentifiers(pattern, outerProp, innerProp) {
+	const ids = [];
+	if (pattern.type !== "ObjectPattern") return ids;
+	for (const prop of pattern.properties) {
+		if (prop.type !== "Property" || keyName(prop) !== outerProp) continue;
+		const target = prop.value.type === "AssignmentPattern" ? prop.value.left : prop.value;
+		ids.push(...patternBoundIdentifiers(target, innerProp));
 	}
-	return isDestructuredOpenExternalCall(callee, sourceCode);
+	return ids;
+}
+
+function assignedRhsForVariable(variable) {
+	const exprs = [];
+	for (const ref of variable.references) {
+		if (!ref.isWrite()) continue;
+		const parent = ref.identifier.parent;
+		if (parent?.type === "AssignmentExpression" && parent.left === ref.identifier) {
+			exprs.push(parent.right);
+		}
+	}
+	return exprs;
+}
+
+function isVariableElectron(variable, sourceCode, visited) {
+	if (visited.has(variable)) return false;
+	visited.add(variable);
+
+	for (const def of variable.defs) {
+		if (def.type === "ImportBinding") {
+			if (
+				def.parent?.type === "ImportDeclaration" &&
+				def.parent.source.value === "electron" &&
+				(def.node.type === "ImportDefaultSpecifier" || def.node.type === "ImportNamespaceSpecifier")
+			) {
+				return true;
+			}
+		} else if (def.type === "Variable" && def.node.type === "VariableDeclarator") {
+			const { id, init } = def.node;
+			if (init && id.type === "Identifier" && id.name === variable.name && isElectronExpr(init, sourceCode, visited)) {
+				return true;
+			}
+		}
+	}
+
+	for (const rhs of assignedRhsForVariable(variable)) {
+		if (isElectronExpr(rhs, sourceCode, visited)) return true;
+	}
+	return false;
+}
+
+function isElectronExpr(node, sourceCode, visited = new Set()) {
+	if (!node) return false;
+	if (isRequireCall(node, "electron")) return true;
+	if (node.type === "Identifier") {
+		const variable = findVariable(sourceCode.getScope(node), node.name);
+		if (node.name === "electron" && (!variable || variable.defs.length === 0)) return true;
+		if (!variable) return false;
+		return isVariableElectron(variable, sourceCode, visited);
+	}
+	return false;
+}
+
+function isVariableShell(variable, sourceCode, visited) {
+	if (visited.has(variable)) return false;
+	visited.add(variable);
+
+	for (const def of variable.defs) {
+		if (def.type === "ImportBinding") {
+			if (def.parent?.type !== "ImportDeclaration") continue;
+			const src = def.parent.source.value;
+			if (
+				src === "shell" &&
+				(def.node.type === "ImportDefaultSpecifier" || def.node.type === "ImportNamespaceSpecifier")
+			) {
+				return true;
+			}
+			if (src === "electron" && importedName(def.node) === "shell") {
+				return true;
+			}
+		} else if (def.type === "Variable" && def.node.type === "VariableDeclarator") {
+			const { id, init } = def.node;
+			if (!init) continue;
+			if (id.type === "Identifier" && id.name === variable.name && isShellExpr(init, sourceCode, visited)) {
+				return true;
+			}
+			if (
+				id.type === "ObjectPattern" &&
+				isElectronExpr(init, sourceCode, visited) &&
+				patternBindsProperty(id, "shell", variable.name)
+			) {
+				return true;
+			}
+		}
+	}
+
+	for (const rhs of assignedRhsForVariable(variable)) {
+		if (isShellExpr(rhs, sourceCode, visited)) return true;
+	}
+	return false;
+}
+
+function isShellExpr(node, sourceCode, visited = new Set()) {
+	if (!node) return false;
+	if (isRequireCall(node, "shell")) return true;
+	if (node.type === "MemberExpression" && propertyName(node) === "shell") {
+		return isElectronExpr(node.object, sourceCode, visited);
+	}
+	if (node.type === "Identifier") {
+		const variable = findVariable(sourceCode.getScope(node), node.name);
+		if (node.name === "shell" && (!variable || variable.defs.length === 0)) return true;
+		if (!variable) return false;
+		return isVariableShell(variable, sourceCode, visited);
+	}
+	return false;
 }
 
 function functionName(fnNode) {
@@ -133,12 +219,16 @@ function nearestEnclosingNamedFunction(node) {
 	return null;
 }
 
+function isDirectCallee(node) {
+	return node.parent?.type === "CallExpression" && node.parent.callee === node;
+}
+
 /** @type {import("eslint").Rule.RuleModule} */
 export default {
 	meta: {
 		type: "problem",
 		docs: {
-			description: "Restrict shell.openExternal calls to approved functions (docs/electron-security.md).",
+			description: "Restrict shell.openExternal access and calls to approved functions (docs/electron-security.md).",
 		},
 		schema: [
 			{
@@ -146,8 +236,19 @@ export default {
 				properties: {
 					allow: {
 						type: "array",
-						items: { type: "string" },
-						uniqueItems: true,
+						items: {
+							type: "object",
+							properties: {
+								file: { type: "string" },
+								functions: {
+									type: "array",
+									items: { type: "string" },
+									uniqueItems: true,
+								},
+							},
+							required: ["file", "functions"],
+							additionalProperties: false,
+						},
 					},
 				},
 				additionalProperties: false,
@@ -155,19 +256,84 @@ export default {
 		],
 		messages: {
 			disallowed:
-				"shell.openExternal is allowed only inside approved functions (lh/electron-open-external allow list in eslint.config.mjs). Renderer links must go through openExternalLink; see docs/electron-security.md.",
+				"shell.openExternal is allowed only as a direct call inside approved functions (lh/electron-open-external allow list in eslint.config.mjs). Renderer links must go through openExternalLink; see docs/electron-security.md.",
 		},
 	},
 	create(context) {
-		const allow = new Set(context.options[0]?.allow ?? []);
+		const currentFile = repoRelativeFile(context);
+		const allow = new Set();
+		for (const entry of context.options[0]?.allow ?? []) {
+			if (normalizePath(entry.file) === currentFile) {
+				for (const fn of entry.functions ?? []) allow.add(fn);
+			}
+		}
+
 		const { sourceCode } = context;
+		const checkedVariables = new Set();
+
+		function isAllowedUsage(node) {
+			if (!isDirectCallee(node)) return false;
+			const enclosing = nearestEnclosingNamedFunction(node);
+			return Boolean(enclosing && allow.has(enclosing));
+		}
+
+		function checkVariableReferences(variable) {
+			if (!variable || checkedVariables.has(variable)) return;
+			checkedVariables.add(variable);
+			for (const ref of variable.references) {
+				if (!ref.isRead()) continue;
+				if (!isAllowedUsage(ref.identifier)) {
+					context.report({ node: ref.identifier, messageId: "disallowed" });
+				}
+			}
+		}
+
+		function checkPatternDestructuring(pattern, init, declaredNode) {
+			if (pattern.type !== "ObjectPattern" || !init) return;
+			const boundIds = [];
+			if (isShellExpr(init, sourceCode)) {
+				boundIds.push(...patternBoundIdentifiers(pattern, "openExternal"));
+			}
+			if (isElectronExpr(init, sourceCode)) {
+				boundIds.push(...patternNestedPropertyIdentifiers(pattern, "shell", "openExternal"));
+			}
+			if (boundIds.length === 0) return;
+
+			if (declaredNode) {
+				const vars = sourceCode.getDeclaredVariables(declaredNode);
+				for (const id of boundIds) {
+					const variable = vars.find((v) => v.identifiers.includes(id)) ?? findVariable(sourceCode.getScope(id), id.name);
+					checkVariableReferences(variable);
+				}
+			} else {
+				for (const id of boundIds) {
+					checkVariableReferences(findVariable(sourceCode.getScope(id), id.name));
+				}
+			}
+		}
 
 		return {
-			CallExpression(node) {
-				if (!isOpenExternalCall(node, sourceCode)) return;
-				const enclosing = nearestEnclosingNamedFunction(node);
-				if (enclosing && allow.has(enclosing)) return;
-				context.report({ node, messageId: "disallowed" });
+			MemberExpression(node) {
+				if (propertyName(node) !== "openExternal") return;
+				if (!isShellExpr(node.object, sourceCode)) return;
+				if (!isAllowedUsage(node)) {
+					context.report({ node, messageId: "disallowed" });
+				}
+			},
+			VariableDeclarator(node) {
+				checkPatternDestructuring(node.id, node.init, node);
+			},
+			AssignmentExpression(node) {
+				checkPatternDestructuring(node.left, node.right, null);
+			},
+			ImportDeclaration(node) {
+				if (node.source.value !== "shell") return;
+				for (const spec of node.specifiers) {
+					if (importedName(spec) !== "openExternal") continue;
+					for (const variable of sourceCode.getDeclaredVariables(spec)) {
+						checkVariableReferences(variable);
+					}
+				}
 			},
 		};
 	},

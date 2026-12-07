@@ -115,7 +115,10 @@ export default defineConfig([
 		},
 		plugins: { lh: lhPlugin },
 		rules: {
-			"lh/electron-open-external": ["error", { allow: ["openExternalLink", "openExternal"] }],
+			"lh/electron-open-external": [
+				"error",
+				{ allow: [{ file: "electron/main.cjs", functions: ["openExternalLink", "openExternal"] }] },
+			],
 			"no-restricted-syntax": [
 				"error",
 				{
