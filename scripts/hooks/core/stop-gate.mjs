@@ -33,6 +33,7 @@ const SUMMARY_LINE = /^verify: (?:FAILED|PASSED)\b/;
 const START_LINE = /^\[verify\] start (\S+)$/gm;
 const LOCK_WAIT_LINE = /^\[verify\] waiting for lock held by pid (\S+)$/m;
 const LOCK_TIMEOUT_EXIT = 3;
+const VERIFY_ERROR_EXIT = 2;
 const LOCK_WAIT_MS = "5000";
 const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify", "--", "--failures-only", "--no-stream"];
 const ALLOW = { action: "allow" };
@@ -265,6 +266,10 @@ async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_
 	if (result.error || result.status === null) {
 		const running = result.lastStep ? ` while running step "${result.lastStep}"` : "";
 		return { action: "warn", message: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}${running}). Run it manually.` };
+	}
+	if (result.status === VERIFY_ERROR_EXIT) {
+		const firstLine = `${result.stdout}${result.stderr}`.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "no output";
+		return { action: "warn", message: `Stop hook: \`npm run verify\` could not start (${firstLine}). Run it manually.` };
 	}
 	if (result.status === 0) {
 		persist({ baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0 });

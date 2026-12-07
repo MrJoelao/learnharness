@@ -351,3 +351,19 @@ test("stop gate gives verify a short lock wait and never streams", async () => {
 	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: ["node", "-e", script] });
 	assert.match(result.reason ?? "", /WAIT=5000/);
 });
+
+test("stop gate warns on verify exit 2 (could not start), never blocks, and leaves state alone", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const file = statePathTyped(sessionId);
+	const before = fs.readFileSync(file, "utf8");
+	const script = "console.error('verify: ENOENT: no such file or directory, open verify.lock.4242.tmp'); process.exit(2)";
+	const expected = "Stop hook: `npm run verify` could not start (verify: ENOENT: no such file or directory, open verify.lock.4242.tmp). Run it manually.";
+	for (let i = 0; i < 2; i++) {
+		const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: ["node", "-e", script] });
+		assert.deepEqual(result, { action: "warn", message: expected });
+	}
+	assert.equal(fs.readFileSync(file, "utf8"), before);
+});

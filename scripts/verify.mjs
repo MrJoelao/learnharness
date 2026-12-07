@@ -11,6 +11,7 @@
  *                    else prefixed with `[<step>] `). On by default when env CI is set; --no-stream disables.
  * One run per checkout at a time: a lock in the git dir (see verify-lock.mjs) makes a second run wait.
  * When the wait times out (LH_VERIFY_LOCK_TIMEOUT_MS, default 10 min) it exits with code 3.
+ * Exit codes: 0 all steps passed, 1 a step failed, 2 bad argument or lock/IO error (verify did not run), 3 lock wait timed out.
  *
  * Output contract (parsed by scripts/hooks/core/stop-gate.mjs, keep stable):
  *   `[verify] start <step>`          before each step runs

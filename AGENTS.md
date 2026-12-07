@@ -32,6 +32,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 - `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this, with `--stream`.
 - `--stream` pipes each step's output live, prefixed with `[<step>]` (or grouped with `::group::` when `GITHUB_ACTIONS` is set), so a hanging step is visible. It is on by default when `CI` is set; `--no-stream` turns it off. The Stop hook never streams.
 - `--skip=<step>[,<step>]` skips named steps.
+- Exit codes: `0` all steps passed, `1` a step failed, `2` bad argument or lock/IO error (verify did not run), `3` lock wait timed out.
 - One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. The Stop hook waits only 5 seconds, then warns that another verify holds the lock (pid N) and does not block. A lock whose holder is dead, or older than 30 minutes, is taken over.
 - `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed source file, it prints `[test:changed] no matching tests for: ...` and exits 0. Green does not mean tested: run the area script for the code you touched.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
@@ -54,7 +55,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 ## Automatic checks
 
-Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify -- --failures-only` and sends the failures back, each failing step with its own tail. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning.
+Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify -- --failures-only` and sends the failures back, each failing step with its own tail. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning. Exit codes 2 and 3 only warn: they mean verify could not start or the lock is held, which the agent cannot fix by editing code, so the hook never blocks on them.
 
 | Agent | Config | Per-file lint | Stop gate | Notes |
 | --- | --- | --- | --- | --- |
