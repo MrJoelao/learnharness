@@ -38,9 +38,10 @@ import lhPlugin from "./eslint-rules/index.mjs";
 export default defineConfig([
 	// electron/** — the desktop shell: plain Node, no framework, outside the
 // import law (same rationale as scripts/).
-	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "electron/**", "dist/**"]),
+	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "dist/**"]),
 	{
 		files: ["**/*.{js,mjs,ts,tsx}"],
+		ignores: ["electron/**"],
 		languageOptions: {
 			parser: tsParser,
 			parserOptions: { ecmaVersion: "latest", sourceType: "module" },
@@ -101,6 +102,34 @@ export default defineConfig([
 		rules: {
 			"lh/pill-class": "error",
 			"lh/theme-tokens": "error",
+		},
+	},
+	{
+		files: ["electron/**/*.{js,cjs,mjs,ts,tsx}"],
+		languageOptions: {
+			parser: tsParser,
+			parserOptions: { ecmaVersion: "latest", sourceType: "module" },
+		},
+		rules: {
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "Property[key.name='nodeIntegration'][value.value=true], Property[key.value='nodeIntegration'][value.value=true]",
+					message: "Electron security: nodeIntegration must not be true (docs/electron-security.md).",
+				},
+				{
+					selector: "Property[key.name='contextIsolation'][value.value=false], Property[key.value='contextIsolation'][value.value=false]",
+					message: "Electron security: contextIsolation must not be false (docs/electron-security.md).",
+				},
+				{
+					selector: "Property[key.name='webSecurity'][value.value=false], Property[key.value='webSecurity'][value.value=false]",
+					message: "Electron security: webSecurity must not be false (docs/electron-security.md).",
+				},
+				{
+					selector: "Property[key.name='sandbox'][value.value=false], Property[key.value='sandbox'][value.value=false]",
+					message: "Electron security: sandbox must not be false (docs/electron-security.md).",
+				},
+			],
 		},
 	},
 ]);
