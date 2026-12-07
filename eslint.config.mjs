@@ -117,7 +117,7 @@ export default defineConfig([
 		rules: {
 			"lh/electron-open-external": [
 				"error",
-				{ allow: [{ file: "electron/main.cjs", functions: ["openExternalLink", "openExternal"] }] },
+				{ allow: [{ file: "electron/main.cjs", functions: ["openExternalLink", "openExternalFromMain"] }] },
 			],
 			"no-restricted-syntax": [
 				"error",

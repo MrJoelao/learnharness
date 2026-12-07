@@ -138,7 +138,7 @@ tester.run("lh/theme-tokens", themeTokens, {
 });
 
 const MAIN_ALLOW = [{ allow: [{ file: "electron/main.cjs", functions: ["openExternalLink"] }] }];
-const MAIN_ALLOW_BOTH = [{ allow: [{ file: "electron/main.cjs", functions: ["openExternalLink", "openExternal"] }] }];
+const MAIN_ALLOW_BOTH = [{ allow: [{ file: "electron/main.cjs", functions: ["openExternalLink", "openExternalFromMain"] }] }];
 
 tester.run("lh/electron-open-external", electronOpenExternal, {
 	valid: [
@@ -158,7 +158,12 @@ tester.run("lh/electron-open-external", electronOpenExternal, {
 			options: MAIN_ALLOW,
 		},
 		{
-			code: `const opts = { openExternal: (target) => shell.openExternal(target) };`,
+			code: `function openExternalFromMain(target) { return shell.openExternal(target); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+		},
+		{
+			code: `const opts = { openExternal: openExternalFromMain };`,
 			filename: "electron/main.cjs",
 			options: MAIN_ALLOW_BOTH,
 		},
@@ -180,11 +185,27 @@ tester.run("lh/electron-open-external", electronOpenExternal, {
 			filename: "electron/main.cjs",
 			options: MAIN_ALLOW,
 		},
-		// Parameter named openExternal is not a shell destructuring.
+		// Parameter named openExternal is not a shell destructuring (DI callback patterns).
 		{
 			code: `function createChatGPT({ openExternal }) { openExternal(url); }`,
-			filename: "electron/main.cjs",
-			options: MAIN_ALLOW,
+			filename: "electron/chatgpt.cjs",
+			options: MAIN_ALLOW_BOTH,
+		},
+		{
+			code: `async function start(options, target) { await options.openExternal(target); }`,
+			filename: "electron/subscriptions.cjs",
+			options: MAIN_ALLOW_BOTH,
+		},
+		{
+			code: `async function openWebSubscriptionBrowser(action, origin, { openExternal }) { await openExternal(target); }`,
+			filename: "electron/web-subscription-browser.cjs",
+			options: MAIN_ALLOW_BOTH,
+		},
+		// Unrelated objects with openExternal are not flagged.
+		{
+			code: `const helper = { openExternal: (u) => u }; helper.openExternal(url);`,
+			filename: "electron/other.cjs",
+			options: MAIN_ALLOW_BOTH,
 		},
 	],
 	invalid: [
@@ -298,6 +319,84 @@ tester.run("lh/electron-open-external", electronOpenExternal, {
 			code: `import { openExternal } from "shell"; function other(u) { openExternal(u); }`,
 			filename: "electron/main.cjs",
 			options: MAIN_ALLOW,
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Bypass 5: globalThis.shell / global.shell / window.shell.
+		{
+			code: `function other(u) { globalThis.shell.openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `function other(u) { global.shell.openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `function other(u) { window.shell.openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Bypass 6: static TemplateLiteral keys.
+		{
+			code: "function other(u) { shell[`openExternal`](u); }",
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: "const { [`openExternal`]: openExt } = shell; openExt(u);",
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Bypass 7: SequenceExpression and LogicalExpression wrapping shell.
+		{
+			code: `function other(u) { (0, shell).openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `function other(u, x) { (shell || x).openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `function other(u, x) { (x ?? shell).openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Bypass 8: rest element of a shell destructuring.
+		{
+			code: `const { ...rest } = shell; function other(u) { rest.openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Bypass 9: dynamic import("electron").then(...) and await import("electron").
+		{
+			code: `import("electron").then((e) => e.shell.openExternal(u));`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `async function other(u) { const e = await import("electron"); e.shell.openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Bypass 10: function named openExternal is no longer on the allow list.
+		{
+			code: `function openExternal(u) { shell.openExternal(u); }`,
+			filename: "electron/main.cjs",
+			options: MAIN_ALLOW_BOTH,
 			errors: [{ messageId: "disallowed" }],
 		},
 	],

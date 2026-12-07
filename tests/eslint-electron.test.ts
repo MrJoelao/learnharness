@@ -80,6 +80,21 @@ describe("eslint electron/** security rules", () => {
 		assert.equal(res.messages[0]?.ruleId, "lh/electron-open-external");
 	});
 
+	it("allows openExternalFromMain and flags openExternal in electron/main.cjs", async () => {
+		const allowed = await lintElectron(
+			`function openExternalFromMain(url) { return shell.openExternal(url); }`,
+			"electron/main.cjs",
+		);
+		assert.equal(allowed.errorCount, 0);
+
+		const disallowed = await lintElectron(
+			`function openExternal(url) { shell.openExternal(url); }`,
+			"electron/main.cjs",
+		);
+		assert.equal(disallowed.errorCount, 1);
+		assert.equal(disallowed.messages[0]?.ruleId, "lh/electron-open-external");
+	});
+
 	it("does not apply import-law or Next/lh rules to electron/**", async () => {
 		const res = await lintElectron(`
 			import { x } from "../src/server/index";

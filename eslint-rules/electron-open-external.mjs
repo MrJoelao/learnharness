@@ -6,6 +6,8 @@
  * unless it is the direct callee of a call inside an approved function for
  * that file in the rule's `allow` option. Renderer-originated links must go
  * through `openExternalLink`.
+ * Known limits: shell passed as a function argument (`((s) => s.openExternal(u))(shell)`)
+ * and runtime-computed keys (`shell[k]`, `"open" + "External"`) are not tracked.
  */
 
 import path from "node:path";
@@ -22,16 +24,23 @@ function repoRelativeFile(context) {
 	return normalizePath(rel);
 }
 
+function staticStringValue(node) {
+	if (!node) return null;
+	if (node.type === "Literal" && typeof node.value === "string") return node.value;
+	if (node.type === "TemplateLiteral" && node.expressions.length === 0 && node.quasis.length === 1) {
+		return node.quasis[0].value.cooked ?? null;
+	}
+	return null;
+}
+
 function propertyName(node) {
 	if (!node.computed && node.property.type === "Identifier") return node.property.name;
-	if (node.property.type === "Literal" && typeof node.property.value === "string") return node.property.value;
-	return null;
+	return staticStringValue(node.property);
 }
 
 function keyName(prop) {
 	if (!prop.computed && prop.key.type === "Identifier") return prop.key.name;
-	if (prop.key.type === "Literal" && typeof prop.key.value === "string") return prop.key.value;
-	return null;
+	return staticStringValue(prop.key);
 }
 
 function importedName(spec) {
@@ -45,8 +54,30 @@ function isRequireCall(node, moduleName) {
 		node.callee.type === "Identifier" &&
 		node.callee.name === "require" &&
 		node.arguments.length === 1 &&
-		node.arguments[0].type === "Literal" &&
-		node.arguments[0].value === moduleName
+		staticStringValue(node.arguments[0]) === moduleName
+	);
+}
+
+function isDynamicImport(node, moduleName) {
+	return node?.type === "ImportExpression" && staticStringValue(node.source) === moduleName;
+}
+
+const GLOBAL_NAMES = new Set(["globalThis", "global", "window"]);
+
+function isGlobalObjectExpr(node, sourceCode) {
+	if (node?.type !== "Identifier" || !GLOBAL_NAMES.has(node.name)) return false;
+	const variable = findVariable(sourceCode.getScope(node), node.name);
+	return !variable || variable.defs.length === 0;
+}
+
+function isElectronThenCallback(fnNode) {
+	const call = fnNode?.parent;
+	return (
+		call?.type === "CallExpression" &&
+		call.arguments[0] === fnNode &&
+		call.callee.type === "MemberExpression" &&
+		propertyName(call.callee) === "then" &&
+		isDynamicImport(call.callee.object, "electron")
 	);
 }
 
@@ -84,6 +115,13 @@ function patternNestedPropertyIdentifiers(pattern, outerProp, innerProp) {
 	return ids;
 }
 
+function patternHasRestBinding(pattern, localName) {
+	if (pattern.type !== "ObjectPattern") return false;
+	return pattern.properties.some(
+		(prop) => prop.type === "RestElement" && prop.argument.type === "Identifier" && prop.argument.name === localName,
+	);
+}
+
 function assignedRhsForVariable(variable) {
 	const exprs = [];
 	for (const ref of variable.references) {
@@ -91,6 +129,14 @@ function assignedRhsForVariable(variable) {
 		const parent = ref.identifier.parent;
 		if (parent?.type === "AssignmentExpression" && parent.left === ref.identifier) {
 			exprs.push(parent.right);
+		} else if (
+			parent?.type === "RestElement" &&
+			parent.argument === ref.identifier &&
+			parent.parent?.type === "ObjectPattern" &&
+			parent.parent.parent?.type === "AssignmentExpression" &&
+			parent.parent.parent.left === parent.parent
+		) {
+			exprs.push(parent.parent.parent.right);
 		}
 	}
 	return exprs;
@@ -114,6 +160,8 @@ function isVariableElectron(variable, sourceCode, visited) {
 			if (init && id.type === "Identifier" && id.name === variable.name && isElectronExpr(init, sourceCode, visited)) {
 				return true;
 			}
+		} else if (def.type === "Parameter" && isElectronThenCallback(def.node)) {
+			if (def.node.params[0] === def.name) return true;
 		}
 	}
 
@@ -126,6 +174,13 @@ function isVariableElectron(variable, sourceCode, visited) {
 function isElectronExpr(node, sourceCode, visited = new Set()) {
 	if (!node) return false;
 	if (isRequireCall(node, "electron")) return true;
+	if (node.type === "AwaitExpression") return isDynamicImport(node.argument, "electron");
+	if (node.type === "SequenceExpression") {
+		return isElectronExpr(node.expressions[node.expressions.length - 1], sourceCode, visited);
+	}
+	if (node.type === "LogicalExpression") {
+		return isElectronExpr(node.left, sourceCode, visited) || isElectronExpr(node.right, sourceCode, visited);
+	}
 	if (node.type === "Identifier") {
 		const variable = findVariable(sourceCode.getScope(node), node.name);
 		if (node.name === "electron" && (!variable || variable.defs.length === 0)) return true;
@@ -160,9 +215,21 @@ function isVariableShell(variable, sourceCode, visited) {
 			}
 			if (
 				id.type === "ObjectPattern" &&
-				isElectronExpr(init, sourceCode, visited) &&
+				(isElectronExpr(init, sourceCode, visited) || isGlobalObjectExpr(init, sourceCode)) &&
 				patternBindsProperty(id, "shell", variable.name)
 			) {
+				return true;
+			}
+			if (
+				id.type === "ObjectPattern" &&
+				isShellExpr(init, sourceCode, visited) &&
+				patternHasRestBinding(id, variable.name)
+			) {
+				return true;
+			}
+		} else if (def.type === "Parameter" && isElectronThenCallback(def.node)) {
+			const firstParam = def.node.params[0];
+			if (firstParam?.type === "ObjectPattern" && patternBindsProperty(firstParam, "shell", variable.name)) {
 				return true;
 			}
 		}
@@ -177,8 +244,14 @@ function isVariableShell(variable, sourceCode, visited) {
 function isShellExpr(node, sourceCode, visited = new Set()) {
 	if (!node) return false;
 	if (isRequireCall(node, "shell")) return true;
+	if (node.type === "SequenceExpression") {
+		return isShellExpr(node.expressions[node.expressions.length - 1], sourceCode, visited);
+	}
+	if (node.type === "LogicalExpression") {
+		return isShellExpr(node.left, sourceCode, visited) || isShellExpr(node.right, sourceCode, visited);
+	}
 	if (node.type === "MemberExpression" && propertyName(node) === "shell") {
-		return isElectronExpr(node.object, sourceCode, visited);
+		return isElectronExpr(node.object, sourceCode, visited) || isGlobalObjectExpr(node.object, sourceCode);
 	}
 	if (node.type === "Identifier") {
 		const variable = findVariable(sourceCode.getScope(node), node.name);
