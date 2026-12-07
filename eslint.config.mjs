@@ -40,6 +40,9 @@ export default defineConfig([
 // import law (same rationale as scripts/).
 	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "dist/**"]),
 	{
+		linterOptions: { reportUnusedDisableDirectives: "error" },
+	},
+	{
 		files: ["**/*.{js,mjs,ts,tsx}"],
 		ignores: ["electron/**"],
 		languageOptions: {
