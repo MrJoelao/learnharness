@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # OIDC auth for Qlty coverage uploads
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,7 +31,15 @@ jobs:
       - run: npm ci
       - run: npm run plugins:setup
       - run: npm run typecheck
-      - run: npm test
+      - run: npm test -- --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info
+        env:
+          NODE_OPTIONS: --enable-source-maps
+      - uses: qltysh/qlty-action/coverage@v2
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        with:
+          oidc: true
+          files: lcov.info
+          strip-prefix: ${{ github.workspace }}
       - run: npm run lint
 
   standalone:
