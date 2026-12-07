@@ -28,7 +28,8 @@ const FULLY_ROUNDED = /^rounded-(full|\[(9{3,}|\d{4,})px\])$/;
 const HORIZONTAL_PADDING = /^(px|pl|pr|ps|pe)-(?!0$)/;
 const SQUARE = /^(size-|aspect-square$)/;
 const FORBIDDEN_WITH_PILL = /^(h|p|px|py|pt|pb|pl|pr|ps|pe|rounded)-|^rounded$/;
-const TRAILING_BUTTON_PADDING = /^(pr|pe)-\[calc\(\(var\(--pill\)-[^)]+\)\/2-var\(--bw\)\)\]$/;
+// `_` is Tailwind's escaped space: calc((var(--pill)_-_1rem)_/_2_-_var(--bw)) is the same formula.
+const TRAILING_BUTTON_PADDING = /^(pr|pe)-\[calc\(\(var\(--pill\)_*-_*[^)]+\)_*\/_*2_*-_*var\(--bw\)\)\]$/;
 
 function isPillOverride({ utility, bare }) {
 	if (!FORBIDDEN_WITH_PILL.test(utility)) return false;

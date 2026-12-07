@@ -42,7 +42,7 @@ Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-se
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It takes ~2–2.5 min (run with a long command timeout ≥ 300s; interrupted runs clean up automatically) and needs Chrome (set `CHROME_PATH` if it is not found). Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It starts its own `next dev` and takes up to ~2.5 min (run with a long command timeout ≥ 300s; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
 
 ## Automatic checks
@@ -57,6 +57,8 @@ Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint
 
 - Codex ignores project config until the project is trusted, then asks you to approve each hook. Review them with `/hooks`. For `codex exec`, pass `--trust`, plus `--dangerously-bypass-hook-trust` if the hooks were never approved. Editing a hook voids its approval.
 - Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
+- The Codex and Antigravity hook commands run through POSIX `sh` (Linux, macOS, WSL or Git Bash). Claude Code's hooks call `node` directly.
+- Without `node_modules`, per-file lint is skipped and the Stop hook warns instead of blocking. Run `npm ci`.
 - Hook logic lives in `scripts/hooks/core/` (`lint-file.mjs`, `stop-gate.mjs`). The files in `scripts/hooks/adapters/` only translate each agent's payloads, so change behavior in core.
 
 # Generated files

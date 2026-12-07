@@ -38,6 +38,8 @@ function makeRepo(): string {
 	fs.writeFileSync(path.join(dir, "a.ts"), "export const a = 1;\n");
 	git(dir, "add", "-A");
 	git(dir, "commit", "-q", "-m", "init");
+	fs.appendFileSync(path.join(dir, ".git", "info", "exclude"), "node_modules/\n");
+	fs.mkdirSync(path.join(dir, "node_modules", ".bin"), { recursive: true });
 	return dir;
 }
 
@@ -94,6 +96,36 @@ test("stop gate passes once verify passes and does not rerun on the same fingerp
 	assert.deepEqual(await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL }), { action: "allow" });
 });
 
+test("stop gate does not rerun verify for non-code edits after a pass", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	assert.deepEqual(await stopCheckTyped({ sessionId, cwd, verifyCommand: PASS }), { action: "allow" });
+	fs.writeFileSync(path.join(cwd, "NOTES.md"), "notes\n");
+	assert.deepEqual(await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL }), { action: "allow" });
+});
+
+test("stop gate verifies hand edits to generated docs", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.mkdirSync(path.join(cwd, "docs", "plugin-api"), { recursive: true });
+	fs.writeFileSync(path.join(cwd, "docs", "plugin-api", "index.md"), "# edited\n");
+	assert.equal((await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL })).action, "block");
+});
+
+test("stop gate warns instead of blocking when node_modules is missing", async () => {
+	const cwd = makeRepo();
+	fs.rmSync(path.join(cwd, "node_modules"), { recursive: true, force: true });
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL });
+	assert.equal(result.action, "warn");
+	assert.match(result.message ?? "", /npm ci/);
+});
+
 test("stop gate ignores next-env.d.ts", async () => {
 	const cwd = makeRepo();
 	const sessionId = newSession();
@@ -135,10 +167,10 @@ test("stop gate state writes leave valid JSON and no temp files", async () => {
 
 function makeLintRepo(eslintExit: number): string {
 	const dir = makeRepo();
-	const bin = path.join(dir, "node_modules", ".bin");
+	const bin = path.join(dir, "node_modules", "eslint", "bin");
 	fs.mkdirSync(bin, { recursive: true });
-	const script = eslintExit === 0 ? "#!/bin/sh\nexit 0\n" : `#!/bin/sh\necho "$@"\necho "  1:1  error  bad thing  no-bad"\nexit ${eslintExit}\n`;
-	fs.writeFileSync(path.join(bin, "eslint"), script, { mode: 0o755 });
+	const script = eslintExit === 0 ? "process.exit(0);" : `process.stdout.write(process.argv.slice(2).join(" ") + "\\n  1:1  error  bad thing  no-bad\\n"); process.exit(${eslintExit});`;
+	fs.writeFileSync(path.join(bin, "eslint.js"), script);
 	return dir;
 }
 

@@ -1,4 +1,4 @@
-/** Regenerate tracked generated files and fail if the working tree differs from the regenerated output. */
+/** Regenerate tracked generated files in a temp dir and fail if the working tree differs. Never writes to docs/. */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -123,9 +123,6 @@ function main() {
 			return 0;
 		}
 
-		fs.rmSync(DOCS_DIR, { recursive: true, force: true });
-		fs.cpSync(tempDir, DOCS_DIR, { recursive: true });
-
 		console.error("[check:generated] Drift detected in tracked generated files:");
 		for (const file of added) {
 			console.error(`  A ${DOCS_REL}/${file}`);
@@ -138,7 +135,7 @@ function main() {
 		}
 
 		console.error(
-			"\nRegenerated files have been left in place. Review the changes and commit the result.",
+			"\nRun `npm run generate:plugin-api`, review the changes and commit the result.",
 		);
 		return 1;
 	} finally {

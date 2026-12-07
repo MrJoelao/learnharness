@@ -55,6 +55,7 @@ tester.run("lh/pill-class", pillClass, {
 		`<span className="lh-pill pr-[calc((var(--pill)-1rem)/2-var(--bw))]" />`,
 		`<span className={cn("lh-pill", onRemove && "pr-[calc((var(--pill)-1rem)/2-var(--bw))]")} />`,
 		`<span className="lh-pill pe-[calc((var(--pill)-1rem)/2-var(--bw))]" />`,
+		`<span className="lh-pill pr-[calc((var(--pill)_-_1rem)_/_2_-_var(--bw))]" />`,
 	],
 	invalid: [
 		{ code: `<button className="rounded-full px-3 py-1 text-xs" />`, errors: [{ messageId: "useLhPill" }] },

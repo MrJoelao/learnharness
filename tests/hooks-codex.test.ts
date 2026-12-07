@@ -125,6 +125,8 @@ test("stop subprocess: failing verify blocks with Codex JSON, passing verify is 
 	fs.writeFileSync(path.join(repo, "a.ts"), "export const a = 1;\n");
 	git("add", "-A");
 	git("commit", "-q", "-m", "init");
+	fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules/\n");
+	fs.mkdirSync(path.join(repo, "node_modules", ".bin"), { recursive: true });
 	const bin = path.join(repo, "..", `${path.basename(repo)}-bin`);
 	fs.mkdirSync(bin);
 	tmpRoots.push(bin);

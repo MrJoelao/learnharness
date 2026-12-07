@@ -38,10 +38,11 @@ function lintFileUnsafe({ filePath, cwd }) {
 	if (!root) return SKIP;
 	const relative = path.relative(realpathSync(root), realFile);
 	if (relative.startsWith("..") || path.isAbsolute(relative)) return SKIP;
-	const eslint = path.join(root, "node_modules", ".bin", "eslint");
+	// Run eslint.js through node: node_modules/.bin/eslint is a POSIX shim that spawnSync cannot run on Windows.
+	const eslint = path.join(root, "node_modules", "eslint", "bin", "eslint.js");
 	if (!existsSync(eslint)) return SKIP;
 
-	const result = spawnSync(eslint, ["--no-warn-ignored", "--quiet", "--pass-on-unpruned-suppressions", relative], {
+	const result = spawnSync(process.execPath, [eslint, "--no-warn-ignored", "--quiet", "--pass-on-unpruned-suppressions", relative], {
 		cwd: root,
 		encoding: "utf8",
 		timeout: ESLINT_TIMEOUT_MS,

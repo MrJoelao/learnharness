@@ -31,12 +31,14 @@ function makeRepo(options: { eslintExit?: number; npmExit?: number } = {}): { re
 	const agentsDir = path.join(repo, ".agents");
 	fs.mkdirSync(agentsDir, { recursive: true });
 
-	const eslintBin = path.join(repo, "node_modules", ".bin");
+	fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules/\n");
+	fs.mkdirSync(path.join(repo, "node_modules", ".bin"), { recursive: true });
+	const eslintBin = path.join(repo, "node_modules", "eslint", "bin");
 	fs.mkdirSync(eslintBin, { recursive: true });
 	const eslintExit = options.eslintExit ?? 0;
 	const eslintScript =
-		eslintExit === 0 ? "#!/bin/sh\nexit 0\n" : `#!/bin/sh\necho "  1:1  error  bad thing  no-bad"\nexit ${eslintExit}\n`;
-	fs.writeFileSync(path.join(eslintBin, "eslint"), eslintScript, { mode: 0o755 });
+		eslintExit === 0 ? "process.exit(0);" : `process.stdout.write("  1:1  error  bad thing  no-bad\\n"); process.exit(${eslintExit});`;
+	fs.writeFileSync(path.join(eslintBin, "eslint.js"), eslintScript);
 
 	const binDir = path.join(repo, ".fake-bin");
 	fs.mkdirSync(binDir, { recursive: true });

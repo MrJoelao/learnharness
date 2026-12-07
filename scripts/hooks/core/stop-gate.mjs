@@ -14,12 +14,13 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 const CODE_FILE = /\.(?:ts|tsx|js|mjs|cjs|jsx|css|json)$/;
-const IGNORED_FILE = /(?:^|\/)next-env\.d\.ts$/;
+const GENERATED_DOCS = /^docs\/plugin-api\//;
+const IGNORED_FILE = /(?:^|\/)next-env\.d\.ts$|^\.claude\/worktrees\//;
 const MAX_BLOCKS = 3;
 const TAIL_LINES = 60;
 const VERIFY_TIMEOUT_MS = 280_000;
@@ -62,7 +63,7 @@ function changedCodeFiles(status) {
 	for (const entry of status.split("\0")) {
 		if (entry.length < 4) continue;
 		const file = entry.slice(3);
-		if (CODE_FILE.test(file) && !IGNORED_FILE.test(file)) files.push({ file, untracked: entry.startsWith("??") });
+		if ((CODE_FILE.test(file) || GENERATED_DOCS.test(file)) && !IGNORED_FILE.test(file)) files.push({ file, untracked: entry.startsWith("??") });
 	}
 	return files;
 }
@@ -70,7 +71,8 @@ function changedCodeFiles(status) {
 function fingerprint(root, head, changed) {
 	const hash = createHash("sha256");
 	hash.update(head);
-	hash.update(git(root, ["diff", "HEAD", "--", ".", ":(exclude,glob)**/next-env.d.ts"]) ?? "");
+	const tracked = changed.filter((entry) => !entry.untracked).map((entry) => `:(literal)${entry.file}`);
+	if (tracked.length > 0) hash.update(git(root, ["diff", "HEAD", "--", ...tracked]) ?? "");
 	for (const { file } of changed.filter((entry) => entry.untracked).sort((a, b) => a.file.localeCompare(b.file))) {
 		hash.update(`\0${file}\0`);
 		try {
@@ -179,6 +181,10 @@ async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_
 			action: "warn",
 			message: "Warning: `npm run verify` is still failing on unchanged code; the Stop hook is no longer blocking. Run `npm run verify` and fix the failures.",
 		};
+	}
+
+	if (!existsSync(path.join(root, "node_modules", ".bin"))) {
+		return { action: "warn", message: "Stop hook: node_modules is missing in this checkout, so `npm run verify` cannot run. Run `npm ci`, then `npm run verify`." };
 	}
 
 	const result = await runVerify(root, verifyCommand);

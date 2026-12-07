@@ -92,7 +92,7 @@ cmd_start() {
 		npm run dev -- --port "$port" > "$scratch/server.log" 2>&1 < /dev/null &
 	echo $! > "$scratch/server.pid"
 
-	local url="http://localhost:$port" waited=0
+	local url="http://localhost:$port" deadline=$((SECONDS + READY_TIMEOUT))
 	until curl -fs -o /dev/null --max-time 60 "$url/"; do
 		if ! kill -0 "$(cat "$scratch/server.pid")" 2>/dev/null; then
 			echo "error: server exited; tail of $scratch/server.log:" >&2
@@ -100,13 +100,12 @@ cmd_start() {
 			stop_scratch "$scratch"
 			exit 1
 		fi
-		if [ "$waited" -ge "$READY_TIMEOUT" ]; then
+		if [ "$SECONDS" -ge "$deadline" ]; then
 			echo "error: not ready after ${READY_TIMEOUT}s; see $scratch/server.log" >&2
 			stop_scratch "$scratch"
 			exit 1
 		fi
 		sleep 2
-		waited=$((waited + 2))
 	done
 	if ! kill -0 "$(cat "$scratch/server.pid")" 2>/dev/null; then
 		echo "error: our server exited but something else answers on $port; see $scratch/server.log" >&2
@@ -141,7 +140,16 @@ stop_scratch() {
 
 cmd_stop() {
 	local scratch="${1:?usage: instance.sh stop SCRATCH}"
-	case "$scratch" in "${TMPDIR:-/tmp}"/lh-run.*) ;; *) echo "error: refusing to touch $scratch" >&2; exit 2 ;; esac
+	# Resolve the path so "lh-run.x/../.." cannot pass the check, then require a direct child of the tmp dir.
+	local resolved tmp
+	resolved="$(cd -- "$scratch" 2>/dev/null && pwd -P)" || { echo "error: no such scratch dir $scratch" >&2; exit 2; }
+	tmp="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
+	case "$(basename -- "$resolved")" in lh-run.*) ;; *) echo "error: refusing to touch $scratch" >&2; exit 2 ;; esac
+	if [ "$(dirname -- "$resolved")" != "$tmp" ]; then
+		echo "error: refusing to touch $scratch" >&2
+		exit 2
+	fi
+	scratch="$resolved"
 	stop_scratch "$scratch"
 	echo "stopped; removed $scratch"
 }
