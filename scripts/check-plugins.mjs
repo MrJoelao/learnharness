@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Validates plugins that have changed since the base ref (or all plugins with --all).
+ * Validates plugins that have changed since the merge-base (scripts/lib/base-ref.mjs) (or all plugins with --all).
  *
  * Usage:
  *   node scripts/check-plugins.mjs [--all] [--base <ref>]
@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveBase } from "./lib/base-ref.mjs";
 import { validatePlugin } from "./validate-plugin.mjs";
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,26 +34,6 @@ export function getPluginDirs(root = DEFAULT_ROOT) {
 		}
 	}
 	return dirs.sort();
-}
-
-export function resolveBaseRef(explicitBase, cwd = DEFAULT_ROOT) {
-	const candidate = explicitBase || process.env.LH_RATCHET_BASE;
-	if (candidate) {
-		try {
-			return runGit(["rev-parse", "--verify", candidate], cwd).toString("utf8").trim();
-		} catch {
-			return null;
-		}
-	}
-
-	for (const ref of ["origin/dev", "dev"]) {
-		try {
-			return runGit(["merge-base", "HEAD", ref], cwd).toString("utf8").trim();
-		} catch {
-			/* try next fallback */
-		}
-	}
-	return null;
 }
 
 export function parseGitStatusZ(buf) {
@@ -201,12 +182,16 @@ export function runCheckPlugins(argv = process.argv.slice(2), cwd = DEFAULT_ROOT
 	if (all) {
 		targets = allPluginDirs;
 	} else {
-		const resolvedBase = resolveBaseRef(base, cwd);
+		const resolvedBase = resolveBase(cwd, { explicit: base, tool: "[check:plugins]" });
+		if (resolvedBase?.error) {
+			console.error(`[check:plugins] error: ${resolvedBase.error}`);
+			return 2;
+		}
 		if (!resolvedBase) {
-			console.warn("[check:plugins] warning: could not resolve base ref; skipping plugin validation");
+			console.warn("[check:plugins] skipping plugin validation (no base)");
 			return 0;
 		}
-		const changed = getChangedPaths(resolvedBase, cwd);
+		const changed = getChangedPaths(resolvedBase.sha, cwd);
 		targets = mapPathsToPluginDirs(changed, allPluginDirs);
 		if (targets.length === 0) {
 			console.log("[check:plugins] no plugin changes");

@@ -9,9 +9,9 @@ import {
 	getPluginDirs,
 	mapPathsToPluginDirs,
 	parseGitStatusZ,
-	resolveBaseRef,
 	runCheckPlugins,
 } from "../scripts/check-plugins.mjs";
+import { resolveBase } from "../scripts/lib/base-ref.mjs";
 
 function git(args: string[], cwd: string) {
 	return execFileSync("git", args, {
@@ -75,9 +75,9 @@ describe("check-plugins", () => {
 			git(["checkout", "-b", "feat/test"], tmp);
 
 			assert.deepEqual(getPluginDirs(tmp), ["examples/plugins/beta", "plugins/alpha"]);
-			const base = resolveBaseRef(null, tmp);
-			assert.ok(base);
-			assert.equal(getChangedPaths(base, tmp).length, 0);
+			const base = resolveBase(tmp);
+			assert.ok(base && "sha" in base);
+			assert.equal(getChangedPaths(base.sha, tmp).length, 0);
 			assert.equal(runCheckPlugins([], tmp, { build: false }), 0);
 
 			// Untracked file inside plugin alpha
@@ -88,8 +88,8 @@ describe("check-plugins", () => {
 			fs.writeFileSync(path.join(tmp, "plugins/alpha/manifest.json"), "{ invalid json");
 			assert.equal(runCheckPlugins([], tmp, { build: false }), 1);
 
-			// Missing base ref returns 0 with warning
-			assert.equal(runCheckPlugins(["--base", "nonexistent-ref-12345"], tmp, { build: false }), 0);
+			// An unresolvable explicit base is a usage error
+			assert.equal(runCheckPlugins(["--base", "nonexistent-ref-12345"], tmp, { build: false }), 2);
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

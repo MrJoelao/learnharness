@@ -9,15 +9,16 @@
  * TypeScript parser, so markers inside strings never count.
  *
  * Usage: node scripts/check-ratchet.mjs [--base <ref>]
- * Base: --base, else $LH_RATCHET_BASE, else `git merge-base HEAD origin/dev`,
- * else `git merge-base HEAD dev`. Exit 1 on any increase; warn and exit 0 when no
- * base resolves.
+ * Base (scripts/lib/base-ref.mjs): merge-base of HEAD with --base, else $LH_RATCHET_BASE,
+ * else origin/dev, else dev. Exit 1 on any increase; exit 2 on an unresolvable explicit
+ * base; warn and exit 0 when no default base exists.
  */
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import ts from "typescript";
+import { resolveBase } from "./lib/base-ref.mjs";
 
 const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"]);
 const EXCLUDED_PREFIXES = ["node_modules/", ".next/", "dist/", "docs/plugin-api/", ".claude/worktrees/"];
@@ -77,19 +78,6 @@ function parseArgs(argv) {
 	return { base };
 }
 
-/** Returns { sha, label } or { error } for an explicit ref that does not resolve, or null when no default base exists. */
-function resolveBase(root, explicit) {
-	if (explicit) {
-		const sha = tryGit(root, ["rev-parse", "--verify", "--quiet", `${explicit}^{commit}`]);
-		return sha ? { sha, label: explicit } : { error: `base ref does not resolve: ${explicit}` };
-	}
-	for (const ref of ["origin/dev", "dev"]) {
-		const sha = tryGit(root, ["merge-base", "HEAD", ref]);
-		if (sha) return { sha, label: `merge-base HEAD ${ref}` };
-	}
-	return null;
-}
-
 function isCodeFile(file) {
 	if (!CODE_EXTENSIONS.has(path.extname(file))) return false;
 	if (EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix))) return false;
@@ -98,16 +86,18 @@ function isCodeFile(file) {
 
 /**
  * Changed paths between base and the working tree (tracked, staged and untracked,
- * honoring .gitignore), with rename detection. A throwaway index copy stages the
- * whole tree so untracked files take part in rename detection; the real index is untouched.
+ * honoring .gitignore), with rename detection. A throwaway index stages the whole
+ * tree so untracked files take part in rename detection; the real index is untouched.
+ * It is built with `read-tree HEAD`, whose entries carry no stat data, so `add -A`
+ * hashes every file. Copying the real index instead would give it a fresh mtime and
+ * let git's racy-git check skip a same-size edit made in the same timestamp tick.
  */
 function changedFiles(root, base) {
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ratchet-"));
 	const tmpIndex = path.join(tmpDir, "index");
 	try {
-		const realIndex = path.resolve(root, git(root, ["rev-parse", "--git-path", "index"]).trim());
-		if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, tmpIndex);
 		const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
+		if (tryGit(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) git(root, ["read-tree", "HEAD"], { env });
 		git(root, ["add", "-A", "--", "."], { env });
 		const out = git(root, ["diff", "--cached", "--no-ext-diff", "-M", "--name-status", "-z", base, "--"], { env });
 		const parts = out.split("\0");
@@ -325,11 +315,8 @@ function main() {
 		console.error("check-ratchet: not inside a git repository");
 		return 2;
 	}
-	const base = resolveBase(root, args.base ?? process.env.LH_RATCHET_BASE ?? null);
-	if (base === null) {
-		console.warn("check-ratchet: warning: no base found (no origin/dev or dev branch, no --base, no LH_RATCHET_BASE); skipping.");
-		return 0;
-	}
+	const base = resolveBase(root, { explicit: args.base, tool: "check-ratchet" });
+	if (base === null) return 0;
 	if (base.error) {
 		console.error(`check-ratchet: ${base.error}`);
 		return 2;

@@ -267,4 +267,62 @@ test("--base and LH_RATCHET_BASE pick the base; an unknown ref is a usage error"
 	const env = { ...process.env, LH_RATCHET_BASE: "main" };
 	assert.equal(spawnSync(process.execPath, [SCRIPT], { cwd: dir, env }).status, 1);
 	assert.equal(run(dir, ["--base", "no-such-ref"]).code, 2);
+	assert.equal(spawnSync(process.execPath, [SCRIPT], { cwd: dir, env: { ...process.env, LH_RATCHET_BASE: "no-such-ref" } }).status, 2);
+});
+
+const MOVED = "export const a: any = 1;\nexport const b: any = 2;\nexport const pad = 3;\n";
+
+test("moving a file with debt unchanged passes, with git mv and with plain mv", () => {
+	const viaGit = makeRepo({ "src/a.ts": MOVED });
+	git(viaGit, "mv", "src/a.ts", "src/b.ts");
+	assert.equal(run(viaGit).code, 0);
+
+	const viaMv = makeRepo({ "src/a.ts": MOVED });
+	fs.renameSync(path.join(viaMv, "src/a.ts"), path.join(viaMv, "src/b.ts"));
+	assert.equal(run(viaMv).code, 0);
+});
+
+test("a moved file that also gains debt fails, with git mv and with plain mv", () => {
+	const viaGit = makeRepo({ "src/a.ts": MOVED });
+	git(viaGit, "mv", "src/a.ts", "src/b.ts");
+	fs.appendFileSync(path.join(viaGit, "src/b.ts"), "export const c: any = 3;\n");
+	const gitResult = run(viaGit);
+	assert.equal(gitResult.code, 1, gitResult.out);
+	assert.match(gitResult.out, /src\/b\.ts \(was src\/a\.ts\): any 2→3/);
+
+	const viaMv = makeRepo({ "src/a.ts": MOVED });
+	fs.renameSync(path.join(viaMv, "src/a.ts"), path.join(viaMv, "src/b.ts"));
+	fs.appendFileSync(path.join(viaMv, "src/b.ts"), "export const c: any = 3;\n");
+	const mvResult = run(viaMv);
+	assert.equal(mvResult.code, 1, mvResult.out);
+	assert.match(mvResult.out, /src\/b\.ts \(was src\/a\.ts\): any 2→3/);
+});
+
+test("splitting content into a new file with new debt fails", () => {
+	const dir = makeRepo({ "src/a.ts": MOVED });
+	write(dir, { "src/b.ts": "export const a: any = 1;\nexport const pad = 3;\n" });
+	const result = run(dir);
+	assert.equal(result.code, 1, result.out);
+	assert.match(result.out, /src\/b\.ts: any 0→1/);
+});
+
+test("a same-size edit under a matching index stat entry is still seen (racy-git)", () => {
+	const dir = makeRepo({});
+	git(dir, "config", "core.checkStat", "minimal");
+	git(dir, "config", "core.trustctime", "false");
+	const file = path.join(dir, "src/a.ts");
+	const clean = "export const a: unknown = 1;\n";
+	const dirtyCore = "export const a: any = 1;\n";
+	const dirty = `${dirtyCore}${"/".repeat(clean.length - dirtyCore.length)}`;
+	assert.equal(clean.length, dirty.length);
+	const old = new Date(Date.now() - 24 * 3600 * 1000);
+	write(dir, { "src/a.ts": clean });
+	fs.utimesSync(file, old, old);
+	git(dir, "add", "-A");
+	git(dir, "commit", "-q", "-m", "a");
+	fs.writeFileSync(file, dirty);
+	fs.utimesSync(file, old, old);
+	const result = run(dir, ["--base", "HEAD"]);
+	assert.equal(result.code, 1, result.out);
+	assert.match(result.out, /src\/a\.ts: any 0→1/);
 });

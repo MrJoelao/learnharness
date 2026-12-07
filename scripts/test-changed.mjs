@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveBase } from "./lib/base-ref.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -10,27 +11,7 @@ function git(args) {
 	return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
 }
 
-/** Same base resolution as check-ratchet: LH_RATCHET_BASE, else merge-base with origin/dev, else dev. */
-function resolveBase() {
-	const explicit = process.env.LH_RATCHET_BASE;
-	if (explicit) {
-		try {
-			return git(["rev-parse", "--verify", explicit]).trim();
-		} catch {
-			return null;
-		}
-	}
-	for (const ref of ["origin/dev", "dev"]) {
-		try {
-			return git(["merge-base", "HEAD", ref]).trim();
-		} catch {
-			/* try next base */
-		}
-	}
-	return null;
-}
-
-function getChangedFiles() {
+function getChangedFiles(base) {
 	const files = new Set();
 
 	// 1. Uncommitted changes (staged, unstaged, untracked); NUL-separated so paths are never quoted.
@@ -48,10 +29,9 @@ function getChangedFiles() {
 	}
 
 	// 2. Committed branch changes against the base
-	const base = resolveBase();
 	if (base) {
 		try {
-			for (const line of git(["diff", "--name-only", "-z", `${base}...HEAD`]).split("\0")) {
+			for (const line of git(["diff", "--name-only", "-z", `${base.sha}...HEAD`]).split("\0")) {
 				if (line) files.add(line);
 			}
 		} catch {
@@ -105,7 +85,12 @@ function findMatchingTests(changedFiles) {
 	return Array.from(matched).sort();
 }
 
-const changed = getChangedFiles();
+const base = resolveBase(ROOT, { tool: "test:changed" });
+if (base?.error) {
+	console.error(`test:changed: ${base.error}`);
+	process.exit(2);
+}
+const changed = getChangedFiles(base);
 if (changed.length === 0) {
 	console.log("No modified or untracked files detected in working tree.");
 	process.exit(0);

@@ -82,7 +82,7 @@ ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import
 - After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
 - Never add `eslint-disable` comments to get around these rules without the user's approval.
 
-`npm run check:ratchet` (`scripts/check-ratchet.mjs`, the `ratchet` verify step) fails when a debt marker count grows in any file that differs from the merge-base with `dev`. It counts per file:
+`npm run check:ratchet` (`scripts/check-ratchet.mjs`, the `ratchet` verify step) fails when a debt marker count grows in any file that differs from the base (see below). It counts per file:
 
 - entries in `eslint-suppressions.json`
 - `eslint-disable` comments that name `lh/*` or `react-hooks/*`, or name no rule
@@ -90,13 +90,13 @@ ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import
 - skipped and todo tests
 - `any` types, found with the TypeScript AST (markers inside strings do not count)
 
-The base is `--base <ref>`, else `LH_RATCHET_BASE`, else the merge-base with `origin/dev`, else with `dev`. With no base it warns and exits 0. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
+`check:ratchet`, `check:plugins` and `test:changed` share one base (`scripts/lib/base-ref.mjs`): the merge-base of `HEAD` with `--base <ref>` (not available on `test:changed`), else `LH_RATCHET_BASE`, else `origin/dev`, else `dev`. With no default base they warn and skip (exit 0). An explicit ref that does not resolve exits 2. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
 
 Never suppress, disable or skip to get green. Fix the cause: the lint error, the type error, the failing test. A test that only applies to one platform returns early (`if (IS_WINDOWS) return;`) instead of using `skip`, because the ratchet counts every skip.
 
 # Plugin checks
 
-`npm run check:plugins` (`scripts/check-plugins.mjs`, the `plugins` verify step) validates the plugins under `plugins/` and `examples/plugins/` that differ from the same base as the ratchet. `--all` validates every plugin; `--base <ref>` overrides the base. Before validating, it runs `plugins:build-core` when a `plugins/*` plugin is in scope, and `npm run build` in each non-core `plugins/*` package that has a `build` script. Exit 1 on any failure.
+`npm run check:plugins` (`scripts/check-plugins.mjs`, the `plugins` verify step) validates the plugins under `plugins/` and `examples/plugins/` that differ from the shared base. `--all` validates every plugin; `--base <ref>` overrides the base (an unresolvable one exits 2). Before validating, it runs `plugins:build-core` when a `plugins/*` plugin is in scope, and `npm run build` in each non-core `plugins/*` package that has a `build` script. Exit 1 on any failure.
 
 # Tests and fixtures
 
