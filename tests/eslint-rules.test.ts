@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import tsParser from "@typescript-eslint/parser";
 import { RuleTester } from "eslint";
 
+import electronOpenExternal from "../eslint-rules/electron-open-external.mjs";
 import pillClass from "../eslint-rules/pill-class.mjs";
 import themeTokens from "../eslint-rules/theme-tokens.mjs";
 
@@ -133,5 +134,88 @@ tester.run("lh/theme-tokens", themeTokens, {
 		{ code: `<div style={{ background: on ? "hsl(0 0% 50%)" : "rgba(0,0,0,.5)" }} />`, errors: 2 },
 		{ code: "<div style={{ boxShadow: `0 0 0 1px #abc` }} />", errors: [{ messageId: "styleColor" }] },
 		{ code: `<div style={{ color: "oklch(0.7 0.1 200)" as string }} />`, errors: 1 },
+	],
+});
+
+tester.run("lh/electron-open-external", electronOpenExternal, {
+	valid: [
+		{
+			code: `function openExternalLink(url) { void shell.openExternal(url); }`,
+			options: [{ allow: ["openExternalLink"] }],
+		},
+		{
+			code: `const openExternalLink = (url) => shell.openExternal(url);`,
+			options: [{ allow: ["openExternalLink"] }],
+		},
+		{
+			code: `const f = function openExternalLink(url) { return electron.shell.openExternal(url); };`,
+			options: [{ allow: ["openExternalLink"] }],
+		},
+		{
+			code: `const opts = { openExternal: (target) => shell.openExternal(target) };`,
+			options: [{ allow: ["openExternal"] }],
+		},
+		// Anonymous arrow inside an allowed function inherits the nearest named function.
+		{
+			code: `function openExternalLink(urls) { urls.forEach((u) => shell.openExternal(u)); }`,
+			options: [{ allow: ["openExternalLink"] }],
+		},
+		// Destructured openExternal inside an allowed function.
+		{
+			code: `const { openExternal } = shell; function openExternalLink(u) { openExternal(u); }`,
+			options: [{ allow: ["openExternalLink"] }],
+		},
+		// Parameter named openExternal is not a shell destructuring.
+		{
+			code: `function createChatGPT({ openExternal }) { openExternal(url); }`,
+			options: [{ allow: ["openExternalLink"] }],
+		},
+	],
+	invalid: [
+		// Top-level call.
+		{
+			code: `shell.openExternal("https://example.com");`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Unlisted function.
+		{
+			code: `function handleClick(url) { shell.openExternal(url); }`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Named inner function inside an allowed function does not inherit the outer allow.
+		{
+			code: `function openExternalLink(url) { function inner() { shell.openExternal(url); } inner(); }`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `function openExternalLink(url) { const inner = () => shell.openExternal(url); inner(); }`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		// electron.shell.openExternal outside allow list.
+		{
+			code: `function other(url) { electron.shell.openExternal(url); }`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		// Destructured openExternal from shell / electron.shell / import from "shell".
+		{
+			code: `const { openExternal } = shell; function other(u) { openExternal(u); }`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `const { openExternal: openExt } = require("electron").shell; openExt(u);`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
+		{
+			code: `import { openExternal } from "shell"; function other(u) { openExternal(u); }`,
+			options: [{ allow: ["openExternalLink"] }],
+			errors: [{ messageId: "disallowed" }],
+		},
 	],
 });

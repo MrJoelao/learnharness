@@ -113,7 +113,9 @@ export default defineConfig([
 			parser: tsParser,
 			parserOptions: { ecmaVersion: "latest", sourceType: "module" },
 		},
+		plugins: { lh: lhPlugin },
 		rules: {
+			"lh/electron-open-external": ["error", { allow: ["openExternalLink", "openExternal"] }],
 			"no-restricted-syntax": [
 				"error",
 				{

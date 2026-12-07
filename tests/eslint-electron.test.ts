@@ -7,8 +7,8 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 
 const eslint = new ESLint({ cwd: REPO_ROOT });
 
-async function lintElectron(code: string) {
-	const [result] = await eslint.lintText(code, { filePath: "electron/x.ts" });
+async function lintElectron(code: string, filePath = "electron/x.ts") {
+	const [result] = await eslint.lintText(code, { filePath });
 	assert.ok(result);
 	return result;
 }
@@ -59,6 +59,16 @@ describe("eslint electron/** security rules", () => {
 		`);
 		assert.equal(res.errorCount, 0);
 		assert.equal(res.warningCount, 0);
+	});
+
+	it("flags unapproved shell.openExternal calls in electron/x.cjs", async () => {
+		const res = await lintElectron(
+			`function handleUrl(url) { shell.openExternal(url); }`,
+			"electron/x.cjs",
+		);
+		assert.equal(res.errorCount, 1);
+		assert.equal(res.messages[0]?.ruleId, "lh/electron-open-external");
+		assert.match(res.messages[0]?.message ?? "", /openExternalLink/);
 	});
 
 	it("does not apply import-law or Next/lh rules to electron/**", async () => {
