@@ -108,7 +108,7 @@ test("real verify run round-trips through the stop gate parser", async () => {
 		const result = await stopCheckTyped({ sessionId, cwd: dir, verifyCommand, verifyTimeoutMs: 60_000 });
 		assert.equal(result.action, "block", result.reason ?? result.message);
 		const reason = result.reason ?? "";
-		assert.match(reason, /--- ratchet ---\ncheck-ratchet: base ref does not resolve: lh-verify-test-no-such-ref/);
+		assert.match(reason, /--- ratchet ---\ncheck-ratchet: base ref does not resolve to a merge-base with HEAD: lh-verify-test-no-such-ref/);
 		assert.match(reason, /verify: FAILED: ratchet \(0\/1 steps passed in [\d.]+s; skipped: typecheck, lint, generated, plugins, tests\)/);
 	} finally {
 		if (previousBase === undefined) delete process.env.LH_RATCHET_BASE;
