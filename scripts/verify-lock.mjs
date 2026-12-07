@@ -1,19 +1,28 @@
 /**
  * Per-checkout verify lock: a file in the checkout's git dir (each worktree has its own) that
  * serializes `npm run verify` runs. Holder info is pid + hostname + start time. A lock is stale
- * when its holder pid is dead on this host, or when it is older than STALE_MS.
+ * when its holder pid is dead on this host, or when it is older than STALE_MS. The lock is created
+ * atomically with its content (temp file + hard link), and a stale lock is taken over by renaming it
+ * away first, so exactly one process wins a takeover. An empty or unreadable lock counts as live
+ * until its mtime is older than GRACE_MS.
  */
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { randomBytes } from "node:crypto";
 
 export const LOCK_NAME = "lh-verify.lock";
 export const STALE_MS = 30 * 60 * 1000;
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+export const GRACE_MS = 10 * 1000;
+export const LOCK_TIMEOUT_CODE = "LH_VERIFY_LOCK_TIMEOUT";
 const POLL_MS = 1000;
+const uniqueSuffix = () => `${process.pid}.${randomBytes(6).toString("hex")}`;
 
+/** The lock file of a checkout; env LH_VERIFY_LOCK_FILE overrides it (tests running verify inside verify). */
 export function resolveLockPath(cwd) {
+	if (process.env.LH_VERIFY_LOCK_FILE) return path.resolve(process.env.LH_VERIFY_LOCK_FILE);
 	const gitDir = execFileSync("git", ["rev-parse", "--git-dir"], { cwd, encoding: "utf8" }).trim();
 	return path.join(path.resolve(cwd, gitDir), LOCK_NAME);
 }
@@ -36,8 +45,14 @@ function readLock(file) {
 	}
 }
 
-function isStale(info, now) {
-	if (info === null) return true;
+function isStale(file, info, now) {
+	if (info === null) {
+		try {
+			return now - fs.statSync(file).mtimeMs > GRACE_MS;
+		} catch {
+			return true;
+		}
+	}
 	const started = Number(info.startedAt);
 	if (!Number.isFinite(started) || now - started > STALE_MS) return true;
 	if (info.hostname === os.hostname() && Number.isInteger(info.pid) && !pidAlive(info.pid)) return true;
@@ -46,13 +61,33 @@ function isStale(info, now) {
 
 function tryCreate(file) {
 	const info = { pid: process.pid, hostname: os.hostname(), startedAt: Date.now() };
+	const tmp = `${file}.${uniqueSuffix()}.tmp`;
+	fs.writeFileSync(tmp, JSON.stringify(info));
 	try {
-		fs.writeFileSync(file, JSON.stringify(info), { flag: "wx" });
+		fs.linkSync(tmp, file);
 		return true;
 	} catch (error) {
 		if (error.code === "EEXIST") return false;
 		throw error;
+	} finally {
+		fs.rmSync(tmp, { force: true });
 	}
+}
+
+/** Removes a stale lock by renaming it away; only the process whose rename succeeds proceeds. */
+function takeOver(file, info) {
+	const moved = `${file}.stale.${uniqueSuffix()}`;
+	try {
+		fs.renameSync(file, moved);
+	} catch {
+		return;
+	}
+	if (JSON.stringify(readLock(moved)) !== JSON.stringify(info)) {
+		try {
+			fs.linkSync(moved, file);
+		} catch {}
+	}
+	fs.rmSync(moved, { force: true });
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -71,17 +106,20 @@ export async function acquireLock(file, options = {}) {
 	for (;;) {
 		if (tryCreate(file)) break;
 		const info = readLock(file);
-		if (isStale(info, Date.now())) {
-			const current = readLock(file);
-			if (JSON.stringify(current) === JSON.stringify(info)) fs.rmSync(file, { force: true });
+		if (isStale(file, info, Date.now())) {
+			takeOver(file, info);
 			continue;
 		}
-		if (announced !== info.pid) {
-			log(`[verify] waiting for lock held by pid ${info.pid}`);
-			announced = info.pid;
+		const holder = info?.pid ?? "unknown";
+		if (announced !== holder) {
+			log(`[verify] waiting for lock held by pid ${holder}`);
+			announced = holder;
 		}
 		if (Date.now() >= deadline) {
-			throw new Error(`timed out after ${timeoutMs}ms waiting for verify lock held by pid ${info.pid} (${file})`);
+			throw Object.assign(new Error(`timed out after ${timeoutMs}ms waiting for verify lock held by pid ${holder} (${file})`), {
+				code: LOCK_TIMEOUT_CODE,
+				holderPid: holder,
+			});
 		}
 		await sleep(pollMs);
 	}

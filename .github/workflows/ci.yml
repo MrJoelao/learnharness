@@ -33,7 +33,7 @@ jobs:
       - run: npm run plugins:setup
       - name: Fetch dev for ratchet and plugin base
         run: git fetch --no-tags origin dev:refs/remotes/origin/dev || echo "origin/dev not fetchable; ratchet/plugins will fall back"
-      - run: npm run verify -- --full
+      - run: npm run verify -- --full --stream
 
   e2e:
     name: E2E smoke

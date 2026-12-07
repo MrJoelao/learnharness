@@ -29,9 +29,10 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 `npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
 - `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
-- `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this.
+- `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this, with `--stream`.
+- `--stream` pipes each step's output live, prefixed with `[<step>]` (or grouped with `::group::` when `GITHUB_ACTIONS` is set), so a hanging step is visible. It is on by default when `CI` is set; `--no-stream` turns it off. The Stop hook never streams.
 - `--skip=<step>[,<step>]` skips named steps.
-- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. A lock whose holder is dead, or older than 30 minutes, is taken over.
+- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. The Stop hook waits only 5 seconds, then warns that another verify holds the lock (pid N) and does not block. A lock whose holder is dead, or older than 30 minutes, is taken over.
 - `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed source file, it prints `[test:changed] no matching tests for: ...` and exits 0. Green does not mean tested: run the area script for the code you touched.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
 

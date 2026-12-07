@@ -31,7 +31,10 @@ const STATE_FILE = /^lh-stop-verify-.*\.json$/;
 const STEP_HEADER = /^--- (\S+) ---$/;
 const SUMMARY_LINE = /^verify: (?:FAILED|PASSED)\b/;
 const START_LINE = /^\[verify\] start (\S+)$/gm;
-const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify", "--", "--failures-only"];
+const LOCK_WAIT_LINE = /^\[verify\] waiting for lock held by pid (\S+)$/m;
+const LOCK_TIMEOUT_EXIT = 3;
+const LOCK_WAIT_MS = "5000";
+const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify", "--", "--failures-only", "--no-stream"];
 const ALLOW = { action: "allow" };
 
 function git(cwd, args) {
@@ -92,7 +95,7 @@ function fingerprint(root, head, changed) {
 
 function runVerify(root, command, timeoutMs) {
 	return new Promise((resolve) => {
-		const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command[0], command.slice(1), { cwd: root, env: { ...process.env, LH_VERIFY_LOCK_TIMEOUT_MS: LOCK_WAIT_MS }, detached: true, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
@@ -120,6 +123,14 @@ function runVerify(root, command, timeoutMs) {
 		child.on("error", (error) => done({ status: null, error }));
 		child.on("close", (status) => done({ status }));
 	});
+}
+
+/** Pid of the verify that holds the lock when this run gave up waiting for it, else undefined. */
+function lockHolderPid(result) {
+	const waiting = LOCK_WAIT_LINE.exec(result.stdout);
+	if (result.status === LOCK_TIMEOUT_EXIT) return waiting?.[1] ?? "unknown";
+	if (result.status === null && waiting && result.lastStep === undefined) return waiting[1];
+	return undefined;
 }
 
 function lastStartedStep(output) {
@@ -247,6 +258,10 @@ async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_
 	}
 
 	const result = await runVerify(root, verifyCommand, verifyTimeoutMs);
+	const lockHolder = lockHolderPid(result);
+	if (lockHolder !== undefined) {
+		return { action: "warn", message: `Stop hook: another \`npm run verify\` holds the lock (pid ${lockHolder}); run it again after it finishes.` };
+	}
 	if (result.error || result.status === null) {
 		const running = result.lastStep ? ` while running step "${result.lastStep}"` : "";
 		return { action: "warn", message: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}${running}). Run it manually.` };

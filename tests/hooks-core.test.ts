@@ -317,3 +317,37 @@ test("stop gate timeout warning names the step that was running", async () => {
 	assert.equal(result.action, "warn");
 	assert.match(result.message ?? "", /timed out while running step "lint"/);
 });
+
+test("stop gate warns about a held verify lock when verify exits with the lock-timeout code", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const script = "console.log('[verify] waiting for lock held by pid 4242'); process.exit(3)";
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: ["node", "-e", script] });
+	assert.equal(result.action, "warn");
+	assert.match(result.message ?? "", /another `npm run verify` holds the lock \(pid 4242\); run it again after it finishes/);
+	const retry = await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL });
+	assert.equal(retry.action, "block");
+});
+
+test("stop gate names the lock holder instead of a generic timeout when it is killed while waiting", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const slow = ["node", "-e", "console.log('[verify] waiting for lock held by pid 77'); setTimeout(() => {}, 30000)"];
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: slow, verifyTimeoutMs: 1000 });
+	assert.equal(result.action, "warn");
+	assert.match(result.message ?? "", /holds the lock \(pid 77\)/);
+});
+
+test("stop gate gives verify a short lock wait and never streams", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const script = "process.stdout.write('WAIT=' + process.env.LH_VERIFY_LOCK_TIMEOUT_MS); process.exit(1)";
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: ["node", "-e", script] });
+	assert.match(result.reason ?? "", /WAIT=5000/);
+});
