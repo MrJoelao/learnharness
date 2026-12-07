@@ -5,31 +5,22 @@
  * Never crashes the session: any internal failure exits 0.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { lintFile } from "../core/lint-file.mjs";
 import { sessionStart, stopCheck } from "../core/stop-gate.mjs";
+import { cwdOrProcess, nonEmptyString, readPayload, sessionKey } from "./shared.mjs";
 
 const FILE_WRITE_TOOLS = new Set(["write_file", "edit_file"]);
-
-function readPayload() {
-	try {
-		const parsed = JSON.parse(readFileSync(0, "utf8"));
-		return parsed && typeof parsed === "object" ? parsed : {};
-	} catch {
-		return {};
-	}
-}
 
 function emit(json) {
 	process.stdout.write(`${JSON.stringify(json)}\n`);
 }
 
 function cwdOf(payload) {
-	if (typeof payload.cwd === "string" && payload.cwd.length > 0) return payload.cwd;
+	if (nonEmptyString(payload.cwd)) return payload.cwd;
 	if (Array.isArray(payload.workspacePaths) && typeof payload.workspacePaths[0] === "string" && payload.workspacePaths[0].length > 0) {
 		return payload.workspacePaths[0];
 	}
-	return gitToplevel(process.cwd()) ?? process.cwd();
+	return gitToplevel(cwdOrProcess()) ?? cwdOrProcess();
 }
 
 function gitToplevel(dir) {
@@ -43,8 +34,7 @@ function gitToplevel(dir) {
 }
 
 function sessionIdOf(payload) {
-	const raw = typeof payload.conversationId === "string" && payload.conversationId.length > 0 ? payload.conversationId : "unknown";
-	return `agy:${raw}`;
+	return sessionKey("agy", payload.conversationId);
 }
 
 function postToolUse(payload) {

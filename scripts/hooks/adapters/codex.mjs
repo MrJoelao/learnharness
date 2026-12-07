@@ -4,29 +4,20 @@
  * Maps Codex's stdin JSON (snake_case) to the normalized core inputs and core results back to Codex's protocol.
  * Never crashes the session: malformed input or any internal failure exits 0 with no output.
  */
-import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { lintFile } from "../core/lint-file.mjs";
 import { sessionStart, stopCheck } from "../core/stop-gate.mjs";
+import { cwdOrProcess, readPayload, sessionKey } from "./shared.mjs";
 
 const PATCH_HEADER = /^\*\*\* (Add File|Update File|Move to|Delete File): (.+?)\s*$/;
 const DIRECT_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit"]);
 
-function readPayload() {
-	try {
-		const parsed = JSON.parse(readFileSync(0, "utf8"));
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
 function cwdOf(payload) {
-	return typeof payload.cwd === "string" && payload.cwd !== "" ? payload.cwd : process.cwd();
+	return cwdOrProcess(payload.cwd);
 }
 
 function sessionIdOf(payload) {
-	return `codex:${typeof payload.session_id === "string" && payload.session_id !== "" ? payload.session_id : "unknown"}`;
+	return sessionKey("codex", payload.session_id);
 }
 
 /** Added, updated or moved-to paths of an apply_patch body, in order, deduplicated. Deleted files are skipped. */

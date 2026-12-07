@@ -37,7 +37,7 @@ function lintFileUnsafe({ filePath, cwd }) {
 	const root = git(path.dirname(realFile), ["rev-parse", "--show-toplevel"]);
 	if (!root) return SKIP;
 	const relative = path.relative(realpathSync(root), realFile);
-	if (relative.startsWith("..") || path.isAbsolute(relative)) return SKIP;
+	if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return SKIP;
 	// Run eslint.js through node: node_modules/.bin/eslint is a POSIX shim that spawnSync cannot run on Windows.
 	const eslint = path.join(root, "node_modules", "eslint", "bin", "eslint.js");
 	if (!existsSync(eslint)) return SKIP;

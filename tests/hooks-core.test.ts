@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
 import { lintFile } from "../scripts/hooks/core/lint-file.mjs";
-import { sessionStart, stopCheck } from "../scripts/hooks/core/stop-gate.mjs";
+import { sessionStart, statePath, stopCheck } from "../scripts/hooks/core/stop-gate.mjs";
 
 type StopResult = { action: "allow" | "block" | "warn"; reason?: string; message?: string };
 type LintResult = { status: "ok" | "skip" | "errors"; message: string };
@@ -17,8 +17,10 @@ const stopCheckTyped = stopCheck as (input: {
 	sessionId: string;
 	cwd: string;
 	verifyCommand?: string[];
+	verifyTimeoutMs?: number;
 }) => Promise<StopResult>;
 const sessionStartTyped = sessionStart as (input: { sessionId: string; cwd: string }) => void;
+const statePathTyped = statePath as (sessionId: string) => string;
 const lintFileTyped = lintFile as (input: { filePath: string; cwd: string }) => LintResult;
 
 const tmpRoots: string[] = [];
@@ -54,7 +56,7 @@ const PASS = ["node", "-e", "process.exit(0)"];
 
 after(() => {
 	for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true });
-	for (const id of sessions) fs.rmSync(path.join(os.tmpdir(), `lh-stop-verify-${id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80)}.json`), { force: true });
+	for (const id of sessions) fs.rmSync(statePathTyped(id), { force: true });
 });
 
 test("stop gate allows when no code changed", async () => {
@@ -159,9 +161,9 @@ test("stop gate state writes leave valid JSON and no temp files", async () => {
 	sessionStartTyped({ sessionId, cwd });
 	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
 	for (let i = 0; i < 2; i++) await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL });
-	const state = JSON.parse(fs.readFileSync(path.join(os.tmpdir(), `lh-stop-verify-${sessionId}.json`), "utf8"));
+	const state = JSON.parse(fs.readFileSync(statePathTyped(sessionId), "utf8"));
 	assert.equal(typeof state.roots, "object");
-	const leftovers = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(`lh-stop-verify-${sessionId}`) && name.endsWith(".tmp"));
+	const leftovers = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(path.basename(statePathTyped(sessionId))) && name.endsWith(".tmp"));
 	assert.deepEqual(leftovers, []);
 });
 
@@ -198,4 +200,120 @@ test("lintFile skips non-lintable, missing, eslint-crash and non-repo files", ()
 	tmpRoots.push(bare);
 	fs.writeFileSync(path.join(bare, "x.ts"), "x\n");
 	assert.equal(lintFileTyped({ filePath: "x.ts", cwd: bare }).status, "skip");
+});
+
+test("state file is named from a hash of the full id and ids sharing an 80-char sanitized prefix do not collide", async () => {
+	const prefix = "x".repeat(80);
+	const idA = `${prefix}-a`;
+	const idB = `${prefix}/b`;
+	assert.match(path.basename(statePathTyped(idA)), /^lh-stop-verify-[0-9a-f]{32}\.json$/);
+	assert.notEqual(statePathTyped(idA), statePathTyped(idB));
+	sessions.push(idA, idB);
+
+	const cwd = makeRepo();
+	sessionStartTyped({ sessionId: idA, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	assert.deepEqual(await stopCheckTyped({ sessionId: idA, cwd, verifyCommand: PASS }), { action: "allow" });
+	assert.equal(JSON.parse(fs.readFileSync(statePathTyped(idA), "utf8")).sessionId, idA);
+	assert.equal((await stopCheckTyped({ sessionId: idB, cwd, verifyCommand: FAIL })).action, "block");
+});
+
+test("a state whose stored sessionId differs is treated as empty", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	assert.deepEqual(await stopCheckTyped({ sessionId, cwd, verifyCommand: PASS }), { action: "allow" });
+	const file = statePathTyped(sessionId);
+	const state = JSON.parse(fs.readFileSync(file, "utf8"));
+	fs.writeFileSync(file, JSON.stringify({ ...state, sessionId: "someone-else" }));
+	assert.equal((await stopCheckTyped({ sessionId, cwd, verifyCommand: FAIL })).action, "block");
+});
+
+test("lintFile lints in-repo files whose name starts with two dots", () => {
+	const cwd = makeLintRepo(1);
+	fs.writeFileSync(path.join(cwd, "..example.ts"), "x\n");
+	assert.equal(lintFileTyped({ filePath: "..example.ts", cwd }).status, "errors");
+	const outside = path.join(path.dirname(cwd), `outside-file-${process.pid}.ts`);
+	fs.writeFileSync(outside, "x\n");
+	tmpRoots.push(outside);
+	assert.equal(lintFileTyped({ filePath: outside, cwd }).status, "skip");
+});
+
+test("sessionStart removes state files older than 7 days and keeps fresh ones", () => {
+	const cwd = makeRepo();
+	const oldFile = path.join(os.tmpdir(), `lh-stop-verify-${"0".repeat(32)}-old-test-${process.pid}.json`);
+	const freshFile = path.join(os.tmpdir(), `lh-stop-verify-${"1".repeat(32)}-fresh-test-${process.pid}.json`);
+	fs.writeFileSync(oldFile, "{}");
+	fs.writeFileSync(freshFile, "{}");
+	const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+	fs.utimesSync(oldFile, old, old);
+	try {
+		sessionStartTyped({ sessionId: newSession(), cwd });
+		assert.equal(fs.existsSync(oldFile), false);
+		assert.equal(fs.existsSync(freshFile), true);
+	} finally {
+		fs.rmSync(oldFile, { force: true });
+		fs.rmSync(freshFile, { force: true });
+	}
+});
+
+function verifyOutputCommand(text: string): string[] {
+	return ["node", "-e", `process.stdout.write(${JSON.stringify(text)}); process.exit(1)`];
+}
+
+test("stop gate block reason keeps the tail of every failing step and the summary line", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const noise = Array.from({ length: 100 }, (_, i) => `lint-noise-${i}`).join("\n");
+	const text = [
+		"[verify] start typecheck",
+		"✗ typecheck (1.0s)",
+		"[verify] start lint",
+		"✗ lint (1.0s)",
+		"",
+		"--- typecheck ---",
+		"TS2322 root cause",
+		"",
+		"--- lint ---",
+		noise,
+		"",
+		"verify: FAILED: typecheck, lint (0/2 steps passed in 2.0s)",
+		"",
+	].join("\n");
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: verifyOutputCommand(text) });
+	assert.equal(result.action, "block");
+	const reason = result.reason ?? "";
+	assert.match(reason, /--- typecheck ---\nTS2322 root cause/);
+	assert.match(reason, /--- lint ---/);
+	assert.match(reason, /lint-noise-99/);
+	assert.doesNotMatch(reason, /lint-noise-59\n/);
+	assert.match(reason, /lint-noise-60\n/);
+	assert.match(reason, /verify: FAILED: typecheck, lint/);
+});
+
+test("stop gate falls back to the last 60 lines when there are no step sections", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const text = Array.from({ length: 100 }, (_, i) => `plain-${i}`).join("\n");
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: verifyOutputCommand(text) });
+	assert.equal(result.action, "block");
+	assert.match(result.reason ?? "", /plain-99/);
+	assert.match(result.reason ?? "", /plain-40\n/);
+	assert.doesNotMatch(result.reason ?? "", /plain-39\n/);
+});
+
+test("stop gate timeout warning names the step that was running", async () => {
+	const cwd = makeRepo();
+	const sessionId = newSession();
+	sessionStartTyped({ sessionId, cwd });
+	fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 2;\n");
+	const slow = ["node", "-e", "console.log('[verify] start typecheck'); console.log('[verify] start lint'); setTimeout(() => {}, 30000)"];
+	const result = await stopCheckTyped({ sessionId, cwd, verifyCommand: slow, verifyTimeoutMs: 1500 });
+	assert.equal(result.action, "warn");
+	assert.match(result.message ?? "", /timed out while running step "lint"/);
 });

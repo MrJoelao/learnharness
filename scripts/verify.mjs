@@ -4,6 +4,11 @@
  * and tests for changed files. Runs every step, then exits 1 if any step failed.
  *
  * Usage: npm run verify [-- --skip=<step>[,<step>]]
+ *
+ * Output contract (parsed by scripts/hooks/core/stop-gate.mjs, keep stable):
+ *   `[verify] start <step>`          before each step runs
+ *   `--- <step> ---`                 header (preceded by a blank line) of each failing step's output tail
+ *   `verify: FAILED|PASSED: ...`     final summary line
  */
 import { spawn } from "node:child_process";
 import * as path from "node:path";
@@ -90,6 +95,7 @@ async function main() {
 			console.log(`- ${step.name} (skipped)`);
 			continue;
 		}
+		console.log(`[verify] start ${step.name}`);
 		const result = await runStep(step);
 		results.push(result);
 		console.log(`${result.ok ? "✓" : "✗"} ${step.name} (${result.seconds.toFixed(1)}s)`);

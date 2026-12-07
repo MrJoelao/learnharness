@@ -14,7 +14,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -23,7 +23,14 @@ const GENERATED_DOCS = /^docs\/plugin-api\//;
 const IGNORED_FILE = /(?:^|\/)next-env\.d\.ts$|^\.claude\/worktrees\//;
 const MAX_BLOCKS = 3;
 const TAIL_LINES = 60;
+const STEP_TAIL_LINES = 40;
+const TOTAL_TAIL_LINES = 200;
 const VERIFY_TIMEOUT_MS = 280_000;
+const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const STATE_FILE = /^lh-stop-verify-.*\.json$/;
+const STEP_HEADER = /^--- (\S+) ---$/;
+const SUMMARY_LINE = /^verify: (?:FAILED|PASSED)\b/;
+const START_LINE = /^\[verify\] start (\S+)$/gm;
 const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify"];
 const ALLOW = { action: "allow" };
 
@@ -32,15 +39,16 @@ function git(cwd, args) {
 	return result.status === 0 ? result.stdout : null;
 }
 
-function statePath(sessionId) {
-	const safe = String(sessionId).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
-	return path.join(os.tmpdir(), `lh-stop-verify-${safe}.json`);
+/** State file of a session: named from a hash of the full id so distinct ids never share a file. */
+export function statePath(sessionId) {
+	const hash = createHash("sha256").update(String(sessionId)).digest("hex").slice(0, 32);
+	return path.join(os.tmpdir(), `lh-stop-verify-${hash}.json`);
 }
 
-function loadState(file) {
+function loadState(file, sessionId) {
 	try {
 		const parsed = JSON.parse(readFileSync(file, "utf8"));
-		return parsed && typeof parsed === "object" ? parsed : {};
+		return parsed && typeof parsed === "object" && parsed.sessionId === String(sessionId) ? parsed : {};
 	} catch {
 		return {};
 	}
@@ -82,7 +90,7 @@ function fingerprint(root, head, changed) {
 	return hash.digest("hex");
 }
 
-function runVerify(root, command) {
+function runVerify(root, command, timeoutMs) {
 	return new Promise((resolve) => {
 		const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, shell: process.platform === "win32", stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
@@ -104,9 +112,9 @@ function runVerify(root, command) {
 			settled = true;
 			clearTimeout(timer);
 			killGroup();
-			resolve({ stdout, stderr, ...value });
+			resolve({ stdout, stderr, lastStep: lastStartedStep(stdout), ...value });
 		};
-		const timer = setTimeout(() => done({ status: null, error: new Error("timed out") }), VERIFY_TIMEOUT_MS);
+		const timer = setTimeout(() => done({ status: null, error: new Error("timed out") }), timeoutMs);
 		child.stdout.on("data", (chunk) => (stdout += chunk));
 		child.stderr.on("data", (chunk) => (stderr += chunk));
 		child.on("error", (error) => done({ status: null, error }));
@@ -114,18 +122,68 @@ function runVerify(root, command) {
 	});
 }
 
+function lastStartedStep(output) {
+	let last;
+	for (const match of output.matchAll(START_LINE)) last = match[1];
+	return last;
+}
+
+/** Splits verify output into failing-step sections (`--- <step> ---`) and the final summary line. */
+function parseSections(output) {
+	const sections = [];
+	let summary;
+	for (const line of output.split("\n")) {
+		if (SUMMARY_LINE.test(line)) {
+			summary = line;
+			continue;
+		}
+		const header = STEP_HEADER.exec(line);
+		if (header) sections.push({ name: header[1], lines: [] });
+		else if (sections.length > 0) sections.at(-1).lines.push(line);
+	}
+	return { sections, summary };
+}
+
+function failureTail(output) {
+	const { sections, summary } = parseSections(output);
+	if (sections.length === 0) return output.split("\n").slice(-TAIL_LINES).join("\n");
+	let budget = TOTAL_TAIL_LINES;
+	const parts = sections.map(({ name, lines }) => {
+		while (lines.length > 0 && lines.at(-1).trim() === "") lines.pop();
+		const shown = lines.slice(-Math.min(STEP_TAIL_LINES, Math.max(budget, 0)));
+		budget -= shown.length;
+		const omitted = lines.length - shown.length;
+		return `--- ${name} ---${omitted > 0 ? `\n... (${omitted} earlier lines omitted)` : ""}\n${shown.join("\n")}`;
+	});
+	return `${parts.join("\n\n")}${summary ? `\n\n${summary}` : ""}`;
+}
+
+function cleanupOldState() {
+	try {
+		const cutoff = Date.now() - STATE_MAX_AGE_MS;
+		for (const name of readdirSync(os.tmpdir())) {
+			if (!STATE_FILE.test(name)) continue;
+			try {
+				const file = path.join(os.tmpdir(), name);
+				if (statSync(file).mtimeMs < cutoff) rmSync(file, { force: true });
+			} catch {}
+		}
+	} catch {}
+}
+
 function loadContext(sessionId, cwd) {
 	const root = git(cwd, ["rev-parse", "--show-toplevel"])?.trim();
 	if (!root) return undefined;
 	const head = git(root, ["rev-parse", "HEAD"])?.trim();
 	if (!head) return undefined;
-	const file = statePath(sessionId ?? "unknown");
-	const loaded = loadState(file);
+	const id = String(sessionId ?? "unknown");
+	const file = statePath(id);
+	const loaded = loadState(file, id);
 	const roots = loaded.roots && typeof loaded.roots === "object" ? loaded.roots : {};
 	const entry = roots[root] && typeof roots[root].refs === "object" ? roots[root] : undefined;
 	const refs = { ...entry?.refs };
 	const ref = git(root, ["symbolic-ref", "-q", "HEAD"])?.trim() || `HEAD@${head}`;
-	const persist = (refState) => saveState(file, { roots: { ...roots, [root]: { lastRef: ref, refs: { ...refs, [ref]: refState } } } });
+	const persist = (refState) => saveState(file, { sessionId: id, roots: { ...roots, [root]: { lastRef: ref, refs: { ...refs, [ref]: refState } } } });
 	return { root, head, entry, refs, ref, persist };
 }
 
@@ -135,13 +193,14 @@ function loadContext(sessionId, cwd) {
  */
 export function sessionStart({ sessionId, cwd }) {
 	try {
+		cleanupOldState();
 		const ctx = loadContext(sessionId, cwd);
 		if (ctx && ctx.entry === undefined) ctx.persist({ baselineHead: ctx.head });
 	} catch {}
 }
 
 /**
- * @param {{ sessionId?: string, cwd: string, verifyCommand?: string[] }} input
+ * @param {{ sessionId?: string, cwd: string, verifyCommand?: string[], verifyTimeoutMs?: number }} input
  * @returns {Promise<{ action: "allow" | "block" | "warn", reason?: string, message?: string }>}
  */
 export async function stopCheck(input) {
@@ -152,7 +211,7 @@ export async function stopCheck(input) {
 	}
 }
 
-async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_COMMAND }) {
+async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_COMMAND, verifyTimeoutMs = VERIFY_TIMEOUT_MS }) {
 	const ctx = loadContext(sessionId, cwd);
 	if (!ctx) return ALLOW;
 	const { root, head, entry, refs, ref, persist } = ctx;
@@ -187,9 +246,10 @@ async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_
 		return { action: "warn", message: "Stop hook: node_modules is missing in this checkout, so `npm run verify` cannot run. Run `npm ci`, then `npm run verify`." };
 	}
 
-	const result = await runVerify(root, verifyCommand);
+	const result = await runVerify(root, verifyCommand, verifyTimeoutMs);
 	if (result.error || result.status === null) {
-		return { action: "warn", message: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}). Run it manually.` };
+		const running = result.lastStep ? ` while running step "${result.lastStep}"` : "";
+		return { action: "warn", message: `Stop hook: could not complete \`npm run verify\` (${result.error?.message ?? "killed"}${running}). Run it manually.` };
 	}
 	if (result.status === 0) {
 		persist({ baselineHead: state.baselineHead, passFp: fp, passHead: head, blocks: 0 });
@@ -197,7 +257,7 @@ async function stopCheckUnsafe({ sessionId, cwd, verifyCommand = DEFAULT_VERIFY_
 	}
 
 	const output = `${result.stdout}${result.stderr}`.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trimEnd();
-	const tail = output.split("\n").slice(-TAIL_LINES).join("\n");
+	const tail = failureTail(output);
 	const blocks = Number(state.blocks) || 0;
 	persist({ ...state, failFp: fp, blocks: blocks + 1 });
 	return {

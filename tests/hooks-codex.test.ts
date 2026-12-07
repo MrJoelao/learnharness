@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
+import { statePath } from "../scripts/hooks/core/stop-gate.mjs";
 import { editedPaths, extractPatchPaths, handlePostToolUse, handleStop } from "../scripts/hooks/adapters/codex.mjs";
 
 type LintResult = { status: "ok" | "skip" | "errors"; message: string };
@@ -145,5 +146,5 @@ test("stop subprocess: failing verify blocks with Codex JSON, passing verify is 
 	fs.writeFileSync(path.join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	fs.writeFileSync(path.join(repo, "a.ts"), "export const a = 3;\n");
 	assert.equal(run(["stop"], payload, env).stdout, "");
-	fs.rmSync(path.join(os.tmpdir(), `lh-stop-verify-codex_${sid.replace(/[^A-Za-z0-9_-]/g, "_")}.json`), { force: true });
+	fs.rmSync(statePath(`codex:${sid}`), { force: true });
 });

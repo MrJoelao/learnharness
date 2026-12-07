@@ -4,25 +4,16 @@
  * Maps Claude's stdin JSON to the normalized core inputs and core results back to Claude's protocol.
  * Never crashes the session: any internal failure exits 0.
  */
-import { readFileSync } from "node:fs";
 import { lintFile } from "../core/lint-file.mjs";
 import { sessionStart, stopCheck } from "../core/stop-gate.mjs";
-
-function readPayload() {
-	try {
-		const parsed = JSON.parse(readFileSync(0, "utf8"));
-		return parsed && typeof parsed === "object" ? parsed : {};
-	} catch {
-		return {};
-	}
-}
+import { cwdOrProcess, readPayload, sessionKey } from "./shared.mjs";
 
 function emit(json) {
 	process.stdout.write(`${JSON.stringify(json)}\n`);
 }
 
 function cwdOf(payload) {
-	return typeof payload.cwd === "string" ? payload.cwd : process.cwd();
+	return cwdOrProcess(payload.cwd);
 }
 
 function postToolUse(payload) {
@@ -35,7 +26,7 @@ function postToolUse(payload) {
 }
 
 async function stop(payload) {
-	const result = await stopCheck({ sessionId: payload.session_id ?? "unknown", cwd: cwdOf(payload) });
+	const result = await stopCheck({ sessionId: sessionKey("claude", payload.session_id), cwd: cwdOf(payload) });
 	if (result.action === "block") emit({ decision: "block", reason: result.reason });
 	else if (result.action === "warn") emit({ systemMessage: result.message });
 	return 0;
@@ -46,7 +37,7 @@ async function main() {
 	const payload = readPayload();
 	if (event === "post-tool-use") return postToolUse(payload);
 	if (event === "session-start") {
-		sessionStart({ sessionId: payload.session_id ?? "unknown", cwd: cwdOf(payload) });
+		sessionStart({ sessionId: sessionKey("claude", payload.session_id), cwd: cwdOf(payload) });
 		return 0;
 	}
 	if (event === "stop") return stop(payload);

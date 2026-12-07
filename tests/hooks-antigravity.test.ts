@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
+import { statePath } from "../scripts/hooks/core/stop-gate.mjs";
 
 const ADAPTER = path.resolve("scripts/hooks/adapters/antigravity.mjs");
 const tmpRoots: string[] = [];
@@ -56,8 +57,7 @@ function newConversationId(): string {
 }
 
 function stateFileFor(sessionId: string): string {
-	const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
-	return path.join(os.tmpdir(), `lh-stop-verify-${safe}.json`);
+	return statePath(sessionId);
 }
 
 function runAdapter(
