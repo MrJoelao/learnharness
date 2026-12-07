@@ -22,11 +22,17 @@ Concretely: first investigate and plan rigorously (asking the user design questi
 
 Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-security.md`](docs/electron-security.md) first. Skip it for any other change.
 
+ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: true`, `contextIsolation: false`, `webSecurity: false` or `sandbox: false`. A further rule, `lh/electron-open-external`, is being added in parallel: it allows `shell.openExternal` only inside the functions on its allow list in `eslint.config.mjs`. Do not widen that list to get green.
+
 # Verify your work
 
-`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs `typecheck`, `lint`, `check:generated` and `test:changed`, keeps going after a failure, and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
+`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
-- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed file, it prints a hint and exits 0. Green does not mean tested: run the area script for the code you touched.
+- `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
+- `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this.
+- `--skip=<step>[,<step>]` skips named steps.
+- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. A lock whose holder is dead, or older than 30 minutes, is taken over.
+- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed source file, it prints `[test:changed] no matching tests for: ...` and exits 0. Green does not mean tested: run the area script for the code you touched.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
 
 | Area | Script |
@@ -42,12 +48,12 @@ Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-se
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It starts its own `next dev` and takes up to ~2.5 min (run with a long command timeout ≥ 300s; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify`; CI runs it.
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
 
 ## Automatic checks
 
-Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify` and sends the failures back. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning.
+Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify -- --failures-only` and sends the failures back, each failing step with its own tail. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning.
 
 | Agent | Config | Per-file lint | Stop gate | Notes |
 | --- | --- | --- | --- | --- |
@@ -59,24 +65,43 @@ Claude Code, Codex and Antigravity run the same two hooks. After an edit, ESLint
 - Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
 - The Codex and Antigravity hook commands run through POSIX `sh` (Linux, macOS, WSL or Git Bash). Claude Code's hooks call `node` directly.
 - Without `node_modules`, per-file lint is skipped and the Stop hook warns instead of blocking. Run `npm ci`.
+- If verify hits the Stop hook's 280 s limit, the hook warns and names the step that was running, so run that step yourself.
+- The Stop hook keeps its per-session state in `lh-stop-verify-<hash>.json` in the OS temp dir. The name is a hash of the session id. Files older than 7 days are deleted at session start.
+- `npm run hooks:doctor` checks that hooks can run in this checkout: git and a work tree, the Node version against `engines.node`, POSIX `sh`, `node_modules/.bin`, ESLint, that each agent config parses and points at existing adapters, and a session-start dry run per adapter. It is read-only and exits 1 when a required check fails. Run it when a hook seems silent.
 - Hook logic lives in `scripts/hooks/core/` (`lint-file.mjs`, `stop-gate.mjs`). The files in `scripts/hooks/adapters/` only translate each agent's payloads, so change behavior in core.
 
 # Generated files
 
 `docs/plugin-api/` is generated. Never edit it by hand. Run `npm run generate:plugin-api` and commit the result. `npm run check:generated` fails when the committed files drift.
 
-# Lint baseline
+# Lint baseline and ratchet
 
-ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import law, React hooks rules, `lh/pill-class` and `lh/theme-tokens`. Existing violations are frozen in `eslint-suppressions.json`.
+ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import law, React hooks rules, `lh/pill-class` and `lh/theme-tokens`. Existing violations are frozen in `eslint-suppressions.json`. `reportUnusedDisableDirectives` is an error, so a stale `eslint-disable` fails lint.
 
 - Never add entries to `eslint-suppressions.json`. Do not run `eslint --suppress-all` or `--suppress-rule` to silence new code.
 - After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
 - Never add `eslint-disable` comments to get around these rules without the user's approval.
 
+`npm run check:ratchet` (`scripts/check-ratchet.mjs`, the `ratchet` verify step) fails when a debt marker count grows in any file that differs from the merge-base with `dev`. It counts per file:
+
+- entries in `eslint-suppressions.json`
+- `eslint-disable` comments that name `lh/*` or `react-hooks/*`, or name no rule
+- `@ts-expect-error` and `@ts-ignore`
+- skipped and todo tests
+- `any` types, found with the TypeScript AST (markers inside strings do not count)
+
+The base is `--base <ref>`, else `LH_RATCHET_BASE`, else the merge-base with `origin/dev`, else with `dev`. With no base it warns and exits 0. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
+
+Never suppress, disable or skip to get green. Fix the cause: the lint error, the type error, the failing test. A test that only applies to one platform returns early (`if (IS_WINDOWS) return;`) instead of using `skip`, because the ratchet counts every skip.
+
+# Plugin checks
+
+`npm run check:plugins` (`scripts/check-plugins.mjs`, the `plugins` verify step) validates the plugins under `plugins/` and `examples/plugins/` that differ from the same base as the ratchet. `--all` validates every plugin; `--base <ref>` overrides the base. Before validating, it runs `plugins:build-core` when a `plugins/*` plugin is in scope, and `npm run build` in each non-core `plugins/*` package that has a `build` script. Exit 1 on any failure.
+
 # Tests and fixtures
 
 - Never hand-edit golden fixtures to make a test pass. See [`tests/fixtures/golden-data/README.md`](tests/fixtures/golden-data/README.md).
-- Never delete or skip a failing test to get green. Ask the user.
+- Never delete or skip a failing test to get green. Ask the user. `check:ratchet` fails on new skips.
 
 # Code map
 

@@ -44,7 +44,9 @@ SCRATCH=/tmp/lh-run.V2wR5j
 
 Keep `SCRATCH`; you need it to stop. On failure it prints the tail of `server.log`; still run `stop` on that `SCRATCH`.
 
-`--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Study Hub or plugin-view work. It never copies a real profile or auth file. The old `dev:test-ui` script is retired; do not use it.
+`--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Study Hub or plugin-view work. It never copies a real profile or auth file. The `dev:test-ui` npm script is gone; this flag replaces it.
+
+Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `check.mjs` exits 1 on `/study-hub`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
 
 The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TELEMETRY_DISABLED`) is defined once in `scripts/isolated-env.mjs`, shared with `tests/e2e/harness.ts`; `node scripts/isolated-env.mjs --data-dir D --auth-file F` prints it as `export` lines.
 
@@ -65,7 +67,7 @@ node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" / 
 node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" --steps steps.mjs /
 ```
 
-For each route it loads the page, waits for network idle, runs the optional steps module, takes a full-page screenshot and prints a JSON report: `status`, `finalUrl`, `consoleErrors`, `pageErrors`, `failedRequests`, `badResponses` (HTTP 400 and up) and `ignored`. It exits 1 if anything outside `ignored` was recorded. Known noise on a keyless instance is ignored by default: `/favicon.ico` 404 and `/api/stt/token` 503 (no Deepgram key). Add more with `--ignore REGEX`.
+For each route it loads the page, waits for network idle, runs the optional steps module, takes a full-page screenshot and prints a JSON report: `status`, `finalUrl`, `consoleErrors`, `pageErrors`, `failedRequests`, `badResponses` (HTTP 400 and up), `inAppErrors` and `ignored`. It exits 1 if anything outside `ignored` was recorded. Known noise on a keyless instance is ignored by default: `/favicon.ico` 404 and `/api/stt/token` 503 (no Deepgram key). Add more with `--ignore REGEX`.
 
 Put the real interaction in a steps module, not just a page load. Keep it outside the repo (for example in `$SCRATCH`):
 
@@ -82,7 +84,7 @@ export default async (page, route) => {
 
 What to check:
 
-- Open every screenshot and look at it. In-app error states do not reach the console: on the sample modes, two Study Hub cards render "Plugin Error" while the report is clean.
+- Open every screenshot and look at it. `check.mjs` also scans the page body for "Plugin Error" and reports each hit in `inAppErrors`, naming the plugin, mode and test id. Other in-app error text is not scanned, so the screenshot still matters.
 - `finalUrl`: some routes redirect. `/settings` redirects to `/chat/new`; Settings is a dialog opened from the sidebar or `mod+,`.
 - Wait for the end state (text present, spinner gone), not just for an element to exist, or you screenshot a loading or half-faded frame.
 - The Next dev badge ("Compiling...") can sit over the bottom-left sidebar on first visits; reload or wait if it hides what you need.
