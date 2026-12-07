@@ -38,10 +38,12 @@
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",
 		"generate:plugin-api": "node scripts/build-plugin-types.mjs && node scripts/build-plugin-api-reference.mjs dist/plugin-sdk docs/plugin-api",
 		"check:generated": "node scripts/check-generated.mjs",
+		"check:ratchet": "node scripts/check-ratchet.mjs",
+		"check:plugins": "node scripts/check-plugins.mjs",
+		"hooks:doctor": "node scripts/hooks/doctor.mjs",
 		"verify": "node scripts/verify.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh",
-		"dev:test-ui": "bash scripts/dev-test-ui.sh",
 		"desktop:dist": "rm -rf dist .next/standalone && npm run build && node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && node scripts/smoke-server.mjs && DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer} APPLE_KEYCHAIN_PROFILE=LH_NOTARY APPLE_TEAM_ID=JS6XN22HY6 electron-builder --mac --arm64",
 		"desktop:dist:linux": "rm -rf dist .next/standalone && npm run build && node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && node scripts/smoke-server.mjs && electron-builder --linux AppImage"
 	},

@@ -5,7 +5,7 @@
  * Usage:
  *   node scripts/check-plugins.mjs [--all] [--base <ref>]
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -144,7 +144,56 @@ export function parseArgs(argv) {
 	return { all, base };
 }
 
-export function runCheckPlugins(argv = process.argv.slice(2), cwd = DEFAULT_ROOT) {
+function buildCorePlugins(cwd) {
+	console.log("[check:plugins] building core plugins (npm run plugins:build-core)");
+	const result = spawnSync("npm", ["run", "plugins:build-core"], {
+		cwd,
+		encoding: "utf8",
+		shell: process.platform === "win32",
+	});
+	if (result.status === 0) return true;
+	const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trimEnd().split("\n").slice(-30).join("\n");
+	console.error(`[check:plugins] error: core plugin build failed (npm run plugins:build-core exited ${result.status ?? result.error?.message}); cannot validate plugins/*`);
+	if (output) console.error(output);
+	return false;
+}
+
+function readCoreIds(cwd) {
+	try {
+		const ids = JSON.parse(fs.readFileSync(path.join(cwd, "core-plugins.json"), "utf8"));
+		return Array.isArray(ids) ? ids : [];
+	} catch {
+		return [];
+	}
+}
+
+/** Non-core plugins/* packages build into their own dist/ (the installable package), which is what gets validated. */
+function buildStandalonePlugin(cwd, dir) {
+	const pkgFile = path.join(cwd, dir, "package.json");
+	if (!fs.existsSync(pkgFile)) return { ok: true, validateDir: dir };
+	let hasBuild = false;
+	try {
+		hasBuild = typeof JSON.parse(fs.readFileSync(pkgFile, "utf8")).scripts?.build === "string";
+	} catch {
+		/* validatePlugin reports the broken package */
+	}
+	if (!hasBuild) return { ok: true, validateDir: dir };
+	console.log(`[check:plugins] building ${dir} (npm run build)`);
+	const result = spawnSync("npm", ["--prefix", path.join(cwd, dir), "run", "build"], {
+		encoding: "utf8",
+		shell: process.platform === "win32",
+	});
+	if (result.status !== 0) {
+		const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trimEnd().split("\n").slice(-30).join("\n");
+		console.error(`[check:plugins] error: build of ${dir} failed (exit ${result.status ?? result.error?.message}); run npm run plugins:setup if its dependencies are missing`);
+		if (output) console.error(output);
+		return { ok: false, validateDir: dir };
+	}
+	const dist = `${dir}/dist`;
+	return { ok: true, validateDir: fs.existsSync(path.join(cwd, dist, "manifest.json")) ? dist : dir };
+}
+
+export function runCheckPlugins(argv = process.argv.slice(2), cwd = DEFAULT_ROOT, options = {}) {
 	const { all, base } = parseArgs(argv);
 	const allPluginDirs = getPluginDirs(cwd);
 
@@ -170,9 +219,24 @@ export function runCheckPlugins(argv = process.argv.slice(2), cwd = DEFAULT_ROOT
 		return 0;
 	}
 
+	if (options.build !== false && targets.some((dir) => dir.startsWith("plugins/")) && !buildCorePlugins(cwd)) {
+		return 1;
+	}
+
+	const coreIds = new Set(readCoreIds(cwd));
 	let anyFailed = false;
 	for (const dir of targets) {
-		const result = validatePlugin(path.join(cwd, dir));
+		let validateDir = dir;
+		if (options.build !== false && dir.startsWith("plugins/") && !coreIds.has(dir.slice("plugins/".length))) {
+			const built = buildStandalonePlugin(cwd, dir);
+			if (!built.ok) {
+				console.log(`[check:plugins] ${dir}: FAIL (build failed)`);
+				anyFailed = true;
+				continue;
+			}
+			validateDir = built.validateDir;
+		}
+		const result = validatePlugin(path.join(cwd, validateDir));
 		const status = result.ok ? "PASS" : "FAIL";
 		console.log(`[check:plugins] ${dir}: ${status} (${result.errors} errors, ${result.warnings} warnings)`);
 		if (!result.ok) anyFailed = true;

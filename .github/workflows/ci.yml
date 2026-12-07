@@ -18,21 +18,22 @@ env:
 
 jobs:
   quality:
-    name: Typecheck, tests, lint
+    name: Verify (typecheck, lint, generated, ratchet, plugins, tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
       - run: npm ci
       - run: npm run plugins:setup
-      - run: npm run typecheck
-      - run: npm run check:generated
-      - run: npm test
-      - run: npm run lint
+      - name: Fetch dev for ratchet and plugin base
+        run: git fetch --no-tags origin dev:refs/remotes/origin/dev || echo "origin/dev not fetchable; ratchet/plugins will fall back"
+      - run: npm run verify -- --full
 
   e2e:
     name: E2E smoke

@@ -78,18 +78,28 @@ describe("check-plugins", () => {
 			const base = resolveBaseRef(null, tmp);
 			assert.ok(base);
 			assert.equal(getChangedPaths(base, tmp).length, 0);
-			assert.equal(runCheckPlugins([], tmp), 0);
+			assert.equal(runCheckPlugins([], tmp, { build: false }), 0);
 
 			// Untracked file inside plugin alpha
 			fs.writeFileSync(path.join(tmp, "plugins/alpha/extra.js"), "export const x = 1;\n");
-			assert.equal(runCheckPlugins([], tmp), 0);
+			assert.equal(runCheckPlugins([], tmp, { build: false }), 0);
 
 			// Break manifest in plugins/alpha -> should fail with exit code 1
 			fs.writeFileSync(path.join(tmp, "plugins/alpha/manifest.json"), "{ invalid json");
-			assert.equal(runCheckPlugins([], tmp), 1);
+			assert.equal(runCheckPlugins([], tmp, { build: false }), 1);
 
 			// Missing base ref returns 0 with warning
-			assert.equal(runCheckPlugins(["--base", "nonexistent-ref-12345"], tmp), 0);
+			assert.equal(runCheckPlugins(["--base", "nonexistent-ref-12345"], tmp, { build: false }), 0);
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("fails with a clear message when the core plugin build fails", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-build-"));
+		try {
+			writeValidPlugin(tmp, "plugins/alpha", "alpha");
+			assert.equal(runCheckPlugins(["--all"], tmp), 1);
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

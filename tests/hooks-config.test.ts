@@ -217,23 +217,21 @@ function assertHookOutput(hook: Hook, stdout: string): void {
 }
 
 for (const agent of AGENTS) {
-	test(
-		`${agent}: each configured command runs for real in a temp repo and allows`,
-		{ skip: IS_WINDOWS ? "hook commands run through POSIX sh" : false },
-		() => {
-			const fixture = makeFixture();
-			const sid = `lh-config-${agent}-${process.pid}-${Date.now()}`;
-			sessionIds.push(sid);
-			for (const event of ORDERED_EVENTS) {
-				const hooks = loadHooks(agent).filter((hook) => hook.event === event);
-				assert.ok(hooks.length > 0, `${agent} has no ${event} hook`);
-				for (const hook of hooks) {
-					const res = runHook(hook, fixture, payloadFor(agent, event, fixture.repo, sid));
-					assert.equal(res.status, 0, `${agent} ${event} exited ${res.status}\n${res.stderr}`);
-					assertHookOutput(hook, res.stdout);
-				}
+	test(`${agent}: each configured command runs for real in a temp repo and allows`, () => {
+		// Hook commands run through POSIX sh, which Windows lacks.
+		if (IS_WINDOWS) return;
+		const fixture = makeFixture();
+		const sid = `lh-config-${agent}-${process.pid}-${Date.now()}`;
+		sessionIds.push(sid);
+		for (const event of ORDERED_EVENTS) {
+			const hooks = loadHooks(agent).filter((hook) => hook.event === event);
+			assert.ok(hooks.length > 0, `${agent} has no ${event} hook`);
+			for (const hook of hooks) {
+				const res = runHook(hook, fixture, payloadFor(agent, event, fixture.repo, sid));
+				assert.equal(res.status, 0, `${agent} ${event} exited ${res.status}\n${res.stderr}`);
+				assertHookOutput(hook, res.stdout);
 			}
-			assert.equal(fs.existsSync(fixture.marker), false, `${agent}: a Stop in the temp repo ran npm run verify`);
-		},
-	);
+		}
+		assert.equal(fs.existsSync(fixture.marker), false, `${agent}: a Stop in the temp repo ran npm run verify`);
+	});
 }

@@ -31,7 +31,7 @@ const STATE_FILE = /^lh-stop-verify-.*\.json$/;
 const STEP_HEADER = /^--- (\S+) ---$/;
 const SUMMARY_LINE = /^verify: (?:FAILED|PASSED)\b/;
 const START_LINE = /^\[verify\] start (\S+)$/gm;
-const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify"];
+const DEFAULT_VERIFY_COMMAND = ["npm", "run", "verify", "--", "--failures-only"];
 const ALLOW = { action: "allow" };
 
 function git(cwd, args) {
