@@ -339,11 +339,6 @@ jobs:
           esac
           node scripts/smoke-provider-runtime.mjs --standalone "$payload"
           node scripts/smoke-provider-runtime.mjs --standalone "$payload" --runtime "$runtime"
-      - name: TEMP diagnose browser-service (Windows)
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        timeout-minutes: 10
-        run: node scripts/diag-browser-service.mjs dist/win-unpacked/LearnHarness-forked.exe
       # The browser-service handshake has flaked on CI runners; one retry, then fail.
       - name: Exercise packaged demo runtime (own Electron, no system Chrome)
         run: |
