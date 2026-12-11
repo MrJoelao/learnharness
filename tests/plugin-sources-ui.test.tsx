@@ -7,7 +7,7 @@ import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
-import { PluginsSection } from "../components/settings/plugins-section.tsx";
+import { PluginsPage } from "../components/settings/plugins/plugins-page.tsx";
 import {
 	_resetPluginSourcesSettingsForTest,
 	resetPluginSources,
@@ -140,7 +140,7 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-describe("usePluginSourcesSettings & PluginRepositoriesSection", () => {
+describe("usePluginSourcesSettings & the Advanced repositories block", () => {
 	it("loads default repositories, preserves explicit [], and reacts to onSettingsSaved('pluginSources')", async () => {
 		const f = await setupDom({ version: 1 });
 		let observed: PluginSourceRepo[] = [];
@@ -176,7 +176,7 @@ describe("usePluginSourcesSettings & PluginRepositoriesSection", () => {
 
 	it("supports adding, toggling, removing (including default to []), validation errors, and restoring default", async () => {
 		const f = await setupDom({ version: 1 });
-		await f.render(<PluginsSection origin="community" />);
+		await f.render(<PluginsPage target={{ view: "advanced" }} />);
 
 		const section = f.dom.document.querySelector('[data-testid="plugin-repositories"]');
 		assert.ok(section, "plugin-repositories subsection renders for community");

@@ -105,7 +105,7 @@ installation, root-manifest fallback or automatic community updater. Build clean
 never reach sibling data or follow symlinked/misplaced data inside build output.
 
 The website repository owns the public community catalog and its pinned release metadata.
-Browse reads `https://learnharness.ai/community-plugins.json` (schema version 1);
+The Available list in Settings → Plugins reads `https://learnharness.ai/community-plugins.json` (schema version 1);
 there is no app-side listing seed. The app's parser and Core ID list define the
 consumer contract: `tsx scripts/sync-community-catalog.ts [--check] <website-checkout>`
 validates the feed in place and generates the website's `plugins/catalog-contract.js`
@@ -117,12 +117,13 @@ is newer than the installed app. Compatibility selection is separate. Sync never
 copies or changes listing data. The website maintainer README documents curation
 and publication.
 
-Browse chooses the highest compatible listed release and refetches the catalog before
+Install chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
 [plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
-restart before explicit Enable. Delisting affects later catalog installs, not existing
+restart before explicit Enable. An installed plugin's detail page shows "Update to vX"
+when the catalog offers a newer compatible release. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
 
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
@@ -145,14 +146,17 @@ Releases without `readme` retain the transitional website snapshot at
 these snapshots do not enable image fetching. Documentation failure never blocks install.
 
 Catalog Uninstall removes only the verified, unchanged build of a disabled community
-plugin. The host retains its catalog provenance and disabled choice; a directory left
+plugin. Uninstall on an installed plugin's detail page asks for confirmation, turns the
+plugin off, then uninstalls it. The host retains its catalog provenance and disabled choice; a directory left
 with saved data but no build is not an installed plugin. Installing the same catalog
 source again publishes a new `dist/` alongside retained data, never overwriting sibling
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
-by the catalog. With Restricted mode off, Installed exposes local uninstall eligibility
-without fetching the remote catalog, including if a listing is removed or the feed is
-unavailable. Restricted mode hides Installed and Browse for this release.
+by the catalog. An installed plugin's detail page offers Uninstall without fetching the
+remote catalog, including if a listing is removed or the feed is unavailable. In
+Restricted mode the Installed list still shows community plugins, dimmed with their
+toggles disabled, and Available shows only the Restricted mode banner without fetching
+the catalog.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions. Publication is serialized within one host, not across processes or
@@ -195,10 +199,12 @@ resolves, `onOpenView` asks `/api/plugin-pages` for the plugin's one sidebar lis
 (organization key `plugin-page:<id>`). The entry is host metadata only and calls no
 plugin code, and deleting it leaves the plugin and its data alone.
 Async action
-busy/repeat/error handling is host-owned. Each enabled plugin has its own Settings page;
-package management is split between Settings → Core plugins and Community plugins.
-Core management omits installation/trust preambles, directory, refresh and routine
-versions; community management retains them and shows reserved-ID conflicts.
+busy/repeat/error handling is host-owned. Settings → Plugins lists Core and community
+plugins together; each plugin's detail page holds its toggle, entry point and, while it
+is enabled, its own settings. Community rows carry a "Community" badge. The list
+header's Refresh, Open plugins folder and Advanced apply to community plugins, and the
+list shows reserved-ID conflicts. Advanced holds Restricted mode, plugin repositories,
+the authoring skill download and manual installation steps.
 
 `ctx.ui` exposes controlled helpers rather than React/private component access.
 Handles shallow-update props, dispose idempotently and follow their mount signals.

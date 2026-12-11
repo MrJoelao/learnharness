@@ -33,7 +33,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon, type LucideIcon } from "lucide-react";
+import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon, type LucideIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import { useOptionalServerEvent } from "@/components/server-events";
@@ -61,9 +61,7 @@ import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
-import { PluginsSection } from "./plugins-section.tsx";
-import { PluginSettingsPage } from "./plugin-settings-page.tsx";
-import { usePlugins } from "@/components/plugins";
+import { PluginsPage, type PluginsView } from "./plugins/plugins-page.tsx";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 import { StudyTimeSection } from "./study-time-section.tsx";
@@ -82,7 +80,11 @@ const SECTIONS = [
 	{ id: "sync", label: "Sync", icon: CloudIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "plugins:available" | `plugin:${string}`;
+
+/** Plugin deep links land on the Plugins section with that plugin open. */
+const pluginsViewFor = (section: SectionId): PluginsView => section.startsWith("plugin:") ? { view: "detail", id: section.slice("plugin:".length) } : section === "plugins:available" ? { view: "list", filter: "available" } : { view: "list" };
+const sectionFor = (section: SectionId): SectionId => section.startsWith("plugin:") || section === "plugins:available" ? "plugins" : section;
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -203,7 +205,6 @@ export function SettingsDialogBody({
 	const inheritedWriteOrder = useContext(WriteOrderContext);
 	const standaloneWriteOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, pendingWrites: 0, inflight: new Set(), listeners: new Set() });
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
-	const { snapshot } = usePlugins();
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
 		undefined,
 	);
@@ -241,32 +242,24 @@ export function SettingsDialogBody({
 			window.removeEventListener(MENU_CLOSE_EVENT, onClose);
 		};
 	}, []);
-	const [active, setActive] = useState<SectionId>(initialSection);
+	const [active, setActive] = useState<SectionId>(() => sectionFor(initialSection));
+	const [pluginsTarget, setPluginsTarget] = useState<PluginsView>(() => pluginsViewFor(initialSection));
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
 	// picker itself died with wave 7, the mechanism is general) changes
 	// initialSection under our feet — follow it, or the link silently does
 	// nothing.
 	useEffect(() => {
-		setActive(initialSection);
+		setActive(sectionFor(initialSection));
+		setPluginsTarget(pluginsViewFor(initialSection));
 	}, [initialSection, navigationRequest]);
-
-	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled);
-	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
-	const activePlugin = enabledPlugins.find(plugin => plugin.info.id === activePluginId);
-	// Keep a deep link pending while discovery loads. Once discovery settles,
-	// disabled/uninstalled destinations return to management, never stale DOM.
-	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
-	useEffect(() => {
-		if (missingPlugin) setActive(management);
-	}, [missingPlugin, management]);
-	const selected = missingPlugin ? management : active;
+	const selectSection = (id: SectionId) => {
+		setActive(id);
+		if (id === "plugins") setPluginsTarget({ view: "list" });
+	};
 	const navSections: { id: SectionId; label: string; icon?: LucideIcon }[] = [
 		...SECTIONS,
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
-		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: plugin.info.manifest?.name ?? plugin.info.id })),
+		{ id: "plugins", label: "Plugins", icon: PuzzleIcon },
 	];
 
 	// A save may finish after its original dialog closes. Publish its
@@ -469,18 +462,17 @@ export function SettingsDialogBody({
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
-								aria-current={selected === s.id}
+								aria-current={active === s.id}
 								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
-									selected === s.id
+									active === s.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent hover:text-foreground"
 								}`}
-								onClick={() => setActive(s.id)}
+								onClick={() => selectSection(s.id)}
 							>
 								{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
 								<span className="min-w-0">{s.label}</span>
 							</button>
-							{s.id === "plugins" && <hr className="my-2 border-border" />}
 						</div>
 					))}
 				</nav>
@@ -496,7 +488,7 @@ export function SettingsDialogBody({
 					className="min-w-0 flex-1 overflow-y-auto overscroll-contain"
 					data-testid="settings-content"
 				>
-					{error && !activePluginId && selected !== "plugins" && selected !== "core-plugins" && (
+					{error && active !== "plugins" && (
 						<p
 							role="alert"
 							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
@@ -505,9 +497,7 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} onEntryPointChange={record ? setPluginEntryPoint : undefined} />
-						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
+					{active === "plugins" ? <PluginsPage target={pluginsTarget} onEntryPointChange={record ? setPluginEntryPoint : undefined} />
 								: record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
 							Loading settings…

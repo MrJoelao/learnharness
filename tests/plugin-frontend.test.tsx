@@ -8,10 +8,10 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { parseHTML } from "linkedom";
 import { PluginFrontendManager, pluginAssetUrl, pluginViewPath, type PluginHost } from "../components/plugin-manager.ts";
-import { createPluginWindowOwner, importPluginModule, PluginsProvider } from "../components/plugins.tsx";
+import { createPluginWindowOwner, importPluginModule, PluginsContext, PluginsProvider } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
-import { PluginsSection } from "../components/settings/plugins-section.tsx";
+import { PluginsPage } from "../components/settings/plugins/plugins-page.tsx";
 import type { PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo, ServerEvent } from "../src/core/index.ts";
 
 function deferred<T>() {
@@ -688,28 +688,13 @@ describe("plugin frontend surface and native importer", () => {
 			await act(async () => { root.render(<React.StrictMode><AppRouterContext.Provider value={router}><PathnameContext.Provider value="/plugins/fixture/overview"><ServerEventsProvider connect={connect}><PluginsProvider><SettingsDialogBody initialSection="plugins" onClose={() => {}} /></PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></React.StrictMode>); });
 			assert.equal(activated, 1); assert.equal(activeSources, 1); assert.equal(settingsMounts, 0);
 			assert.ok(!document.body.textContent?.includes("/fixture/writable/plugins"));
-			const ids = [...document.querySelectorAll('[data-testid]')].map(node => node.getAttribute("data-testid"));
-			assert.ok(ids.indexOf("plugin-authoring-help") < ids.indexOf("group-installed-plugins"));
-			assert.ok(ids.indexOf("group-installed-plugins") < ids.indexOf("plugin-fixture"));
-			const installed = document.querySelector('[data-testid="group-installed-plugins"]')!;
-			assert.equal(installed.querySelector("h3")?.textContent, "Installed plugins");
+			const installed = document.querySelector('[data-testid="plugins-installed-list"]')!;
+			const section = document.querySelector('[data-testid="section-plugins"]')!;
 			const fixtureRow = document.querySelector('[data-testid="plugin-fixture"]')!;
 			assert.ok(installed.contains(fixtureRow));
-			const metadata = fixtureRow.querySelector('[data-testid="community-plugin-metadata"]')!;
-			assert.deepEqual([...metadata.children].map(node => node.textContent), ["Plugin fixture", "v1.0.0", "Fixture author"]);
-			assert.equal(metadata.nextElementSibling?.textContent, "Fixture description");
-			assert.equal(fixtureRow.querySelector('a[aria-label^="Catalog source"]')?.getAttribute("href"), "https://github.com/example/fixture");
+			for (const text of ["Plugin fixture", "v1.0.0 · Fixture author", "Community", "Fixture description"]) assert.ok(fixtureRow.textContent?.includes(text), text);
 			const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh plugins"]')!;
-			const help = document.querySelector('[data-testid="plugin-install-help"]')!;
-			assert.equal(help.hasAttribute("open"), false);
-			assert.equal(help.querySelector("summary")?.textContent?.trim(), "Manual installation");
-			assert.ok(document.querySelector('[data-testid="plugin-authoring-help"]')?.contains(help));
-			assert.equal(help.contains(refresh), false);
-			const download = document.querySelector('[data-testid="plugin-authoring-help"] [data-testid="download-plugin-authoring"]')!;
-			assert.equal(help.contains(download), false);
-			assert.equal(download.getAttribute("href"), "/plugin-authoring/learnharness-plugins.zip");
-			assert.equal(download.hasAttribute("download"), true);
-			assert.ok(installed.contains(refresh));
+			assert.ok(section.contains(refresh));
 			assert.equal(document.querySelector('[aria-label="Open plugins folder"]'), null, "browser has no native folder action");
 			assert.equal(refresh.textContent, "");
 			assert.equal(refresh.disabled, false);
@@ -727,16 +712,16 @@ describe("plugin frontend surface and native importer", () => {
 			await click(refresh); assert.equal(refreshPosts, 2);
 			assert.equal(document.querySelector('[data-testid="section-plugins"] [role="alert"]')?.textContent ?? null, null);
 			assert.equal(document.querySelector('nav[aria-label="Plugin views"]'), null, "enabled plugin views do not create automatic navigation");
-			const gear = document.querySelector<HTMLButtonElement>('[aria-label="Settings for Plugin fixture"]')!;
-			assert.ok(gear);
-			assert.equal(gear.nextElementSibling?.getAttribute("role"), "switch", "gear sits immediately left of toggle");
+			const open = document.querySelector<HTMLButtonElement>('[data-testid="plugin-fixture"] button')!;
+			assert.ok(open);
+			assert.equal(open.querySelector('[role="switch"]'), null, "the toggle is not nested in the open button");
 			assert.equal(document.querySelector('[data-testid="section-plugins"] a[href^="/plugins/"]'), null, "management does not list plugin views");
 			assert.equal(document.body.textContent?.includes("Run fixture"), false, "management does not list actions");
-			await click(gear); assert.equal(settingsMounts, 1);
+			await click(open); assert.equal(settingsMounts, 1);
 			assert.ok(document.body.textContent?.includes("Fixture custom settings"), "plugin settings work despite core fetch failure");
-			assert.equal(document.querySelector('[data-testid="settings-nav-plugin:fixture"]')?.getAttribute("aria-current"), "true");
+			assert.equal(document.querySelector('[data-testid="settings-nav-plugins"]')?.getAttribute("aria-current"), "true");
 			assert.deepEqual(actions, []);
-			await click(button("Community plugins")); assert.equal(settingsCleanups, 1);
+			await click(button("Plugins")); assert.equal(settingsCleanups, 1);
 			await act(async () => { frames.get("record-changed")!(JSON.stringify({ chatId: "external" })); });
 			assert.deepEqual(events, [{ type: "record-changed", chatId: "external" }]);
 			const toggle = document.querySelector<HTMLButtonElement>('[aria-label="Enable Plugin fixture"]')!;
@@ -745,13 +730,13 @@ describe("plugin frontend surface and native importer", () => {
 			assert.equal(document.querySelector('nav[aria-label="Plugin views"]'), null);
 			assert.equal(activated, 1);
 			assert.equal(document.querySelector('[aria-label="Settings for Plugin fixture"]'), null, "disabled plugins have no settings gear");
-			assert.equal(document.querySelector('[data-testid="settings-nav-plugin:fixture"]'), null);
 			await act(async () => { await window.__lhPluginWindow!.manager.setEnabled("fixture", true); });
-			await click(document.querySelector<HTMLButtonElement>('[data-testid="settings-nav-plugin:fixture"]')!);
+			await click(document.querySelector<HTMLButtonElement>('[data-testid="plugin-fixture"] button')!);
 			assert.equal(settingsMounts, 2);
 			await act(async () => { await window.__lhPluginWindow!.manager.setEnabled("fixture", false); });
 			assert.equal(settingsCleanups, 2);
-			assert.ok(document.querySelector('[data-testid="section-plugins"]'), "disable active plugin returns to management");
+			assert.ok(document.querySelector('[data-testid="section-plugin-fixture"]'), "disabling the active plugin keeps its detail page");
+			assert.match(document.body.textContent!, /Turn on Plugin fixture to change its settings\./);
 		} finally {
 			await act(async () => { root.unmount(); });
 			assert.equal(activeSources, 0);
@@ -783,14 +768,12 @@ describe("plugin frontend surface and native importer", () => {
 			if (savedDocument) Object.defineProperty(globalThis, "document", savedDocument); else Reflect.deleteProperty(globalThis, "document");
 		}
 	});
-	it("Community settings are off before opt-in and explain the access and preserved choices; Core has no gate", () => {
-		const html = renderToStaticMarkup(<PluginsSection />);
+	it("Advanced explains community access and offers restricted mode", () => {
+		const html = renderToStaticMarkup(<PluginsContext.Provider value={{ manager: null, snapshot: { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: false, refreshing: false, communityEnabled: false }, uiStore: null } as never}><PluginsPage target={{ view: "advanced" }} /></PluginsContext.Provider>);
 		for (const copy of ["unreviewed third-party code", "not sandboxed", "read or change local files", "chats and credentials", "network requests", "resumes any plugins you previously enabled"]) assert.ok(html.includes(copy), copy);
 		const document = parseHTML(html).document;
 		assert.ok([...document.querySelectorAll('button')].some(button => button.textContent === "Exit restricted mode"));
 		assert.ok(document.querySelector('[data-testid="plugin-authoring-help"] [data-testid="download-plugin-authoring"]'));
 		for (const text of ["Browse", "Installed", "Manual installation", "Refresh plugins"]) assert.equal(html.includes(text), false, text);
-		const core = renderToStaticMarkup(<PluginsSection origin="core" />);
-		assert.doesNotMatch(core, /Restricted mode|Browse|Manual installation|Refresh plugins/);
 	});
 });
