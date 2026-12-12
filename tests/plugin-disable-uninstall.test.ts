@@ -8,7 +8,7 @@ function info(enabled: boolean, revision: string): PluginInfo {
 		manifest: { apiVersion: 1, id: "fixture", name: "Fixture", version: "1.0.0", minAppVersion: "0.3.7" } };
 }
 
-async function setup(initiallyEnabled: boolean, failDisable = false, opts: { uninstallableAfterReloads?: number; communityEnabled?: boolean; removable?: boolean; gateDelete?: Promise<void>; onReload?: (state: { enabled: boolean; communityEnabled: boolean }, reloads: number) => void; sleep?: (ms: number) => Promise<void> } = {}) {
+async function setup(initiallyEnabled: boolean, failDisable = false, opts: { uninstallableAfterReloads?: number; communityEnabled?: boolean; removable?: boolean; failDelete?: boolean; gateDelete?: Promise<void>; onReload?: (state: { enabled: boolean; communityEnabled: boolean }, reloads: number) => void; sleep?: (ms: number) => Promise<void> } = {}) {
 	let reloadsSinceDisable = 0;
 	const state = { enabled: initiallyEnabled, communityEnabled: opts.communityEnabled ?? true };
 	const slept: number[] = [];
@@ -22,7 +22,11 @@ async function setup(initiallyEnabled: boolean, failDisable = false, opts: { uni
 				state.enabled = false; reloadsSinceDisable = 0;
 				return Response.json({ ok: true });
 			}
-			if (method === "DELETE") { await opts.gateDelete; return Response.json({ ok: true }); }
+			if (method === "DELETE") {
+				await opts.gateDelete;
+				if (opts.failDelete) return Response.json({ error: "cannot delete" }, { status: 500 });
+				return Response.json({ ok: true });
+			}
 			if (!state.enabled) reloadsSinceDisable++;
 			opts.onReload?.(state, reloadsSinceDisable);
 			const { enabled } = state;
@@ -45,6 +49,13 @@ describe("disableAndUninstall", () => {
 		assert.deepEqual(mutating()[0]!.body, { enabled: false });
 		assert.deepEqual(mutating()[1]!.body, { repository: "owner/fixture", revision: "two" });
 		assert.equal(manager.getSnapshot().catalogOperation?.phase, "success");
+	});
+
+	it("reports the server error when the DELETE fails after disabling", async () => {
+		const { manager, mutating } = await setup(true, false, { failDelete: true });
+		await manager.disableAndUninstall(manager.getSnapshot().plugins[0]!.info);
+		assert.deepEqual(mutating().map(r => r.method), ["PUT", "DELETE"]);
+		assert.deepEqual(manager.getSnapshot().catalogOperation, { id: "fixture", phase: "error", message: "Could not uninstall Fixture: cannot delete" });
 	});
 
 	it("does not uninstall when disabling fails", async () => {

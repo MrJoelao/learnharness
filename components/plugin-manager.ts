@@ -656,11 +656,6 @@ export class PluginFrontendManager {
 			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
 		}
 	}
-	async uninstallFromCatalog(info: PluginInfo) {
-		const { id, repository, storeSource, revision } = info;
-		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !(repository || storeSource) || !this.snapshot.catalogUninstallableIds?.includes(id) || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(id)) return;
-		await this.removeFromCatalog(info);
-	}
 	private async removeFromCatalog(info: PluginInfo) {
 		const { id, repository, storeSource, revision } = info;
 		const name = info.manifest?.name ?? id;
