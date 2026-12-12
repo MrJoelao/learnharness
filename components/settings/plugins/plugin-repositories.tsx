@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,16 +10,14 @@ import {
 	normalizePluginSourceId,
 	type PluginSourceRepo,
 } from "@/src/core";
-import { Toggle } from "../controls";
+import { SettingsGroup, Toggle } from "../controls";
 import {
 	resetPluginSources,
 	savePluginSources,
 	usePluginSourcesSettings,
 } from "../plugin-sources-settings";
 
-function derivePluginSourceLabel(url: string, rawLabel: string): string {
-	const trimmed = rawLabel.trim();
-	if (trimmed) return trimmed;
+function derivePluginSourceLabel(url: string): string {
 	try {
 		const parsed = new URL(url);
 		if (parsed.hostname === "github.com") {
@@ -44,9 +42,17 @@ function uniquePluginSourceId(url: string, existing: readonly PluginSourceRepo[]
 export function PluginRepositoriesSection() {
 	const repos = usePluginSourcesSettings();
 	const [urlInput, setUrlInput] = useState("");
-	const [labelInput, setLabelInput] = useState("");
+	const [adding, setAdding] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const openButton = useRef<HTMLButtonElement>(null);
+	const refocus = useRef(false);
+	const closeForm = () => { refocus.current = true; setAdding(false); };
+	useEffect(() => {
+		if (adding || !refocus.current) return;
+		refocus.current = false;
+		openButton.current?.focus();
+	}, [adding]);
 
 	const defaultUrl = DEFAULT_PLUGIN_SOURCES[0]?.url;
 	const hasDefault = defaultUrl
@@ -77,19 +83,25 @@ export function PluginRepositoriesSection() {
 		const nextRepo: PluginSourceRepo = {
 			id: uniquePluginSourceId(validated.url, repos),
 			url: validated.url,
-			label: derivePluginSourceLabel(validated.url, labelInput),
+			label: derivePluginSourceLabel(validated.url),
 			enabled: true,
 		};
 		setBusy(true);
 		try {
 			await savePluginSources([...repos, nextRepo]);
 			setUrlInput("");
-			setLabelInput("");
+			closeForm();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to save repository.");
 		} finally {
 			setBusy(false);
 		}
+	}
+
+	function cancelAdd() {
+		closeForm();
+		setUrlInput("");
+		setError(null);
 	}
 
 	async function handleToggle(id: string, enabled: boolean) {
@@ -133,95 +145,78 @@ export function PluginRepositoriesSection() {
 	}
 
 	return (
-		<div data-testid="plugin-repositories" className="space-y-3">
-			<div className="flex items-center justify-between gap-2">
-				<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Plugin repositories</h3>
-				{!hasDefault && (
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						data-testid="restore-default-plugin-repos"
-						disabled={busy}
-						onClick={() => void handleRestoreDefault()}
-					>
+		<SettingsGroup label="Plugin repositories" testid="plugin-repositories">
+			{repos.length === 0 && <p className="text-xs text-muted-foreground">No plugin repositories configured.</p>}
+			{repos.map((repo) => {
+				const displayLabel = repo.label ?? repo.url;
+				return (
+					<div key={repo.id} data-testid={`plugin-repo-${repo.id}`} className="flex items-center justify-between gap-3 py-1">
+						<div className="min-w-0 flex-1">
+							<p className="truncate font-prose text-(length:--lh-prose-size)">{displayLabel}</p>
+							<p className="truncate text-xs text-muted-foreground/70 select-all">{repo.url}</p>
+						</div>
+						<div className="flex shrink-0 items-center gap-2">
+							<Toggle
+								label={`Enable ${displayLabel}`}
+								checked={repo.enabled ?? true}
+								disabled={busy}
+								onChange={(enabled) => void handleToggle(repo.id, enabled)}
+							/>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								aria-label={`Remove repository ${displayLabel}`}
+								title={`Remove repository ${displayLabel}`}
+								disabled={busy}
+								onClick={() => void handleRemove(repo.id)}
+							>
+								<Trash2 className="size-3.5" aria-hidden="true" />
+							</Button>
+						</div>
+					</div>
+				);
+			})}
+			{!hasDefault && (
+				<div>
+					<Button type="button" variant="outline" size="sm" data-testid="restore-default-plugin-repos" disabled={busy} onClick={() => void handleRestoreDefault()}>
 						Restore default repository
 					</Button>
-				)}
-			</div>
-			{repos.length === 0 ? (
-				<p className="text-xs text-muted-foreground">No plugin repositories configured.</p>
-			) : (
-				<div className="space-y-2">
-					{repos.map((repo) => {
-						const displayLabel = repo.label ?? repo.url;
-						return (
-							<div
-								key={repo.id}
-								data-testid={`plugin-repo-${repo.id}`}
-								className="flex items-center justify-between gap-3 rounded-sm border border-border/60 px-2.5 py-2"
-							>
-								<div className="min-w-0 flex-1">
-									<p className="truncate text-xs font-medium text-foreground">{displayLabel}</p>
-									<p className="truncate text-[11px] text-muted-foreground select-all">{repo.url}</p>
-								</div>
-								<div className="flex shrink-0 items-center gap-2">
-									<Toggle
-										label={`Enable ${displayLabel}`}
-										checked={repo.enabled ?? true}
-										disabled={busy}
-										onChange={(enabled) => void handleToggle(repo.id, enabled)}
-									/>
-									<Button
-										type="button"
-										variant="ghost"
-										size="icon-sm"
-										aria-label={`Remove repository ${displayLabel}`}
-										title={`Remove repository ${displayLabel}`}
-										disabled={busy}
-										onClick={() => void handleRemove(repo.id)}
-									>
-										<Trash2 className="size-3.5" aria-hidden="true" />
-									</Button>
-								</div>
-							</div>
-						);
-					})}
 				</div>
 			)}
-			<form onSubmit={(e) => void handleAdd(e)} className="flex flex-wrap items-center gap-2">
-				<input
-					type="text"
-					value={urlInput}
-					onChange={(e) => {
-						setUrlInput(e.target.value);
-						if (error) setError(null);
-					}}
-					placeholder="owner/repo or https://.../registry.json"
-					aria-label="Plugin repository URL"
-					data-testid="add-plugin-repo-input"
-					disabled={busy}
-					className="h-7 min-w-[14rem] flex-1 rounded-sm border border-border bg-background px-2 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
-				/>
-				<input
-					type="text"
-					value={labelInput}
-					onChange={(e) => setLabelInput(e.target.value)}
-					placeholder="Label (optional)"
-					aria-label="Plugin repository label"
-					data-testid="add-plugin-repo-label-input"
-					disabled={busy}
-					className="h-7 w-36 rounded-sm border border-border bg-background px-2 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
-				/>
-				<Button type="submit" variant="outline" size="sm" disabled={busy} data-testid="add-plugin-repo-button">
-					Add
-				</Button>
-			</form>
+			{adding ? (
+				<form
+					onSubmit={(e) => void handleAdd(e)}
+					onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); cancelAdd(); } }}
+					className="flex flex-wrap items-center gap-2"
+				>
+					<input
+						type="text"
+						autoFocus
+						value={urlInput}
+						onChange={(e) => {
+							setUrlInput(e.target.value);
+							if (error) setError(null);
+						}}
+						placeholder="owner/repo or https://.../registry.json"
+						aria-label="Plugin repository URL"
+						data-testid="add-plugin-repo-input"
+						disabled={busy}
+						className="h-8 min-w-[14rem] flex-1 rounded-md border border-border bg-background px-2 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+					/>
+					<Button type="submit" variant="outline" size="sm" disabled={busy} data-testid="add-plugin-repo-button">Add</Button>
+					<Button type="button" variant="ghost" size="sm" disabled={busy} data-testid="add-plugin-repo-cancel" onClick={cancelAdd}>Cancel</Button>
+				</form>
+			) : (
+				<div>
+					<Button ref={openButton} type="button" variant="ghost" size="sm" data-testid="add-plugin-repo-open" disabled={busy} onClick={() => setAdding(true)}>+ Add repository</Button>
+				</div>
+			)}
 			{error && (
 				<p role="alert" className="text-xs text-destructive">
 					{error}
 				</p>
 			)}
-		</div>
+		</SettingsGroup>
 	);
 }

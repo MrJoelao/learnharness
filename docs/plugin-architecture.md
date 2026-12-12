@@ -52,9 +52,10 @@ not supported runtime imports for plugin code.
 Manifest API version is 1; app/package versions are numeric `x.y.z`. Validate identity,
 paths, compatibility and built entries before executing code. Disabled packages are
 inspected without evaluation. New Core and community plugins default to disabled.
-Community execution also requires a persisted global opt-in; existing community
+Community execution also requires a persisted global opt-in (`communityEnabled`, the
+Community plugins switch in Advanced settings); existing community
 choices are suspended until it is on. Per-plugin choices share `plugins-state.json`
-and survive app updates. Turning Restricted mode on fences live community execution
+and survive app updates. Turning the Community plugins switch off fences live community execution
 before saving the choice and immediately notifies every connected window, even during
 other management requests. If saving fails, the process remains fenced and Settings
 reports that restart may resume the previously saved mode, with a retry to persist Off.
@@ -153,10 +154,11 @@ source again publishes a new `dist/` alongside retained data, never overwriting 
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
 by the catalog. An installed plugin's detail page offers Uninstall without fetching the
-remote catalog, including if a listing is removed or the feed is unavailable. In
-Restricted mode the Installed list still shows community plugins, dimmed with their
-toggles disabled, and Available shows only the Restricted mode banner without fetching
-the catalog.
+remote catalog, including if a listing is removed or the feed is unavailable. While
+community plugins are off (`communityEnabled` false) the list shows "Community plugins
+are off." with a Turn on link, the Installed list still shows community plugins, dimmed
+with their toggles disabled, and Available shows nothing from the catalog and does not
+fetch it.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions. Publication is serialized within one host, not across processes or
@@ -201,10 +203,14 @@ plugin code, and deleting it leaves the plugin and its data alone.
 Async action
 busy/repeat/error handling is host-owned. Settings → Plugins lists Core and community
 plugins together; each plugin's detail page holds its toggle, entry point and, while it
-is enabled, its own settings. Community rows carry a "Community" badge. The list
-header's Refresh, Open plugins folder and Advanced apply to community plugins, and the
-list shows reserved-ID conflicts. Advanced holds Restricted mode, plugin repositories,
-the authoring skill download and manual installation steps.
+is enabled, its own settings. Core rows carry a "Built-in" badge; community rows have
+none. The list toolbar holds search, the Installed/Available filter and a ⋯ menu with
+Refresh plugins, Open plugins folder (desktop app) and Advanced settings; the list also
+shows reserved-ID conflicts. Available is a grid of catalog cards, each opening a detail
+page with the readme and Install. Advanced settings holds the Community plugins switch
+(turning it on asks for confirmation with the trust warning, turning it off is
+immediate), plugin repositories (adding one asks only for a URL; the label is derived
+from it), the authoring skill download and collapsed manual installation steps.
 
 `ctx.ui` exposes controlled helpers rather than React/private component access.
 Handles shallow-update props, dispose idempotently and follow their mount signals.

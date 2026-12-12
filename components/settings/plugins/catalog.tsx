@@ -13,8 +13,8 @@ export function CatalogOperationStatus({ operation }: { operation?: CatalogOpera
 	return operation && operation.phase !== "success" && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 
-export function CommunityBadge() {
-	return <span className="lh-pill inline-flex items-center border border-border text-xs [--pill:1.25rem]">Community</span>;
+export function BuiltInBadge() {
+	return <span className="lh-pill inline-flex items-center border border-border text-xs [--pill:1.25rem]">Built-in</span>;
 }
 
 /** One Available entry: a website catalog offer, or a plugin from a configured plugin repository. */
@@ -36,9 +36,9 @@ const repositoryAction = (plugin: StoreCatalogPlugin): "Install" | "Update" | nu
 /** The install/update action a catalog entry currently offers, or null. */
 const catalogEntryAction = (entry: BrowseEntry) => entry.kind === "catalog" ? entry.offer.action ?? null : repositoryAction(entry.plugin);
 
-export type SourceStatus = "loading" | "loaded" | "failed";
+type SourceStatus = "loading" | "loaded" | "failed";
 
-export type CommunityCatalog = {
+type CommunityCatalog = {
 	/** Undefined until the website catalog or a repository store has loaded. */
 	entries: BrowseEntry[] | undefined;
 	/** Per-source load state: the website catalog and the configured plugin repositories. */
@@ -162,7 +162,7 @@ function repositoryReadmeBase(entry: StoreCatalogPlugin): string {
 function RepositoryPluginDetails({ entry, operation, actionCurrent, onInstall }: { entry: StoreCatalogPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (plugin: StoreCatalogPlugin) => void }) {
 	const busy = operation?.phase === "pending";
 	const action = repositoryAction(entry);
-	const blocked = entry.isCoreConflict ? "This ID is reserved for a Core plugin." : !entry.compatible ? `Requires LearnHarness ${entry.minAppVersion} or newer.` : !entry.installable ? "This repository entry has no installable source." : null;
+	const blocked = entry.isCoreConflict ? "This ID is reserved for a built-in plugin." : !entry.compatible ? `Requires LearnHarness ${entry.minAppVersion} or newer.` : !entry.installable ? "This repository entry has no installable source." : null;
 	return <>
 		<header className="space-y-3 border-b border-border pb-4">
 			<div className="space-y-1">

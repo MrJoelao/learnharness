@@ -1,6 +1,6 @@
 # Hello plugin
 
-Copy this directory into the plugins folder that **Open plugins folder** in **Settings → Plugins** opens,
+Copy this directory into the plugins folder that **Settings → Plugins → ⋯ → Open plugins folder** opens,
 keeping the `hello-plugin/` folder and its required `dist/manifest.json`. No build is
 needed. Refresh and enable **Hello plugin**. Edit runtime files in `dist/` and restart
 LearnHarness after changing loaded code. Persistent data, if added, belongs in sibling

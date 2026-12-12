@@ -46,7 +46,7 @@ dependencies or data. The complete source project in the authoring kit is distin
 from this runtime output.
 
 For in-place development, put the source project at `<plugins-directory>/ui-showcase/`,
-prepare dependencies and build there. **Open plugins folder** in **Settings → Plugins**
+prepare dependencies and build there. **Settings → Plugins → ⋯ → Open plugins folder**
 opens the plugins directory. Alternatively copy the contents of the local built `dist/` into
 `<plugins-directory>/ui-showcase/dist/`. The host needs `ui-showcase/dist/manifest.json`,
 not a root-only manifest or nested `dist/ui-showcase/`. Refresh the list and enable

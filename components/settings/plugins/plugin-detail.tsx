@@ -10,9 +10,9 @@ import { communitySource, isActivitiesEligible, type PluginEntryPoint } from "@/
 import { SettingsRow } from "../controls";
 import { PluginEnableControls } from "../plugin-enable-controls";
 import { PluginEntryPointSetting } from "./plugin-entry-point-setting";
-import { CatalogOperationStatus, CommunityBadge, pluginLinkClass, useRequiredCatalog, type BrowseEntry } from "./catalog";
+import { CatalogOperationStatus, BuiltInBadge, pluginLinkClass, useRequiredCatalog, type BrowseEntry } from "./catalog";
 import { pluginMeta, pluginName } from "./plugin-info";
-import { useRestrictedMode } from "./plugin-trust";
+import { PluginsError, useRestrictedMode } from "./plugin-trust";
 
 export function PluginDetail({ plugin, onEntryPointChange }: {
 	plugin: FrontendPlugin;
@@ -29,13 +29,13 @@ export function PluginDetail({ plugin, onEntryPointChange }: {
 	const locked = community && restricted;
 	return <section data-testid={`section-plugin-${info.id}`} className="px-6 py-5">
 		<h2 tabIndex={-1} className="break-words font-title text-2xl tracking-tight outline-none">{name}</h2>
-		{(meta || community) && <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="plugin-detail-meta">
+		{(meta || !community) && <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="plugin-detail-meta">
 			{meta && <span>{meta}</span>}
-			{community && <CommunityBadge />}
+			{!community && <BuiltInBadge />}
 		</p>}
 		{description && <p className="mt-2 break-words font-prose text-sm text-muted-foreground">{description}</p>}
 		<div className="mt-4 flex flex-col gap-3">
-			{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
+			<PluginsError />
 			{plugin.error && <p role="alert" className="break-words text-xs text-destructive">{plugin.error}</p>}
 			<SettingsRow label="Enabled" hint={plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined}>
 				<PluginEnableControls plugin={plugin} disabled={locked} />
@@ -52,7 +52,7 @@ export function PluginDetail({ plugin, onEntryPointChange }: {
 				{snapshot.communityEnabled === true && <UpdateAction plugin={plugin} />}
 				{(info.repository || info.storeSource) && <UninstallAction plugin={plugin} disabled={locked} />}
 				<CatalogOperationStatus operation={operation} />
-				{locked && <p className="text-xs text-muted-foreground">Exit restricted mode to change or uninstall this plugin.</p>}
+				{locked && <p className="text-xs text-muted-foreground">Turn on community plugins to change or uninstall this plugin.</p>}
 			</div>}
 		</div>
 	</section>;

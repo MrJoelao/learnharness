@@ -33,7 +33,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon, type LucideIcon } from "lucide-react";
+import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import { useOptionalServerEvent } from "@/components/server-events";
@@ -78,9 +78,10 @@ const SECTIONS = [
 	{ id: "studyTime", label: "Study time", icon: Clock3Icon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "sync", label: "Sync", icon: CloudIcon },
+	{ id: "plugins", label: "Plugins", icon: PuzzleIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "plugins:available" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "plugins:available" | `plugin:${string}`;
 
 /** Plugin deep links land on the Plugins section with that plugin open. */
 const pluginsViewFor = (section: SectionId): PluginsView => section.startsWith("plugin:") ? { view: "detail", id: section.slice("plugin:".length) } : section === "plugins:available" ? { view: "list", filter: "available" } : { view: "list" };
@@ -257,10 +258,6 @@ export function SettingsDialogBody({
 		setActive(id);
 		if (id === "plugins") setPluginsTarget({ view: "list" });
 	};
-	const navSections: { id: SectionId; label: string; icon?: LucideIcon }[] = [
-		...SECTIONS,
-		{ id: "plugins", label: "Plugins", icon: PuzzleIcon },
-	];
 
 	// A save may finish after its original dialog closes. Publish its
 	// acknowledged snapshot to whichever Settings instance is mounted now.
@@ -456,24 +453,22 @@ export function SettingsDialogBody({
 					data-testid="settings-nav"
 					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-2"
 				>
-					{navSections.map((s, index) => (
-						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
-							<button
-								type="button"
-								data-testid={`settings-nav-${s.id}`}
-								aria-current={active === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
-									active === s.id
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:bg-accent hover:text-foreground"
-								}`}
-								onClick={() => selectSection(s.id)}
-							>
-								{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
-								<span className="min-w-0">{s.label}</span>
-							</button>
-						</div>
+					{SECTIONS.map((s) => (
+						<button
+							key={s.id}
+							type="button"
+							data-testid={`settings-nav-${s.id}`}
+							aria-current={active === s.id}
+							className={`flex w-full shrink-0 items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
+								active === s.id
+									? "bg-accent text-foreground"
+									: "text-muted-foreground hover:bg-accent hover:text-foreground"
+							}`}
+							onClick={() => selectSection(s.id)}
+						>
+							{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
+							<span className="min-w-0">{s.label}</span>
+						</button>
 					))}
 				</nav>
 
@@ -485,7 +480,7 @@ export function SettingsDialogBody({
 				    nothing may shift when the lock engages. */}
 				<div
 					ref={contentRef}
-					className="min-w-0 flex-1 overflow-y-auto overscroll-contain"
+					className="min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
 					data-testid="settings-content"
 				>
 					{error && active !== "plugins" && (

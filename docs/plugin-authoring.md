@@ -38,7 +38,7 @@ explain the exact shapes. Neither requires importing private app runtime modules
 The primary source-development workflow is to **clone into the app's plugins directory
 and build there**. No LearnHarness repository clone is required.
 
-1. Open **Settings → Plugins**, exit Restricted mode, and use the **Open plugins folder** button at the top of the list in the desktop app. In browser mode, find `plugins/` inside your LearnHarness data folder.
+1. Open **Settings → Plugins**, turn on **Community plugins** under **⋯ → Advanced settings**, and in the desktop app choose **⋯ → Open plugins folder**. In browser mode, find `plugins/` inside your LearnHarness data folder.
 2. Clone the plugin's repository into `<plugins-directory>/<plugin-id>`. The folder
    name must match `id` in its manifest, which may differ from the repository name.
 3. Follow the project's dependency setup, then run `npm run build` in that folder.
@@ -58,7 +58,7 @@ npm run build
 Only build code you trust: dependency installation and build scripts execute local code.
 LearnHarness itself runs no npm commands. Builds must preserve sibling `data/`.
 
-For a new plugin, download and extract **Download authoring skill**, then give the whole
+For a new plugin, download the authoring skill from **Settings → Plugins → ⋯ → Advanced settings → Download** and extract it, then give the whole
 `learnharness-plugins/` folder to your coding agent and ask it to read `SKILL.md`. Its README
 explains agent setup. The included SDK works without a LearnHarness checkout; plugin
 build tools/dependencies are installed separately.

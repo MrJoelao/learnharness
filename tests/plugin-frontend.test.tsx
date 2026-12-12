@@ -9,6 +9,7 @@ import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.share
 import { parseHTML } from "linkedom";
 import { PluginFrontendManager, pluginAssetUrl, pluginViewPath, type PluginHost } from "../components/plugin-manager.ts";
 import { createPluginWindowOwner, importPluginModule, PluginsContext, PluginsProvider } from "../components/plugins.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { PluginsPage } from "../components/settings/plugins/plugins-page.tsx";
@@ -651,10 +652,11 @@ describe("plugin management transport and window ownership", () => {
 describe("plugin frontend surface and native importer", () => {
 	it("real provider and Settings interactions keep activation window-scoped and settings lazy", async () => {
 		const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
-		const keys = ["window", "self", "document", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+		const keys = ["window", "self", "document", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT", "CustomEvent", "MutationObserver", "requestAnimationFrame", "cancelAnimationFrame"] as const;
 		const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 		Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-			fetch: async () => { throw new Error("Core settings unavailable"); }, IS_REACT_ACT_ENVIRONMENT: true });
+			fetch: async () => { throw new Error("Core settings unavailable"); }, IS_REACT_ACT_ENVIRONMENT: true, CustomEvent: dom.window.CustomEvent,
+			MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0), cancelAnimationFrame: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle) });
 		let activated = 0, settingsMounts = 0, settingsCleanups = 0, activeSources = 0, enabled = true, refreshPosts = 0;
 		let pendingRefresh: ReturnType<typeof deferred<Response>> | undefined;
 		const actions: string[] = [], events: ServerEvent[] = [];
@@ -685,31 +687,32 @@ describe("plugin frontend surface and native importer", () => {
 		};
 		const click = async (element: HTMLElement) => { await act(async () => { element.dispatchEvent(new dom.window.Event("click", { bubbles: true })); }); };
 		try {
-			await act(async () => { root.render(<React.StrictMode><AppRouterContext.Provider value={router}><PathnameContext.Provider value="/plugins/fixture/overview"><ServerEventsProvider connect={connect}><PluginsProvider><SettingsDialogBody initialSection="plugins" onClose={() => {}} /></PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></React.StrictMode>); });
+			await act(async () => { root.render(<React.StrictMode><AppRouterContext.Provider value={router}><PathnameContext.Provider value="/plugins/fixture/overview"><ServerEventsProvider connect={connect}><PluginsProvider><InteractionLayersProvider><SettingsDialogBody initialSection="plugins" onClose={() => {}} /></InteractionLayersProvider></PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></React.StrictMode>); });
 			assert.equal(activated, 1); assert.equal(activeSources, 1); assert.equal(settingsMounts, 0);
 			assert.ok(!document.body.textContent?.includes("/fixture/writable/plugins"));
 			const installed = document.querySelector('[data-testid="plugins-installed-list"]')!;
 			const section = document.querySelector('[data-testid="section-plugins"]')!;
 			const fixtureRow = document.querySelector('[data-testid="plugin-fixture"]')!;
 			assert.ok(installed.contains(fixtureRow));
-			for (const text of ["Plugin fixture", "v1.0.0 · Fixture author", "Community", "Fixture description"]) assert.ok(fixtureRow.textContent?.includes(text), text);
-			const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh plugins"]')!;
-			assert.ok(section.contains(refresh));
-			assert.equal(document.querySelector('[aria-label="Open plugins folder"]'), null, "browser has no native folder action");
-			assert.equal(refresh.textContent, "");
+			for (const text of ["Plugin fixture", "v1.0.0 · Fixture author", "Fixture description"]) assert.ok(fixtureRow.textContent?.includes(text), text);
+			assert.equal(fixtureRow.textContent?.includes("Built-in"), false, "community rows have no badge");
+			const menuButton = document.querySelector<HTMLButtonElement>('[aria-label="More plugin actions"]')!;
+			assert.ok(section.contains(menuButton));
+			const refreshItem = async () => { if (!document.querySelector('[data-testid="plugins-menu"]')) await click(menuButton); return document.querySelector<HTMLButtonElement>('[data-testid="plugins-menu-refresh"]')!; };
+			const refresh = await refreshItem();
+			assert.equal(document.querySelector('[data-testid="plugins-menu-folder"]'), null, "browser has no native folder action");
 			assert.equal(refresh.disabled, false);
 			pendingRefresh = deferred<Response>();
 			await click(refresh);
-			assert.equal(refresh.getAttribute("aria-busy"), "true");
-			assert.equal(refresh.disabled, true);
-			assert.ok(refresh.querySelector("svg.animate-spin"));
-			await click(refresh); assert.equal(refreshPosts, 1, "pending refresh cannot duplicate POSTs");
+			assert.equal(document.querySelector('[data-testid="plugins-menu"]'), null, "the menu closes after Refresh");
+			assert.ok([...section.querySelectorAll('[role="status"]')].some(node => node.textContent === "Refreshing plugins…"));
+			assert.equal((await refreshItem()).disabled, true);
+			await click(await refreshItem()); assert.equal(refreshPosts, 1, "pending refresh cannot duplicate POSTs");
 			await act(async () => { pendingRefresh!.resolve(Response.json({ error: "Synthetic refresh failure" }, { status: 500 })); await tick(); });
-			assert.equal(refresh.disabled, false);
-			assert.equal(refresh.getAttribute("aria-busy"), "false");
+			assert.equal((await refreshItem()).disabled, false);
 			assert.ok(document.querySelector('[data-testid="section-plugins"] [role="alert"]')?.textContent?.includes("Synthetic refresh failure"));
 			pendingRefresh = undefined;
-			await click(refresh); assert.equal(refreshPosts, 2);
+			await click(await refreshItem()); assert.equal(refreshPosts, 2);
 			assert.equal(document.querySelector('[data-testid="section-plugins"] [role="alert"]')?.textContent ?? null, null);
 			assert.equal(document.querySelector('nav[aria-label="Plugin views"]'), null, "enabled plugin views do not create automatic navigation");
 			const open = document.querySelector<HTMLButtonElement>('[data-testid="plugin-fixture"] button')!;
@@ -768,11 +771,12 @@ describe("plugin frontend surface and native importer", () => {
 			if (savedDocument) Object.defineProperty(globalThis, "document", savedDocument); else Reflect.deleteProperty(globalThis, "document");
 		}
 	});
-	it("Advanced explains community access and offers restricted mode", () => {
+	it("Advanced offers a Community plugins switch, and the trust warning waits for the confirmation", () => {
 		const html = renderToStaticMarkup(<PluginsContext.Provider value={{ manager: null, snapshot: { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: false, refreshing: false, communityEnabled: false }, uiStore: null } as never}><PluginsPage target={{ view: "advanced" }} /></PluginsContext.Provider>);
-		for (const copy of ["unreviewed third-party code", "not sandboxed", "read or change local files", "chats and credentials", "network requests", "resumes any plugins you previously enabled"]) assert.ok(html.includes(copy), copy);
+		for (const copy of ["Community plugins", "Run plugins made by third parties.", "Authoring skill"]) assert.ok(html.includes(copy), copy);
+		for (const hidden of ["unreviewed third-party code", "Exit restricted mode", "Turn on restricted mode"]) assert.equal(html.includes(hidden), false, hidden);
 		const document = parseHTML(html).document;
-		assert.ok([...document.querySelectorAll('button')].some(button => button.textContent === "Exit restricted mode"));
+		assert.equal(document.querySelector('[role="switch"][aria-label="Community plugins"]')?.getAttribute("aria-checked"), "false");
 		assert.ok(document.querySelector('[data-testid="plugin-authoring-help"] [data-testid="download-plugin-authoring"]'));
 		for (const text of ["Browse", "Installed", "Manual installation", "Refresh plugins"]) assert.equal(html.includes(text), false, text);
 	});

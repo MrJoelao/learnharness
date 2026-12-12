@@ -29,8 +29,8 @@ In a checkout, public types are under `src/core/`: `plugins.ts`, `plugin-ui.ts`,
 `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts`.
 These paths are repository-relative. Use **type-only** imports, never private runtime
 modules. Emit portable declarations with `node scripts/build-plugin-types.mjs`.
-Without a checkout, download the complete authoring skill from **Settings → Plugins →
-Advanced → Download authoring skill**. Keep its root `SKILL.md`, `docs/`, `examples/`
+Without a checkout, download the complete authoring skill from **Settings → Plugins → ⋯ →
+Advanced settings → Download**. Keep its root `SKILL.md`, `docs/`, `examples/`
 and `types/` together, including the portable `tools/`; use the included SDK rather than running repository build scripts.
 Read `bundle.json` for the producing app/API/SDK versions. API v1 can gain capabilities:
 check actual host compatibility rather than copying a stale `minAppVersion`. Exported
@@ -56,7 +56,7 @@ not the primary starting points. Model-using recipes may incur cost when explici
 Prefer developing directly in `<plugins-directory>/<plugin-id>/`: clone/create the
 project there, install its build dependencies, and run `npm run build`. Its output is
 already the installed `dist/`; no copy step is needed. Open the directory with
-**Open plugins folder** in **Settings → Plugins**. The installed folder must match the manifest ID.
+**Settings → Plugins → ⋯ → Open plugins folder**. The installed folder must match the manifest ID.
 
 For an outside workspace, copy the skill's portable installer into the plugin project
 and wire `npm run install:local -- "<plugins-directory>"` as described in the

@@ -183,38 +183,46 @@ describe("usePluginSourcesSettings & the Advanced repositories block", () => {
 		assert.ok(f.dom.document.querySelector('[data-testid="plugin-repo-default-learnharness-plugins"]'));
 		assert.equal(f.dom.document.querySelector('[data-testid="restore-default-plugin-repos"]'), null);
 
+		const q = (selector: string) => f.dom.document.querySelector(selector);
+		assert.equal(q('[data-testid="add-plugin-repo-input"]'), null, "the form is collapsed until asked for");
+		const openForm = async () => {
+			await act(async () => { (q('[data-testid="add-plugin-repo-open"]') as HTMLButtonElement).click(); });
+			assert.equal(q('[data-testid="add-plugin-repo-label-input"]'), null, "no label input");
+			return q('[data-testid="add-plugin-repo-input"]') as HTMLInputElement;
+		};
+		const submit = (input: HTMLInputElement, wait = false) => act(async () => {
+			input.closest("form")!.dispatchEvent(new f.dom.window.Event("submit", { bubbles: true, cancelable: true }));
+			if (wait) await new Promise((r) => setTimeout(r, 10));
+		});
+
 		// Invalid URL shows client-side role="alert" without issuing PUT
-		const input = f.dom.document.querySelector('[data-testid="add-plugin-repo-input"]') as HTMLInputElement;
-		const addBtn = f.dom.document.querySelector('[data-testid="add-plugin-repo-button"]') as HTMLButtonElement;
+		let input = await openForm();
 		await act(async () => {
 			f.setInputValue(input, "http://insecure.example.com/repo");
 		});
-		await act(async () => {
-			addBtn.closest("form")!.dispatchEvent(new f.dom.window.Event("submit", { bubbles: true, cancelable: true }));
-		});
+		await submit(input);
 		assert.match(section!.querySelector('[role="alert"]')?.textContent ?? "<none>", /https:\/\//);
 		assert.equal(f.putBodies.length, 0);
 
-		// Add via GitHub shorthand
+		// Add via GitHub shorthand; the label comes from the URL and the form collapses
 		await act(async () => {
 			f.setInputValue(input, "acme/my-plugins");
 		});
-		await act(async () => {
-			addBtn.closest("form")!.dispatchEvent(new f.dom.window.Event("submit", { bubbles: true, cancelable: true }));
-			await new Promise((r) => setTimeout(r, 10));
-		});
+		await submit(input, true);
 		assert.equal(f.putBodies.length, 1);
+		assert.equal((f.putBodies[0]!.repositories as PluginSourceRepo[]).at(-1)?.label, "acme/my-plugins");
 		assert.ok(section!.textContent?.includes("https://github.com/acme/my-plugins"));
 		assert.ok(section!.textContent?.includes("acme/my-plugins"));
 		assert.equal(section!.querySelector('[role="alert"]'), null);
+		assert.equal(q('[data-testid="add-plugin-repo-input"]'), null, "collapsed after a successful add");
+		assert.ok(q('[data-testid="add-plugin-repo-open"]'));
 
 		// Duplicate URL rejected client-side
+		input = await openForm();
 		await act(async () => {
 			f.setInputValue(input, "https://github.com/acme/my-plugins/");
 		});
-		await act(async () => {
-			addBtn.closest("form")!.dispatchEvent(new f.dom.window.Event("submit", { bubbles: true, cancelable: true }));
-		});
+		await submit(input);
 		assert.ok(section!.querySelector('[role="alert"]')?.textContent?.includes("already configured"));
 		assert.equal(f.putBodies.length, 1);
 
@@ -223,11 +231,19 @@ describe("usePluginSourcesSettings & the Advanced repositories block", () => {
 		await act(async () => {
 			f.setInputValue(input, "https://example.com/registry.json");
 		});
-		await act(async () => {
-			addBtn.closest("form")!.dispatchEvent(new f.dom.window.Event("submit", { bubbles: true, cancelable: true }));
-			await new Promise((r) => setTimeout(r, 10));
-		});
+		await submit(input, true);
 		assert.ok(section!.querySelector('[role="alert"]')?.textContent?.includes("repository url host is not allowed"));
+
+		// Escape cancels the form and clears the error
+		await act(async () => {
+			input.dispatchEvent(Object.assign(new f.dom.window.Event("keydown", { bubbles: true }), { key: "Escape" }));
+		});
+		assert.equal(q('[data-testid="add-plugin-repo-input"]'), null, "Escape cancels");
+		assert.equal(section!.querySelector('[role="alert"]'), null);
+		input = await openForm();
+		assert.equal(input.value, "", "a reopened form starts empty");
+		await act(async () => { (q('[data-testid="add-plugin-repo-cancel"]') as HTMLButtonElement).click(); });
+		assert.equal(q('[data-testid="add-plugin-repo-input"]'), null, "Cancel closes the form");
 
 		// Toggle off custom repo
 		const toggleBtn = f.dom.document.querySelector(
