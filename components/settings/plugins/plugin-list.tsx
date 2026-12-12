@@ -64,10 +64,10 @@ export function PluginList({ filter, onFilterChange, query, onQueryChange, openD
 					<input type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => onQueryChange(event.target.value)}
 						className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
 				</label>
-				<div role="radiogroup" aria-label="Show plugins" data-testid="plugins-filter" className="grid h-8 w-48 shrink-0 grid-cols-2 items-center gap-0.5 rounded-full border border-border/60 bg-muted/30 p-[3px]">
+				<div role="radiogroup" aria-label="Show plugins" data-testid="plugins-filter" className="grid h-7 w-40 shrink-0 grid-cols-2 items-center rounded-full bg-muted/50 p-0.5">
 					{FILTER_OPTIONS.map((option, index) => <button key={option.value} ref={element => { radios.current[option.value] = element; }} type="button" role="radio" aria-checked={option.value === filter}
 						tabIndex={option.value === filter ? 0 : -1} data-option-value={option.value} onClick={() => onFilterChange(option.value)} onKeyDown={event => moveFilter(event, index)}
-						className={`lh-pill border text-center text-xs font-medium transition-colors [--pill:1.5rem] ${option.value === filter ? "border-border/60 bg-background text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+						className={`lh-pill text-center text-xs font-medium transition-colors [--bw:0px] [--pill:1.5rem] ${option.value === filter ? "bg-background text-foreground shadow-sm" : "bg-transparent text-muted-foreground hover:text-foreground"}`}>
 						{option.label}
 					</button>)}
 				</div>

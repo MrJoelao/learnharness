@@ -489,7 +489,8 @@ it("the filter pills keep the same box in both states and the list has no visibl
 	await show(true);
 	const group = q('[data-testid="plugins-filter"]')!;
 	assert.match(group.className, /\bgrid-cols-2\b/, "equal-width columns");
-	const strip = (node: Element) => node.className.split(/\s+/).filter(name => !/^(border-border\/60|border-transparent|bg-background|text-foreground|text-muted-foreground|shadow-sm|hover:text-foreground)$/.test(name)).join(" ");
+	assert.doesNotMatch(group.className, /\bborder\b/, "borderless track");
+	const strip = (node: Element) => node.className.split(/\s+/).filter(name => !/^(bg-transparent|bg-background|text-foreground|text-muted-foreground|shadow-sm|hover:text-foreground)$/.test(name)).join(" ");
 	assert.equal(strip(q(filter("installed"))!), strip(q(filter("available"))!), "pills differ only by selected-state colors");
 	assert.equal(q('[data-testid="section-plugins"] h2'), null, "no Plugins title heading");
 });
