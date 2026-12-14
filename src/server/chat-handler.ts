@@ -916,6 +916,15 @@ export async function handleChatInput(
 		// Only the teacher is styled (read per turn from the record); the
 		// prober and practitioner ignore this field.
 		...(record.kind !== "practice" && teaching ? { teachingStyleBody: teachingStyleBodyForRecord(record, effective.agent.prompts) } : {}),
+		...(teaching && record.teachingStyle?.id === "guided-lesson" && record.teachingStyle.body === undefined &&
+			record.tree?.nodes.length && (input.type === "text" || input.type === "answer")
+			? {
+				guidedCheck: input.type === "answer" && input.answer.kind !== "ask" && !input.answer.dismissed
+					? (input.answer.dontKnow || input.answer.correct === false ? "wrong"
+						: input.answer.correct === true ? "lesson" : "feedback")
+					: "lesson",
+			}
+			: {}),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
