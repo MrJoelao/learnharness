@@ -51,6 +51,23 @@ export function isWidgetId(value: string): value is WidgetId {
 	return /^[a-f0-9]{64}$/.test(value);
 }
 
+const widgetIdentity = {
+	id: z.custom<WidgetId>(value => typeof value === "string" && isWidgetId(value)),
+	specText: z.string(),
+	retries: z.number().optional(),
+};
+
+const widgetPreviewSchema = z.object({ html: z.string(), builtAt: z.string() });
+export type WidgetPreview = z.infer<typeof widgetPreviewSchema>;
+
+/** The widget endpoint can include a live preview alongside the stored build state. */
+export const widgetViewRecordSchema = z.discriminatedUnion("status", [
+	z.object({ ...widgetIdentity, status: z.literal("building"), attempt: z.number(), startedAt: z.string(), preview: widgetPreviewSchema.optional() }),
+	z.object({ ...widgetIdentity, status: z.literal("ready"), html: z.string(), builtAt: z.string(), repairs: z.number() }),
+	z.object({ ...widgetIdentity, status: z.literal("failed"), error: z.string(), kind: z.enum(["invalid_spec", "build", "runtime"]), failedAt: z.string() }),
+]);
+export type WidgetViewRecord = z.infer<typeof widgetViewRecordSchema>;
+
 /** Stable identity of one widget fence, equal on server and client, during
  * the stream and after persist. `messageTimestamp` is the assistant message's
  * pi `timestamp`: streaming messages have no record id yet (persistTurn stamps

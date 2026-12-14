@@ -3,7 +3,7 @@
  * messages for closed ```widget-spec fences, build each one once in the
  * background, and keep the chat record's WidgetRecord current.
  *
- * Delivery is notify → fetch: every record write emits `widget-changed`
+ * Delivery is notify → fetch: record and preview changes emit `widget-changed`
  * {chatId, widgetId} on the events channel (GET /api/events); views fetch
  * GET /api/chats/:id/widgets/:widgetId. Builds outlive the turn stream.
  *
@@ -32,6 +32,8 @@ import {
 	parseWidgetSpec,
 	utf8Bytes,
 	widgetId,
+	type WidgetPreview,
+	type WidgetViewRecord,
 } from "../core/widgets.ts";
 import type { WidgetBuilderInput, WidgetBuildResult } from "../agent/subagents/widget-builder.ts";
 
@@ -48,20 +50,20 @@ export const BUILD_TIMEOUT_MS = 5 * 60_000;
 
 export interface WidgetServiceDeps {
 	chatStore: Pick<ChatStore, "getWidget" | "putWidget" | "listWidgets">;
-	build: (chatId: string, input: WidgetBuilderInput, abortSignal: AbortSignal) => Promise<WidgetBuildResult>;
+	build: (chatId: string, input: WidgetBuilderInput, abortSignal: AbortSignal, onPreview: (html: string | null) => void) => Promise<WidgetBuildResult>;
 	/** Test seam; production uses BUILD_TIMEOUT_MS. */
 	buildTimeoutMs?: number;
 }
 
 export type WidgetActionResult =
-	| { ok: true; widget: WidgetRecord }
+	| { ok: true; widget: WidgetViewRecord }
 	| { ok: false; status: 404 | 409 | 429; error: string };
 
 export interface WidgetService {
 	/** Feed one agent event of a teacher/practice turn (cheap; never blocks). */
 	observe(chatId: string, event: AgentEvent): void;
-	/** The stored record (read-only). */
-	get(chatId: string, id: WidgetId): WidgetRecord | null;
+	/** The stored record and its live preview, if verification is running. */
+	get(chatId: string, id: WidgetId): WidgetViewRecord | null;
 	/** Restart the chat's orphaned builds. Writes: callers hold an admitted
 	 * write and skip archived chats. */
 	recover(chatId: string): void;
@@ -91,6 +93,8 @@ const identity = ({ id, specText, retries }: WidgetIdentity): WidgetIdentity => 
 export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	const { chatStore } = deps;
 	const inFlight = new Map<WidgetId, Promise<void>>();
+	// Previews are transient. Recovery sees only the stored building record.
+	const previews = new Map<WidgetId, WidgetPreview>();
 	const queue: Array<() => void> = [];
 	let running = 0;
 	/** Fence ids already handled per streamed message, so updates re-hash nothing. */
@@ -125,8 +129,9 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 
 	/** One builder call, abandoned (and aborted) at the time limit even if the
 	 * builder ignores the signal, so its slot is always released. */
-	async function buildWithTimeout(chatId: string, input: WidgetBuilderInput): Promise<WidgetBuildResult> {
+	async function buildWithTimeout(chatId: string, input: WidgetBuilderInput, onPreview: (html: string | null) => void): Promise<WidgetBuildResult> {
 		const controller = new AbortController();
+		let active = true;
 		const timeoutMs = deps.buildTimeoutMs ?? BUILD_TIMEOUT_MS;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const timeout = new Promise<never>((_, reject) => {
@@ -136,19 +141,34 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			}, timeoutMs);
 		});
 		try {
-			return await Promise.race([deps.build(chatId, input, controller.signal), timeout]);
+			return await Promise.race([deps.build(chatId, input, controller.signal, (html) => {
+				if (active && !controller.signal.aborted) onPreview(html);
+			}), timeout]);
 		} finally {
+			active = false;
 			clearTimeout(timer);
 		}
 	}
 
 	async function runBuild({ chatId, widget, repair }: BuildJob): Promise<void> {
 		await slot();
+		const onPreview = (html: string | null) => {
+			if (html === null) {
+				if (!previews.delete(widget.id)) return;
+			} else {
+				if (previews.get(widget.id)?.html === html || utf8Bytes(html) > MAX_WIDGET_HTML_BYTES) return;
+				previews.set(widget.id, { html, builtAt: now() });
+			}
+			emit("widget-changed", { chatId, widgetId: widget.id });
+		};
 		let result: WidgetBuildResult;
 		try {
 			const parsed = parseWidgetSpec(widget.specText);
 			result = parsed.ok
-				? await buildWithTimeout(chatId, { spec: parsed.spec, ...(repair ? { repair: { previousHtml: repair.previousHtml, error: repair.error } } : {}) })
+				? await buildWithTimeout(chatId, {
+					spec: parsed.spec,
+					...(repair ? { repair: { previousHtml: repair.previousHtml, error: repair.error } } : {}),
+				}, onPreview)
 				: { ok: false, error: parsed.error };
 		} catch (err) {
 			result = { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -158,7 +178,13 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		if (result.ok && utf8Bytes(result.html) > MAX_WIDGET_HTML_BYTES) {
 			result = { ok: false, error: `the widget is larger than ${MAX_WIDGET_HTML_BYTES / 1024} KB` };
 		}
-		if (result.ok) put(chatId, { ...widget, status: "ready", html: result.html, builtAt: now(), repairs: repair?.repairs ?? 0 });
+		const preview = previews.get(widget.id);
+		previews.delete(widget.id);
+		if (result.ok) put(chatId, {
+			...widget, status: "ready", html: result.html,
+			builtAt: preview?.html === result.html ? preview.builtAt : now(),
+			repairs: repair?.repairs ?? 0,
+		});
 		else fail(chatId, widget, "build", result.error);
 	}
 
@@ -221,6 +247,12 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		}
 	}
 
+	function get(chatId: string, id: WidgetId): WidgetViewRecord | null {
+		const record = chatStore.getWidget(chatId, id);
+		const preview = previews.get(id);
+		return record?.status === "building" && preview ? { ...record, preview } : record;
+	}
+
 	return {
 		observe(chatId, event) {
 			if (!mayCloseFence(event)) return;
@@ -236,9 +268,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			scans.add(pending);
 		},
 
-		get(chatId, id) {
-			return chatStore.getWidget(chatId, id);
-		},
+		get,
 
 		recover(chatId) {
 			for (const record of chatStore.listWidgets(chatId)) {
@@ -249,7 +279,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		},
 
 		retry(chatId, id) {
-			const record = chatStore.getWidget(chatId, id);
+			const record = get(chatId, id);
 			if (!record) return { ok: false, status: 404, error: "Unknown widget" };
 			// An invalid spec is final: its stored text cannot change.
 			if (inFlight.has(id) || record.status === "building" || (record.status === "failed" && record.kind === "invalid_spec")) {
@@ -263,7 +293,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		},
 
 		repair(chatId, id, error) {
-			const record = chatStore.getWidget(chatId, id);
+			const record = get(chatId, id);
 			if (!record) return { ok: false, status: 404, error: "Unknown widget" };
 			if (inFlight.has(id)) return { ok: true, widget: record };
 			if (record.status !== "ready") return { ok: false, status: 409, error: `A ${record.status} widget cannot be repaired; retry it instead` };

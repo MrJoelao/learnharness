@@ -99,10 +99,12 @@ async function mount(closed: boolean, run: (ctx: {
 	html: () => string;
 	close: () => Promise<void>;
 	changed: () => Promise<void>;
+	reconnect: () => Promise<void>;
 	answer: (index: number, response: Response) => Promise<void>;
 	requests: () => number;
 	id: WidgetRecord["id"];
 	click: (testId: string) => Promise<void>;
+	markFrame: () => void;
 	/** Deliver a runtime error from the widget's iframe. */
 	crash: (message: string) => Promise<void>;
 }) => Promise<void>) {
@@ -124,9 +126,10 @@ async function mount(closed: boolean, run: (ctx: {
 	const host = dom.document.getElementById("root")!;
 	const root = createRoot(host);
 	let emit: (data: string) => void = () => {};
+	let open: () => void = () => {};
 	const connect = (): NotifySource => ({
 		close() {},
-		onOpen() {},
+		onOpen(cb) { open = cb; },
 		onEvent(name, cb) { if (name === "widget-changed") emit = cb; },
 	});
 	const chat = { chatId: "c1", records: new Map<string, WidgetRecord>() };
@@ -146,9 +149,11 @@ async function mount(closed: boolean, run: (ctx: {
 			html: () => host.innerHTML,
 			close: async () => { await show(true); await tick(); },
 			changed: async () => { await act(async () => emit(JSON.stringify({ chatId: "c1", widgetId: id }))); await tick(); },
+			reconnect: async () => { await act(async () => open()); await tick(); },
 			answer: async (index, response) => { await act(async () => pending[index]!(response)); await tick(); },
 			requests: () => pending.length,
 			id,
+			markFrame: () => { host.querySelector("iframe")?.setAttribute("data-session-marker", "kept"); },
 			click: async (testId) => {
 				const button = host.querySelector(`[data-testid="${testId}"]`)!;
 				const propsKey = Object.keys(button).find((key) => key.startsWith("__reactProps"))!;
@@ -180,6 +185,40 @@ async function mount(closed: boolean, run: (ctx: {
 describe("widget response ordering", () => {
 	const record = (id: WidgetRecord["id"]): WidgetRecord => ({ id, specText: SPEC, status: "failed", kind: "build", error: "from the server", failedAt: "2026-01-01" });
 	const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
+
+	it("keeps the preview iframe and any runtime error when verification completes", async () => {
+		await mount(true, async ({ html, changed, answer, id, markFrame, crash }) => {
+			const revision = { html: "<p>interactive</p>", builtAt: "2026-01-01" };
+			await answer(0, Response.json({ id, specText: SPEC, status: "building", attempt: 1, startedAt: revision.builtAt, preview: revision }));
+			assert.match(html(), /Checking visualization/);
+			assert.match(html(), /sandbox="allow-scripts"/);
+			markFrame();
+			await crash("first interaction failed");
+			assert.match(html(), /first interaction failed/);
+			assert.doesNotMatch(html(), /widget-fix/);
+
+			await changed();
+			await answer(1, Response.json({ id, specText: SPEC, status: "ready", repairs: 0, ...revision }));
+			assert.doesNotMatch(html(), /Checking visualization/);
+			assert.match(html(), /data-session-marker="kept"/);
+			assert.match(html(), /widget-fix/);
+		});
+	});
+
+	it("withdraws a rejected preview and ignores an older response carrying the preview", async () => {
+		await mount(true, async ({ html, changed, reconnect, answer, id }) => {
+			const building = { id, specText: SPEC, status: "building", attempt: 1, startedAt: "2026-01-01" };
+			const preview = { ...building, preview: { html: "<p>provisional widget</p>", builtAt: "2026-01-01" } };
+			await answer(0, Response.json(preview));
+			assert.match(html(), /widget-iframe/);
+			await changed();
+			await reconnect();
+			await answer(2, Response.json(building));
+			assert.match(html(), /widget-building/);
+			await answer(1, Response.json(preview));
+			assert.doesNotMatch(html(), /widget-iframe/);
+		});
+	});
 
 	it("a stale 404 arriving after a newer record does not replace it", async () => {
 		await mount(true, async ({ html, changed, answer, requests, id }) => {

@@ -12,7 +12,7 @@ import type { AnyAgentTool } from "../tool-execute.ts";
 /**
  * The widget-builder sub-agent (vision §2.5 "sub-agents verify; they never
  * one-shot"): given a WidgetSpec it writes one self-contained HTML document,
- * TESTS IT HEADLESSLY (run_widget), and fixes what the run reports — at most
+ * tests it headlessly, and fixes what the run reports — at most
  * MAX_WRITES documents per build (generate + 2 fix rounds, plan D4).
  *
  * Repair mode (plan D8): a runtime error reported by the learner's iframe
@@ -43,6 +43,8 @@ export interface WidgetBuilderOptions {
 	headless?: HeadlessApi;
 	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
+	/** Show a clean initial load during verification, or withdraw it on failure. */
+	onPreview?: (html: string | null) => void;
 	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
 	abortSignal?: AbortSignal;
 	/** Money channel: one call per agent step. */
@@ -111,88 +113,118 @@ and font, each with a dark fallback, e.g. color: var(--text, #e6e6e6):
   and fall back to the same defaults when empty. Re-read theme variables when the host theme changes so
   canvas drawings stay legible in the current light or dark scheme.
 
-THE HOUSE RULE — never deliver untested. You have at most ${MAX_WRITES} write_widget calls in total:
-1. Call write_widget with the complete HTML document.
-2. Call run_widget. It loads the document in a headless browser, waits ~2s, and reports console errors,
-   uncaught errors and failed requests. Optionally pass a probe: a JS expression evaluated in the page
-   (e.g. "typeof render === 'function' && STEPS.length === 4") to check deeper.
-3. If run_widget reports problems, fix the document (write_widget) and run it again.
-4. When run_widget reports PASSED, finish with one short sentence describing the widget — NEVER the HTML.`;
+THE HOUSE RULE — submit and verify with submit_widget. Pass the complete document and a probe if you
+can check key behavior in the page, for example by clicking a control and checking the resulting value.
+A probe that returns false or throws fails verification. If the check reports problems, submit a corrected
+document. You have at most ${MAX_WRITES} submissions. A passing revision ends the build automatically.`;
 
-/** The headless run behind the size gate: an oversize document fails like a
- * broken one, so the fix rounds can shrink it. */
-async function testDocument(headless: HeadlessApi, html: string, opts?: { probe: string }): Promise<DemoRunResult> {
+async function testDocument(
+	headless: HeadlessApi,
+	revision: WidgetRevision,
+	opts: Pick<WidgetBuilderOptions, "onPreview" | "abortSignal">,
+): Promise<DemoRunResult> {
+	const { html, probe } = revision;
 	const bytes = utf8Bytes(html);
-	if (bytes <= MAX_WIDGET_HTML_BYTES) return headless.runDemo(html, opts);
+	if (bytes <= MAX_WIDGET_HTML_BYTES) {
+		opts.abortSignal?.throwIfAborted();
+		const result = await headless.runDemo(html, {
+			...(probe ? { probe } : {}),
+			...(opts.onPreview ? {
+				onLoaded: () => { if (!opts.abortSignal?.aborted) opts.onPreview?.(html); },
+				onLoadInvalidated: () => opts.onPreview?.(null),
+			} : {}),
+		});
+		return result.ok && revision.assertProbe && result.probeResult === false
+			? { ...result, ok: false, pageErrors: ["the probe returned false"] }
+			: result;
+	}
 	const error = `document is ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_WIDGET_HTML_BYTES / 1024} KB`;
 	return { ok: false, consoleErrors: [], pageErrors: [error], failedRequests: [] };
 }
 
-interface BuilderState {
-	html: string | null;
-	writes: number;
-	/** The write the last run_widget tested (0 = never tested). */
-	testedWrite: number;
-	lastResult: DemoRunResult | null;
+interface WidgetRevision {
+	html: string;
+	probe?: string;
+	/** Combined submissions treat a false probe as a failed check. */
+	assertProbe?: true;
+	verdict?: DemoRunResult;
 }
 
-const writeWidgetInput = Type.Object({
-	html: Type.String({ description: "The complete HTML document: <!doctype html>…</html>, all CSS and JS inline." }),
-});
+interface BuilderState {
+	revision?: WidgetRevision;
+	writes: number;
+}
 
+const htmlInput = Type.String({ description: "The complete HTML document: <!doctype html>…</html>, all CSS and JS inline." });
+const writeWidgetInput = Type.Object({ html: htmlInput });
 const runWidgetInput = Type.Object({
-	probe: Type.Optional(
-		Type.String({
-			description:
-				"Optional JS expression evaluated in the page after settling, e.g. \"document.querySelectorAll('button').length\".",
-		}),
-	),
+	probe: Type.Optional(Type.String({ description: "A JavaScript expression evaluated after the page settles. Its result is reported." })),
+});
+const submitWidgetInput = Type.Object({
+	html: htmlInput,
+	probe: Type.Optional(Type.String({ description: "A JavaScript expression that checks a key interaction or result. Return false to fail the check." })),
 });
 
 function createWidgetBuilderTools(
 	state: BuilderState,
 	headless: HeadlessApi,
-	onActivity?: (line: string) => void,
+	opts: WidgetBuilderOptions,
 ): Record<string, AnyAgentTool> {
+	function write(revision: WidgetRevision): string | undefined {
+		if (!revision.html.trim()) return "ERROR: empty document — write the full HTML.";
+		if (state.revision?.verdict?.ok) return "PASSED: the current document already passed.";
+		if (state.writes >= MAX_WRITES) return "ERROR: no fix rounds left — finish now.";
+		state.writes++;
+		state.revision = revision;
+		opts.onActivity?.(`write_widget: ${(revision.html.length / 1024).toFixed(1)} KB`);
+	}
+
+	async function verify(probe?: string): Promise<string> {
+		const revision = state.revision;
+		if (!revision) return "ERROR: nothing to run — submit a document first.";
+		if (revision.verdict && (revision.assertProbe || revision.verdict.ok)) {
+			return formatRunResult(revision.verdict, MAX_WRITES - state.writes);
+		}
+		if (!revision.assertProbe && probe !== undefined) revision.probe = probe;
+		let result: DemoRunResult;
+		try {
+			result = await testDocument(headless, revision, opts);
+		} catch (err) {
+			opts.onPreview?.(null);
+			opts.onActivity?.("run_widget: browser error");
+			return `HEADLESS ERROR (retrying may help): ${err instanceof Error ? err.message : String(err)}`;
+		}
+		revision.verdict = result;
+		if (!result.ok) opts.onPreview?.(null);
+		opts.onActivity?.(result.ok ? "run_widget: clean" : `run_widget: ${summarizeCounts(result)}`);
+		return formatRunResult(result, MAX_WRITES - state.writes);
+	}
+
 	return healToolRecord({
+		submit_widget: {
+			name: "submit_widget",
+			label: "submit_widget",
+			description: "Submit and verify a complete widget. If verification fails, submit a corrected document.",
+			parameters: submitWidgetInput,
+			executionMode: "sequential",
+			execute: serverExecute("submit_widget", submitWidgetInput, async ({ html, probe }) => write({ html, probe, assertProbe: true }) ?? verify()),
+		},
 		write_widget: {
 			name: "write_widget",
 			label: "write_widget",
-			description:
-				"Write the complete self-contained HTML document for the widget (overwrites the previous version). " +
-				"Always follow with run_widget to test it headlessly.",
+			description: "Legacy: save the complete document without testing. Prefer submit_widget.",
 			parameters: writeWidgetInput,
-			execute: serverExecute("write_widget", writeWidgetInput, async ({ html }) => {
-				if (!html || html.trim().length === 0) return "ERROR: empty document — write the full HTML.";
-				if (state.writes >= MAX_WRITES) return "ERROR: no fix rounds left — finish now.";
-				state.writes++;
-				state.html = html;
-				onActivity?.(`write_widget: ${(html.length / 1024).toFixed(1)} KB`);
-				return `Saved (${html.length} bytes, write ${state.writes}/${MAX_WRITES}). Now call run_widget to test it.`;
-			}),
+			executionMode: "sequential",
+			execute: serverExecute("write_widget", writeWidgetInput, async ({ html }) =>
+				write({ html }) ?? `Saved (${state.writes}/${MAX_WRITES}). Call run_widget to test it.`),
 		},
 		run_widget: {
 			name: "run_widget",
 			label: "run_widget",
-			description:
-				"Headlessly execute the current widget in a browser and report console errors, uncaught errors and failed requests. " +
-				"Optionally pass a probe expression to assert on page state.",
+			description: "Test a saved document or retry a headless browser error. Optionally evaluate a probe.",
 			parameters: runWidgetInput,
-			execute: serverExecute("run_widget", runWidgetInput, async ({ probe }) => {
-				if (!state.html) return "ERROR: nothing to run — call write_widget first.";
-				let result: DemoRunResult;
-				try {
-					result = await testDocument(headless, state.html, probe ? { probe } : undefined);
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					onActivity?.("run_widget: browser error");
-					return `HEADLESS ERROR (retrying may help): ${msg}`;
-				}
-				state.testedWrite = state.writes;
-				state.lastResult = result;
-				onActivity?.(result.ok ? "run_widget: clean" : `run_widget: ${summarizeCounts(result)}`);
-				return formatRunResult(result, MAX_WRITES - state.writes);
-			}),
+			executionMode: "sequential",
+			execute: serverExecute("run_widget", runWidgetInput, async ({ probe }) => verify(probe)),
 		},
 	});
 }
@@ -212,7 +244,7 @@ function formatRunResult(result: DemoRunResult, writesLeft: number): string {
 			result.probeResult !== undefined
 				? ` Probe result: ${JSON.stringify(result.probeResult) ?? "undefined"}.`
 				: "";
-		return `PASSED: no console errors, no uncaught errors, no failed requests.${probe} Finish with your one-sentence description.`;
+		return `PASSED: no console errors, no uncaught errors, no failed requests.${probe} Verification complete.`;
 	}
 	const sections: string[] = [`FAILED: ${summarizeCounts(result)}.`];
 	if (result.consoleErrors.length > 0)
@@ -221,7 +253,7 @@ function formatRunResult(result: DemoRunResult, writesLeft: number): string {
 		sections.push(`Uncaught errors:\n${result.pageErrors.slice(0, 10).map((e) => `- ${e}`).join("\n")}`);
 	if (result.failedRequests.length > 0)
 		sections.push(`Failed requests:\n${result.failedRequests.slice(0, 10).map((r) => `- ${r}`).join("\n")}`);
-	sections.push(writesLeft > 0 ? `Fix the document (write_widget, ${writesLeft} left) and re-test (run_widget).` : "No fix rounds left — finish now.");
+	sections.push(writesLeft > 0 ? `Submit a corrected document (${writesLeft} writes left).` : "No fix rounds left — finish now.");
 	return sections.join("\n");
 }
 
@@ -243,7 +275,7 @@ function builderPrompt({ spec, repair }: WidgetBuilderInput): string {
 			"",
 		);
 	}
-	lines.push("Build the widget, test it with run_widget, fix what it reports, then finish.");
+	lines.push("Build the widget and verify it with submit_widget.");
 	return lines.join("\n");
 }
 
@@ -252,18 +284,20 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 	const reason = headless.unavailableReason();
 	if (reason) return { ok: false, error: reason };
 
-	const state: BuilderState = { html: null, writes: 0, testedWrite: 0, lastResult: null };
+	const state: BuilderState = { writes: 0 };
 
 	let finalText = "";
 	try {
-		const result = await runSubagent(Object.values(createWidgetBuilderTools(state, headless, opts.onActivity)), {
+		const result = await runSubagent(Object.values(createWidgetBuilderTools(state, headless, opts)), {
 			role: "widgetBuilder",
 			engine: opts.engine,
 			systemPrompt: INSTRUCTIONS,
 			prompt: builderPrompt(input),
 			maxTurns: MAX_TURNS,
-			// Out of writes and the last write was tested: nothing left to do.
-			shouldStop: () => state.writes >= MAX_WRITES && state.testedWrite === state.writes,
+			shouldStop: () => {
+				const verdict = state.revision?.verdict;
+				return verdict !== undefined && (verdict.ok || state.writes >= MAX_WRITES);
+			},
 			abortSignal: opts.abortSignal,
 			onUsage: (usage) => opts.onUsage?.(usage),
 			onToolStart: (toolName) => opts.onActivity?.(toolName),
@@ -274,22 +308,23 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 		return { ok: false, error: `the builder crashed — ${err instanceof Error ? err.message : String(err)}` };
 	}
 
-	if (!state.html) {
+	const revision = state.revision;
+	if (!revision) {
 		return { ok: false, error: `the builder never wrote a widget.${finalText ? ` (${finalText.slice(0, 300)})` : ""}` };
 	}
 
 	// The verify gate: the delivered html must have a clean headless run —
 	// even when the model claims success or skips the final run_widget.
-	let verdict = state.testedWrite === state.writes ? state.lastResult : null;
+	let verdict = revision.verdict;
 	if (!verdict) {
 		opts.onActivity?.("final verification");
 		try {
-			verdict = await testDocument(headless, state.html);
+			verdict = await testDocument(headless, revision, opts);
 		} catch (err) {
 			return { ok: false, error: `final verification crashed — ${err instanceof Error ? err.message : String(err)}` };
 		}
 	}
 	if (!verdict.ok) return { ok: false, error: `the widget never passed headless verification (${failureSummary(verdict)}).` };
 
-	return { ok: true, html: state.html, ...(finalText ? { notes: finalText } : {}) };
+	return { ok: true, html: revision.html, ...(finalText ? { notes: finalText } : {}) };
 }

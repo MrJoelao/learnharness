@@ -271,6 +271,76 @@ describe("widget endpoints", () => {
 	});
 });
 
+describe("widget previews", () => {
+	it("exposes a preview during verification, withdraws it, and persists the final revision", async () => {
+		const entered = Promise.withResolvers<(html: string | null) => void>();
+		const result = Promise.withResolvers<Awaited<ReturnType<typeof outcome>>>();
+		const chatId = newChat();
+		const id = await idOf(chatId);
+		const own = createWidgetService({
+			chatStore,
+			build: async (_chatId, _input, _signal, preview) => {
+				entered.resolve(preview);
+				return result.promise;
+			},
+		});
+		own.observe(chatId, end(fenced(SPEC)));
+		const preview = await entered.promise;
+		preview("<p>first revision</p>");
+		assert.match(JSON.stringify(own.get(chatId, id)), /first revision/);
+		assert.doesNotMatch(JSON.stringify(chatStore.getWidget(chatId, id)), /preview|first revision/);
+		assert.equal(own.repair(chatId, id, "failure").ok, true, "a live build is left in flight");
+
+		preview(null);
+		assert.doesNotMatch(JSON.stringify(own.get(chatId, id)), /preview|first revision/);
+
+		const html = "<p>second revision</p>";
+		preview(html);
+		const building = own.get(chatId, id);
+		assert.equal(building?.status === "building" && building.preview?.html, html);
+		result.resolve({ ok: true, html });
+		await own.idle();
+		const final = chatStore.getWidget(chatId, id);
+		assert.equal(final?.status === "ready" && final.html, html);
+		assert.equal(final?.status === "ready" && final.builtAt, building?.status === "building" && building.preview?.builtAt);
+		assert.equal(emitted.filter(event => event.widgetId === id).length, 5);
+	});
+
+	it("rejects a late preview from a timed-out build during a learner retry", async () => {
+		const callbacks: Array<(html: string | null) => void> = [];
+		const retryEntered = Promise.withResolvers<void>();
+		const retryResult = Promise.withResolvers<Awaited<ReturnType<typeof outcome>>>();
+		const chatId = newChat();
+		const id = await idOf(chatId);
+		const own = createWidgetService({
+			chatStore,
+			buildTimeoutMs: 35,
+			build: async (_chatId, _input, _signal, preview) => {
+				callbacks.push(preview);
+				if (callbacks.length === 1) {
+					preview("<p>interrupted preview</p>");
+					return new Promise(() => {});
+				}
+				retryEntered.resolve();
+				return retryResult.promise;
+			},
+		});
+		own.observe(chatId, end(fenced(SPEC)));
+		await own.idle();
+		assert.equal(own.get(chatId, id)?.status, "failed");
+		assert.equal(own.retry(chatId, id).ok, true);
+		await retryEntered.promise;
+		callbacks[1]?.("<p>new preview</p>");
+		callbacks[0]?.("<p>stale preview</p>");
+		callbacks[0]?.(null);
+		const building = own.get(chatId, id);
+		assert.equal(building?.status === "building" && building.preview?.html, "<p>new preview</p>");
+		retryResult.resolve({ ok: true, html: "<p>new preview</p>" });
+		await own.idle();
+		assert.equal(own.get(chatId, id)?.status, "ready");
+	});
+});
+
 describe("limits", () => {
 	async function failedKind(chatId: string, id: Awaited<ReturnType<typeof idOf>>) {
 		const record = chatStore.getWidget(chatId, id);

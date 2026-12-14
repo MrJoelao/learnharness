@@ -338,6 +338,19 @@ const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>
 const SPEC = { title: "T", description: "b" };
 
 describe("widget builder (fake model + fake headless)", () => {
+	it("submits and verifies a clean widget in one request", async () => {
+		const headless = fakeHeadless();
+		const engine = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "submit_widget", input: { html: GOOD_HTML } }] },
+			{ text: "unnecessary follow-up" },
+		]);
+		let calls = 0;
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onUsage: () => calls++ });
+		assert.deepEqual(result, { ok: true, html: GOOD_HTML });
+		assert.deepEqual(headless.demoRuns, [GOOD_HTML]);
+		assert.equal(calls, 1);
+	});
+
 	it("caps the loop at generate + 2 fix rounds", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const engine = scriptedModel([
@@ -356,7 +369,7 @@ describe("widget builder (fake model + fake headless)", () => {
 		if (!result.ok) assert.match(result.error, /never passed headless verification .*ReferenceError/);
 	});
 
-	it("iterates write → run → fix → run → clean → delivers with notes", async () => {
+	it("accepts legacy write and run calls, and stops when the corrected document passes", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const activities: string[] = [];
 		const model = scriptedModel([
@@ -372,10 +385,30 @@ describe("widget builder (fake model + fake headless)", () => {
 			{ engine: model, headless, onActivity: (line) => activities.push(line) },
 		);
 
-		assert.deepEqual(result, { ok: true, html: GOOD_HTML, notes: "Drag the damping slider to see the oscillation decay." });
+		assert.deepEqual(result, { ok: true, html: GOOD_HTML });
 		assert.equal(headless.demoRuns.length, 2, "ran the broken widget, then the fixed one — no extra verification needed");
 		assert.ok(activities.some((a) => a.startsWith("run_widget: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
 		assert.ok(activities.includes("run_widget: clean"), "clean run recorded in activity");
+	});
+
+	it("withdraws a failed assertion, then verifies a new submission", async () => {
+		const seen: Array<string | null> = [];
+		const probes: Array<string | undefined> = [];
+		const headless = fakeHeadless();
+		headless.runDemo = async (_html, opts) => {
+			probes.push(opts?.probe);
+			opts?.onLoaded?.();
+			return { ...CLEAN_RUN, probeResult: opts?.probe !== "false" };
+		};
+		const engine = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "submit_widget", input: { html: BROKEN_HTML, probe: "false" } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
+			{ toolCalls: [{ toolCallId: "w2", toolName: "submit_widget", input: { html: GOOD_HTML, probe: "true" } }] },
+		]);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onPreview: html => seen.push(html) });
+		assert.deepEqual(result, { ok: true, html: GOOD_HTML });
+		assert.deepEqual(probes, ["false", "true"]);
+		assert.deepEqual(seen, [BROKEN_HTML, null, GOOD_HTML]);
 	});
 
 	it("repair mode hands the builder the previous HTML and the runtime error", async () => {

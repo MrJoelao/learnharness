@@ -39,6 +39,10 @@ export interface RunDemoOptions {
 	/** Optional JS expression evaluated in the page after settling; its value
 	 * is returned to the builder so it can assert on internal state. */
 	probe?: string;
+	/** Observe a clean initial load while error collection continues. */
+	onLoaded?: () => void;
+	/** Withdraw a clean initial load on its first subsequent runtime fault. */
+	onLoadInvalidated?: () => void;
 }
 
 export interface RenderSvgOptions {
@@ -396,12 +400,26 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	const failedRequests: string[] = [];
 	let probeResult: unknown;
 	let probed = false;
+	let initialLoadReported = false;
+	const invalidateInitialLoad = () => {
+		if (!initialLoadReported) return;
+		initialLoadReported = false;
+		opts.onLoadInvalidated?.();
+	};
 
 	const onConsole = (msg: import("puppeteer-core").ConsoleMessage) => {
-		if (msg.type() === "error") consoleErrors.push(msg.text());
+		if (msg.type() !== "error") return;
+		consoleErrors.push(msg.text());
+		invalidateInitialLoad();
 	};
-	const onError = (err: unknown) => pageErrors.push(err instanceof Error ? err.message : String(err));
-	const onFailed = (req: import("puppeteer-core").HTTPRequest) => failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+	const onError = (err: unknown) => {
+		pageErrors.push(err instanceof Error ? err.message : String(err));
+		invalidateInitialLoad();
+	};
+	const onFailed = (req: import("puppeteer-core").HTTPRequest) => {
+		failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+		invalidateInitialLoad();
+	};
 	page.on("console", onConsole);
 	page.on("pageerror", onError);
 	page.on("requestfailed", onFailed);
@@ -409,6 +427,10 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
 			cleanup = await loadIsolatedPage(page, html);
+			if (opts.onLoaded && consoleErrors.length === 0 && pageErrors.length === 0 && failedRequests.length === 0) {
+				initialLoadReported = true;
+				opts.onLoaded();
+			}
 			await new Promise((resolve) => setTimeout(resolve, settleMs));
 			if (opts.probe) {
 				try {
