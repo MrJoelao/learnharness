@@ -17,7 +17,7 @@ The difference between AI slop and true craft is where richness lives:
 2. **Quiet Surfaces**: Surfaces, cards, sidebars, and toolbars stay in neutral shades. Depth is created via subtle border hairlines (`border-border`) and surface steps (`bg-card`), never through loud colored drop-shadows.
 3. **No AI Tells**: Never use purple/violet gradients on surfaces, gradient text, glowing neon box-shadows, animated floating blobs, or emoji icons in headers and buttons.
 4. **Deliberate Typography**: Use the host's font hierarchy (`CMU Serif` for titles, `Source Sans 3` for prose, `JetBrains Mono` for code and telemetry).
-5. **Fluid, Non-Choppy Motion**: Transitions must be smooth (`transition-all duration-200 ease-out`), avoiding staggered delays or missing transition classes that cause 3-frame jarring jumps.
+5. **Fluid, Non-Choppy Motion**: Transitions must be smooth and name their properties (`transition-[transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease)`), avoiding staggered delays or missing transition classes that cause 3-frame jarring jumps.
 
 ---
 
@@ -128,13 +128,19 @@ LearnHarness uses CSS variables that dynamically adapt to the active theme (Dark
 
 ## 6. Motion and Animations
 
+- **Theme Tokens**: Take durations and easing from the theme, never literals. `--lh-duration` (150ms Default) and `--lh-ease` are the base; use `--lh-duration-75` … `--lh-duration-300` for the named steps. A style such as Brutalist sets the base to `0ms`, so the same classes go instant without a branch.
 - **Duration and Easing**:
-  - Micro-interactions (hover, focus, toggles): `transition-colors duration-150`.
-  - Transform, drawer, or panel disclosures: `transition-all duration-200 ease-out`.
-  - Floating pills or indicators: `transition-all duration-300 ease-out`.
-- **Avoid Choppy Transitions**:
-  - Always declare complete transition properties (e.g. `transition-all` or explicit `transition-[transform,opacity]`).
-  - Never drop transition duration or timing curves, as browsers will default to abrupt stepping.
+  - Micro-interactions (hover, focus, toggles): `transition-[background-color,color] duration-(--lh-duration) ease-(--lh-ease)`.
+  - Press feedback: `active:scale-[0.98]`, transitioning `scale` with the micro duration. The scale does not change layout, so the hit target stays put.
+  - Transform, drawer, or panel disclosures: `transition-[transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease)`.
+  - Floating pills or indicators: `transition-[transform,opacity] duration-(--lh-duration-300) ease-(--lh-ease)`.
+- **Declare Properties, Not Keywords**:
+  - Name each transitioned property (`transition-[transform,opacity]`). Do not use `transition-all`, which animates layout and paint properties you did not mean to move.
+  - Never drop the duration or timing curve, as browsers will default to abrupt stepping.
+  - Let a transition retarget: CSS transitions already reverse or redirect mid-flight, so do not cancel and restart animations on re-hover or re-press.
+- **Reduced Motion**: Every transition or transform class gets `motion-reduce:transition-none`, and any `active:` scale also gets `motion-reduce:active:scale-100`. Reduced motion removes movement; color changes may still apply.
+- **Scoped CSS**: Put motion rules on the element or on a component class. Do not add global `*` transitions or selectors that reach into the host, since they affect every element and bypass the component's reduced-motion handling.
+- **Shared Button**: `components/ui/button.tsx` already carries the press, token duration, and reduced-motion rules. Plugin buttons from `ctx.ui.mountButton` inherit them, so do not restyle press feedback per plugin.
 - **Never Pulse or Spin Unnecessarily**:
   - Spinners (`animate-spin`) belong strictly on active loading operations or refreshing indicators.
   - Never add continuous pulsing (`animate-pulse`) to idle elements.

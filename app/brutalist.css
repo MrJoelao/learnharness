@@ -53,6 +53,7 @@
    regular look. */
 :root[data-style="brutalist"] :is(
 	:is(button, a, li, [role="menuitem"], [role="option"], [role="tab"], [role="radio"])[class~="bg-accent"],
+	[data-home-mode-option][aria-checked="true"],
 	[role="tab"][aria-selected="true"]
 ):not(:disabled, [aria-disabled="true"]) {
 	background-color: var(--foreground);
@@ -60,9 +61,14 @@
 }
 :root[data-style="brutalist"] :is(
 	:is(button, a, li, [role="menuitem"], [role="option"], [role="tab"], [role="radio"])[class~="bg-accent"],
+	[data-home-mode-option][aria-checked="true"],
 	[role="tab"][aria-selected="true"]
 ):not(:disabled, [aria-disabled="true"]) * {
 	color: inherit;
+}
+
+:root[data-style="brutalist"] [data-home-mode-highlight] {
+	display: none;
 }
 
 /* ASCII feed (components/ascii-video.tsx): the canvas paints --background itself
