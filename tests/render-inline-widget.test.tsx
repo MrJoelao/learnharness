@@ -220,6 +220,43 @@ describe("widget response ordering", () => {
 		});
 	});
 
+	it("withdraws a preview on a failed refresh and retries without another event", async () => {
+		await mount(true, async ({ html, changed, answer, id, requests }) => {
+			const revision = { html: "<p>interactive</p>", builtAt: "2026-01-01" };
+			await answer(0, Response.json({ id, specText: SPEC, status: "building", attempt: 1, startedAt: revision.builtAt, preview: revision }));
+			assert.match(html(), /widget-iframe/);
+			await changed();
+			await answer(1, Response.json({ error: "Temporarily unavailable" }, { status: 503 }));
+			assert.doesNotMatch(html(), /widget-iframe/);
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+			assert.equal(requests(), 3);
+			await answer(2, Response.json(record(id)));
+			assert.match(html(), /from the server/);
+		});
+	});
+
+	it("withdraws a preview on an authoritative 404", async () => {
+		await mount(true, async ({ html, changed, answer, id }) => {
+			const revision = { html: "<p>interactive</p>", builtAt: "2026-01-01" };
+			await answer(0, Response.json({ id, specText: SPEC, status: "building", attempt: 1, startedAt: revision.builtAt, preview: revision }));
+			await changed();
+			await answer(1, notFound());
+			assert.doesNotMatch(html(), /widget-iframe/);
+			assert.match(html(), /raw fence/);
+		});
+	});
+
+	it("reconciles an unknown widget on reconnect", async () => {
+		await mount(true, async ({ html, reconnect, answer, id, requests }) => {
+			await answer(0, notFound());
+			assert.match(html(), /raw fence/);
+			await reconnect();
+			assert.equal(requests(), 2);
+			await answer(1, Response.json(record(id)));
+			assert.match(html(), /from the server/);
+		});
+	});
+
 	it("a stale 404 arriving after a newer record does not replace it", async () => {
 		await mount(true, async ({ html, changed, answer, requests, id }) => {
 			await changed();
@@ -303,7 +340,7 @@ describe("widget card", () => {
 		assert.equal(iframe.getAttribute("sandbox"), "allow-scripts");
 		assert.equal(iframe.getAttribute("scrolling"), "no", "inline iframe grows with its content; no inner scrollbar");
 		const srcDoc = iframe.getAttribute("srcDoc") ?? ""; // react-dom/server keeps the prop's casing
-		assert.ok(srcDoc.includes("<head><style>:root{--bg:#141414;"), "tokens right after <head>");
+		assert.match(srcDoc, /<head><meta http-equiv="Content-Security-Policy"[^>]+><style>:root\{--bg:#141414;/, "policy precedes the theme tokens and content");
 		assert.ok(srcDoc.includes("--accent:#8d8d8d"));
 		assert.ok(srcDoc.includes("color-scheme:dark"));
 		assert.ok(srcDoc.includes(`${FRAME_BRIDGE_SCRIPT}</body>`), "bridge before </body>");

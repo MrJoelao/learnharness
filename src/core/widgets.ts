@@ -15,6 +15,19 @@ export const MAX_WIDGETS_PER_MESSAGE = 6;
 /** Learner retries per widget. */
 export const MAX_WIDGET_RETRIES = 5;
 
+// The sandbox runs arbitrary local scripts by design. Limit resource sources
+// without constraining how a self-contained widget computes or draws.
+const WIDGET_CONTENT_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; worker-src blob:; connect-src data: blob:; base-uri 'none'; form-action 'none'">`;
+
+/** Place the self-contained document's policy before generated resources,
+ * preserving standards mode and the explicit head in ordinary documents. */
+export function withWidgetContentPolicy(html: string): string {
+	const leadingHead = /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*(?:<!doctype\s+html\s*>\s*)?(?:<html(?:\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>\s*)?<head(?:\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/i;
+	const doctype = /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype\s+html\s*>/i;
+	const prefix = leadingHead.exec(html)?.[0] ?? doctype.exec(html)?.[0] ?? "";
+	return prefix + WIDGET_CONTENT_POLICY + html.slice(prefix.length);
+}
+
 export function utf8Bytes(text: string): number {
 	return new TextEncoder().encode(text).length;
 }

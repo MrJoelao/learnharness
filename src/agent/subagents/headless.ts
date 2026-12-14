@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { withWidgetContentPolicy } from "../../core/widgets.ts";
 import { pdfWasmDir, standardFontsDir } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
@@ -39,6 +40,9 @@ export interface RunDemoOptions {
 	/** Optional JS expression evaluated in the page after settling; its value
 	 * is returned to the builder so it can assert on internal state. */
 	probe?: string;
+	/** Apply the inline widget's self-contained resource policy and stop
+	 * observing once a runtime error has already rejected the revision. */
+	widget?: true;
 	/** Observe a clean initial load while error collection continues. */
 	onLoaded?: () => void;
 	/** Withdraw a clean initial load on its first subsequent runtime fault. */
@@ -339,9 +343,10 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 const ISOLATED_PAGE_SCHEMES = new Set(["http:", "https:", "data:", "blob:", "about:"]);
 
 /** Request filter for isolated pages (pure; exported for tests). */
-export function isIsolatedPageRequestAllowed(url: string): boolean {
+export function isIsolatedPageRequestAllowed(url: string, widget = false): boolean {
 	try {
-		return ISOLATED_PAGE_SCHEMES.has(new URL(url).protocol);
+		const { protocol } = new URL(url);
+		return ISOLATED_PAGE_SCHEMES.has(protocol) && (!widget || (protocol !== "http:" && protocol !== "https:"));
 	} catch {
 		return false;
 	}
@@ -357,9 +362,10 @@ class IsolatedPageCleanupError extends Error {}
 /** Load untrusted markup in memory with the request filter on. Cleanup first
  * retires the document under that same guard, then disables interception.
  * If retirement fails, leave the guard installed and discard the helper. */
-export async function loadIsolatedPage(page: IsolatedPage, html: string): Promise<() => Promise<void>> {
+export async function loadIsolatedPage(page: IsolatedPage, html: string, widget = false): Promise<() => Promise<void>> {
 	const onRequest = (request: import("puppeteer-core").HTTPRequest) => {
-		const decision = isIsolatedPageRequestAllowed(request.url()) ? request.continue() : request.abort("accessdenied");
+		const allowed = isIsolatedPageRequestAllowed(request.url(), widget);
+		const decision = allowed ? request.continue() : request.abort("accessdenied");
 		void decision.catch(() => {});
 	};
 	let retirement: Promise<void> | undefined;
@@ -377,7 +383,7 @@ export async function loadIsolatedPage(page: IsolatedPage, html: string): Promis
 		await page.setRequestInterception(true);
 		// setContent retains the current origin; reset under the guard first.
 		if (page.url() !== "about:blank") await page.goto("about:blank", { timeout: 5_000 });
-		await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
+		await page.setContent(widget ? withWidgetContentPolicy(html) : html, { waitUntil: "load", timeout: 30_000 });
 		return cleanup;
 	} catch (err) {
 		await cleanup();
@@ -401,7 +407,10 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	let probeResult: unknown;
 	let probed = false;
 	let initialLoadReported = false;
+	let finishObservation: (() => void) | undefined;
+	const hasErrors = () => consoleErrors.length > 0 || pageErrors.length > 0 || failedRequests.length > 0;
 	const invalidateInitialLoad = () => {
+		finishObservation?.();
 		if (!initialLoadReported) return;
 		initialLoadReported = false;
 		opts.onLoadInvalidated?.();
@@ -426,13 +435,22 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	try {
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
-			cleanup = await loadIsolatedPage(page, html);
-			if (opts.onLoaded && consoleErrors.length === 0 && pageErrors.length === 0 && failedRequests.length === 0) {
+			cleanup = await loadIsolatedPage(page, html, opts.widget);
+			if (opts.onLoaded && !hasErrors()) {
 				initialLoadReported = true;
 				opts.onLoaded();
 			}
-			await new Promise((resolve) => setTimeout(resolve, settleMs));
-			if (opts.probe) {
+			if (!opts.widget || !hasErrors()) {
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, settleMs);
+					if (opts.widget) finishObservation = () => {
+						clearTimeout(timer);
+						resolve();
+					};
+				});
+				finishObservation = undefined;
+			}
+			if (opts.probe && (!opts.widget || !hasErrors())) {
 				try {
 					probeResult = await page.evaluate(opts.probe);
 				} catch (err) {
@@ -457,7 +475,7 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		pageErrors,
 		failedRequests,
 		...(probed ? { probeResult } : {}),
-		ok: consoleErrors.length === 0 && pageErrors.length === 0 && failedRequests.length === 0,
+		ok: !hasErrors(),
 	};
 }
 

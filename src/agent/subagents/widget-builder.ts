@@ -128,6 +128,7 @@ async function testDocument(
 	if (bytes <= MAX_WIDGET_HTML_BYTES) {
 		opts.abortSignal?.throwIfAborted();
 		const result = await headless.runDemo(html, {
+			widget: true,
 			...(probe ? { probe } : {}),
 			...(opts.onPreview ? {
 				onLoaded: () => { if (!opts.abortSignal?.aborted) opts.onPreview?.(html); },

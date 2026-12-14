@@ -27,7 +27,7 @@ import {
 	type FrameBridgeState,
 	type HeightBounds,
 } from "@/components/artifacts/frame-bridge";
-import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetViewRecordSchema, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
+import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetViewRecordSchema, withWidgetContentPolicy, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
 
 export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 4000 };
 
@@ -122,7 +122,9 @@ function specTitle(specText: string): string | undefined {
 
 // ─── the live widget ─────────────────────────────────────────────────────────
 
-type WidgetLoad = { kind: "pending" } | { kind: "unknown" } | { kind: "record"; record: WidgetViewRecord } | { kind: "error"; error: string };
+type WidgetLoad = { kind: "pending" } | { kind: "unknown" } | { kind: "record"; record: WidgetViewRecord; retryPreviewRead?: true } | { kind: "error"; error: string };
+const PREVIEW_RECONCILE_MS = 5_000;
+const PREVIEW_RETRY_MS = 500;
 
 async function widgetRequest(url: string, init?: RequestInit): Promise<{ ok: true; record: WidgetViewRecord } | { ok: false; status: number; error: string }> {
 	try {
@@ -182,10 +184,26 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 
 	const refetch = useCallback(async (target: WidgetId) => {
 		const request = ++latestRequest.current;
-		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${target}`);
+		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${target}`, {
+			signal: AbortSignal.timeout(PREVIEW_RECONCILE_MS),
+		});
 		if (request !== latestRequest.current) return;
-		if (result.ok) accept(result.record);
-		else if (result.status === 404 && closedAtMount) setLoad((current) => (current.kind === "record" ? current : { kind: "unknown" }));
+		if (result.ok) return accept(result.record);
+		setLoad((current) => {
+			if (current.kind === "record") {
+				if (current.record.status === "building" && current.record.preview) {
+					if (result.status === 404 && closedAtMount) return { kind: "unknown" };
+					return {
+						kind: "record",
+						record: { ...current.record, preview: undefined },
+						retryPreviewRead: result.status === 404 ? undefined : true,
+					};
+				}
+				if (current.retryPreviewRead) return { kind: "record", record: current.record };
+				return current;
+			}
+			return result.status === 404 && closedAtMount ? { kind: "unknown" } : current;
+		});
 	}, [chatId, accept, closedAtMount]);
 
 	useEffect(() => {
@@ -201,11 +219,20 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	});
 
 	const building = load.kind === "record" && load.record.status === "building";
+	const preview = load.kind === "record" && load.record.status === "building" ? load.record.preview : undefined;
+	const retryPreviewRead = load.kind === "record" && load.retryPreviewRead;
+	const unresolved = building || load.kind === "pending" || load.kind === "unknown";
 	useEffect(() => {
-		if (!id || !building || !hub) return;
+		if (!id || !unresolved || !hub) return;
 		const off = hub.onResync(() => void refetch(id));
 		return () => { off(); };
-	}, [id, building, hub, refetch]);
+	}, [id, unresolved, hub, refetch]);
+
+	useEffect(() => {
+		if (!id || (!preview && !retryPreviewRead)) return;
+		const timer = window.setTimeout(() => void refetch(id), retryPreviewRead ? PREVIEW_RETRY_MS : PREVIEW_RECONCILE_MS);
+		return () => window.clearTimeout(timer);
+	}, [id, preview, refetch, retryPreviewRead]);
 
 	const act = async (action: "retry" | "repair", error?: string) => {
 		if (!id) return;
@@ -274,7 +301,7 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 	const [fullScreen, setFullScreen] = useState(false);
 	const [runtimeError, setRuntimeError] = useState<string | null>(null);
 	const html = state.kind === "ready" ? state.html : undefined;
-	const srcDoc = useMemo(() => html === undefined ? "" : buildFrameSrcDoc(html, themeCss), [html, themeCss]);
+	const srcDoc = useMemo(() => html === undefined ? "" : withWidgetContentPolicy(buildFrameSrcDoc(html, themeCss)), [html, themeCss]);
 
 	const actionNotice = actionError && (
 		<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-error" role="status" data-testid="widget-action-error">
