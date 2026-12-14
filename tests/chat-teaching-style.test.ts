@@ -281,6 +281,43 @@ describe("chat handler wiring", () => {
 		assert.equal(pending?.tool, "explain");
 	});
 
+	it("recovers a Worked Examples exercise after its handoff with or without a widget", async () => {
+		const exercise = "Abbiamo confrontato 30 e 20.\n\n> **Da completare:** Individuare la nuova radice.";
+		for (const text of [exercise, widget + exercise]) {
+			const { requests, pending } = await guidedTurn([
+				fauxAssistantMessage(text),
+				fauxAssistantMessage(check("next"), { stopReason: "toolUse" }),
+			], { style: "worked-examples", answer: { correct: false } });
+			assert.equal(requests.length, 2);
+			assert.equal(pending?.toolCallId, "next");
+		}
+	});
+
+	it("recovers only when a Worked Examples exercise is handed to the learner", async () => {
+		for (const text of [
+			"Il nodo centrale diventa la radice.\n\n**Risultato:** La radice è 20.",
+			"Abbiamo visto tre rotazioni.\n\n**Riepilogo:** L’ordine si conserva.",
+			"Il nodo sale perché il suo genitore scende.\n\nVuoi un altro esempio?",
+		]) {
+			const { requests, pending } = await guidedTurn([
+				fauxAssistantMessage(text),
+			], { style: "worked-examples", answer: { correct: false } });
+			assert.equal(requests.length, 1, text);
+			assert.equal(pending, null, text);
+		}
+		const handoff = "> **Da completare:** Individuare la nuova radice.";
+		const ready = await guidedTurn([
+			fauxAssistantMessage([fauxText(handoff), check("ready")], { stopReason: "toolUse" }),
+		], { style: "worked-examples" });
+		assert.equal(ready.requests.length, 1);
+		assert.equal(ready.pending?.toolCallId, "ready");
+
+		const style = userStyle();
+		const customized = await guidedTurn([fauxAssistantMessage(handoff)], { style: style.id });
+		assert.equal(customized.requests.length, 1);
+		assert.equal(customized.pending, null);
+	});
+
 	it("recovers feedback that announces its check, including don't-know, declarative check promises after wrong answers and ungraded free recall", async () => {
 		for (const [text, answer] of [
 			["The first rotation leaves 20 below 30. The second brings 20 up.\n\n### Verifica", { correct: false }],

@@ -32,7 +32,7 @@ import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePlugi
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
-import { checkFailure, checkRequest, checkResponse, missingGuidedCheck, type CheckTool, type GuidedCheck } from "./guided-check.ts";
+import { checkFailure, checkRequest, checkResponse, missingTeachingCheck, type CheckTool, type TeachingCheck } from "./teaching-check.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -186,8 +186,8 @@ export interface AgentBuildOptions {
 	/** Teacher only: the resolved teaching-style body. Absent → the default
 	 *  (Socratic) built-in style. Ignored by prober and practice. */
 	teachingStyleBody?: string;
-	/** Eligible learner turns in the built-in Guided lesson only. */
-	guidedCheck?: GuidedCheck;
+	/** Eligible learner turns in the built-in teaching styles with check recovery. */
+	teachingCheck?: TeachingCheck;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -398,7 +398,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
-	const checkTool = kind === "teacher" && opts.guidedCheck && !nativeAcp
+	const checkTool = kind === "teacher" && opts.teachingCheck && !nativeAcp
 		? tools.find(tool => tool.name === "quiz" || tool.name === "explain")?.name : undefined;
 	// A tool while the one recovery request runs; "off" once a learner or
 	// automatic input arrives mid-run, for the rest of that run.
@@ -447,7 +447,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			}
 			if (stopper(turn) || turn.toolResults.some(result =>
 				questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)))) return { action: "end" };
-			if (!recovery && !signal?.aborted && (checkTool === "quiz" || checkTool === "explain") && opts.guidedCheck && missingGuidedCheck(turn, opts.guidedCheck)) {
+			if (!recovery && !signal?.aborted && (checkTool === "quiz" || checkTool === "explain") && opts.teachingCheck && missingTeachingCheck(turn, opts.teachingCheck)) {
 				recovery = checkTool;
 				return { action: "continue" };
 			}

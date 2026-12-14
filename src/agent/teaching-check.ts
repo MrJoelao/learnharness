@@ -4,30 +4,30 @@ import { SEND_TO_USER_TOOL, userFacingTextOf } from "../core/native-messages.ts"
 import { parseQuestionInput } from "../core/tool-parts.ts";
 
 /** "feedback" answers a question whose outcome is still unknown; "wrong" is a certain miss or don't-know. */
-export type GuidedCheck = "lesson" | "feedback" | "wrong";
+export type TeachingCheck = "lesson" | "feedback" | "wrong" | "worked-example";
 export type CheckTool = "quiz" | "explain";
 
 export const CHECK_FAILED_MESSAGE = "The model ended the lesson without posing its check question. Use Retry, or send a new message to continue.";
 
-/** The style's reserved takeaway: a blockquote opening with a bold label in
- * any language. The labels the plain-paragraph form produced are also read. */
-const RESERVED_TAKEAWAY = /^>[ \t]*\*\*[^*\n]+[:：]\*\*[ \t]*\S/;
+/** Both styles reserve a final labeled blockquote, localized by the model. */
+const CHECK_HANDOFF = /^>[ \t]*\*\*[^*\n]+[:：]\*\*[ \t]*\S/;
 const PLAIN_TAKEAWAY = /^\*\*(?:takeaway|key takeaway|da ricordare)[:：]\*\*[ \t]*\S/i;
 const QUESTION = /[?？؟]$/;
 const HEADING = /^#{1,6}[ \t]+\S[^\n]*$/;
 const NON_DECLARATIVE_TAIL = /^(?:\*\*[^*\n]+(?:[:：]\*\*|\*\*[:：])|[-*+][ \t]|\d+[.)][ \t]|>|```|#)/;
 
 /** True when the explanation ended where its check should have been called. */
-export function missingGuidedCheck(turn: AgentTurnContext, kind: GuidedCheck): boolean {
+export function missingTeachingCheck(turn: AgentTurnContext, kind: TeachingCheck): boolean {
 	if (turn.message.stopReason !== "stop" || turn.toolResults.length > 0) return false;
 	if (turn.newMessages.some(m => m.role === "toolResult" && m.toolName === "plan_init")) return false;
 	const paragraphs = deliveredText(turn).split(/\r?\n[ \t]*\r?\n/).map(p => p.trim()).filter(Boolean);
+	if (kind === "worked-example") return CHECK_HANDOFF.test(paragraphs.at(-1) ?? "");
 	const endedWithQuestion = QUESTION.test(paragraphs.at(-1) ?? "");
 	let promised = false;
 	if (endedWithQuestion && paragraphs.length > 1) paragraphs.pop();
 	if (HEADING.test(paragraphs.at(-1) ?? "")) { paragraphs.pop(); promised = true; }
 	const last = paragraphs.at(-1) ?? "";
-	if (paragraphs.length > 1 && (RESERVED_TAKEAWAY.test(last) || PLAIN_TAKEAWAY.test(last))) return true;
+	if (paragraphs.length > 1 && (CHECK_HANDOFF.test(last) || PLAIN_TAKEAWAY.test(last))) return true;
 	if (kind === "lesson" || paragraphs.length === 0) return false;
 	// After an answer, a correction that announces the check instead of calling it.
 	if (promised || (!endedWithQuestion && /[:：]$/.test(last))) return true;
@@ -61,7 +61,7 @@ export function checkRequest(context: TranscriptContext, tool: CheckTool): Trans
 		: m);
 	messages.push({
 		role: "user", timestamp: Date.now(),
-		content: `[Automatic reminder, not from the learner] The learner has already received the explanation. Call \`${tool}\` now with type "check" and a valid plan nodeId for that idea. Return exactly one tool call and no prose.`,
+		content: `[Automatic reminder, not from the learner] The learner has already received the explanation. Call \`${tool}\` now with type "check" and a valid plan nodeId for that idea. If the explanation handed off an incomplete example, include the problem and its worked steps in the question and ask for the missing step. Return exactly one tool call and no prose.`,
 	});
 	return { ...context, messages };
 }

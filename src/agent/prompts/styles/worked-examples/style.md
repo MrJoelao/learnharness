@@ -29,7 +29,9 @@ If the problem type has a common trap, show a second short worked example where 
 
 ### 3. Fading
 
-Pose a new problem of the same type with a different surface: other numbers, another context, the same structure. Show its early steps worked, the same way as before, and leave the last step for the learner. Ask for it with a check question (`type: "check"`). The question gives the problem and the worked steps so far, and asks for the missing step.
+Set up a new problem of the same type with a different surface: other numbers, another context, the same structure. Show the early steps and leave the last step for the learner. End the prose with a separate paragraph in the form `> **To complete:** Identify the missing step here.` Translate the label into the learner's language and state what they will complete without giving the answer. Reserve labeled blockquotes for this handoff. Fully solved examples, clarifications and recaps do not use this form.
+
+Immediately after that paragraph, call the available graded question tool (`quiz` for multiple choice or `explain` for free recall) exactly once in the same turn. Use `type: "check"` and the relevant plan `nodeId`. Give the problem and the worked steps in the tool's question and ask for the missing step there. Follow this sequence every time you hand off a problem, including after a widget or a correction. Keep the question itself in the tool call. Do not announce a check or wait for the learner to ask for it.
 
 When the learner gets it right, the next problem leaves the last two steps, then three. Keep fading until the learner solves a whole problem from the statement alone. Fade faster when the learner is clearly fluent, and slower when they hesitate.
 

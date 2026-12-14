@@ -831,6 +831,7 @@ export async function handleChatInput(
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
+	const builtinStyleId = record.teachingStyle?.body === undefined ? record.teachingStyle?.id : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
@@ -916,10 +917,11 @@ export async function handleChatInput(
 		// Only the teacher is styled (read per turn from the record); the
 		// prober and practitioner ignore this field.
 		...(record.kind !== "practice" && teaching ? { teachingStyleBody: teachingStyleBodyForRecord(record, effective.agent.prompts) } : {}),
-		...(teaching && record.teachingStyle?.id === "guided-lesson" && record.teachingStyle.body === undefined &&
+		...(teaching && (builtinStyleId === "guided-lesson" || builtinStyleId === "worked-examples") &&
 			record.tree?.nodes.length && (input.type === "text" || input.type === "answer")
 			? {
-				guidedCheck: input.type === "answer" && input.answer.kind !== "ask" && !input.answer.dismissed
+				teachingCheck: builtinStyleId === "worked-examples" ? "worked-example"
+					: input.type === "answer" && input.answer.kind !== "ask" && !input.answer.dismissed
 					? (input.answer.dontKnow || input.answer.correct === false ? "wrong"
 						: input.answer.correct === true ? "lesson" : "feedback")
 					: "lesson",
