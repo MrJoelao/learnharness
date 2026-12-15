@@ -15,6 +15,19 @@ export const MAX_WIDGETS_PER_MESSAGE = 6;
 /** Learner retries per widget. */
 export const MAX_WIDGET_RETRIES = 5;
 
+// The sandbox runs arbitrary local scripts by design. Limit resource sources
+// without constraining how a self-contained widget computes or draws.
+const WIDGET_CONTENT_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; worker-src blob:; connect-src data: blob:; base-uri 'none'; form-action 'none'">`;
+
+/** Place the self-contained document's policy before generated resources,
+ * preserving standards mode and the explicit head in ordinary documents. */
+export function withWidgetContentPolicy(html: string): string {
+	const leadingHead = /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*(?:<!doctype\s+html\s*>\s*)?(?:<html(?:\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>\s*)?<head(?:\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/i;
+	const doctype = /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype\s+html\s*>/i;
+	const prefix = leadingHead.exec(html)?.[0] ?? doctype.exec(html)?.[0] ?? "";
+	return prefix + WIDGET_CONTENT_POLICY + html.slice(prefix.length);
+}
+
 export function utf8Bytes(text: string): number {
 	return new TextEncoder().encode(text).length;
 }
@@ -50,6 +63,23 @@ export function parseWidgetSpec(text: string): WidgetSpecResult {
 export function isWidgetId(value: string): value is WidgetId {
 	return /^[a-f0-9]{64}$/.test(value);
 }
+
+const widgetIdentity = {
+	id: z.custom<WidgetId>(value => typeof value === "string" && isWidgetId(value)),
+	specText: z.string(),
+	retries: z.number().optional(),
+};
+
+const widgetPreviewSchema = z.object({ html: z.string(), builtAt: z.string() });
+export type WidgetPreview = z.infer<typeof widgetPreviewSchema>;
+
+/** The widget endpoint can include a live preview alongside the stored build state. */
+export const widgetViewRecordSchema = z.discriminatedUnion("status", [
+	z.object({ ...widgetIdentity, status: z.literal("building"), attempt: z.number(), startedAt: z.string(), preview: widgetPreviewSchema.optional() }),
+	z.object({ ...widgetIdentity, status: z.literal("ready"), html: z.string(), builtAt: z.string(), repairs: z.number() }),
+	z.object({ ...widgetIdentity, status: z.literal("failed"), error: z.string(), kind: z.enum(["invalid_spec", "build", "runtime"]), failedAt: z.string() }),
+]);
+export type WidgetViewRecord = z.infer<typeof widgetViewRecordSchema>;
 
 /** Stable identity of one widget fence, equal on server and client, during
  * the stream and after persist. `messageTimestamp` is the assistant message's

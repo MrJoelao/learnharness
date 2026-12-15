@@ -17,7 +17,7 @@ import { createContext, useCallback, useEffect, useMemo, useRef, useState, type 
 import { MaximizeIcon, RotateCcwIcon, WrenchIcon, XIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { HostDialog } from "@/components/host-dialog";
-import { useOptionalServerEvent } from "@/components/server-events";
+import { useNotifyHub, useOptionalServerEvent } from "@/components/server-events";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import {
 	buildFrameSrcDoc,
@@ -27,7 +27,7 @@ import {
 	type FrameBridgeState,
 	type HeightBounds,
 } from "@/components/artifacts/frame-bridge";
-import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource } from "@/src/core";
+import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetViewRecordSchema, withWidgetContentPolicy, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
 
 export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 4000 };
 
@@ -122,14 +122,24 @@ function specTitle(specText: string): string | undefined {
 
 // ─── the live widget ─────────────────────────────────────────────────────────
 
-type WidgetLoad = { kind: "pending" } | { kind: "unknown" } | { kind: "record"; record: WidgetRecord } | { kind: "error"; error: string };
+type WidgetLoad =
+	| { kind: "pending"; retryRead?: number }
+	| { kind: "unknown" }
+	| { kind: "record"; record: WidgetViewRecord; retryRead?: number }
+	| { kind: "error"; error: string };
+const PREVIEW_RECONCILE_MS = 5_000;
+const PREVIEW_RETRY_MS = 500;
 
-async function widgetRequest(url: string, init?: RequestInit): Promise<{ ok: true; record: WidgetRecord } | { ok: false; status: number; error: string }> {
+async function widgetRequest(url: string, init?: RequestInit): Promise<{ ok: true; record: WidgetViewRecord } | { ok: false; status: number; error: string }> {
 	try {
 		const res = await fetch(url, { cache: "no-store", ...init });
 		const body: unknown = await res.json().catch(() => null);
-		if (res.ok) return { ok: true, record: body as WidgetRecord };
-		const error = typeof body === "object" && body !== null && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : `Request failed (${res.status})`;
+		init?.signal?.throwIfAborted();
+		if (res.ok) {
+			const parsed = widgetViewRecordSchema.safeParse(body);
+			return parsed.success ? { ok: true, record: parsed.data } : { ok: false, status: res.status, error: "Invalid visualization response" };
+		}
+		const error = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : `Request failed (${res.status})`;
 		return { ok: false, status: res.status, error };
 	} catch (err) {
 		return { ok: false, status: 0, error: err instanceof Error ? err.message : String(err) };
@@ -152,6 +162,7 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	/** Why the last retry/repair was refused; the record it left is still shown. */
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [retriesExhausted, setRetriesExhausted] = useState(false);
+	const hub = useNotifyHub();
 	const themeCss = useWidgetThemeCss();
 	// A fence that closes while mounted is still being picked up by the server.
 	const [closedAtMount] = useState(fence.closed);
@@ -169,18 +180,33 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 		return () => { live = false; };
 	}, [chatId, source.messageTimestamp, index, fence.closed, fence.specText]);
 
-	const accept = useCallback((record: WidgetRecord) => {
-		records.set(record.id, record);
+	const accept = useCallback((record: WidgetViewRecord) => {
+		const cached: WidgetViewRecord = record.status === "building" && record.preview ? { ...record, preview: undefined } : record;
+		records.set(cached.id, cached);
 		setActionError(null);
 		setLoad({ kind: "record", record });
 	}, [records]);
 
 	const refetch = useCallback(async (target: WidgetId) => {
 		const request = ++latestRequest.current;
-		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${target}`);
+		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${target}`, {
+			signal: AbortSignal.timeout(PREVIEW_RECONCILE_MS),
+		});
 		if (request !== latestRequest.current) return;
-		if (result.ok) accept(result.record);
-		else if (result.status === 404 && closedAtMount) setLoad((current) => (current.kind === "record" ? current : { kind: "unknown" }));
+		if (result.ok) return accept(result.record);
+		const { status } = result;
+		const retryRead = status === 0 || status === 408 || status === 429 || status >= 500 ? request : undefined;
+		setLoad((current) => {
+			if (current.kind === "record" && current.record.status === "building") {
+				const { record } = current;
+				if (record.preview && status === 404 && closedAtMount) return { kind: "unknown" };
+				return { kind: "record", record: record.preview ? { ...record, preview: undefined } : record, retryRead };
+			}
+			if (current.kind === "pending") {
+				return status === 404 && closedAtMount ? { kind: "unknown" } : { kind: "pending", retryRead };
+			}
+			return current;
+		});
 	}, [chatId, accept, closedAtMount]);
 
 	useEffect(() => {
@@ -194,6 +220,24 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	useOptionalServerEvent("widget-changed", (payload) => {
 		if (id && payload.chatId === chatId && payload.widgetId === id) void refetch(id);
 	});
+
+	const building = load.kind === "record" && load.record.status === "building";
+	const preview = load.kind === "record" && load.record.status === "building" ? load.record.preview : undefined;
+	const retryRead = load.kind === "record" || load.kind === "pending" ? load.retryRead : undefined;
+	const unresolved = building || load.kind === "pending" || load.kind === "unknown";
+	useEffect(() => {
+		if (!id || !unresolved || !hub) return;
+		const off = hub.onResync(() => void refetch(id));
+		return () => { off(); };
+	}, [id, unresolved, hub, refetch]);
+
+	useEffect(() => {
+		if (!id || (!preview && retryRead === undefined)) return;
+		const timer = window.setTimeout(() => {
+			if (retryRead === undefined || retryRead === latestRequest.current) void refetch(id);
+		}, retryRead === undefined ? PREVIEW_RECONCILE_MS : PREVIEW_RETRY_MS);
+		return () => window.clearTimeout(timer);
+	}, [id, preview, refetch, retryRead]);
 
 	const act = async (action: "retry" | "repair", error?: string) => {
 		if (!id) return;
@@ -217,24 +261,26 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 
 	if (load.kind === "unknown") return fallback;
 	const title = specTitle(fence.specText);
+	const record = load.kind === "record" ? load.record : null;
+	const revision = record?.status === "ready" ? record : record?.status === "building" ? record.preview : undefined;
 	const state: WidgetCardState =
 		!fence.closed || load.kind === "pending" ? { kind: "building", title }
 		: load.kind === "error" ? { kind: "failed", title, error: load.error, specText: fence.specText }
-		: load.record.status === "building" ? { kind: "building", title }
+		: revision ? { kind: "ready", title: title ?? "Visualization", html: revision.html, verifying: building }
 		: load.record.status === "failed" ? { kind: "failed", title, error: load.record.error, specText: load.record.specText, invalidSpec: load.record.kind === "invalid_spec" }
-		: { kind: "ready", title: title ?? "Visualization", html: load.record.html };
-	const failed = load.kind === "record" && load.record.status === "failed" ? load.record : null;
+		: { kind: "building", title };
+	const failed = record?.status === "failed" ? record : null;
 	// Retry is offered only when the server would act on it.
 	const retryable = !retriesExhausted && failed?.kind !== "invalid_spec" && (failed?.retries ?? 0) < MAX_WIDGET_RETRIES;
 	return (
 		<WidgetCard
 			// A new build (retry/repair) is a new document: reset the bridge state.
-			key={load.kind === "record" && load.record.status === "ready" ? load.record.builtAt : "pending"}
+			key={revision?.builtAt ?? "pending"}
 			state={state}
 			themeCss={themeCss}
 			actionError={actionError ?? undefined}
 			onRetry={id && retryable ? () => void act("retry") : undefined}
-			onRepair={id ? (error) => void act("repair", error) : undefined}
+			onRepair={id && record?.status === "ready" ? (error) => void act("repair", error) : undefined}
 		/>
 	);
 }
@@ -243,7 +289,7 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 
 export type WidgetCardState =
 	| { kind: "building"; title?: string }
-	| { kind: "ready"; title: string; html: string }
+	| { kind: "ready"; title: string; html: string; verifying?: boolean }
 	| { kind: "failed"; title?: string; error: string; specText: string; invalidSpec?: boolean };
 
 const iconButton = "flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground";
@@ -259,7 +305,8 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 	const [showSpec, setShowSpec] = useState(false);
 	const [fullScreen, setFullScreen] = useState(false);
 	const [runtimeError, setRuntimeError] = useState<string | null>(null);
-	const srcDoc = useMemo(() => (state.kind === "ready" ? buildFrameSrcDoc(state.html, themeCss) : ""), [state, themeCss]);
+	const html = state.kind === "ready" ? state.html : undefined;
+	const srcDoc = useMemo(() => html === undefined ? "" : withWidgetContentPolicy(buildFrameSrcDoc(html, themeCss)), [html, themeCss]);
 
 	const actionNotice = actionError && (
 		<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-error" role="status" data-testid="widget-action-error">
@@ -312,6 +359,9 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 
 	return (
 		<div className="group/widget relative my-4 min-w-0" data-testid="widget">
+			{state.verifying && (
+				<div className="pr-8 text-xs text-muted-foreground" role="status">Checking visualization…</div>
+			)}
 			<button type="button" aria-label="Open visualization full-screen" title="Full screen" data-testid="widget-fullscreen" className={`${iconButton} absolute top-0 right-0 z-10 opacity-0 transition-opacity group-hover/widget:opacity-100 focus-visible:opacity-100`} onClick={(e) => { blurAfterPointerClick(e); setFullScreen(true); }}>
 				<MaximizeIcon className="size-3.5" />
 			</button>
@@ -338,6 +388,7 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 			>
 				<div className="mb-2 flex items-center justify-between gap-2">
 					<span className="truncate text-xs font-medium text-muted-foreground">{state.title}</span>
+					{state.verifying && <span className="text-xs text-muted-foreground" role="status">Checking visualization…</span>}
 					<button type="button" aria-label="Close full-screen visualization" title="Close" data-testid="widget-fullscreen-close" className={iconButton} onClick={() => setFullScreen(false)}>
 						<XIcon aria-hidden="true" className="size-3.5" />
 					</button>
