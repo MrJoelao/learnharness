@@ -11,9 +11,13 @@
  * allow-same-origin) with the app theme resolved into fixed tokens and the
  * frame bridge (resize + runtime errors) injected by the host. Runtime
  * errors go to the builder ("Fix it" → repair), never to the chat.
+ *
+ * A widget being built arrives several times: after each script the builder
+ * finishes, and once more if the review corrected it. The frame on screen
+ * grows or is replaced underneath, so the learner's state survives.
  */
 
-import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MaximizeIcon, RotateCcwIcon, WrenchIcon, XIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { HostDialog } from "@/components/host-dialog";
@@ -27,7 +31,7 @@ import {
 	type FrameBridgeState,
 	type HeightBounds,
 } from "@/components/artifacts/frame-bridge";
-import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetViewRecordSchema, withWidgetContentPolicy, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
+import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetGrowth, widgetViewRecordSchema, withWidgetContentPolicy, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
 
 export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 4000 };
 
@@ -162,6 +166,8 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	/** Why the last retry/repair was refused; the record it left is still shown. */
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [retriesExhausted, setRetriesExhausted] = useState(false);
+	/** Builds the learner asked for here; each one starts from a clean card. */
+	const [generation, setGeneration] = useState(0);
 	const hub = useNotifyHub();
 	const themeCss = useWidgetThemeCss();
 	// A fence that closes while mounted is still being picked up by the server.
@@ -243,6 +249,7 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 		if (!id) return;
 		const previous = load.kind === "record" ? load.record : null;
 		setActionError(null);
+		setGeneration((current) => current + 1);
 		if (previous) setLoad({ kind: "record", record: { id, specText: previous.specText, status: "building", attempt: 1, startedAt: new Date().toISOString() } });
 		const request = ++latestRequest.current;
 		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${id}/${action}`, {
@@ -274,8 +281,7 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	const retryable = !retriesExhausted && failed?.kind !== "invalid_spec" && (failed?.retries ?? 0) < MAX_WIDGET_RETRIES;
 	return (
 		<WidgetCard
-			// A new build (retry/repair) is a new document: reset the bridge state.
-			key={revision?.builtAt ?? "pending"}
+			key={revision ? generation : "pending"}
 			state={state}
 			themeCss={themeCss}
 			actionError={actionError ?? undefined}
@@ -305,8 +311,6 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 	const [showSpec, setShowSpec] = useState(false);
 	const [fullScreen, setFullScreen] = useState(false);
 	const [runtimeError, setRuntimeError] = useState<string | null>(null);
-	const html = state.kind === "ready" ? state.html : undefined;
-	const srcDoc = useMemo(() => html === undefined ? "" : withWidgetContentPolicy(buildFrameSrcDoc(html, themeCss)), [html, themeCss]);
 
 	const actionNotice = actionError && (
 		<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-error" role="status" data-testid="widget-action-error">
@@ -378,7 +382,7 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 					)}
 				</div>
 			)}
-			<WidgetFrame title={state.title} srcDoc={srcDoc} onError={setRuntimeError} />
+			<WidgetFrame title={state.title} html={state.html} themeCss={themeCss} onError={setRuntimeError} />
 			<HostDialog
 				open={fullScreen}
 				onClose={() => { setFullScreen(false); return "closed"; }}
@@ -393,45 +397,151 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 						<XIcon aria-hidden="true" className="size-3.5" />
 					</button>
 				</div>
-				<WidgetFrame title={state.title} srcDoc={srcDoc} fill />
+				<WidgetFrame title={state.title} html={state.html} themeCss={themeCss} fill />
 			</HostDialog>
 		</div>
 	);
 }
 
+/** How long a replaced document may take to report its size before it is
+ *  shown anyway. */
+const SWAP_TIMEOUT_MS = 1_500;
+
+interface FrameDocument {
+	/** React key: a new number is a new iframe. */
+	serial: number;
+	/** What the iframe was loaded with. */
+	loaded: string;
+	/** `loaded` plus everything grown into it since. */
+	current: string;
+	themeCss: string;
+}
+
 /** The sandboxed document. Inline it sizes to its content within the
- *  bounds (taller content scrolls inside); `fill` takes its container. */
-function WidgetFrame({ title, srcDoc, fill = false, onError }: {
+ *  bounds (taller content scrolls inside); `fill` takes its container.
+ *
+ *  New html that only continues the running document is sent into it. Any
+ *  other change loads a second iframe behind the first, hands it the
+ *  learner's control values and swaps once it has been laid out. */
+function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 	title: string;
-	srcDoc: string;
+	html: string;
+	themeCss: string;
 	fill?: boolean;
-	onError?: (message: string) => void;
+	onError?: (message: string | null) => void;
 }) {
-	const iframeRef = useRef<HTMLIFrameElement | null>(null);
+	const [shown, setShown] = useState<FrameDocument>(() => ({ serial: 0, loaded: html, current: html, themeCss }));
+	const [incoming, setIncoming] = useState<FrameDocument | null>(null);
 	const [bridge, setBridge] = useState<FrameBridgeState>(INITIAL_FRAME_BRIDGE_STATE);
+	const shownRef = useRef<HTMLIFrameElement | null>(null);
+	const incomingRef = useRef<HTMLIFrameElement | null>(null);
+	const savedState = useRef<unknown>(null);
+
+	/** The shown iframe has run and can be sent messages. */
+	const [ready, setReady] = useState(false);
+
+	const newest = incoming ?? shown;
+	if (newest.current !== html || newest.themeCss !== themeCss) {
+		const growth = incoming || newest.themeCss !== themeCss ? null : widgetGrowth(shown.current, html);
+		if (growth === null) setIncoming({ serial: newest.serial + 1, loaded: html, current: html, themeCss });
+		else setShown({ ...shown, current: html });
+	}
+
+	// What the running iframe has been given so far.
+	const delivered = useRef(shown.loaded);
+	useEffect(() => {
+		if (!ready) return;
+		const growth = delivered.current === shown.current ? null : widgetGrowth(delivered.current, shown.current);
+		delivered.current = shown.current;
+		if (growth !== null) shownRef.current?.contentWindow?.postMessage({ type: "widget-append", html: growth }, "*");
+	}, [shown, ready]);
+
+	const swap = useCallback(() => {
+		if (!incoming) return;
+		delivered.current = incoming.current;
+		setShown(incoming);
+		setIncoming(null);
+		onError?.(null);
+	}, [incoming, onError]);
+
+	useEffect(() => {
+		if (!incoming) return;
+		savedState.current = null;
+		shownRef.current?.contentWindow?.postMessage({ type: "widget-save" }, "*");
+		const timer = window.setTimeout(swap, SWAP_TIMEOUT_MS);
+		return () => window.clearTimeout(timer);
+	}, [incoming, swap]);
+
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
-			if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
-			setBridge((prev) => reduceFrameBridgeState(prev, event.data, WIDGET_HEIGHT_BOUNDS));
+			const data: unknown = event.data;
+			if (incomingRef.current && event.source === incomingRef.current.contentWindow) {
+				const next = reduceFrameBridgeState(INITIAL_FRAME_BRIDGE_STATE, data, WIDGET_HEIGHT_BOUNDS);
+				if (next.height === null) return;
+				if (savedState.current) incomingRef.current.contentWindow?.postMessage({ type: "widget-restore", state: savedState.current }, "*");
+				setBridge({ height: next.height, error: null });
+				swap();
+				return;
+			}
+			if (!shownRef.current || event.source !== shownRef.current.contentWindow) return;
+			if (typeof data === "object" && data !== null && "type" in data && data.type === "widget-state" && "state" in data) {
+				savedState.current = data.state;
+				return;
+			}
+			setReady(true);
+			setBridge((prev) => reduceFrameBridgeState(prev, data, WIDGET_HEIGHT_BOUNDS));
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, []);
+	}, [swap]);
 	useEffect(() => {
 		if (bridge.error) onError?.(bridge.error);
 	}, [bridge.error, onError]);
+
+	const frames = incoming ? [shown, incoming] : [shown];
+	return (
+		<div className={fill ? "relative flex min-h-0 w-full flex-1" : "relative"}>
+			{frames.map((frame) => (
+				<SandboxedDocument
+					key={frame.serial}
+					frameRef={frame === incoming ? incomingRef : shownRef}
+					title={title}
+					html={frame.loaded}
+					themeCss={frame.themeCss}
+					hidden={frame === incoming}
+					fill={fill}
+					height={bridge.height ?? clampHeight(360, WIDGET_HEIGHT_BOUNDS)}
+				/>
+			))}
+		</div>
+	);
+}
+
+function SandboxedDocument({ frameRef, title, html, themeCss, hidden, fill, height }: {
+	frameRef: RefObject<HTMLIFrameElement | null>;
+	title: string;
+	html: string;
+	themeCss: string;
+	hidden: boolean;
+	fill: boolean;
+	height: number;
+}) {
+	const srcDoc = useMemo(() => withWidgetContentPolicy(buildFrameSrcDoc(html, themeCss)), [html, themeCss]);
+	const layout = hidden ? "pointer-events-none absolute inset-0 w-full opacity-0" : fill ? "min-h-0 w-full flex-1" : "block w-full";
 	return (
 		<iframe
-			ref={iframeRef}
+			ref={frameRef}
 			title={title}
 			// allow-scripts ONLY — never allow-same-origin: the widget runs code
 			// but cannot reach the app's storage, cookies or DOM.
 			sandbox="allow-scripts"
 			srcDoc={srcDoc}
-			className={fill ? "min-h-0 w-full flex-1 bg-transparent" : "block w-full bg-transparent"}
+			aria-hidden={hidden || undefined}
+			tabIndex={hidden ? -1 : undefined}
+			className={`${layout} bg-transparent`}
 			scrolling={fill ? undefined : "no"}
-			style={fill ? undefined : { height: bridge.height ?? clampHeight(360, WIDGET_HEIGHT_BOUNDS) }}
-			data-testid="widget-iframe"
+			style={fill ? undefined : { height }}
+			data-testid={hidden ? "widget-iframe-incoming" : "widget-iframe"}
 		/>
 	);
 }
