@@ -46,7 +46,7 @@ import { JobCard } from "../components/artifacts/job-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, RACE_STEP_MS, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
-import { composeWidgetDocument } from "../src/core/widget-kit.ts";
+import { composeWidgetDocument, runnablePrefix, widgetFragment } from "../src/core/widget-kit.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
@@ -356,6 +356,15 @@ function widgetEngine(builder: FauxResponseStep[], reviewer: FauxResponseStep[] 
 }
 
 describe("widget builder (fake model + fake headless)", () => {
+	it("keeps one copy when the model writes the widget twice in a reply", () => {
+		const copy = `<svg><g id="scene"></g></svg>\n<nav data-steps></nav>\n<script>const s = '<g id="scene">';</script>\n<p id="note">Note</p>\n<script>more()</script>`;
+		assert.equal(widgetFragment(`${copy}\n_locator ವಾರ್ತೆ\n<!-- plan -->\n${copy}`), copy);
+		for (let end = copy.length; end <= copy.length * 2; end++) {
+			assert.equal(runnablePrefix(widgetFragment(`${copy}\n${copy}`.slice(0, end))), copy, "the draft never grows into the second copy");
+		}
+		assert.equal(widgetFragment(`${copy}\n<p>After the script</p>`), `${copy}\n<p>After the script</p>`);
+	});
+
 	it("writes plain text, verifies it and delivers the document over the kit", async () => {
 		const headless = fakeHeadless();
 		const seen: Array<string | null> = [];

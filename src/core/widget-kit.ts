@@ -186,6 +186,21 @@ export function widgetGrowth(previous: string, next: string): string | null {
 
 const FIRST_TAG = /<(?:style|svg|div|nav|section|main|figure|p|label|canvas|script)[\s>]/i;
 
+/** Some models write the whole widget a second time in the same reply. The
+ *  copy reuses the ids of the first, so it would stay blank below it: cut after
+ *  the last script that closed before the fragment's first id comes back. */
+function firstCopy(fragment: string): string {
+	let firstId: string | undefined;
+	let scriptEnd = -1;
+	for (const match of fragment.matchAll(/<script\b[\s\S]*?(?:<\/script\s*>|$)|<[a-z][^<>]*?\sid\s*=\s*["']?([^"'\s>]+)/gi)) {
+		const id = match[1];
+		if (id === undefined) scriptEnd = match.index + match[0].length;
+		else if (firstId === undefined) firstId = id;
+		else if (id === firstId && scriptEnd >= 0) return fragment.slice(0, scriptEnd);
+	}
+	return fragment;
+}
+
 /** The fragment inside a streamed reply: drops the plan comment, a code fence
  *  or a lead-in before the first tag, and anything after the closing fence.
  *  Empty while the plan is still being written: it may mention tags. */
@@ -202,7 +217,7 @@ export function widgetFragment(reply: string): string {
 	if (start < 0) return "";
 	body = body.slice(start);
 	const fence = body.search(/\n```\s*(?:\n|$)/);
-	return (fence < 0 ? body : body.slice(0, fence)).trimEnd();
+	return firstCopy(fence < 0 ? body : body.slice(0, fence)).trimEnd();
 }
 
 /** The longest prefix of a partial fragment that ends at a closed script, or
