@@ -45,7 +45,8 @@ import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobCard } from "../components/artifacts/job-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
-import { MAX_WRITES, RACE_STEP_MS, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
+import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
+import { RACE_STEP_MS } from "../src/agent/subagents/widget-request.ts";
 import { composeWidgetDocument, runnablePrefix, widgetFragment } from "../src/core/widget-kit.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
@@ -643,36 +644,40 @@ describe("visual maker (fake model + fake headless)", () => {
 
 const DEMO_INPUT = { title: "Compound interest", brief: "Slider for rate, curve of growth over 30 years." };
 
+/** A learner message and the job tool call it led to, as the agent saves them:
+ *  the runner's transcript scan reads this native history through the projection. */
+function saveDispatchedCall(chatId: string, asked: string, call: { id: string; name: string; arguments: object }) {
+	chatStore.saveMessages(chatId, [
+		{ id: "u1", role: "user", content: asked, timestamp: 1 } as never,
+		{
+			id: "a1",
+			role: "assistant",
+			content: [{ type: "toolCall", ...call }],
+			api: "openai-completions",
+			provider: "openrouter",
+			model: "test",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			stopReason: "stop",
+			timestamp: 1,
+		} as never,
+		{
+			id: "r1",
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: call.name,
+			content: [{ type: "text", text: "Dispatched." }],
+			details: "Dispatched.",
+			isError: false,
+			timestamp: 1,
+		} as never,
+	]);
+}
+
 describe("job runners", () => {
 	it("a retired demo job recovered mid-run settles as a failure without running", async () => {
 		const chat = chatStore.createChat("Test: retired demo job");
 		createdChats.push(chat.id);
-		// Wave B: a NATIVE fixture (the record holds agent history) — the
-		// runner's transcript scan reads it through the projection.
-		chatStore.saveMessages(chat.id, [
-			{ id: "u1", role: "user", content: "show me compounding", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "call-d1", name: "demo", arguments: DEMO_INPUT as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "stop",
-				timestamp: 1,
-			} as never,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "call-d1",
-				toolName: "demo",
-				content: [{ type: "text", text: "Dispatched." }],
-				details: "Dispatched.",
-				isError: false,
-				timestamp: 1,
-			} as never,
-		]);
+		saveDispatchedCall(chat.id, "show me compounding", { id: "call-d1", name: "demo", arguments: DEMO_INPUT });
 
 		const job = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "call-d1" });
 		createdJobs.push(job.id);
@@ -698,30 +703,7 @@ describe("job runners", () => {
 	it("runJob still steers on visual failure and the job lands error", async () => {
 		const chat = chatStore.createChat("Test: visual runner failure");
 		createdChats.push(chat.id);
-		chatStore.saveMessages(chat.id, [
-			{ id: "u1", role: "user", content: "draw it", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "call-v1", name: "visual", arguments: { brief: "b" } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "stop",
-				timestamp: 1,
-			} as never,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "call-v1",
-				toolName: "visual",
-				content: [{ type: "text", text: "Dispatched." }],
-				details: "Dispatched.",
-				isError: false,
-				timestamp: 1,
-			} as never,
-		]);
+		saveDispatchedCall(chat.id, "draw it", { id: "call-v1", name: "visual", arguments: { brief: "b" } });
 
 		const job = jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "call-v1" });
 		createdJobs.push(job.id);

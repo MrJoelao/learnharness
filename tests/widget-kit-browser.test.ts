@@ -38,7 +38,7 @@ import { createRoot } from "react-dom/client";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { InteractionLayersProvider } from "@/components/interaction-layers";
-import { WidgetCard } from "@/components/widgets/inline-widget";
+import { WidgetCard } from "@/components/widgets/widget-card";
 const root = createRoot(document.getElementById("root"));
 window.show = (html, themeCss) => flushSync(() => root.render(createElement(InteractionLayersProvider, null,
 	createElement(WidgetCard, { state: { kind: "ready", title: "Line", html, verifying: true }, themeCss }))));`;

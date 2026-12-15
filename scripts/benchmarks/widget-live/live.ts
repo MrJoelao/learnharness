@@ -16,9 +16,10 @@ import type { PiEngine } from "../../../src/agent/models.ts";
 import { SPECS } from "./specs.ts";
 
 const [arm, specName, modelSpec, out] = process.argv.slice(2);
-const [, provider, id, level] = /^([^/]+)\/([^:]+):(\w+)$/.exec(modelSpec ?? "") ?? [];
 const spec = SPECS[specName ?? ""];
-assert.ok(arm && spec && provider && id && level && out, "usage: live.ts <arm> <spec> <provider/id:level> <outDir>");
+assert.ok(arm && spec && out, "usage: live.ts <arm> <spec> <provider/id:level> <outDir>");
+const [, provider, id, level] = /^([^/]+)\/([^:]+):(\w+)$/.exec(modelSpec ?? "") ?? [];
+assert.ok(provider && id && level, "the model is written provider/id:level");
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-live-"));
 process.env.LH_DATA_DIR = join(scratch, "data");

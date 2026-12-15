@@ -1,9 +1,7 @@
-import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Usage } from "@earendil-works/pi-ai";
-import type { PiEngine } from "../models.ts";
-import { runSubagent, type SubagentRunResult } from "./pi-run.ts";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { EXERCISE } from "./widget-exercise.ts";
 import { BUILDER_PROMPT, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
+import { ask, race, type Asked, type RequestOptions } from "./widget-request.ts";
 import { applyWidgetEdits, composedFragment, composeWidgetDocument, runnablePrefix, widgetFragment } from "../../core/widget-kit.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
@@ -49,27 +47,16 @@ export interface WidgetBuilderInput {
 
 export type WidgetBuildResult = { ok: true; html: string; notes?: string } | { ok: false; error: string };
 
-export interface WidgetBuilderOptions {
-	/** Test seam: scripted engine; production uses the widgetBuilder role. */
-	engine?: PiEngine;
+export interface WidgetBuilderOptions extends RequestOptions {
 	headless?: HeadlessApi;
 	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
 	/** Show a clean load (also of a widget still being written), or withdraw it on failure. */
 	onPreview?: (html: string | null) => void;
-	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
-	abortSignal?: AbortSignal;
-	/** Money channel: one call per agent step. */
-	onUsage?: (usage: Usage) => void;
-	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
-	chatId?: string;
 }
 
 /** Generate + 2 fix rounds (plan D4). */
 export const MAX_WRITES = 3;
-/** Requests racing to start writing, and the wait before another one joins. */
-export const MAX_RACERS = 3;
-export const RACE_STEP_MS = 2_500;
 /** Defects named in one request. */
 const MAX_DEFECTS = 6;
 /** Rest after the exercise, for faults in timers and animations it started. */
@@ -125,72 +112,6 @@ function createDraftPreview(headless: HeadlessApi, compose: (fragment: string) =
 	};
 }
 
-interface Asked {
-	messages: AgentMessage[];
-	prompt: string;
-}
-
-function ask(asked: Asked, systemPrompt: string, opts: WidgetBuilderOptions, signal: AbortSignal | undefined, onText?: (text: string) => void): Promise<SubagentRunResult> {
-	let text = "";
-	return runSubagent([], {
-		role: "widgetBuilder",
-		engine: opts.engine,
-		systemPrompt,
-		messages: asked.messages,
-		prompt: asked.prompt,
-		maxTurns: 1,
-		abortSignal: signal,
-		onUsage: opts.onUsage,
-		onEvent: (event: AgentEvent) => {
-			if (event.type !== "message_update" || event.assistantMessageEvent.type !== "text_delta") return;
-			text += event.assistantMessageEvent.delta;
-			onText?.(text);
-		},
-		chatId: opts.chatId,
-	});
-}
-
-/** One answer from several identical requests: the first that starts writing
- *  is kept, the rest are cancelled. */
-async function race(asked: Asked, opts: WidgetBuilderOptions, onText: (text: string) => void): Promise<SubagentRunResult> {
-	const racers: AbortController[] = [];
-	let winner: AbortController | undefined;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const abortAll = () => racers.forEach((racer) => racer.abort());
-	opts.abortSignal?.addEventListener("abort", abortAll, { once: true });
-	try {
-		return await new Promise<SubagentRunResult>((resolve, reject) => {
-			let alive = 0;
-			const join = () => {
-				const racer = new AbortController();
-				racers.push(racer);
-				alive++;
-				if (racers.length < MAX_RACERS) timer = setTimeout(join, RACE_STEP_MS);
-				const win = () => {
-					winner = racer;
-					clearTimeout(timer);
-					racers.forEach((other) => { if (other !== racer) other.abort(); });
-				};
-				ask(asked, BUILDER_PROMPT, opts, racer.signal, (text) => {
-					if (!winner) win();
-					if (winner === racer) onText(text);
-				}).then(
-					(result) => { if (!winner) win(); if (winner === racer) resolve(result); },
-					(error: unknown) => {
-						alive--;
-						// A racer that fails before writing leaves the field to the others.
-						if (winner === racer || (!winner && alive === 0)) reject(error);
-					},
-				);
-			};
-			join();
-		});
-	} finally {
-		clearTimeout(timer);
-		opts.abortSignal?.removeEventListener("abort", abortAll);
-	}
-}
-
 /** The reviewer's corrected fragment, or null when it has nothing to correct
  *  or could not be heard: the verified widget then stands. */
 async function review(spec: WidgetSpec, fragment: string, opts: WidgetBuilderOptions, signal: AbortSignal): Promise<string | null> {
@@ -234,6 +155,21 @@ async function acceptMend({ headless, opts, compose }: Build, fragment: string, 
 	return checked.ok && left.length < defects.length && left.every((defect) => known.has(defectKind(defect))) ? html : null;
 }
 
+/** Has the builder write the widget, or edit the draft it already has. An
+ *  empty fragment is a reply without a widget. */
+async function write({ headless, opts, compose }: Build, asked: Asked, draft: string | null) {
+	const preview = createDraftPreview(headless, compose, opts);
+	const result = draft !== null
+		? await ask(asked, BUILDER_PROMPT, opts, opts.abortSignal)
+		: await race(asked, BUILDER_PROMPT, opts, (text) => preview.update(text));
+	await preview.idle();
+	const spoken: AgentMessage[] = [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
+	const edited = draft === null ? null : applyWidgetEdits(draft, result.text);
+	const fragment = edited ?? widgetFragment(result.text);
+	opts.onActivity?.(`write: ${(fragment.length / 1024).toFixed(1)} KB`);
+	return { fragment, spoken, said: result.text.trim() };
+}
+
 /** Verifies a written widget and shows it, then corrects it while the learner
  *  has it. Fails with its runtime faults; a correction that does not hold
  *  leaves the widget as written. */
@@ -273,6 +209,27 @@ function firstRequest({ spec, repair }: WidgetBuilderInput, previous: string | n
 	return lines.join("\n");
 }
 
+/** Writes, and writes again on a fault, at most MAX_WRITES times. */
+async function writeUntilDelivered(build: Build, request: string, previous: string | null): Promise<WidgetBuildResult> {
+	let asked: Asked = { messages: [], prompt: request };
+	let draft = previous;
+	let error = "";
+	for (let writes = 1; writes <= MAX_WRITES; writes++) {
+		const { fragment, spoken, said } = await write(build, asked, draft);
+		if (fragment) {
+			draft = fragment;
+			const delivered = await deliver(build, fragment, spoken);
+			if (delivered.ok) return delivered;
+			error = delivered.error;
+		} else {
+			if (draft === null) return { ok: false, error: `the builder never wrote a widget.${said ? ` (${said.slice(0, 300)})` : ""}` };
+			error = "the edits did not match the widget text";
+		}
+		asked = { messages: spoken, prompt: repairPrompt(error) };
+	}
+	return { ok: false, error: `the widget still fails verification after ${MAX_WRITES} attempts: ${error}` };
+}
+
 export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBuilderOptions = {}): Promise<WidgetBuildResult> {
 	const headless = opts.headless ?? getHeadless();
 	const reason = headless.unavailableReason();
@@ -280,39 +237,11 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 
 	// A widget from before the kit has no fragment to edit: it is rewritten.
 	const previous = input.repair ? composedFragment(input.repair.previousHtml) : null;
-	const compose = (fragment: string) => composeWidgetDocument(fragment, input.spec);
-	const build: Build = { spec: input.spec, headless, opts, compose };
-	const asked: Asked = { messages: [], prompt: firstRequest(input, previous) };
-	let draft = previous;
-	let error = "";
-
+	const build: Build = { spec: input.spec, headless, opts, compose: (fragment) => composeWidgetDocument(fragment, input.spec) };
 	try {
-		for (let writes = 1; writes <= MAX_WRITES; writes++) {
-			const preview = createDraftPreview(headless, compose, opts);
-			const result = draft !== null
-				? await ask(asked, BUILDER_PROMPT, opts, opts.abortSignal)
-				: await race(asked, opts, (text) => preview.update(text));
-			await preview.idle();
-			const spoken: AgentMessage[] = [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
-			const edited = draft === null ? null : applyWidgetEdits(draft, result.text);
-			const fragment = edited ?? widgetFragment(result.text);
-			opts.onActivity?.(`write: ${(fragment.length / 1024).toFixed(1)} KB`);
-			if (!fragment) {
-				const said = result.text.trim();
-				if (draft === null) return { ok: false, error: `the builder never wrote a widget.${said ? ` (${said.slice(0, 300)})` : ""}` };
-				error = "the edits did not match the widget text";
-			} else {
-				draft = fragment;
-				const delivered = await deliver(build, fragment, spoken);
-				if (delivered.ok) return delivered;
-				error = delivered.error;
-			}
-			asked.messages = spoken;
-			asked.prompt = repairPrompt(error);
-		}
+		return await writeUntilDelivered(build, firstRequest(input, previous), previous);
 	} catch (err) {
 		opts.onPreview?.(null);
 		return { ok: false, error: `the builder crashed — ${err instanceof Error ? err.message : String(err)}` };
 	}
-	return { ok: false, error: `the widget still fails verification after ${MAX_WRITES} attempts: ${error}` };
 }
