@@ -58,7 +58,7 @@ The sections above measure the earlier tool-based builder against a simulated pr
 node --import tsx scripts/benchmarks/widget-live/live.ts new matrix claude-code/haiku:medium /tmp/widget-live
 ```
 
-To time another revision, copy the directory into a checkout of it. `checks.ts` lists the defects the host measures in saved widgets, `judge.ts` exercises them and takes screenshots; `grade.py` has a blind model look for errors.
+To time another revision, copy the directory into a checkout of it. `checks.ts` lists the defects the host measures in saved widgets, `judge.ts` exercises them and takes screenshots; `grade.ts` has a blind model look for errors.
 
 Ten requests that were not used for tuning, two builds each, `claude-code/haiku` at medium:
 

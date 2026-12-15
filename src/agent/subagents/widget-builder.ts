@@ -215,6 +215,57 @@ async function mend(asked: Asked, defects: string[], opts: WidgetBuilderOptions,
 	}
 }
 
+/** What stays the same from the first write of a build to the last. */
+interface Build {
+	spec: WidgetSpec;
+	headless: HeadlessApi;
+	opts: WidgetBuilderOptions;
+	compose: (fragment: string) => string;
+}
+
+/** The mended document, or null unless it has fewer of the same defects. */
+async function acceptMend({ headless, opts, compose }: Build, fragment: string, edits: string | null, defects: string[]): Promise<string | null> {
+	const mended = edits === null ? null : applyWidgetEdits(fragment, edits);
+	if (mended === null) return null;
+	const html = compose(mended);
+	const checked = await verify(headless, html, opts);
+	const left = defectsOf(checked);
+	const known = new Set(defects.map(defectKind));
+	return checked.ok && left.length < defects.length && left.every((defect) => known.has(defectKind(defect))) ? html : null;
+}
+
+/** Verifies a written widget and shows it, then corrects it while the learner
+ *  has it. Fails with its runtime faults; a correction that does not hold
+ *  leaves the widget as written. */
+async function deliver(build: Build, fragment: string, spoken: AgentMessage[]): Promise<WidgetBuildResult> {
+	const { spec, headless, opts, compose } = build;
+	const html = compose(fragment);
+	const correcting = new AbortController();
+	const abort = () => correcting.abort();
+	opts.abortSignal?.addEventListener("abort", abort, { once: true });
+	try {
+		// The reviewer starts with the verification: by the time the page
+		// has been exercised it is well into the source.
+		const correction = review(spec, fragment, opts, correcting.signal);
+		const verdict = await verify(headless, html, opts, () => opts.onPreview?.(html));
+		if (!verdict.ok) {
+			opts.onPreview?.(null);
+			return { ok: false, error: faults(verdict).join("\n") };
+		}
+		const defects = defectsOf(verdict);
+		const [corrected, edits] = await Promise.all([correction, mend({ messages: spoken, prompt: "" }, defects, opts, correcting.signal)]);
+		opts.abortSignal?.throwIfAborted();
+		const mended = await acceptMend(build, corrected ?? fragment, edits, defects);
+		if (mended !== null) return { ok: true, html: mended, notes: corrected === null ? "mended" : "reviewed, mended" };
+		if (corrected === null) return { ok: true, html };
+		const reviewed = compose(corrected);
+		return (await verify(headless, reviewed, opts)).ok ? { ok: true, html: reviewed, notes: "reviewed" } : { ok: true, html };
+	} finally {
+		correcting.abort();
+		opts.abortSignal?.removeEventListener("abort", abort);
+	}
+}
+
 function firstRequest({ spec, repair }: WidgetBuilderInput, previous: string | null): string {
 	const lines = ["Widget spec:", JSON.stringify(spec, null, 1), ""];
 	if (repair && previous !== null) lines.push("This widget was built from it and is in front of the learner:", previous, "", repairPrompt(repair.error));
@@ -230,6 +281,7 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 	// A widget from before the kit has no fragment to edit: it is rewritten.
 	const previous = input.repair ? composedFragment(input.repair.previousHtml) : null;
 	const compose = (fragment: string) => composeWidgetDocument(fragment, input.spec);
+	const build: Build = { spec: input.spec, headless, opts, compose };
 	const asked: Asked = { messages: [], prompt: firstRequest(input, previous) };
 	let draft = previous;
 	let error = "";
@@ -241,7 +293,7 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 				? await ask(asked, BUILDER_PROMPT, opts, opts.abortSignal)
 				: await race(asked, opts, (text) => preview.update(text));
 			await preview.idle();
-			const spoken = (): AgentMessage[] => [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
+			const spoken: AgentMessage[] = [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
 			const edited = draft === null ? null : applyWidgetEdits(draft, result.text);
 			const fragment = edited ?? widgetFragment(result.text);
 			opts.onActivity?.(`write: ${(fragment.length / 1024).toFixed(1)} KB`);
@@ -251,41 +303,11 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 				error = "the edits did not match the widget text";
 			} else {
 				draft = fragment;
-				const html = compose(fragment);
-				// The reviewer starts with the verification: by the time the page
-				// has been exercised it is well into the source.
-				const reviewing = new AbortController();
-				const abortReview = () => reviewing.abort();
-				opts.abortSignal?.addEventListener("abort", abortReview, { once: true });
-				try {
-					const correction = review(input.spec, fragment, opts, reviewing.signal);
-					const verdict = await verify(headless, html, opts, () => opts.onPreview?.(html));
-					if (verdict.ok) {
-						const defects = defectsOf(verdict);
-						const [corrected, edits] = await Promise.all([correction, mend({ messages: spoken(), prompt: "" }, defects, opts, reviewing.signal)]);
-						opts.abortSignal?.throwIfAborted();
-						const mended = edits === null ? null : applyWidgetEdits(corrected ?? fragment, edits);
-						if (mended !== null) {
-							const next = compose(mended);
-							const checked = await verify(headless, next, opts);
-							const left = defectsOf(checked);
-							const known = new Set(defects.map(defectKind));
-							if (checked.ok && left.length < defects.length && left.every((defect) => known.has(defectKind(defect)))) {
-								return { ok: true, html: next, notes: corrected === null ? "mended" : "reviewed, mended" };
-							}
-						}
-						if (corrected === null) return { ok: true, html };
-						const next = compose(corrected);
-						return (await verify(headless, next, opts)).ok ? { ok: true, html: next, notes: "reviewed" } : { ok: true, html };
-					}
-					error = faults(verdict).join("\n");
-					opts.onPreview?.(null);
-				} finally {
-					reviewing.abort();
-					opts.abortSignal?.removeEventListener("abort", abortReview);
-				}
+				const delivered = await deliver(build, fragment, spoken);
+				if (delivered.ok) return delivered;
+				error = delivered.error;
 			}
-			asked.messages = spoken();
+			asked.messages = spoken;
 			asked.prompt = repairPrompt(error);
 		}
 	} catch (err) {
