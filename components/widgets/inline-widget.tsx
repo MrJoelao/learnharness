@@ -122,7 +122,11 @@ function specTitle(specText: string): string | undefined {
 
 // ─── the live widget ─────────────────────────────────────────────────────────
 
-type WidgetLoad = { kind: "pending" } | { kind: "unknown" } | { kind: "record"; record: WidgetViewRecord; retryPreviewRead?: true } | { kind: "error"; error: string };
+type WidgetLoad =
+	| { kind: "pending"; retryRead?: number }
+	| { kind: "unknown" }
+	| { kind: "record"; record: WidgetViewRecord; retryRead?: number }
+	| { kind: "error"; error: string };
 const PREVIEW_RECONCILE_MS = 5_000;
 const PREVIEW_RETRY_MS = 500;
 
@@ -130,6 +134,7 @@ async function widgetRequest(url: string, init?: RequestInit): Promise<{ ok: tru
 	try {
 		const res = await fetch(url, { cache: "no-store", ...init });
 		const body: unknown = await res.json().catch(() => null);
+		init?.signal?.throwIfAborted();
 		if (res.ok) {
 			const parsed = widgetViewRecordSchema.safeParse(body);
 			return parsed.success ? { ok: true, record: parsed.data } : { ok: false, status: res.status, error: "Invalid visualization response" };
@@ -189,20 +194,18 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 		});
 		if (request !== latestRequest.current) return;
 		if (result.ok) return accept(result.record);
+		const { status } = result;
+		const retryRead = status === 0 || status === 408 || status === 429 || status >= 500 ? request : undefined;
 		setLoad((current) => {
-			if (current.kind === "record") {
-				if (current.record.status === "building" && current.record.preview) {
-					if (result.status === 404 && closedAtMount) return { kind: "unknown" };
-					return {
-						kind: "record",
-						record: { ...current.record, preview: undefined },
-						retryPreviewRead: result.status === 404 ? undefined : true,
-					};
-				}
-				if (current.retryPreviewRead) return { kind: "record", record: current.record };
-				return current;
+			if (current.kind === "record" && current.record.status === "building") {
+				const { record } = current;
+				if (record.preview && status === 404 && closedAtMount) return { kind: "unknown" };
+				return { kind: "record", record: record.preview ? { ...record, preview: undefined } : record, retryRead };
 			}
-			return result.status === 404 && closedAtMount ? { kind: "unknown" } : current;
+			if (current.kind === "pending") {
+				return status === 404 && closedAtMount ? { kind: "unknown" } : { kind: "pending", retryRead };
+			}
+			return current;
 		});
 	}, [chatId, accept, closedAtMount]);
 
@@ -220,7 +223,7 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 
 	const building = load.kind === "record" && load.record.status === "building";
 	const preview = load.kind === "record" && load.record.status === "building" ? load.record.preview : undefined;
-	const retryPreviewRead = load.kind === "record" && load.retryPreviewRead;
+	const retryRead = load.kind === "record" || load.kind === "pending" ? load.retryRead : undefined;
 	const unresolved = building || load.kind === "pending" || load.kind === "unknown";
 	useEffect(() => {
 		if (!id || !unresolved || !hub) return;
@@ -229,10 +232,12 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	}, [id, unresolved, hub, refetch]);
 
 	useEffect(() => {
-		if (!id || (!preview && !retryPreviewRead)) return;
-		const timer = window.setTimeout(() => void refetch(id), retryPreviewRead ? PREVIEW_RETRY_MS : PREVIEW_RECONCILE_MS);
+		if (!id || (!preview && retryRead === undefined)) return;
+		const timer = window.setTimeout(() => {
+			if (retryRead === undefined || retryRead === latestRequest.current) void refetch(id);
+		}, retryRead === undefined ? PREVIEW_RECONCILE_MS : PREVIEW_RETRY_MS);
 		return () => window.clearTimeout(timer);
-	}, [id, preview, refetch, retryPreviewRead]);
+	}, [id, preview, refetch, retryRead]);
 
 	const act = async (action: "retry" | "repair", error?: string) => {
 		if (!id) return;

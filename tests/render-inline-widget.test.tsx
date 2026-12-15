@@ -101,15 +101,16 @@ async function mount(closed: boolean, run: (ctx: {
 	changed: () => Promise<void>;
 	reconnect: () => Promise<void>;
 	answer: (index: number, response: Response) => Promise<void>;
+	timeout: (index: number) => Promise<void>;
 	requests: () => number;
 	id: WidgetRecord["id"];
 	click: (testId: string) => Promise<void>;
 	markFrame: () => void;
 	/** Deliver a runtime error from the widget's iframe. */
 	crash: (message: string) => Promise<void>;
-}) => Promise<void>) {
+}) => Promise<void>, seed?: (id: WidgetRecord["id"]) => WidgetRecord) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-	const pending: Array<(response: Response) => void> = [];
+	const pending: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
 	const globals = globalThis as Record<string, unknown>;
 	const stubs = {
 		window: Object.assign(dom.window, { matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) }),
@@ -118,7 +119,7 @@ async function mount(closed: boolean, run: (ctx: {
 		MutationObserver: dom.window.MutationObserver,
 		getComputedStyle: () => ({ getPropertyValue: () => "" }),
 		IS_REACT_ACT_ENVIRONMENT: true,
-		fetch: () => new Promise<Response>((resolve) => pending.push(resolve)),
+		fetch: () => new Promise<Response>((resolve, reject) => pending.push({ resolve, reject })),
 	};
 	const previous = new Map(Object.keys(stubs).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	for (const [key, value] of Object.entries(stubs)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -134,6 +135,7 @@ async function mount(closed: boolean, run: (ctx: {
 	});
 	const chat = { chatId: "c1", records: new Map<string, WidgetRecord>() };
 	const id = await widgetId({ chatId: "c1", messageTimestamp: 1, index: 0, specText: SPEC });
+	if (seed) chat.records.set(id, seed(id));
 	const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 	const show = (isClosed: boolean) => act(async () => root.render(
 		<ServerEventsProvider connect={connect}>
@@ -150,7 +152,8 @@ async function mount(closed: boolean, run: (ctx: {
 			close: async () => { await show(true); await tick(); },
 			changed: async () => { await act(async () => emit(JSON.stringify({ chatId: "c1", widgetId: id }))); await tick(); },
 			reconnect: async () => { await act(async () => open()); await tick(); },
-			answer: async (index, response) => { await act(async () => pending[index]!(response)); await tick(); },
+			answer: async (index, response) => { await act(async () => pending[index]!.resolve(response)); await tick(); },
+			timeout: async (index) => { await act(async () => pending[index]!.reject(new DOMException("Request timed out", "TimeoutError"))); await tick(); },
 			requests: () => pending.length,
 			id,
 			markFrame: () => { host.querySelector("iframe")?.setAttribute("data-session-marker", "kept"); },
@@ -185,6 +188,7 @@ async function mount(closed: boolean, run: (ctx: {
 describe("widget response ordering", () => {
 	const record = (id: WidgetRecord["id"]): WidgetRecord => ({ id, specText: SPEC, status: "failed", kind: "build", error: "from the server", failedAt: "2026-01-01" });
 	const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
+	const waitForRetry = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
 
 	it("keeps the preview iframe and any runtime error when verification completes", async () => {
 		await mount(true, async ({ html, changed, answer, id, markFrame, crash }) => {
@@ -220,17 +224,53 @@ describe("widget response ordering", () => {
 		});
 	});
 
-	it("withdraws a preview on a failed refresh and retries without another event", async () => {
+	it("withdraws a preview on a failed refresh and retries consecutive failures without another event", async () => {
 		await mount(true, async ({ html, changed, answer, id, requests }) => {
 			const revision = { html: "<p>interactive</p>", builtAt: "2026-01-01" };
+			const unavailable = () => Response.json({ error: "Temporarily unavailable" }, { status: 503 });
 			await answer(0, Response.json({ id, specText: SPEC, status: "building", attempt: 1, startedAt: revision.builtAt, preview: revision }));
 			assert.match(html(), /widget-iframe/);
 			await changed();
-			await answer(1, Response.json({ error: "Temporarily unavailable" }, { status: 503 }));
+			await answer(1, unavailable());
 			assert.doesNotMatch(html(), /widget-iframe/);
-			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+			await waitForRetry();
 			assert.equal(requests(), 3);
-			await answer(2, Response.json(record(id)));
+			await answer(2, unavailable());
+			await waitForRetry();
+			assert.equal(requests(), 4);
+			await answer(3, Response.json(record(id)));
+			assert.match(html(), /from the server/);
+		});
+	});
+
+	it("recovers a timed-out mount read from a building snapshot without a preview", async () => {
+		const builtAt = "2026-01-01";
+		await mount(true, async ({ html, answer, id, requests, timeout }) => {
+			assert.match(html(), /widget-building/);
+			await timeout(0);
+			await waitForRetry();
+			assert.equal(requests(), 2);
+			await answer(1, Response.json({ id, specText: SPEC, status: "ready", repairs: 0, builtAt, html: "<p>interactive</p>" }));
+			assert.match(html(), /widget-iframe/);
+			await waitForRetry();
+			assert.equal(requests(), 2);
+		}, (id) => ({ id, specText: SPEC, status: "building", attempt: 1, startedAt: builtAt }));
+	});
+
+	it("retries when the request times out while reading a successful response body", async (t) => {
+		const controller = new AbortController();
+		t.mock.method(AbortSignal, "timeout", () => controller.signal, { times: 1 });
+		await mount(true, async ({ html, answer, id, requests }) => {
+			const body = new ReadableStream({
+				start(stream) {
+					controller.signal.addEventListener("abort", () => stream.error(controller.signal.reason), { once: true });
+				},
+			});
+			await answer(0, new Response(body));
+			await act(async () => controller.abort(new DOMException("Request timed out", "TimeoutError")));
+			await waitForRetry();
+			assert.equal(requests(), 2);
+			await answer(1, Response.json(record(id)));
 			assert.match(html(), /from the server/);
 		});
 	});

@@ -411,6 +411,27 @@ describe("widget builder (fake model + fake headless)", () => {
 		assert.deepEqual(seen, [BROKEN_HTML, null, GOOD_HTML]);
 	});
 
+	it("runs an explicit diagnostic probe without replacing a failed submission assertion", async () => {
+		const seen: Array<string | null> = [];
+		const probes: Array<string | undefined> = [];
+		const headless = fakeHeadless();
+		headless.runDemo = async (_html, opts) => {
+			probes.push(opts?.probe);
+			opts?.onLoaded?.();
+			return { ...CLEAN_RUN, probeResult: opts?.probe !== "false" };
+		};
+		const engine = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "submit_widget", input: { html: GOOD_HTML, probe: "false" } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: { probe: "true" } }] },
+			{ text: "Done." },
+		]);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onPreview: html => seen.push(html) });
+		assert.deepEqual(probes, ["false", "true"]);
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /the probe returned false/);
+		assert.deepEqual(seen, [GOOD_HTML, null]);
+	});
+
 	it("repair mode hands the builder the previous HTML and the runtime error", async () => {
 		const prompts: string[] = [];
 		const engine = scriptedModel([

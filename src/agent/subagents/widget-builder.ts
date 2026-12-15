@@ -183,22 +183,29 @@ function createWidgetBuilderTools(
 	async function verify(probe?: string): Promise<string> {
 		const revision = state.revision;
 		if (!revision) return "ERROR: nothing to run — submit a document first.";
-		if (revision.verdict && (revision.assertProbe || revision.verdict.ok)) {
-			return formatRunResult(revision.verdict, MAX_WRITES - state.writes);
+		const cached = revision.verdict && (revision.assertProbe || revision.verdict.ok) ? revision.verdict : undefined;
+		const writesLeft = MAX_WRITES - state.writes;
+		if (probe === undefined && cached) {
+			return formatRunResult(cached, writesLeft);
 		}
-		if (!revision.assertProbe && probe !== undefined) revision.probe = probe;
+		const diagnostic = probe !== undefined && (revision.assertProbe || cached);
+		if (probe !== undefined && !diagnostic) revision.probe = probe;
 		let result: DemoRunResult;
 		try {
-			result = await testDocument(headless, revision, opts);
+			result = diagnostic
+				? await testDocument(headless, { html: revision.html, probe }, { abortSignal: opts.abortSignal })
+				: await testDocument(headless, revision, opts);
 		} catch (err) {
-			opts.onPreview?.(null);
+			if (!diagnostic) opts.onPreview?.(null);
 			opts.onActivity?.("run_widget: browser error");
 			return `HEADLESS ERROR (retrying may help): ${err instanceof Error ? err.message : String(err)}`;
 		}
-		revision.verdict = result;
-		if (!result.ok) opts.onPreview?.(null);
+		if (!diagnostic) {
+			revision.verdict = result;
+			if (!result.ok) opts.onPreview?.(null);
+		}
 		opts.onActivity?.(result.ok ? "run_widget: clean" : `run_widget: ${summarizeCounts(result)}`);
-		return formatRunResult(result, MAX_WRITES - state.writes);
+		return formatRunResult(result, diagnostic ? undefined : writesLeft);
 	}
 
 	return healToolRecord({
@@ -239,13 +246,14 @@ function summarizeCounts(result: DemoRunResult): string {
 	return counts.length > 0 ? counts.join(", ") : "ok";
 }
 
-function formatRunResult(result: DemoRunResult, writesLeft: number): string {
+function formatRunResult(result: DemoRunResult, writesLeft?: number): string {
 	if (result.ok) {
 		const probe =
 			result.probeResult !== undefined
 				? ` Probe result: ${JSON.stringify(result.probeResult) ?? "undefined"}.`
 				: "";
-		return `PASSED: no console errors, no uncaught errors, no failed requests.${probe} Verification complete.`;
+		const complete = writesLeft === undefined ? "" : " Verification complete.";
+		return `PASSED: no console errors, no uncaught errors, no failed requests.${probe}${complete}`;
 	}
 	const sections: string[] = [`FAILED: ${summarizeCounts(result)}.`];
 	if (result.consoleErrors.length > 0)
@@ -254,7 +262,9 @@ function formatRunResult(result: DemoRunResult, writesLeft: number): string {
 		sections.push(`Uncaught errors:\n${result.pageErrors.slice(0, 10).map((e) => `- ${e}`).join("\n")}`);
 	if (result.failedRequests.length > 0)
 		sections.push(`Failed requests:\n${result.failedRequests.slice(0, 10).map((r) => `- ${r}`).join("\n")}`);
-	sections.push(writesLeft > 0 ? `Submit a corrected document (${writesLeft} writes left).` : "No fix rounds left — finish now.");
+	if (writesLeft !== undefined) {
+		sections.push(writesLeft > 0 ? `Submit a corrected document (${writesLeft} writes left).` : "No fix rounds left — finish now.");
+	}
 	return sections.join("\n");
 }
 
