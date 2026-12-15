@@ -2,7 +2,8 @@ import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../models.ts";
 import { runSubagent, type SubagentRunResult } from "./pi-run.ts";
-import { BUILDER_PROMPT, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
+import { EXERCISE } from "./widget-exercise.ts";
+import { BUILDER_PROMPT, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
 import { applyWidgetEdits, composedFragment, composeWidgetDocument, runnablePrefix, widgetFragment } from "../../core/widget-kit.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
@@ -22,6 +23,10 @@ import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts
  * 3. Verify and review. The finished widget is exercised headlessly, and a
  *    second agent checks it against the spec while the learner already has
  *    it. Its corrections arrive as small edits, themselves verified.
+ * 4. Mend. The exercise also measures defects that do not stop the widget
+ *    (widget-exercise.ts). They go to the builder while the review runs, and
+ *    both corrections reach the learner as one replacement. A defect never
+ *    withdraws a widget: if it cannot be mended the widget stands.
  *
  * A runtime fault goes back to the builder, at most MAX_WRITES documents per
  * build. Repair mode (plan D8): a runtime error reported by the learner's
@@ -65,28 +70,10 @@ export const MAX_WRITES = 3;
 /** Requests racing to start writing, and the wait before another one joins. */
 export const MAX_RACERS = 3;
 export const RACE_STEP_MS = 2_500;
+/** Defects named in one request. */
+const MAX_DEFECTS = 6;
 /** Rest after the exercise, for faults in timers and animations it started. */
 const SETTLE_MS = 700;
-
-/** Run in the page after it settles: move every control to its ends, press
- *  every button, put things back. Handlers that throw are reported by the
- *  page itself; a drawing that came out as NaN is reported here. */
-const EXERCISE = `(async () => {
-	const rest = () => new Promise(resolve => setTimeout(resolve, 40));
-	const fire = input => { for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true })); };
-	const check = where => {
-		for (const element of document.querySelectorAll("svg *")) for (const { name, value } of element.attributes)
-			if (/\\b(NaN|undefined|Infinity)\\b/.test(value) && !name.startsWith("data-")) throw new Error(where + ": <" + element.localName + "> has " + name + "=\\"" + value.slice(0, 80) + "\\"");
-	};
-	check("at load");
-	for (const input of [...document.querySelectorAll("input[type=range]")].slice(0, 8)) {
-		const before = input.value;
-		for (const end of ["min", "max"]) { input.value = input[end]; fire(input); await rest(); check((input.name || input.id || "slider") + " at " + end); }
-		input.value = before; fire(input);
-	}
-	for (const button of [...document.querySelectorAll("button")].slice(0, 10)) { if (!button.disabled) button.click(); await rest(); check("after " + (button.name || button.textContent)); }
-	await new Promise(resolve => setTimeout(resolve, 500));
-})()`;
 
 async function verify(headless: HeadlessApi, html: string, opts: WidgetBuilderOptions, onLoaded?: () => void): Promise<DemoRunResult> {
 	const bytes = utf8Bytes(html);
@@ -103,6 +90,12 @@ async function verify(headless: HeadlessApi, html: string, opts: WidgetBuilderOp
 	opts.onActivity?.(result.ok ? "verify: clean" : `verify: ${faults(result)[0]}`);
 	return result;
 }
+
+const defectsOf = ({ probeResult }: DemoRunResult): string[] =>
+	Array.isArray(probeResult) ? probeResult.filter((defect) => typeof defect === "string") : [];
+
+/** A defect without the state it was first seen in. */
+const defectKind = (defect: string) => defect.replace(/^[^"]*?: /, "");
 
 const faults = (result: DemoRunResult) => [...new Set([...result.pageErrors, ...result.consoleErrors, ...result.failedRequests])].slice(0, 8);
 
@@ -211,6 +204,17 @@ async function review(spec: WidgetSpec, fragment: string, opts: WidgetBuilderOpt
 	}
 }
 
+/** The builder's reply to the measured defects: edits, or null without any. */
+async function mend(asked: Asked, defects: string[], opts: WidgetBuilderOptions, signal: AbortSignal): Promise<string | null> {
+	if (defects.length === 0) return null;
+	opts.onActivity?.(`mend: ${defects[0]}`);
+	try {
+		return (await ask({ ...asked, prompt: defectsPrompt(defects.slice(0, MAX_DEFECTS)) }, BUILDER_PROMPT, opts, signal)).text;
+	} catch {
+		return null;
+	}
+}
+
 function firstRequest({ spec, repair }: WidgetBuilderInput, previous: string | null): string {
 	const lines = ["Widget spec:", JSON.stringify(spec, null, 1), ""];
 	if (repair && previous !== null) lines.push("This widget was built from it and is in front of the learner:", previous, "", repairPrompt(repair.error));
@@ -237,6 +241,7 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 				? await ask(asked, BUILDER_PROMPT, opts, opts.abortSignal)
 				: await race(asked, opts, (text) => preview.update(text));
 			await preview.idle();
+			const spoken = (): AgentMessage[] => [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
 			const edited = draft === null ? null : applyWidgetEdits(draft, result.text);
 			const fragment = edited ?? widgetFragment(result.text);
 			opts.onActivity?.(`write: ${(fragment.length / 1024).toFixed(1)} KB`);
@@ -256,8 +261,19 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 					const correction = review(input.spec, fragment, opts, reviewing.signal);
 					const verdict = await verify(headless, html, opts, () => opts.onPreview?.(html));
 					if (verdict.ok) {
-						const corrected = await correction;
+						const defects = defectsOf(verdict);
+						const [corrected, edits] = await Promise.all([correction, mend({ messages: spoken(), prompt: "" }, defects, opts, reviewing.signal)]);
 						opts.abortSignal?.throwIfAborted();
+						const mended = edits === null ? null : applyWidgetEdits(corrected ?? fragment, edits);
+						if (mended !== null) {
+							const next = compose(mended);
+							const checked = await verify(headless, next, opts);
+							const left = defectsOf(checked);
+							const known = new Set(defects.map(defectKind));
+							if (checked.ok && left.length < defects.length && left.every((defect) => known.has(defectKind(defect)))) {
+								return { ok: true, html: next, notes: corrected === null ? "mended" : "reviewed, mended" };
+							}
+						}
 						if (corrected === null) return { ok: true, html };
 						const next = compose(corrected);
 						return (await verify(headless, next, opts)).ok ? { ok: true, html: next, notes: "reviewed" } : { ok: true, html };
@@ -269,7 +285,7 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 					opts.abortSignal?.removeEventListener("abort", abortReview);
 				}
 			}
-			asked.messages = [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
+			asked.messages = spoken();
 			asked.prompt = repairPrompt(error);
 		}
 	} catch (err) {

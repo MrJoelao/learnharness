@@ -138,6 +138,8 @@ const BROKEN_RUN: DemoRunResult = {
 function fakeHeadless(opts: {
 	/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
 	brokenWhenIncludes?: string;
+	/** The defects the exercise measures in a document that runs. */
+	defects?: (html: string) => string[];
 	/** Throw for the first N renderSvg calls (then succeed). */
 	renderFailures?: number;
 } = {}): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
@@ -152,7 +154,7 @@ function fakeHeadless(opts: {
 		},
 		async runDemo(html: string): Promise<DemoRunResult> {
 			api.demoRuns.push(html);
-			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : CLEAN_RUN;
+			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : { ...CLEAN_RUN, probeResult: opts.defects?.(html) };
 		},
 		async renderSvg(svg: string): Promise<Buffer> {
 			api.svgRenders.push(svg);
@@ -408,6 +410,41 @@ describe("widget builder (fake model + fake headless)", () => {
 			const result = await runWidgetBuilder({ spec: SPEC }, {
 				engine: widgetEngine([fauxAssistantMessage(WIDGET)], [reviewer]),
 				headless: fakeHeadless({ brokenWhenIncludes: "foo()" }),
+			});
+			assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		}
+	});
+
+	it("mends measured defects together with the review, in one replacement", async () => {
+		const seen: Array<string | null> = [];
+		const engine = widgetEngine(
+			[fauxAssistantMessage(WIDGET), fauxAssistantMessage(edit("render(() => {})", "render(() => { tidy })"))],
+			[fauxAssistantMessage(edit("sin(x + p)", "sin(x - p)"))],
+		);
+		const result = await runWidgetBuilder({ spec: SPEC }, {
+			engine,
+			headless: fakeHeadless({ defects: (html) => html.includes("tidy }") ? [] : ['at load: the text "8" is nearly invisible'] }),
+			onPreview: (html) => seen.push(html),
+		});
+		const both = composed(WIDGET.replace("x + p", "x - p").replace("render(() => {})", "render(() => { tidy })"));
+		assert.deepEqual(result, { ok: true, html: both, notes: "reviewed, mended" });
+		assert.match(engine.prompts[1]!, /nearly invisible/);
+		assert.ok(!seen.includes(null), "a defect never withdraws the widget");
+	});
+
+	it("keeps the widget when mending breaks it, trades one defect for another or fails", async () => {
+		const answers: Array<[FauxResponseStep, string[]]> = [
+			[fauxAssistantMessage(edit("render(() => {})", "foo()")), []],
+			[fauxAssistantMessage(edit("render(() => {})", "render(() => { other })")), ['at load: the text "9" is cut off']],
+			[fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }), []],
+		];
+		for (const [answer, after] of answers) {
+			const result = await runWidgetBuilder({ spec: SPEC }, {
+				engine: widgetEngine([fauxAssistantMessage(WIDGET), answer]),
+				headless: fakeHeadless({
+					brokenWhenIncludes: "foo()",
+					defects: (html) => html === composed(WIDGET) ? ['at load: the text "7" is hidden', 'at load: the text "8" is hidden'] : after,
+				}),
 			});
 			assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
 		}

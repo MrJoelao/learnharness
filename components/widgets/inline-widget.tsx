@@ -31,7 +31,7 @@ import {
 	type FrameBridgeState,
 	type HeightBounds,
 } from "@/components/artifacts/frame-bridge";
-import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetGrowth, widgetViewRecordSchema, withWidgetContentPolicy, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
+import { composedFragment, MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, widgetGrowth, widgetViewRecordSchema, withWidgetContentPolicy, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource, type WidgetViewRecord } from "@/src/core";
 
 export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 4000 };
 
@@ -406,6 +406,9 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 /** How long a replaced document may take to report its size before it is
  *  shown anyway. */
 const SWAP_TIMEOUT_MS = 1_500;
+/** The same while the learner is using the old one, which says so and hands
+ *  over its state by itself after ten seconds at most. */
+const BUSY_TIMEOUT_MS = 12_000;
 
 interface FrameDocument {
 	/** React key: a new number is a new iframe. */
@@ -422,7 +425,8 @@ interface FrameDocument {
  *
  *  New html that only continues the running document is sent into it. Any
  *  other change loads a second iframe behind the first, hands it the
- *  learner's control values and swaps once it has been laid out. */
+ *  learner's control values and swaps once it has been laid out and the
+ *  learner has let go of the old one. */
 function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 	title: string;
 	html: string;
@@ -436,6 +440,10 @@ function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 	const shownRef = useRef<HTMLIFrameElement | null>(null);
 	const incomingRef = useRef<HTMLIFrameElement | null>(null);
 	const savedState = useRef<unknown>(null);
+	/** What the swap waits for: the incoming size, the shown one's state. */
+	const incomingHeight = useRef<number | null>(null);
+	const released = useRef(false);
+	const swapTimer = useRef(0);
 
 	/** The shown iframe has run and can be sent messages. */
 	const [ready, setReady] = useState(false);
@@ -458,6 +466,9 @@ function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 
 	const swap = useCallback(() => {
 		if (!incoming) return;
+		if (savedState.current) incomingRef.current?.contentWindow?.postMessage({ type: "widget-restore", state: savedState.current }, "*");
+		const height = incomingHeight.current;
+		if (height !== null) setBridge({ height, error: null });
 		delivered.current = incoming.current;
 		setShown(incoming);
 		setIncoming(null);
@@ -467,10 +478,13 @@ function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 	useEffect(() => {
 		if (!incoming) return;
 		savedState.current = null;
+		incomingHeight.current = null;
+		released.current = !ready || composedFragment(delivered.current) === null;
 		shownRef.current?.contentWindow?.postMessage({ type: "widget-save" }, "*");
-		const timer = window.setTimeout(swap, SWAP_TIMEOUT_MS);
-		return () => window.clearTimeout(timer);
-	}, [incoming, swap]);
+		swapTimer.current = window.setTimeout(swap, SWAP_TIMEOUT_MS);
+		return () => window.clearTimeout(swapTimer.current);
+		// `ready` only turns true once, before any frame worth waiting for.
+	}, [incoming, swap, ready]);
 
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
@@ -478,14 +492,20 @@ function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 			if (incomingRef.current && event.source === incomingRef.current.contentWindow) {
 				const next = reduceFrameBridgeState(INITIAL_FRAME_BRIDGE_STATE, data, WIDGET_HEIGHT_BOUNDS);
 				if (next.height === null) return;
-				if (savedState.current) incomingRef.current.contentWindow?.postMessage({ type: "widget-restore", state: savedState.current }, "*");
-				setBridge({ height: next.height, error: null });
-				swap();
+				incomingHeight.current = next.height;
+				if (released.current) swap();
 				return;
 			}
 			if (!shownRef.current || event.source !== shownRef.current.contentWindow) return;
 			if (typeof data === "object" && data !== null && "type" in data && data.type === "widget-state" && "state" in data) {
 				savedState.current = data.state;
+				released.current = true;
+				if (incomingHeight.current !== null) swap();
+				return;
+			}
+			if (typeof data === "object" && data !== null && "type" in data && data.type === "widget-busy") {
+				window.clearTimeout(swapTimer.current);
+				swapTimer.current = window.setTimeout(swap, BUSY_TIMEOUT_MS);
 				return;
 			}
 			setReady(true);

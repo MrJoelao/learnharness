@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import puppeteer from "puppeteer-core";
 import { composeWidgetDocument } from "../src/core/widget-kit.ts";
-import { resolveChromeExecutablePath } from "../src/agent/subagents/headless.ts";
+import { resolveChromeExecutablePath, runDemoOnPage } from "../src/agent/subagents/headless.ts";
+import { EXERCISE } from "../src/agent/subagents/widget-exercise.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC = {
@@ -103,8 +104,15 @@ describe("widget kit in Chromium", () => {
 			assert.equal(await attribute("data-m"), "2", "the added script runs and shares the kit");
 
 			const before = await attribute("d");
+			const drawing = await (await first.$("svg"))?.boundingBox();
+			assert.ok(drawing);
+			await page.mouse.move(drawing.x + drawing.width / 2, drawing.y + drawing.height / 2);
+			await page.mouse.down();
 			await show(CORRECTED);
-			await settled();
+			await new Promise((resolve) => setTimeout(resolve, 2_000));
+			assert.equal(await frame() === first, true, "a widget in the learner's hands is not replaced");
+			await page.mouse.up();
+			await new Promise((resolve) => setTimeout(resolve, 2_000));
 			assert.equal(await frame() === first, false, "a changed document is loaded afresh");
 			assert.equal(await attribute("data-m"), "2", "control values carry over");
 			assert.equal(await (await frame()).$eval("nav", (nav) => nav.textContent?.includes("2/2") ?? false), true, "so does the step");
@@ -116,6 +124,45 @@ describe("widget kit in Chromium", () => {
 			assert.equal(await stroke(), "rgb(9, 9, 9)");
 			assert.equal(await attribute("data-m"), "2", "a theme change keeps the learner's state too");
 			assert.deepEqual(errors, []);
+		} finally {
+			await browser.close();
+		}
+	});
+
+	it("measures what nobody could read or use, and nothing in a sound widget", { timeout: 60_000 }, async () => {
+		const executablePath = resolveChromeExecutablePath();
+		if (!executablePath) return;
+		const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+		try {
+			const page = await browser.newPage();
+			const exercise = (fragment: string) => runDemoOnPage(page, composeWidgetDocument(fragment, SPEC), { widget: true, settleMs: 0, probe: EXERCISE });
+			const sound = await exercise(GROWN + `<script>
+render(S => { put("#scene", "knob", "circle", { cx: 300, cy: 150 - S.m * 10, r: 12, class: "knob", fill: "var(--accent)" });
+	put("#scene", "on-knob", "text", { x: 300, y: 155 - S.m * 10, "text-anchor": "middle", fill: "var(--bg)", "pointer-events": "none" }, "k"); });
+drag(".knob", p => set({ m: Math.max(0, Math.min(2, (150 - p.y) / 10)) }));
+</script>`);
+			assert.deepEqual([sound.ok, sound.probeResult], [true, []]);
+
+			const faulty = await exercise(`<svg viewBox="0 0 640 300"><g id="scene"></g></svg>
+<label>Idle <input type="range" name="idle" min="0" max="2" value="1"></label>
+<script>
+state({ x: 200 });
+render(S => {
+	put("#scene", "box", "rect", { x: 10, y: 10, width: 80, height: 40, fill: "var(--surface)" });
+	put("#scene", "dark", "text", { x: 30, y: 35, fill: "var(--bg)" }, "dark");
+	put("#scene", "under", "text", { x: 130, y: 35 }, "under");
+	put("#scene", "lid", "rect", { x: 110, y: 10, width: 80, height: 40, fill: "var(--accent)" });
+	put("#scene", "one", "text", { x: 300, y: 40, transform: "rotate(0)" }, "first");
+	put("#scene", "two", "text", { x: 302, y: 42, transform: "rotate(0)" }, "second");
+	put("#scene", "grip", "path", { d: "M" + S.x + " 200h20v20h-20z", class: "grip" });
+	put("#scene", "stuck", "circle", { cx: 400, cy: 200, r: 10, class: "stuck" });
+});
+drag(".grip", p => set({ x: p.missing * 2 }));
+drag(".stuck", () => {});
+</script>`);
+			const defects = Array.isArray(faulty.probeResult) ? faulty.probeResult.join("\n") : "";
+			for (const expected of [/"dark" is nearly invisible/, /"under" is hidden/, /"first" and "second" are drawn on top/, /"grip" fails: .*NaN/, /"stuck" changes nothing/, /slider "idle" changes nothing/]) assert.match(defects, expected);
+			assert.equal(faulty.ok, true, "a defect is not a fault");
 		} finally {
 			await browser.close();
 		}

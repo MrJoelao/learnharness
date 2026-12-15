@@ -115,6 +115,12 @@ No other text.
 The widget is a fragment over a host runtime, which is already loaded and correct:
 ${CONTRACT}`;
 
+export const defectsPrompt = (defects: readonly string[]) => `The widget runs, but the host measured these defects in the browser:
+${defects.map((defect) => `- ${defect}`).join("\n")}
+
+Reply only with the smallest edits that fix them without changing anything else, each as
+${EDIT_FORMAT}`;
+
 export const repairPrompt = (fault: string) => `The widget failed in the browser:
 ${fault}
 

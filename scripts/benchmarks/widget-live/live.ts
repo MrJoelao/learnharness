@@ -64,7 +64,9 @@ try {
 	const previews: Array<{ at: number; shown: boolean }> = [];
 	const headless: HeadlessApi = { ...realHeadless, unavailableReason: () => null, runDemo: (html, options) => runDemoOnPage(page, html, options) };
 	let outTok = 0;
+	const activity: string[] = [];
 	const result = await runWidgetBuilder({ spec }, {
+		onActivity: (line) => activity.push(`${at()} ${line}`),
 		engine,
 		headless,
 		onPreview: (html) => previews.push({ at: at(), shown: html !== null }),
@@ -73,7 +75,7 @@ try {
 	const row = {
 		arm, spec: specName, model: modelSpec, ok: result.ok, error: result.ok ? undefined : result.error,
 		usable: previews[previews.findLastIndex((preview) => !preview.shown) + 1]?.at,
-		complete: at(), outTok, previews, calls,
+		complete: at(), notes: result.ok ? result.notes : undefined, outTok, activity, previews, calls,
 	};
 	console.log(JSON.stringify(row));
 	appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(row)}\n`);
