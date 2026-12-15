@@ -17,6 +17,9 @@ const initialLayout: Layout = { available: Infinity, rem: 16, natural: [] };
 export function RightPanelTabs({ state, entries, active }: { state: RightPanelState; entries: readonly RightPanelEntry[]; active: string | null }) {
 	const interaction = useInteractionLayers();
 	const strip = useRef<HTMLDivElement>(null);
+	const tablist = useRef<HTMLDivElement>(null);
+	const highlight = useRef<HTMLSpanElement>(null);
+	const highlightReady = useRef(false);
 	const probes = useRef<HTMLDivElement>(null);
 	const more = useRef<HTMLButtonElement>(null);
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -57,6 +60,40 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		return () => { live = false; observer?.disconnect(); window.removeEventListener("resize", measure); };
 	}, [state, interaction, signature, ids, active]);
 	useLayoutEffect(() => { state.completeTabFocus(); });
+	useLayoutEffect(() => {
+		const list = tablist.current;
+		const selected = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+		const marker = highlight.current;
+		if (!list || !marker) return;
+		if (!selected) {
+			marker.hidden = true;
+			highlightReady.current = false;
+			return;
+		}
+		const move = () => {
+			const bounds = list.getBoundingClientRect();
+			const target = selected.getBoundingClientRect();
+			if (!bounds.width || !target.width) {
+				marker.hidden = true;
+				highlightReady.current = false;
+				return;
+			}
+			if (!highlightReady.current) marker.style.transition = "none";
+			marker.hidden = false;
+			marker.style.transform = `translateX(${target.left - bounds.left}px)`;
+			marker.style.width = `${target.width}px`;
+			if (!highlightReady.current) {
+				void marker.offsetWidth;
+				marker.style.transition = "";
+				highlightReady.current = true;
+			}
+		};
+		move();
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(move);
+		observer?.observe(list);
+		observer?.observe(selected);
+		return () => observer?.disconnect();
+	}, [active, fit.visible, layout]);
 	useEffect(() => { if (!fit.hidden.length) setMenuOpen(false); }, [fit.hidden.length]);
 	useEffect(() => {
 		const trigger = more.current;
@@ -79,11 +116,12 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max">
 			{entries.map(entry => <span key={entry.id} className="whitespace-nowrap px-2 pr-8 text-xs">{entry.title}</span>)}
 		</div>
-		<div role="tablist" aria-label="Right panel tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-clip">
+		<div ref={tablist} role="tablist" aria-label="Right panel tabs" className="relative flex min-w-0 flex-1 items-center gap-1 overflow-clip">
+			<span ref={highlight} hidden aria-hidden="true" data-right-panel-tab-highlight="" className="pointer-events-none absolute inset-y-0 left-0 rounded-md bg-accent/70 transition-[transform,width] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none" />
 			{entries.map((entry, index) => {
 				const selected = active === entry.id, reserve = selected || fit.reserveInactive;
 				return <div key={entry.id} role="presentation" hidden={!fit.visible.has(entry.id)} data-right-panel-tab-slot={entry.id}
-					className={`group relative h-9 min-w-0 max-w-48 shrink overflow-hidden rounded-md transition-colors ${selected ? "bg-accent/70 text-foreground hover:bg-accent" : "text-muted-foreground hover:bg-accent hover:text-foreground focus-within:bg-accent focus-within:text-foreground"}`}
+					className={`group relative z-10 h-9 min-w-0 max-w-48 shrink overflow-hidden rounded-md transition-colors ${selected ? "text-foreground hover:bg-accent/40" : "text-muted-foreground hover:bg-accent hover:text-foreground focus-within:bg-accent focus-within:text-foreground"}`}
 					style={{ minWidth: fit.minWidth }}>
 					<span aria-hidden="true" className={`invisible block whitespace-nowrap px-2 text-xs ${reserve ? "pr-8" : ""}`}>{entry.title}</span>
 					<button id={`${state.region.id}-tab-${entry.id}`} role="tab" aria-selected={selected} aria-controls={entry.root.id}
