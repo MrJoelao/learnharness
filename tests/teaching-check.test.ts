@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import type { TurnInput } from "../src/core/input-events.ts";
+import { inputAppends, NEXT_QUESTION_NOTE, type ChatInput, type TurnInput } from "../src/core/input-events.ts";
 import { checkOwed } from "../src/agent/teaching-check.ts";
 
 const tree = { nodes: [{ id: "a" }, { id: "b" }], edges: [{ from: "a" }] };
@@ -46,5 +46,35 @@ describe("checkOwed", () => {
 		assert.equal(checkOwed(missed, tree, { type: "continue" }), true);
 		assert.equal(checkOwed([...planned, user("u")], tree, { type: "retry" }), true);
 		assert.equal(checkOwed([...planned, assistant("q", { name: "quiz", nodeId: "a" }), user("u")], tree, { type: "retry" }), false);
+	});
+});
+
+describe("the teacher's graded answer result", () => {
+	const quizCall = (nodeId: string) => ({
+		id: "q", role: "assistant", stopReason: "toolUse", timestamp: 1,
+		content: [{ type: "toolCall", id: "call", name: "quiz", arguments: { question: "?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "e", type: "check", nodeId } }],
+	}) as unknown as LhMessage;
+	const answerInput = (fields: object): Extract<ChatInput, { type: "answer" }> => ({ type: "answer", toolCallId: "call", answer: { kind: "quiz", dontKnow: false, answers: [{ index: 0, label: "x" }], questionText: "?", answeredAt: "", ...fields } as never });
+	const modelText = (messages: LhMessage[]) => JSON.parse((messages[0] as { content: Array<{ text: string }> }).content[0]!.text) as { next?: string; correct?: boolean };
+
+	it("tells the model to continue to the next question after a miss or while plan nodes remain", () => {
+		const record = { messages: [...planned, quizCall("a")], tree };
+		assert.equal(modelText(inputAppends(record, answerInput({ correct: true }))).next, NEXT_QUESTION_NOTE);
+		assert.equal(modelText(inputAppends(record, answerInput({ correct: false }))).next, NEXT_QUESTION_NOTE);
+		assert.equal(modelText(inputAppends(record, answerInput({ dontKnow: true }))).next, NEXT_QUESTION_NOTE);
+	});
+
+	it("adds nothing once the final node is checked, without a plan, or in practice", () => {
+		const done = { messages: [...planned, assistant("r", { name: "quiz", nodeId: "a" }), result("r-quiz", "quiz"), quizCall("b")], tree };
+		assert.equal(modelText(inputAppends(done, answerInput({ correct: true }))).next, undefined);
+		assert.equal(modelText(inputAppends(done, answerInput({ correct: false }))).next, NEXT_QUESTION_NOTE);
+		assert.equal(modelText(inputAppends({ messages: [quizCall("a")] }, answerInput({ correct: true }))).next, undefined);
+		assert.equal(modelText(inputAppends({ messages: [...planned, quizCall("a")], tree, kind: "practice" }, answerInput({ correct: false }))).next, undefined);
+	});
+
+	it("keeps the learner's graded record unchanged for the UI", () => {
+		const [message] = inputAppends({ messages: [...planned, quizCall("a")], tree }, answerInput({ correct: true }));
+		assert.equal((message as { details: { correct: boolean } }).details.correct, true);
+		assert.equal("next" in ((message as { details: object }).details), false);
 	});
 });

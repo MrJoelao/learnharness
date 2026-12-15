@@ -1,6 +1,6 @@
 import type { AgentTurnContext } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { TurnInput } from "../core/input-events.ts";
+import { planLeavesUnchecked, type TurnInput } from "../core/input-events.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 
 export const CHECK_FAILED_MESSAGE = "The model ended the lesson without posing its check question. Use Retry, or send a new message to continue.";
@@ -43,8 +43,7 @@ export function checkOwed(messages: readonly LhMessage[], tree: { nodes: Readonl
 	}
 	if (learner === "text" || learner.kind === "ask") return planned && checked.size === 0;
 	if (learner.dontKnow || learner.correct === false) return true;
-	const hasSuccessor = new Set(tree.edges.map(edge => edge.from));
-	return tree.nodes.some(node => !hasSuccessor.has(node.id) && !checked.has(node.id));
+	return planLeavesUnchecked(messages, tree);
 }
 
 /** The run stopped on plain text: no question tool call, and no plan presented either. */
