@@ -32,7 +32,7 @@ import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePlugi
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
-import { checkFailure, checkRequest, checkResponse, missingTeachingCheck, type CheckTool, type TeachingCheck } from "./teaching-check.ts";
+import { checkFailure, endedWithoutCheck } from "./teaching-check.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -186,8 +186,8 @@ export interface AgentBuildOptions {
 	/** Teacher only: the resolved teaching-style body. Absent → the default
 	 *  (Socratic) built-in style. Ignored by prober and practice. */
 	teachingStyleBody?: string;
-	/** Eligible learner turns in the built-in teaching styles with check recovery. */
-	teachingCheck?: TeachingCheck;
+	/** The teacher owes the learner a graded question this turn: ending on plain text is a retryable error. */
+	checkOwed?: boolean;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -290,16 +290,14 @@ function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Ap
  * silently. Partial visible text and truncated tool calls pass through
  * untouched (pi-agent-core handles truncated tool calls via error results).
  */
-function guardTeacherStream(streamFn: StreamFunction, recovery: () => CheckTool | undefined, nodeExists?: (id: string) => boolean): StreamFunction {
+function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	return (model, context, options) => {
-		const tool = recovery();
-		const source = streamFn(model, tool ? checkRequest(context, tool) : context, options);
+		const source = streamFn(model, context, options);
 		const output = createAssistantMessageEventStream();
 		void (async () => {
 			let terminal = false;
 			try {
 				for await (const event of source) {
-					if (tool) continue;
 					if (event.type === "done") {
 						terminal = true;
 						const normalized = normalizeEmptyLengthResponse(event.message, model);
@@ -315,7 +313,7 @@ function guardTeacherStream(streamFn: StreamFunction, recovery: () => CheckTool 
 				}
 				if (!terminal) {
 					const final = await source.result();
-					output.end(tool ? checkResponse(final, tool, nodeExists) : normalizeEmptyLengthResponse(final, model));
+					output.end(normalizeEmptyLengthResponse(final, model));
 					return;
 				}
 			} catch (err) {
@@ -398,13 +396,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
-	const checkTool = kind === "teacher" && opts.teachingCheck && !nativeAcp
-		? tools.find(tool => tool.name === "quiz" || tool.name === "explain")?.name : undefined;
-	// A tool while the one recovery request runs; "off" once a learner or
-	// automatic input arrives mid-run, for the rest of that run.
-	let recovery: CheckTool | "off" | undefined;
-	const recovering = () => recovery === "off" ? undefined : recovery;
-	let requests = 0;
+	const checkEligible = kind === "teacher" && opts.checkOwed && !nativeAcp;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -415,15 +407,14 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardTeacherStream(engine.streamFn, recovering, nodeExists),
+		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
 		...(questionLedger || narrationHooks ? {
 			...narrationHooks,
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
-				// The recovery's only call is a validated check after delivered prose.
-				const guarded = recovering() ? undefined : await narrationHooks?.beforeToolCall?.(context);
+				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
 				questionLedger?.validatedCall(context);
 				return undefined;
@@ -435,21 +426,14 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
 		finishTurn: (turn, signal) => {
-			if (recovering()) {
-				// A check that never executed (abort, block, throw) poses nothing:
-				// end on the same retryable failure, without a result to resume.
-				if (turn.toolResults.some(result => result.isError)) {
-					const failed = checkFailure(turn.message);
-					agent.state.messages = agent.state.messages.flatMap(message => message === turn.message ? [failed]
-						: turn.toolResults.some(result => result === message) ? [] : [message]);
-				}
-				return { action: "end" };
-			}
 			if (stopper(turn) || turn.toolResults.some(result =>
 				questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)))) return { action: "end" };
-			if (!recovery && !signal?.aborted && (checkTool === "quiz" || checkTool === "explain") && opts.teachingCheck && missingTeachingCheck(turn, opts.teachingCheck)) {
-				recovery = checkTool;
-				return { action: "continue" };
+			// A lesson that ends without its check is shown as a retryable error,
+			// never repaired by a hidden second request.
+			if (checkEligible && !signal?.aborted && endedWithoutCheck(turn)) {
+				const failed = checkFailure(turn.message);
+				agent.state.messages = agent.state.messages.map(message => message === turn.message ? failed : message);
+				return { action: "end" };
 			}
 		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
@@ -472,13 +456,6 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			return messages.length ? { messages } : undefined;
 		} } : {}),
 		prepareRequest: (request) => {
-			// Context updates keep a pending recovery; a steer or job input mid-run
-			// takes precedence over it and over any later one.
-			if (requests++ > 0 && recovery !== "off") {
-				const messages = request.context.messages;
-				const since = messages.findLastIndex(message => message.role === "assistant") + 1;
-				if (messages.slice(since).some((message, i) => nativeInputCause(message, messages.slice(0, since + i)) !== "neutral")) recovery = "off";
-			}
 			if (opts.callPurpose) {
 				let learner = false, automatic = false;
 				const messages = request.context.messages;

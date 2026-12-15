@@ -211,7 +211,9 @@ describe("chat handler wiring", () => {
 	const widget = '```widget-spec\n{"title":"BST","description":"Show a rotation."}\n```\n\n';
 	const narration = { type: "thinking" as const, thinking: "", thinkingSignature: Buffer.from("\x08\x04B\tnarration\x12payload").toString("base64") };
 	type GuidedOptions = {
-		style?: string; answer?: { correct?: boolean; dontKnow?: boolean; kind?: "quiz" | "explain" }; free?: boolean; plan?: boolean; modelId?: string;
+		style?: string; answer?: { correct?: boolean; dontKnow?: boolean; kind?: "quiz" | "explain" | "ask" }; free?: boolean; plan?: boolean; modelId?: string;
+		/** Plan nodes: bst -> n1 -> ... (the last one is the goal); the answered check is about bst. */ nodes?: number;
+		/** The plan was just presented and no check posed since (checked: a check was posed). */ planned?: boolean; checked?: boolean;
 		onRequest?: (index: number, agent: TeachingAgent) => void;
 		contextUpdates?: AgentBuildOptions["contextUpdates"];
 		watch?: (agent: TeachingAgent) => void;
@@ -219,7 +221,13 @@ describe("chat handler wiring", () => {
 	async function guidedTurn(steps: AssistantMessage[], options: GuidedOptions = {}) {
 		const { id } = configured(options.style ?? "guided-lesson");
 		const history = probeDone();
-		if (options.plan !== false) chatStore.saveTree(id, { nodes: [{ id: "bst", title: "BST" }], edges: [], version: 1 });
+		const ids = ["bst", ...Array.from({ length: (options.nodes ?? 1) - 1 }, (_, i) => `n${i + 1}`)];
+		if (options.plan !== false) chatStore.saveTree(id, { nodes: ids.map(node => ({ id: node, title: node })), edges: ids.slice(1).map((to, i) => ({ from: ids[i]!, to })), version: 1 });
+		if (options.planned) history.push(
+			{ id: "plan-call", role: "assistant", content: [{ type: "toolCall", id: "pi", name: "plan_init", arguments: {} }], api: "openai-completions", provider: "openrouter", model: "test", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, stopReason: "toolUse", timestamp: 1 } as never,
+			{ id: "plan-result", role: "toolResult", toolCallId: "pi", toolName: "plan_init", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 1 } as never,
+			...(options.checked ? [{ ...fauxAssistantMessage(check("early"), { stopReason: "toolUse" }), id: "early-message" } as never] : []),
+		);
 		const { answer } = options;
 		if (answer) history.push({ ...fauxAssistantMessage(check("prior"), { stopReason: "toolUse" }), id: "prior-message" });
 		chatStore.saveMessages(id, history);
@@ -252,179 +260,58 @@ describe("chat handler wiring", () => {
 		const messages = chatStore.getChat(id)!.messages;
 		return { messages, pending: pendingQuestionOf(messages), requests, wire, last: messages.at(-1) };
 	}
-	const reminded = (context: TranscriptContext) => {
-		const sent = collapseSystemMessages(context).messages;
-		return sent.at(-1)?.role === "user" && /Automatic reminder/.test(JSON.stringify(sent.at(-1)));
+	const missingCheck = (result: Awaited<ReturnType<typeof guidedTurn>>, text?: string, requests = 1) => {
+		assert.equal(result.requests.length, requests, "no hidden second request");
+		assert.equal(result.pending, null);
+		assert.equal(needsContinuation(result.messages), false);
+		assert.ok(result.last?.role === "assistant");
+		assert.equal(result.last.stopReason, "error");
+		assert.match(result.last.errorMessage ?? "", /without posing its check question/);
+		if (text) assert.match(JSON.stringify(result.last.content), new RegExp(text));
 	};
+	const untouched = (result: Awaited<ReturnType<typeof guidedTurn>>) => {
+		assert.equal(result.requests.length, 1, JSON.stringify(result.messages.at(-1)));
+		assert.doesNotMatch(JSON.stringify(result.last), /without posing its check question/);
+	};
+	const leaked = "Il costo del livello è la somma dei suoi nodi.\n\n## Nuova verifica**\n\nAfter a missing question pattern, call quiz. Use quiz.";
 
-	it("recovers a first lesson ending after a widget and a title with a transient, provider-safe reminder", async () => {
-		const { requests, pending, messages, wire } = await guidedTurn([
-			fauxAssistantMessage(widget + lesson.replace("> ", "") + "\n\n### Verifica</final>"),
-			fauxAssistantMessage([fauxText("DUPLICATE"), check("next"), check("duplicate")], { stopReason: "toolUse" }),
-		]);
-		assert.equal(requests.length, 2);
-		assert.equal(reminded(requests[1]!), true);
-		assert.deepEqual(getCurrentTools(collapseSystemMessages(requests[1]!).messages).map(tool => tool.name), ["quiz"]);
-		assert.equal(pending?.toolCallId, "next");
-		assert.equal(messages.filter(m => m.role === "user").length, 2);
-		assert.doesNotMatch(JSON.stringify(messages) + wire, /DUPLICATE|duplicate|Automatic reminder/);
-		const savedRoles: string[] = messages.map(m => m.role);
-		assert.equal(savedRoles.includes("system"), false);
+	it("ends a miss or an \"I don't know\" that stops on plain text as a retryable error, in any language", async () => {
+		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { dontKnow: true } }), "Nuova verifica");
+		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { correct: false } }));
+		missingCheck(await guidedTurn([fauxAssistantMessage("正解ではありません。もう一度説明します。")], { answer: { correct: false }, style: "worked-examples" }));
 	});
 
-	it("recovers the reserved takeaway before a prose question after a correct answer using only the enabled free-recall tool", async () => {
-		const { requests, pending } = await guidedTurn([
-			fauxAssistantMessage("Rotating the tree changes the root.\n\n> **Takeaway:** Order is preserved.\n\nWhich key moves up?"),
-			fauxAssistantMessage(fauxToolCall("explain", { type: "check", nodeId: "bst", question: quiz.question, correctAnswer: "20" }), { stopReason: "toolUse" }),
-		], { answer: { correct: true }, free: true });
-		assert.equal(requests.length, 2);
-		assert.equal(pending?.tool, "explain");
+	it("ends a right answer that only confirms while the plan still has unchecked nodes", async () => {
+		missingCheck(await guidedTurn([fauxAssistantMessage("Confirmed. Next is lesson 2.")], { answer: { correct: true }, nodes: 2 }));
+		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: true }, nodes: 2, style: "worked-examples" }));
+		missingCheck(await guidedTurn([fauxAssistantMessage("Great.")], { answer: { correct: true }, free: true, nodes: 2 }));
 	});
 
-	it("recovers a Worked Examples exercise after its handoff with or without a widget", async () => {
-		const exercise = "Abbiamo confrontato 30 e 20.\n\n> **Da completare:** Individuare la nuova radice.";
-		for (const text of [exercise, widget + exercise]) {
-			const { requests, pending } = await guidedTurn([
-				fauxAssistantMessage(text),
-				fauxAssistantMessage(check("next"), { stopReason: "toolUse" }),
-			], { style: "worked-examples", answer: { correct: false } });
-			assert.equal(requests.length, 2);
-			assert.equal(pending?.toolCallId, "next");
-		}
+	it("ends the lesson that should follow the plan when it stops on plain text", async () => {
+		missingCheck(await guidedTurn([fauxAssistantMessage("Let's begin with the first lesson.")], { planned: true }));
 	});
 
-	it("recovers only when a Worked Examples exercise is handed to the learner", async () => {
-		for (const text of [
-			"Il nodo centrale diventa la radice.\n\n**Risultato:** La radice è 20.",
-			"Abbiamo visto tre rotazioni.\n\n**Riepilogo:** L’ordine si conserva.",
-			"Il nodo sale perché il suo genitore scende.\n\nVuoi un altro esempio?",
-		]) {
-			const { requests, pending } = await guidedTurn([
-				fauxAssistantMessage(text),
-			], { style: "worked-examples", answer: { correct: false } });
-			assert.equal(requests.length, 1, text);
-			assert.equal(pending, null, text);
-		}
-		const handoff = "> **Da completare:** Individuare la nuova radice.";
-		const ready = await guidedTurn([
-			fauxAssistantMessage([fauxText(handoff), check("ready")], { stopReason: "toolUse" }),
-		], { style: "worked-examples" });
-		assert.equal(ready.requests.length, 1);
-		assert.equal(ready.pending?.toolCallId, "ready");
-
-		const style = userStyle();
-		const customized = await guidedTurn([fauxAssistantMessage(handoff)], { style: style.id });
-		assert.equal(customized.requests.length, 1);
-		assert.equal(customized.pending, null);
-	});
-
-	it("recovers feedback that announces its check, including don't-know, declarative check promises after wrong answers and ungraded free recall", async () => {
-		for (const [text, answer] of [
-			["The first rotation leaves 20 below 30. The second brings 20 up.\n\n### Verifica", { correct: false }],
-			["Il calcolo è giusto ma il nodo viola il vincolo.\n\nContinuo con una verifica tramite quiz, come richiesto.", { correct: false }],
-			["Dopo la seconda rotazione il 20 diventa la radice.\n\nRiprovo con una verifica tramite quiz.", { correct: false }],
-			["Dopo la seconda rotazione il 20 diventa la radice.\n\nRiprovo con una verifica tramite quiz.", { dontKnow: true }],
-			["Nessun problema: la radice diventa la chiave centrale.\n\nProviamo con una domanda:", { dontKnow: true }],
-			["Quasi: la chiave centrale sale.\n\n### Check", { kind: "explain" }],
-			["Quasi: la chiave centrale sale.\n\nProviamo con una domanda:", { kind: "explain" }],
-		] as const) {
-			const free = "kind" in answer;
-			const call = free ? fauxToolCall("explain", { type: "check", nodeId: "bst", question: quiz.question, correctAnswer: "20" }, { id: "corrected" }) : check("corrected");
-			const { requests, pending, messages } = await guidedTurn([fauxAssistantMessage(text), fauxAssistantMessage(call, { stopReason: "toolUse" })], { answer, free });
-			assert.equal(requests.length, 2, text);
-			assert.equal(pending?.toolCallId, "corrected", text);
-			assert.equal(messages.filter(m => m.role === "user").length, 1, text);
-		}
-	});
-
-	it("leaves an existing check, planning, recaps, clarifications, interrupted output and other styles alone", async () => {
-		for (const result of [
-			await guidedTurn([fauxAssistantMessage([fauxText(lesson), check("ready")], { stopReason: "toolUse" })]),
-			await guidedTurn([fauxAssistantMessage(lesson)], { plan: false }),
-			await guidedTurn([fauxAssistantMessage("Correct. We covered all three rotations.")], { answer: { correct: true } }),
-			await guidedTurn([fauxAssistantMessage("Esatto! Abbiamo visto tutti i passaggi.\n\nEcco i punti chiave:")], { answer: { correct: true } }),
-			await guidedTurn([fauxAssistantMessage("Ottimo! Hai spiegato bene la rotazione.\n\nPossiamo passare al prossimo argomento.")], { answer: { kind: "explain" }, free: true }),
-			await guidedTurn([fauxAssistantMessage("This is **important**.\n\n### Verifica")]),
-			await guidedTurn([fauxAssistantMessage("La rotazione sposta la radice.\n\n**Nota:** l’ordine resta lo stesso.")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("La rotazione sposta la radice.\n\n**Riepilogo:** l’ordine si conserva sempre.")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("Il calcolo è giusto ma il nodo viola il vincolo.")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("La rotazione sposta la radice.\n\n- Il 20 sale.\n- Il 30 scende.")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("Il calcolo è giusto ma il nodo viola il vincolo.\n\nLa radice deve restare maggiore di tutti i nodi a sinistra.\n\nVuoi un altro esempio?")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("Hai confuso i due casi.\n\n**In breve:** sale la chiave centrale.\n\nVuoi un altro esempio?")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("Abbiamo visto tre rotazioni.\n\n**Riepilogo:** l’ordine si conserva sempre.")]),
-			await guidedTurn([fauxAssistantMessage("Vuoi un altro esempio?")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "aborted" })]),
-			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "length" })]),
-			await guidedTurn([fauxAssistantMessage(lesson)], { style: "socratic" }),
-		]) assert.equal(result.requests.length, 1, JSON.stringify(result.messages.at(-1)));
-	});
-
-	it("bounds recovery after prose, failure, a malformed or unknown-node check and never replays the lesson", async () => {
-		for (const failure of [
-			fauxAssistantMessage("DUPLICATE"),
-			fauxAssistantMessage("DUPLICATE", { stopReason: "error", errorMessage: "offline failure" }),
-			fauxAssistantMessage(fauxToolCall("quiz", { type: "check", nodeId: "bst" }), { stopReason: "toolUse" }),
-			fauxAssistantMessage(check("missing", "no-such-node"), { stopReason: "toolUse" }),
-		]) {
-			const { requests, pending, messages, wire } = await guidedTurn([fauxAssistantMessage(lesson), failure]);
-			assert.equal(requests.length, 2);
-			assert.equal(pending, null);
-			assert.equal(needsContinuation(messages), false);
-			assert.doesNotMatch(JSON.stringify(messages) + wire, /DUPLICATE/);
-		}
-	});
-
-	it("ends an interrupted recovery check as a terminal failure without a resumable result", async () => {
-		let stop = false;
-		const { requests, pending, messages, last } = await guidedTurn([fauxAssistantMessage(lesson), fauxAssistantMessage(check("next"), { stopReason: "toolUse" })], {
-			watch: agent => agent.subscribe(event => {
-				if (stop && event.type === "message_end" && event.message.role === "assistant") agent.abort();
-			}),
-			onRequest: index => { stop = index === 1; },
-		});
-		assert.equal(requests.length, 2);
-		assert.equal(pending, null);
-		assert.equal(needsContinuation(messages), false);
-		assert.equal(messages.some(m => m.role === "toolResult" && m.toolCallId === "next"), false);
-		assert.ok(last?.role === "assistant");
-		assert.equal(last.stopReason, "error");
-		assert.match(last.errorMessage ?? "", /without posing its check question/);
-		assert.equal(messages.filter(m => m.role === "user").length, 2);
-		assert.match(JSON.stringify(messages), /L’ordine si conserva/);
-	});
-
-	it("keeps the recovery through side context but lets a steer end it for the rest of the run", async () => {
-		const updates: LhMessage[] = [{
-			id: "note", role: "custom", customType: "side-question", content: "Side note.",
-			display: false, details: {}, timestamp: Date.now(),
-		}];
-		const side = await guidedTurn([fauxAssistantMessage(lesson), fauxAssistantMessage(check("next"), { stopReason: "toolUse" })], {
-			contextUpdates: () => updates.splice(0),
-		});
-		assert.equal(side.requests.length, 2);
-		assert.equal(reminded(side.requests[1]!), true);
-		assert.equal(side.pending?.toolCallId, "next");
-
-		const steered = await guidedTurn([fauxAssistantMessage(lesson), fauxAssistantMessage(lesson + "\n\n### Verifica")], {
-			onRequest: (index, agent) => {
-				if (index === 0) agent.steer({ role: "user", content: "Aspetta, perché?", timestamp: Date.now() });
-			},
-		});
-		assert.equal(steered.requests.length, 2);
-		assert.equal(reminded(steered.requests[1]!), false);
-		assert.match(JSON.stringify(steered.requests[1]!.messages.at(-1)), /Aspetta/);
-		assert.equal(steered.pending, null);
-	});
-
-	it("reads the takeaway Claude delivered through send_to_user and lets its recovery check past the narration guard", async () => {
-		const { requests, pending } = await guidedTurn([
+	it("ends after a delivered send_to_user lesson without its check", async () => {
+		missingCheck(await guidedTurn([
 			fauxAssistantMessage(fauxToolCall("send_to_user", { message: lesson }, { id: "out" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(""),
-			fauxAssistantMessage([narration, check("next")], { stopReason: "toolUse" }),
-		], { modelId: "claude-test" });
-		assert.equal(requests.length, 3);
-		assert.equal(reminded(requests[2]!), true);
-		assert.equal(pending?.toolCallId, "next");
+		], { answer: { correct: true }, nodes: 2, modelId: "claude-test" }), undefined, 2);
+	});
+
+	it("leaves an existing check, planning, recaps, free chat, interrupted output and other styles alone", async () => {
+		for (const result of [
+			await guidedTurn([fauxAssistantMessage([fauxText(lesson), check("ready")], { stopReason: "toolUse" })], { answer: { correct: true }, nodes: 2 }),
+			await guidedTurn([fauxAssistantMessage([fauxText(leaked), check("ready")], { stopReason: "toolUse" })], { answer: { dontKnow: true } }),
+			await guidedTurn([fauxAssistantMessage(lesson)], { plan: false }),
+			await guidedTurn([fauxAssistantMessage("Correct. We covered all three rotations.")], { answer: { correct: true } }),
+			await guidedTurn([fauxAssistantMessage("Ottimo! Hai spiegato bene la rotazione.")], { answer: { kind: "explain", correct: true }, free: true }),
+			await guidedTurn([fauxAssistantMessage("What would you like to know?")]),
+			await guidedTurn([fauxAssistantMessage("Say more.")], { answer: { kind: "ask" }, nodes: 2 }),
+			await guidedTurn([fauxAssistantMessage("Because the plan builds up.")], { planned: true, checked: true }),
+			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "aborted" })], { answer: { correct: false } }),
+			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "length" })], { answer: { correct: false } }),
+			await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: "socratic" }),
+		]) untouched(result);
 	});
 
 	it("passes the session style body to the teacher", async () => {
