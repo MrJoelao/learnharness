@@ -64,7 +64,7 @@ try {
 	const { chatStore } = await import("../../src/store/chats.ts");
 	const { subscribe } = await import("../../src/core/events.ts");
 	const { isWidgetId } = await import("../../src/core/widgets.ts");
-	const { WidgetCard } = await import("../../components/widgets/inline-widget.tsx");
+	const { WidgetCard } = await import("../../components/widgets/widget-card.tsx");
 	const learner = await launch("learner");
 	browsers.push(learner);
 	const learnerPage = await learner.newPage();

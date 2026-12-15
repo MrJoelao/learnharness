@@ -47,3 +47,24 @@ In warm runs, median browser verification was 2.037 → 2.049 seconds and simula
 Median queue wait was approximately 1 ms in these unloaded, single-widget runs. Cold initial verification load took 0.298 seconds versus 0.008 warm. Even fully overlapping that extra startup with generation could save at most about 0.29 seconds in this scenario. A 10× warm result would require first use in 0.347 seconds, while the simulated provider alone spends 0.90 seconds generating the complete document. Further work on that case needs to shorten the output required before first use, such as via reusable drawing primitives or a shorter first interactive revision.
 
 The measured first-use speedups are 3.30× warm, 6.45× with the fast simulated provider, 2.82× cold, and 2.64× after repair. Live model latency, generated-content quality across providers, and contended verification queues remain unmeasured.
+
+## Real models
+
+The sections above measure the earlier tool-based builder against a simulated provider. The builder now streams plain text, so the simulated provider in `widget-generation.ts` does not describe it.
+
+`widget-live/live.ts` times one build with a real model and appends a row to `<outDir>/results.jsonl`:
+
+```bash
+node --import tsx scripts/benchmarks/widget-live/live.ts new matrix claude-code/haiku:medium /tmp/widget-live
+```
+
+To time another revision, copy the directory into a checkout of it. `checks.ts` lists the defects the host measures in saved widgets, `judge.ts` exercises them and takes screenshots; `grade.ts` has a blind model look for errors.
+
+Ten requests that were not used for tuning, two builds each, `claude-code/haiku` at medium:
+
+| | Builds delivered | First usable, median (max) | Complete, median | Output tokens, median |
+| --- | ---: | ---: | ---: | ---: |
+| Tool-based builder | 16 of 20 | 58.4 s (124.3 s) | 60.4 s | 14.6k |
+| Streaming builder | 20 of 20 | 5.8 s (42.9 s) | 19.4 s | 3.9k |
+
+The grader found a major content error in 5 of the 16 and 7 of the 20 delivered widgets. Token counts leave out cancelled racers. Times start at the builder call, so they exclude the tutor's own turn and the app's transport.

@@ -46,6 +46,8 @@ import { JobCard } from "../components/artifacts/job-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
+import { RACE_STEP_MS } from "../src/agent/subagents/widget-request.ts";
+import { composeWidgetDocument, runnablePrefix, widgetFragment } from "../src/core/widget-kit.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
@@ -137,6 +139,8 @@ const BROKEN_RUN: DemoRunResult = {
 function fakeHeadless(opts: {
 	/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
 	brokenWhenIncludes?: string;
+	/** The defects the exercise measures in a document that runs. */
+	defects?: (html: string) => string[];
 	/** Throw for the first N renderSvg calls (then succeed). */
 	renderFailures?: number;
 } = {}): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
@@ -151,7 +155,7 @@ function fakeHeadless(opts: {
 		},
 		async runDemo(html: string): Promise<DemoRunResult> {
 			api.demoRuns.push(html);
-			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : CLEAN_RUN;
+			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : { ...CLEAN_RUN, probeResult: opts.defects?.(html) };
 		},
 		async renderSvg(svg: string): Promise<Buffer> {
 			api.svgRenders.push(svg);
@@ -331,162 +335,181 @@ describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
 // Generated-figure image boundaries are covered in svg-image.test.tsx.
 // There is no longer a partial regex sanitizer in the display path.
 
-// ─── 3. the widget-builder loop ──────────────────────────────────────────────
+// ─── 3. the widget builder ───────────────────────────────────────────────────
 
-const BROKEN_HTML = "<!doctype html><html><body>BROKEN<script>foo();</script></body></html>";
-const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>";
-const SPEC = { title: "T", description: "b" };
+const SPEC = { title: "Sine explorer", description: "Plot sin(x); a slider sets the phase." };
+const WIDGET = '<svg viewBox="0 0 640 200"><g id="scene"></g></svg>\n<script>const y = "sin(x + p)"; render(() => {});</script>\n<script>on("go", () => {});</script>';
+const BROKEN_WIDGET = WIDGET.replace("render(() => {})", "foo()");
+const composed = (fragment: string) => composeWidgetDocument(fragment, SPEC);
+const edit = (find: string, replacement: string) => `<<<<<<< FIND\n${find}\n=======\n${replacement}\n>>>>>>> END`;
+
+/** An engine that answers the builder and the reviewer separately, whatever order they ask in. */
+function widgetEngine(builder: FauxResponseStep[], reviewer: FauxResponseStep[] = []): PiEngine & { prompts: string[] } {
+	const prompts: string[] = [];
+	const faux = createFauxCore({ tokenSize: { min: 8, max: 8 } });
+	const answer: FauxResponseStep = async (context, ...rest) => {
+		const prompt = JSON.stringify(context.messages.at(-1));
+		const reviewing = JSON.stringify(context).includes("You review interactive teaching widgets");
+		if (!reviewing) prompts.push(prompt);
+		const step = (reviewing ? reviewer : builder).shift() ?? fauxAssistantMessage("OK");
+		return typeof step === "function" ? step(context, ...rest) : step;
+	};
+	faux.setResponses(Array.from({ length: 12 }, () => answer));
+	return { model: faux.getModel(), streamFn: faux.streamSimple, prompts };
+}
 
 describe("widget builder (fake model + fake headless)", () => {
-	it("submits and verifies a clean widget in one request", async () => {
+	it("keeps one copy when the model writes the widget twice in a reply", () => {
+		const copy = `<svg><g id="scene"></g></svg>\n<nav data-steps></nav>\n<script>const s = '<g id="scene">';</script>\n<p id="note">Note</p>\n<script>more()</script>`;
+		assert.equal(widgetFragment(`${copy}\n_locator ವಾರ್ತೆ\n<!-- plan -->\n${copy}`), copy);
+		for (let end = copy.length; end <= copy.length * 2; end++) {
+			assert.equal(runnablePrefix(widgetFragment(`${copy}\n${copy}`.slice(0, end))), copy, "the draft never grows into the second copy");
+		}
+		assert.equal(widgetFragment(`${copy}\n<p>After the script</p>`), `${copy}\n<p>After the script</p>`);
+	});
+
+	it("writes plain text, verifies it and delivers the document over the kit", async () => {
 		const headless = fakeHeadless();
-		const engine = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "submit_widget", input: { html: GOOD_HTML } }] },
-			{ text: "unnecessary follow-up" },
-		]);
-		let calls = 0;
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onUsage: () => calls++ });
-		assert.deepEqual(result, { ok: true, html: GOOD_HTML });
-		assert.deepEqual(headless.demoRuns, [GOOD_HTML]);
-		assert.equal(calls, 1);
-	});
-
-	it("caps the loop at generate + 2 fix rounds", async () => {
-		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
-		const engine = scriptedModel([
-			...Array.from({ length: 5 }, (_, index) => [
-				{ toolCalls: [{ toolCallId: `w${index}`, toolName: "write_widget", input: { html: BROKEN_HTML } }] },
-				{ toolCalls: [{ toolCallId: `r${index}`, toolName: "run_widget", input: {} }] },
-			]).flat(),
-			{ text: "never reached" },
-		]);
-		let calls = 0;
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onUsage: () => calls++ });
-		assert.equal(MAX_WRITES, 3);
-		assert.equal(calls, 6, "the loop stops after the third write is tested");
-		assert.equal(headless.demoRuns.length, 3, "one run per write, no extra final verification");
-		assert.equal(result.ok, false);
-		if (!result.ok) assert.match(result.error, /never passed headless verification .*ReferenceError/);
-	});
-
-	it("accepts legacy write and run calls, and stops when the corrected document passes", async () => {
-		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
-		const activities: string[] = [];
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: BROKEN_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
-			{ toolCalls: [{ toolCallId: "w2", toolName: "write_widget", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r2", toolName: "run_widget", input: { probe: "typeof step === 'function'" } }] },
-			{ text: "Drag the damping slider to see the oscillation decay." },
-		]);
-
-		const result = await runWidgetBuilder(
-			{ spec: { title: "Damped oscillator", description: "A mass on a spring with a damping slider." } },
-			{ engine: model, headless, onActivity: (line) => activities.push(line) },
-		);
-
-		assert.deepEqual(result, { ok: true, html: GOOD_HTML });
-		assert.equal(headless.demoRuns.length, 2, "ran the broken widget, then the fixed one — no extra verification needed");
-		assert.ok(activities.some((a) => a.startsWith("run_widget: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
-		assert.ok(activities.includes("run_widget: clean"), "clean run recorded in activity");
-	});
-
-	it("withdraws a failed assertion, then verifies a new submission", async () => {
 		const seen: Array<string | null> = [];
-		const probes: Array<string | undefined> = [];
-		const headless = fakeHeadless();
-		headless.runDemo = async (_html, opts) => {
-			probes.push(opts?.probe);
-			opts?.onLoaded?.();
-			return { ...CLEAN_RUN, probeResult: opts?.probe !== "false" };
-		};
-		const engine = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "submit_widget", input: { html: BROKEN_HTML, probe: "false" } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
-			{ toolCalls: [{ toolCallId: "w2", toolName: "submit_widget", input: { html: GOOD_HTML, probe: "true" } }] },
-		]);
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onPreview: html => seen.push(html) });
-		assert.deepEqual(result, { ok: true, html: GOOD_HTML });
-		assert.deepEqual(probes, ["false", "true"]);
-		assert.deepEqual(seen, [BROKEN_HTML, null, GOOD_HTML]);
+		const engine = widgetEngine([fauxAssistantMessage(`Here it is:\n\`\`\`html\n<!-- y = sin(x + p), 0<p <svg> -->\n${WIDGET}\n\`\`\`\nEnjoy`)]);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onPreview: (html) => seen.push(html) });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.equal(seen.at(-1), composed(WIDGET));
+		assert.ok(!seen.includes(null), "a clean build is never withdrawn");
 	});
 
-	it("runs an explicit diagnostic probe without replacing a failed submission assertion", async () => {
+	it("shows a clean prefix as soon as its script closes, before the rest is written", async () => {
+		const first = WIDGET.slice(0, WIDGET.indexOf("</script>") + "</script>".length);
 		const seen: Array<string | null> = [];
-		const probes: Array<string | undefined> = [];
-		const headless = fakeHeadless();
-		headless.runDemo = async (_html, opts) => {
-			probes.push(opts?.probe);
-			opts?.onLoaded?.();
-			return { ...CLEAN_RUN, probeResult: opts?.probe !== "false" };
-		};
-		const engine = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "submit_widget", input: { html: GOOD_HTML, probe: "false" } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: { probe: "true" } }] },
-			{ text: "Done." },
-		]);
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onPreview: html => seen.push(html) });
-		assert.deepEqual(probes, ["false", "true"]);
-		assert.equal(result.ok, false);
-		if (!result.ok) assert.match(result.error, /the probe returned false/);
-		assert.deepEqual(seen, [GOOD_HTML, null]);
+		const faux = createFauxCore({ tokenSize: { min: 4, max: 4 }, tokensPerSecond: 200 });
+		faux.setResponses([fauxAssistantMessage(WIDGET), fauxAssistantMessage("OK")]);
+		await runWidgetBuilder({ spec: SPEC }, {
+			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			headless: fakeHeadless(),
+			onPreview: (html) => seen.push(html),
+		});
+		assert.equal(seen[0], composed(first));
+		assert.equal(seen.at(-1), composed(WIDGET));
 	});
 
-	it("repair mode hands the builder the previous HTML and the runtime error", async () => {
-		const prompts: string[] = [];
-		const engine = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
-			{ text: "Fixed." },
-		]);
-		const streamFn = engine.streamFn;
-		const spied = { ...engine, streamFn: ((model, context, options) => {
-			prompts.push(JSON.stringify(context));
-			return streamFn(model, context, options);
-		}) as typeof streamFn };
-		const result = await runWidgetBuilder(
-			{ spec: SPEC, repair: { previousHtml: BROKEN_HTML, error: "TypeError: x is undefined" } },
-			{ engine: spied, headless: fakeHeadless() },
+	it("delivers the reviewer's correction once it has been verified", async () => {
+		const headless = fakeHeadless();
+		const engine = widgetEngine([fauxAssistantMessage(WIDGET)], [fauxAssistantMessage(edit("sin(x + p)", "sin(x - p)"))]);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless });
+		const corrected = composed(WIDGET.replace("x + p", "x - p"));
+		assert.deepEqual(result, { ok: true, html: corrected, notes: "reviewed" });
+		assert.equal(headless.demoRuns.at(-1), corrected);
+	});
+
+	it("keeps the verified widget when the correction breaks it, does not match or never comes", async () => {
+		const answers: FauxResponseStep[] = [
+			fauxAssistantMessage(edit("render(() => {})", "foo()")),
+			fauxAssistantMessage(edit("not in the widget", "x")),
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
+		];
+		for (const reviewer of answers) {
+			const result = await runWidgetBuilder({ spec: SPEC }, {
+				engine: widgetEngine([fauxAssistantMessage(WIDGET)], [reviewer]),
+				headless: fakeHeadless({ brokenWhenIncludes: "foo()" }),
+			});
+			assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		}
+	});
+
+	it("mends measured defects together with the review, in one replacement", async () => {
+		const seen: Array<string | null> = [];
+		const engine = widgetEngine(
+			[fauxAssistantMessage(WIDGET), fauxAssistantMessage(edit("render(() => {})", "render(() => { tidy })"))],
+			[fauxAssistantMessage(edit("sin(x + p)", "sin(x - p)"))],
 		);
-		assert.equal(result.ok, true);
-		assert.match(prompts[0] ?? "", /REPAIR/);
-		assert.match(prompts[0] ?? "", /TypeError: x is undefined/);
-		assert.match(prompts[0] ?? "", /BROKEN<script>/);
+		const result = await runWidgetBuilder({ spec: SPEC }, {
+			engine,
+			headless: fakeHeadless({ defects: (html) => html.includes("tidy }") ? [] : ['at load: the text "8" is nearly invisible'] }),
+			onPreview: (html) => seen.push(html),
+		});
+		const both = composed(WIDGET.replace("x + p", "x - p").replace("render(() => {})", "render(() => { tidy })"));
+		assert.deepEqual(result, { ok: true, html: both, notes: "reviewed, mended" });
+		assert.match(engine.prompts[1]!, /nearly invisible/);
+		assert.ok(!seen.includes(null), "a defect never withdraws the widget");
 	});
 
-	it("verifies headlessly even when the model forgets run_widget before finishing", async () => {
-		const headless = fakeHeadless();
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
-			{ text: "Done." },
+	it("keeps the widget when mending breaks it, trades one defect for another or fails", async () => {
+		const answers: Array<[FauxResponseStep, string[]]> = [
+			[fauxAssistantMessage(edit("render(() => {})", "foo()")), []],
+			[fauxAssistantMessage(edit("render(() => {})", "render(() => { other })")), ['at load: the text "9" is cut off']],
+			[fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }), []],
+		];
+		for (const [answer, after] of answers) {
+			const result = await runWidgetBuilder({ spec: SPEC }, {
+				engine: widgetEngine([fauxAssistantMessage(WIDGET), answer]),
+				headless: fakeHeadless({
+					brokenWhenIncludes: "foo()",
+					defects: (html) => html === composed(WIDGET) ? ['at load: the text "7" is hidden', 'at load: the text "8" is hidden'] : after,
+				}),
+			});
+			assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		}
+	});
+
+	it("withdraws a faulty widget and repairs it with an edit", async () => {
+		const seen: Array<string | null> = [];
+		const engine = widgetEngine([fauxAssistantMessage(BROKEN_WIDGET), fauxAssistantMessage(edit("foo()", "render(() => {})"))]);
+		const result = await runWidgetBuilder({ spec: SPEC }, {
+			engine,
+			headless: fakeHeadless({ brokenWhenIncludes: "foo()" }),
+			onPreview: (html) => seen.push(html),
+		});
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.ok(seen.includes(null));
+		assert.match(engine.prompts[1]!, /foo is not defined/, "the fault goes back to the builder");
+	});
+
+	it("fails after MAX_WRITES faulty documents, naming the fault", async () => {
+		const engine = widgetEngine(Array.from({ length: MAX_WRITES }, () => fauxAssistantMessage(BROKEN_WIDGET)));
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless: fakeHeadless({ brokenWhenIncludes: "foo()" }) });
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /after 3 attempts: Uncaught ReferenceError: foo is not defined/);
+		assert.equal(engine.prompts.length, MAX_WRITES);
+	});
+
+	it("lets a second request overtake one that does not start writing", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		let firstAsked: () => void = () => {};
+		const asked = new Promise<void>((resolve) => { firstAsked = resolve; });
+		const engine = widgetEngine([
+			async () => { firstAsked(); return new Promise(() => {}); },
+			fauxAssistantMessage(WIDGET),
 		]);
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless });
-		assert.deepEqual(result, { ok: true, html: GOOD_HTML, notes: "Done." });
-		assert.equal(headless.demoRuns.length, 1, "the gate ran the widget once itself");
+		const building = runWidgetBuilder({ spec: SPEC }, { engine, headless: fakeHeadless() });
+		await asked;
+		t.mock.timers.tick(RACE_STEP_MS);
+		assert.deepEqual(await building, { ok: true, html: composed(WIDGET) });
+		assert.equal(engine.prompts.length, 2);
 	});
 
-	it("fails when the widget never passes verification", async () => {
-		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
-		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: BROKEN_HTML } }] },
-			{ text: "It works, trust me." },
-		]);
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless });
-		assert.equal(result.ok, false);
-		if (!result.ok) assert.match(result.error, /ReferenceError/);
+	it("repair mode edits the learner's widget with its runtime error", async () => {
+		const engine = widgetEngine([fauxAssistantMessage(edit("foo()", "render(() => {})"))]);
+		const result = await runWidgetBuilder(
+			{ spec: SPEC, repair: { previousHtml: composed(BROKEN_WIDGET), error: "TypeError: late" } },
+			{ engine, headless: fakeHeadless({ brokenWhenIncludes: "foo()" }) },
+		);
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.match(engine.prompts[0]!, /TypeError: late/);
 	});
 
-	it("fails fast with a clear message when no Chrome is available (never skips testing)", async () => {
-		const model = scriptedModel([{ text: "should never be reached" }]);
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless: noChromeHeadless() });
-		assert.equal(result.ok, false);
-		if (!result.ok) assert.match(result.error, /Chrome/);
+	it("repair mode rewrites a widget stored before the kit", async () => {
+		const engine = widgetEngine([fauxAssistantMessage(WIDGET)]);
+		const result = await runWidgetBuilder({ spec: SPEC, repair: { previousHtml: "<!doctype html><p>old</p>", error: "late" } }, { engine, headless: fakeHeadless() });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
 	});
 
-	it("fails when the model never writes a widget", async () => {
-		const model = scriptedModel([{ text: "I cannot build this." }]);
-		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless: fakeHeadless() });
-		assert.equal(result.ok, false);
-		if (!result.ok) assert.match(result.error, /^the builder never wrote a widget/);
+	it("fails honestly without a browser, and when the model writes no widget", async () => {
+		const offline = await runWidgetBuilder({ spec: SPEC }, { engine: widgetEngine([]), headless: noChromeHeadless() });
+		assert.equal(offline.ok, false);
+		if (!offline.ok) assert.match(offline.error, /No Chrome/);
+		const refused = await runWidgetBuilder({ spec: SPEC }, { engine: widgetEngine([fauxAssistantMessage("I cannot do that.")]), headless: fakeHeadless() });
+		assert.equal(refused.ok, false);
+		if (!refused.ok) assert.match(refused.error, /^the builder never wrote a widget/);
 	});
 });
 
@@ -621,36 +644,40 @@ describe("visual maker (fake model + fake headless)", () => {
 
 const DEMO_INPUT = { title: "Compound interest", brief: "Slider for rate, curve of growth over 30 years." };
 
+/** A learner message and the job tool call it led to, as the agent saves them:
+ *  the runner's transcript scan reads this native history through the projection. */
+function saveDispatchedCall(chatId: string, asked: string, call: { id: string; name: string; arguments: object }) {
+	chatStore.saveMessages(chatId, [
+		{ id: "u1", role: "user", content: asked, timestamp: 1 } as never,
+		{
+			id: "a1",
+			role: "assistant",
+			content: [{ type: "toolCall", ...call }],
+			api: "openai-completions",
+			provider: "openrouter",
+			model: "test",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			stopReason: "stop",
+			timestamp: 1,
+		} as never,
+		{
+			id: "r1",
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: call.name,
+			content: [{ type: "text", text: "Dispatched." }],
+			details: "Dispatched.",
+			isError: false,
+			timestamp: 1,
+		} as never,
+	]);
+}
+
 describe("job runners", () => {
 	it("a retired demo job recovered mid-run settles as a failure without running", async () => {
 		const chat = chatStore.createChat("Test: retired demo job");
 		createdChats.push(chat.id);
-		// Wave B: a NATIVE fixture (the record holds agent history) — the
-		// runner's transcript scan reads it through the projection.
-		chatStore.saveMessages(chat.id, [
-			{ id: "u1", role: "user", content: "show me compounding", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "call-d1", name: "demo", arguments: DEMO_INPUT as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "stop",
-				timestamp: 1,
-			} as never,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "call-d1",
-				toolName: "demo",
-				content: [{ type: "text", text: "Dispatched." }],
-				details: "Dispatched.",
-				isError: false,
-				timestamp: 1,
-			} as never,
-		]);
+		saveDispatchedCall(chat.id, "show me compounding", { id: "call-d1", name: "demo", arguments: DEMO_INPUT });
 
 		const job = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "call-d1" });
 		createdJobs.push(job.id);
@@ -676,30 +703,7 @@ describe("job runners", () => {
 	it("runJob still steers on visual failure and the job lands error", async () => {
 		const chat = chatStore.createChat("Test: visual runner failure");
 		createdChats.push(chat.id);
-		chatStore.saveMessages(chat.id, [
-			{ id: "u1", role: "user", content: "draw it", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "call-v1", name: "visual", arguments: { brief: "b" } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "stop",
-				timestamp: 1,
-			} as never,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "call-v1",
-				toolName: "visual",
-				content: [{ type: "text", text: "Dispatched." }],
-				details: "Dispatched.",
-				isError: false,
-				timestamp: 1,
-			} as never,
-		]);
+		saveDispatchedCall(chat.id, "draw it", { id: "call-v1", name: "visual", arguments: { brief: "b" } });
 
 		const job = jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "call-v1" });
 		createdJobs.push(job.id);

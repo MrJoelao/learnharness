@@ -21,11 +21,11 @@ import {
 	ChatWidgetsContext,
 	InlineWidget,
 	resolveWidgetFence,
-	WidgetCard,
-	WIDGET_HEIGHT_BOUNDS,
 	WidgetSourceContext,
 	widgetThemeCss,
 } from "../components/widgets/inline-widget.tsx";
+import { WidgetCard } from "../components/widgets/widget-card.tsx";
+import { WIDGET_HEIGHT_BOUNDS } from "../components/widgets/use-frame-handover.ts";
 import { createWidgetService } from "../src/server/widgets.ts";
 import { numberWidgetFences, parseWidgetSegments, MAX_WIDGET_RETRIES, projectView, widgetId, type LhMessage, type WidgetRecord } from "../src/core/index.ts";
 
