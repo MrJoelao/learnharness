@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useRef, useEffect, type ReactNode } from "react";
+import { useMemo, useState, useRef, useEffect, useLayoutEffect, type ReactNode } from "react";
 import {
 	ArchiveIcon,
 	ArrowLeftIcon,
@@ -269,6 +269,7 @@ export function ChatFolderRow({
 	onDragLeave,
 	onDrop,
 	dropIndicator,
+	dragging = false,
 }: {
 	folder: ChatFolder;
 	depth: number;
@@ -287,6 +288,7 @@ export function ChatFolderRow({
 	onDragLeave?: (e: React.DragEvent<HTMLDivElement>) => void;
 	onDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
 	dropIndicator?: DropPosition | null;
+	dragging?: boolean;
 }) {
 	const { appearance: { compactSessionList: compact } } = useAppearance();
 	return (
@@ -321,12 +323,13 @@ export function ChatFolderRow({
 				}
 			}}
 			className={cn(
-				"group relative mb-0.5 flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors cursor-pointer select-none text-muted-foreground hover:text-foreground hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+				"group relative mb-0.5 flex w-full items-center rounded-lg py-1.5 pr-2 transition-[color,background-color,transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none cursor-pointer select-none text-muted-foreground hover:text-foreground hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
 				selected && "bg-muted/20 ring-1 ring-border text-foreground",
 				isOpen && !selected && "text-foreground",
 				dropIndicator === "inside" && "ring-2 ring-primary/80 bg-accent shadow-sm text-foreground",
-				dropIndicator === "before" && "border-t-2 border-primary pt-1 pb-1.5",
-				dropIndicator === "after" && "border-b-2 border-primary pt-1.5 pb-1",
+				dropIndicator === "before" && "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary before:content-['']",
+				dropIndicator === "after" && "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-primary after:content-['']",
+				dragging && "opacity-50",
 			)}
 			style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 		>
@@ -494,10 +497,37 @@ export function ChatFolderTree({
 	// Drag and drop state
 	const [draggedItem, setDraggedItem] = useState<DraggedItemPayload | null>(null);
 	const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
-
+	const treeRef = useRef<HTMLDivElement>(null);
+	const dropPositions = useRef<Map<HTMLElement, number> | null>(null);
 	const allItems = useMemo(() => {
 		return (items ?? chats ?? []) as (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
 	}, [items, chats]);
+
+	useLayoutEffect(() => {
+		const positions = dropPositions.current;
+		dropPositions.current = null;
+		if (!positions) return;
+		const tree = treeRef.current;
+		if (!tree || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		const style = getComputedStyle(tree);
+		const duration = Number.parseFloat(style.getPropertyValue("--lh-duration")) * 1.2;
+		if (!(duration > 0)) return;
+		const easing = style.getPropertyValue("--lh-ease").trim();
+		const treeTop = tree.getBoundingClientRect().top;
+		const moved = Array.from(positions, ([row, top]) => ({ row, delta: tree.contains(row) ? top - (row.getBoundingClientRect().top - treeTop) : 0 }));
+		const animations = moved.flatMap(({ row, delta }) => delta && typeof row.animate === "function"
+			? [row.animate([{ transform: `translateY(${delta}px)` }, { transform: "none" }], { duration, easing })]
+			: []);
+		return () => animations.forEach(animation => animation.cancel());
+	}, [allItems, folders]);
+
+	const captureDropPositions = () => {
+		const tree = treeRef.current;
+		if (!tree || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		const rows = tree.querySelectorAll<HTMLElement>("[data-chat-drag-row], [data-folder-id]");
+		const treeTop = tree.getBoundingClientRect().top;
+		dropPositions.current = new Map(Array.from(rows, row => [row, row.getBoundingClientRect().top - treeTop]));
+	};
 
 	// Filter & sort folders and chats
 	const topFolders = useMemo(() => {
@@ -590,6 +620,7 @@ export function ChatFolderTree({
 			if (payload.kind === "folder") {
 				if (organization && !canMoveFolderV2(organization, payload.id, folder.id)) return;
 			}
+			if (onMoveItem) captureDropPositions();
 			onMoveItem?.(payload.kind, payload.id, folder.id);
 			return;
 		}
@@ -612,12 +643,15 @@ export function ChatFolderTree({
 			];
 
 			if (payload.parentId === parentId) {
+				if (onReorderSiblings) captureDropPositions();
 				onReorderSiblings?.(parentId, "folder", newIds);
 			} else {
+				if (onMoveItem) captureDropPositions();
 				onMoveItem?.("folder", payload.id, parentId, insertIdx);
 			}
 		} else {
 			// Chat or workspace dropped before/after a folder -> place inside that folder
+			if (onMoveItem) captureDropPositions();
 			onMoveItem?.(payload.kind, payload.id, folder.id);
 		}
 	};
@@ -693,8 +727,10 @@ export function ChatFolderTree({
 		}));
 
 		if (payload.parentId === parentId) {
+			if (onReorderSiblings) captureDropPositions();
 			onReorderSiblings?.(parentId, payload.kind, newIds, entries);
 		} else {
+			if (onMoveItem) captureDropPositions();
 			onMoveItem?.(payload.kind, payload.id, parentId, insertIdx);
 		}
 	};
@@ -722,6 +758,7 @@ export function ChatFolderTree({
 
 		setDropTarget(null);
 		setDraggedItem(null);
+		if (onMoveItem) captureDropPositions();
 		onMoveItem?.(payload.kind, payload.id, null);
 	};
 
@@ -792,9 +829,10 @@ export function ChatFolderTree({
 				}}
 				onDrop={(e) => handleItemDrop(e, item)}
 				className={cn(
-					"w-full",
-					isDrop && dropTarget?.position === "before" && "border-t-2 border-primary -mt-0.5",
-					isDrop && dropTarget?.position === "after" && "border-b-2 border-primary -mb-0.5",
+					"relative w-full transition-[transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none",
+					isDrop && dropTarget?.position === "before" && "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-0.5 before:bg-primary before:content-['']",
+					isDrop && dropTarget?.position === "after" && "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:z-10 after:h-0.5 after:bg-primary after:content-['']",
+					draggedItem?.id === item.id && "opacity-50",
 				)}
 			>
 				{item.kind === "plugin-page" ? (
@@ -889,6 +927,7 @@ export function ChatFolderTree({
 						chatCount={count}
 						selected={isSelected}
 						dropIndicator={isFolderDrop ? dropTarget.position : null}
+						dragging={draggedItem?.id === folder.id}
 						onToggle={() => onToggleFolder(folder.id)}
 						onSelect={() => onSelectFolder?.(isSelected ? null : folder.id)}
 						onNewSession={onNewSessionInFolder ? () => onNewSessionInFolder(folder.id) : undefined}
@@ -932,7 +971,7 @@ export function ChatFolderTree({
 	}
 
 	return (
-		<div className="flex flex-col gap-0.5">
+		<div ref={treeRef} className="flex flex-col gap-0.5">
 			{/* Top-level folders */}
 			{topFolders.map((f) => renderFolderContent(f, 0))}
 

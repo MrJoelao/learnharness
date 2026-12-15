@@ -782,6 +782,22 @@ body {
 	}
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	[data-chat-drag-row] > *,
+	[data-folder-id][draggable="true"] > * {
+		transition: translate var(--lh-duration-180) var(--lh-ease),
+			background-color var(--lh-duration) var(--lh-ease), color var(--lh-duration) var(--lh-ease);
+	}
+	:is([data-chat-drag-row][data-drop-position="before"], [data-folder-id][data-drop-target="before"]) > * {
+		translate: 0 4px;
+		pointer-events: none;
+	}
+	:is([data-chat-drag-row][data-drop-position="after"], [data-folder-id][data-drop-target="after"]) > * {
+		translate: 0 -4px;
+		pointer-events: none;
+	}
+}
+
 /* Settings dialog pop (settings-app wave, 2026-09-20): a short fade +
    2% settle-scale — understated by design, the app's motion taste
    (200ms sidebar, 150ms here); honors reduced-motion by appearing. */

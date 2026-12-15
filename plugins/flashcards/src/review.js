@@ -81,30 +81,57 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       if (practiceNote) root.append(practiceNote);
       container.append(root);
       let cardScope = null, timer = null, revealAction = null, rateAction = null, advanceAction = null, revealed = false;
+      let progressFrame = 0, shownRemaining = null;
       const focusOwned = () => {
         if (!content.signal.aborted && root.contains(document.activeElement)) root.focus({ preventScroll: true });
       };
       const clearWait = () => { if (timer !== null) clearTimeout(timer); timer = null; };
-      const cleanup = () => { clearWait(); cardScope?.abort(); root.remove(); };
+      const cleanup = () => { clearWait(); if (progressFrame) cancelAnimationFrame(progressFrame); cardScope?.abort(); root.remove(); };
+      const showProgress = (node, value) => {
+        if (progressFrame) cancelAnimationFrame(progressFrame);
+        progressFrame = 0;
+        const from = shownRemaining;
+        const baseDuration = typeof getComputedStyle === "function" ? Number.parseFloat(getComputedStyle(node).getPropertyValue("--lh-duration")) : 150;
+        const duration = Number.isFinite(baseDuration) ? baseDuration * 1.2 : 180;
+        if (from === null || from === value || duration <= 0 || typeof requestAnimationFrame !== "function" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+          shownRemaining = value;
+          node.textContent = `${value} ready`;
+          return;
+        }
+        node.textContent = `${from} ready`;
+        const started = performance.now();
+        const tick = now => {
+          const amount = Math.min(1, (now - started) / duration);
+          shownRemaining = Math.round(from + (value - from) * amount);
+          node.textContent = `${shownRemaining} ready`;
+          if (amount < 1) progressFrame = requestAnimationFrame(tick);
+          else progressFrame = 0;
+        };
+        progressFrame = requestAnimationFrame(tick);
+      };
       content.signal.addEventListener("abort", cleanup, { once: true });
       function reset() {
         // Move focus before removing a currently focused control, never reclaim
         // focus from outside this surface. The permanent heading survives reset.
         if (card.contains(document.activeElement) || footer.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
-        clearWait(); cardScope?.abort(); cardScope = lifetime(content.signal);
+        clearWait(); if (progressFrame) cancelAnimationFrame(progressFrame); progressFrame = 0; cardScope?.abort(); cardScope = lifetime(content.signal);
         revealAction = null; rateAction = null; advanceAction = null; revealed = false;
         title.textContent = ""; title.hidden = true;
         card.hidden = true; card.replaceChildren(); footer.replaceChildren();
         bottom.replaceChildren();
         return cardScope.signal;
       }
-      function question(ticket, cs, count) {
+      function question(ticket, cs, count, countValue) {
         card.hidden = false;
         markdown(card, ticket.question, cs);
         const answer = el("div", "fc-answer"), actions = el("div", "fc-actions"), error = el("p", "fc-error");
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
-        if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
+        if (count !== undefined) {
+          const progress = el("p", "fc-review-remaining", count);
+          bottom.append(progress);
+          if (countValue !== undefined) showProgress(progress, countValue);
+        }
         return { answer, actions, error };
       }
       function control(parent, label, action, cs, hint, options = {}) {
@@ -158,7 +185,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             return;
           }
           const ticket = result.ticket;
-          const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`, result.remaining);
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
           const requests = new Map();
           const failed = cause => {

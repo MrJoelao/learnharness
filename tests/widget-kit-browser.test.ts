@@ -1,0 +1,170 @@
+/**
+ * The widget kit and the card's live updates in a real Chromium: a document
+ * that grows in place, and a corrected one that replaces it without losing
+ * what the learner had set. Returns early where no browser is installed.
+ */
+import assert from "node:assert/strict";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import puppeteer from "puppeteer-core";
+import { composeWidgetDocument } from "../src/core/widget-kit.ts";
+import { resolveChromeExecutablePath, runDemoOnPage } from "../src/agent/subagents/headless.ts";
+import { EXERCISE } from "../src/agent/subagents/widget-exercise.ts";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SPEC = {
+	title: "Line",
+	description: "y = m x",
+	steps: [{ title: "One", state: { tag: "a" } }, { title: "Two", state: { tag: "b" } }],
+};
+const BASE = `<svg viewBox="0 0 640 300"><g id="scene"></g></svg>
+<nav data-steps></nav>
+<label>Slope <input type="range" name="m" min="0" max="2" step="0.5" value="1"></label>
+<script>
+render(S => {
+	const plot = axes("#scene", { x: [0, 4], y: [0, 4] });
+	put("#scene", "line", "path", { d: plot.line(x => S.m * x), fill: "none", stroke: "var(--accent)", "data-m": S.m });
+	put("#scene", "tag", "text", { x: 60, y: 40 }, S.step.tag);
+	if (S.m > 1) put("#scene", "steep", "circle", { cx: 100, cy: 100, r: 5 });
+});
+</script>`;
+const GROWN = `${BASE}\n<button name="double">Double</button>\n<script>on("double", () => set({ m: 2 }));</script>`;
+const CORRECTED = GROWN.replace("S.m * x)", "S.m * x / 2)");
+
+const CARD = `
+import { createRoot } from "react-dom/client";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { InteractionLayersProvider } from "@/components/interaction-layers";
+import { WidgetCard } from "@/components/widgets/widget-card";
+const root = createRoot(document.getElementById("root"));
+window.show = (html, themeCss) => flushSync(() => root.render(createElement(InteractionLayersProvider, null,
+	createElement(WidgetCard, { state: { kind: "ready", title: "Line", html, verifying: true }, themeCss }))));`;
+
+describe("widget kit in Chromium", () => {
+	it("draws, grows in place and hands the learner's state to a correction", { timeout: 60_000 }, async () => {
+		const executablePath = resolveChromeExecutablePath();
+		if (!executablePath) return;
+		const bundle = await build({
+			stdin: { contents: CARD, resolveDir: ROOT, loader: "tsx" },
+			alias: { "@": ROOT },
+			bundle: true,
+			write: false,
+			format: "iife",
+			jsx: "automatic",
+			logLevel: "silent",
+			// The core barrel reaches server-only hashing that this page never calls.
+			plugins: [{
+				name: "no-node-builtins",
+				setup(builder) {
+					builder.onResolve({ filter: /^node:/ }, (args) => ({ path: args.path, namespace: "stub" }));
+					builder.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "module.exports = {};", loader: "js" }));
+				},
+			}],
+			define: { "process.env.NODE_ENV": '"production"' },
+		});
+		const script = bundle.outputFiles[0]?.text ?? "";
+		const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+		try {
+			const page = await browser.newPage();
+			const errors: string[] = [];
+			page.on("pageerror", (error) => errors.push(String(error)));
+			await page.setContent('<div id="root"></div>');
+			await page.addScriptTag({ content: script });
+			const show = (fragment: string, theme = ":root{--accent:rgb(1, 2, 3)}") => page.evaluate((html, css) => {
+				(window as unknown as { show: (html: string, css: string) => void }).show(html, css);
+			}, composeWidgetDocument(fragment, SPEC), theme);
+			const frame = async () => {
+				const iframe = await page.waitForSelector('[data-testid="widget-iframe"]');
+				const content = await iframe?.contentFrame();
+				assert.ok(content);
+				return content;
+			};
+			const attribute = async (name: string) => (await frame()).$eval("[data-m]", (line, key) => line.getAttribute(key), name);
+			const stroke = async () => (await frame()).$eval("[data-m]", (line) => getComputedStyle(line).stroke);
+			const settled = () => new Promise((resolve) => setTimeout(resolve, 800));
+
+			await show(BASE);
+			await settled();
+			const first = await frame();
+			assert.equal(await stroke(), "rgb(1, 2, 3)", "the app theme wins over the kit's defaults");
+			await first.focus("input");
+			await page.keyboard.press("ArrowRight");
+			await first.click("button[name=next]");
+			assert.equal(await attribute("data-m"), "1.5");
+			assert.equal(await first.$$eval("circle", (found) => found.length), 1);
+
+			await show(GROWN);
+			await settled();
+			assert.equal(await frame() === first, true, "growth keeps the running document");
+			assert.equal(await attribute("data-m"), "1.5");
+			await first.click("button[name=double]");
+			assert.equal(await attribute("data-m"), "2", "the added script runs and shares the kit");
+
+			const before = await attribute("d");
+			const drawing = await (await first.$("svg"))?.boundingBox();
+			assert.ok(drawing);
+			await page.mouse.move(drawing.x + drawing.width / 2, drawing.y + drawing.height / 2);
+			await page.mouse.down();
+			await show(CORRECTED);
+			await new Promise((resolve) => setTimeout(resolve, 2_000));
+			assert.equal(await frame() === first, true, "a widget in the learner's hands is not replaced");
+			await page.mouse.up();
+			await new Promise((resolve) => setTimeout(resolve, 2_000));
+			assert.equal(await frame() === first, false, "a changed document is loaded afresh");
+			assert.equal(await attribute("data-m"), "2", "control values carry over");
+			assert.equal(await (await frame()).$eval("nav", (nav) => nav.textContent?.includes("2/2") ?? false), true, "so does the step");
+			assert.notEqual(await attribute("d"), before);
+			assert.equal((await page.$$("iframe")).length, 1);
+
+			await show(CORRECTED, ":root{--accent:rgb(9, 9, 9)}");
+			await settled();
+			assert.equal(await stroke(), "rgb(9, 9, 9)");
+			assert.equal(await attribute("data-m"), "2", "a theme change keeps the learner's state too");
+			assert.deepEqual(errors, []);
+		} finally {
+			await browser.close();
+		}
+	});
+
+	it("measures what nobody could read or use, and nothing in a sound widget", { timeout: 60_000 }, async () => {
+		const executablePath = resolveChromeExecutablePath();
+		if (!executablePath) return;
+		const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+		try {
+			const page = await browser.newPage();
+			const exercise = (fragment: string) => runDemoOnPage(page, composeWidgetDocument(fragment, SPEC), { widget: true, settleMs: 0, probe: EXERCISE });
+			const sound = await exercise(GROWN + `<script>
+render(S => { put("#scene", "knob", "circle", { cx: 300, cy: 150 - S.m * 10, r: 12, class: "knob", fill: "var(--accent)" });
+	put("#scene", "on-knob", "text", { x: 300, y: 155 - S.m * 10, "text-anchor": "middle", fill: "var(--bg)", "pointer-events": "none" }, "k"); });
+drag(".knob", p => set({ m: Math.max(0, Math.min(2, (150 - p.y) / 10)) }));
+</script>`);
+			assert.deepEqual([sound.ok, sound.probeResult], [true, []]);
+
+			const faulty = await exercise(`<svg viewBox="0 0 640 300"><g id="scene"></g></svg>
+<label>Idle <input type="range" name="idle" min="0" max="2" value="1"></label>
+<script>
+state({ x: 200 });
+render(S => {
+	put("#scene", "box", "rect", { x: 10, y: 10, width: 80, height: 40, fill: "var(--surface)" });
+	put("#scene", "dark", "text", { x: 30, y: 35, fill: "var(--bg)" }, "dark");
+	put("#scene", "under", "text", { x: 130, y: 35 }, "under");
+	put("#scene", "lid", "rect", { x: 110, y: 10, width: 80, height: 40, fill: "var(--accent)" });
+	put("#scene", "one", "text", { x: 300, y: 40, transform: "rotate(0)" }, "first");
+	put("#scene", "two", "text", { x: 302, y: 42, transform: "rotate(0)" }, "second");
+	put("#scene", "grip", "path", { d: "M" + S.x + " 200h20v20h-20z", class: "grip" });
+	put("#scene", "stuck", "circle", { cx: 400, cy: 200, r: 10, class: "stuck" });
+});
+drag(".grip", p => set({ x: p.missing * 2 }));
+drag(".stuck", () => {});
+</script>`);
+			const defects = Array.isArray(faulty.probeResult) ? faulty.probeResult.join("\n") : "";
+			for (const expected of [/"dark" is nearly invisible/, /"under" is hidden/, /"first" and "second" are drawn on top/, /"grip" fails: .*NaN/, /"stuck" changes nothing/, /slider "idle" changes nothing/]) assert.match(defects, expected);
+			assert.equal(faulty.ok, true, "a defect is not a fault");
+		} finally {
+			await browser.close();
+		}
+	});
+});

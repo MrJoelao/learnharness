@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TopBar } from "@/components/top-bar";
@@ -124,6 +124,50 @@ export function ArchivePage({
 	const [activeFolders, setActiveFolders] = useState<ChatFolder[]>(initialActiveFolders ?? []);
 	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [loading, setLoading] = useState(initialLoading);
+	const archivePageRef = useRef<HTMLElement>(null);
+	const archiveMotion = useRef(new Map<string, { kind: "exit"; row: HTMLElement; clone: HTMLElement } | { kind: "return" }>());
+	const exitingRows = useRef(new Map<string, Animation>());
+
+	useLayoutEffect(() => {
+		const page = archivePageRef.current;
+		if (!page || !archiveMotion.current.size) return;
+		const duration = Number.parseFloat(getComputedStyle(page).getPropertyValue("--lh-duration")) * 1.2;
+		const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		const easing = getComputedStyle(page).getPropertyValue("--lh-ease").trim();
+		const active = exitingRows.current;
+		for (const [testId, motion] of archiveMotion.current) {
+			const archived = archivedFolders.some(folder => `archive-folder-${folder.id}` === testId)
+				|| archivedChats.some(chat => `archive-chat-${chat.id}` === testId);
+			if (archived !== (motion.kind === "return")) continue;
+			archiveMotion.current.delete(testId);
+			if (reduced || !(duration > 0)) continue;
+			if (motion.kind === "return") {
+				active.get(testId)?.cancel();
+				page.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`)?.animate?.([
+					{ opacity: 0, transform: "translateY(4px)" },
+					{ opacity: 1, transform: "none" },
+				], { duration, easing });
+			} else if (!page.contains(motion.row) && typeof motion.clone.animate === "function") {
+				const { clone } = motion;
+				page.append(clone);
+				const animation = clone.animate([
+					{ opacity: 1, transform: "none" },
+					{ opacity: 0, transform: "translateY(-4px)" },
+				], { duration, easing, fill: "forwards" });
+				active.set(testId, animation);
+				const clear = () => {
+					clone.remove();
+					if (active.get(testId) === animation) active.delete(testId);
+				};
+				void animation.finished.then(clear, clear);
+			}
+		}
+	}, [archivedChats, archivedFolders]);
+
+	useEffect(() => {
+		const active = exitingRows.current;
+		return () => active.forEach(animation => animation.cancel());
+	}, []);
 
 	const initialQ = useMemo(() => {
 		if (initialSearchQuery !== undefined) return initialSearchQuery;
@@ -162,8 +206,12 @@ export function ArchivePage({
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
 	const refreshInFlightRef = useRef(false);
-	const refresh = useCallback(async () => {
-		if (refreshInFlightRef.current) return;
+	const refreshQueuedRef = useRef(false);
+	const refresh = useCallback(async function refreshArchive() {
+		if (refreshInFlightRef.current) {
+			refreshQueuedRef.current = true;
+			return;
+		}
 		refreshInFlightRef.current = true;
 		try {
 			const [archDirRes, orgDirRes] = await Promise.all([
@@ -221,6 +269,10 @@ export function ArchivePage({
 		} finally {
 			setLoading(false);
 			refreshInFlightRef.current = false;
+			if (refreshQueuedRef.current) {
+				refreshQueuedRef.current = false;
+				void refreshArchive();
+			}
 		}
 	}, [activeFolders.length]);
 
@@ -384,6 +436,26 @@ export function ArchivePage({
 					const errMsg = data.error || `Action failed (${res.status})`;
 					setFeedback({ type: "error", message: errMsg });
 					return false;
+				}
+				const page = archivePageRef.current;
+				if (page && (action.action === "restore" || action.action === "archive") && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches && typeof page.animate === "function") {
+					const testId = `archive-${action.kind === "folder" ? "folder" : "chat"}-${action.id}`;
+					if (action.action === "archive") {
+						archiveMotion.current.set(testId, { kind: "return" });
+					} else {
+						const row = page.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`);
+						if (row) {
+							const { top, left, width, height } = row.getBoundingClientRect();
+							const clone = row.cloneNode(true) as HTMLElement;
+							clone.removeAttribute("data-testid");
+							clone.removeAttribute("id");
+							clone.querySelectorAll("[id], [data-testid]").forEach(element => { element.removeAttribute("id"); element.removeAttribute("data-testid"); });
+							clone.setAttribute("aria-hidden", "true");
+							clone.inert = true;
+							Object.assign(clone.style, { position: "fixed", top: `${top}px`, left: `${left}px`, width: `${width}px`, height: `${height}px`, margin: "0", zIndex: "50", pointerEvents: "none" });
+							archiveMotion.current.set(testId, { kind: "exit", row, clone });
+						}
+					}
 				}
 				void refresh();
 				if (undoPayload) {
@@ -756,7 +828,7 @@ export function ArchivePage({
 	};
 
 	return (
-		<main data-testid="archive-page" className="flex h-dvh flex-col bg-background">
+		<main ref={archivePageRef} data-testid="archive-page" className="flex h-dvh flex-col bg-background">
 			{/* Top Bar with real hierarchy breadcrumbs */}
 			<TopBar>
 				{destination === "all" ? (

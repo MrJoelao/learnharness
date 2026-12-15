@@ -6,13 +6,13 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isIsolatedPageRequestAllowed, loadIsolatedPage } from "../src/agent/subagents/headless.ts";
+import { isIsolatedPageRequestAllowed, loadIsolatedPage, runDemoOnPage } from "../src/agent/subagents/headless.ts";
 
 type RequestHandler = (request: unknown) => void;
 
 function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Error } = {}) {
 	const calls: string[] = [];
-	const handlers = new Set<RequestHandler>();
+	const handlers = new Map<string, Set<RequestHandler>>();
 	let current = opts.url ?? "about:blank";
 	const page = {
 		url: () => current,
@@ -31,15 +31,21 @@ function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Er
 		},
 		on: (event: string, handler: RequestHandler) => {
 			calls.push(`on ${event}`);
-			if (event === "request") handlers.add(handler);
+			if (!handlers.has(event)) handlers.set(event, new Set());
+			handlers.get(event)!.add(handler);
 			return page;
 		},
 		off: (event: string, handler: RequestHandler) => {
 			calls.push(`off ${event}`);
-			if (event === "request") handlers.delete(handler);
+			handlers.get(event)?.delete(handler);
 			return page;
 		},
+		evaluate: async (probe: string) => {
+			calls.push(`evaluate ${probe}`);
+			return true;
+		},
 	};
+	const emit = (event: string, value: unknown) => { for (const handler of handlers.get(event) ?? []) handler(value); };
 	/** Send one request through every registered handler; returns what they decided. */
 	const request = (url: string) => {
 		const decisions: string[] = [];
@@ -48,10 +54,10 @@ function fakePage(opts: { url?: string; setContentError?: Error; resetError?: Er
 			continue: async () => void decisions.push("continue"),
 			abort: async (reason: string) => void decisions.push(`abort ${reason}`),
 		};
-		for (const handler of handlers) handler(req);
+		emit("request", req);
 		return decisions;
 	};
-	return { page: page as unknown as Parameters<typeof loadIsolatedPage>[0], calls, handlers, request };
+	return { page: page as unknown as Parameters<typeof runDemoOnPage>[0], calls, request, emit, requestListenerCount: () => handlers.get("request")?.size ?? 0 };
 }
 
 describe("isolated page request filter", () => {
@@ -101,7 +107,7 @@ describe("loadIsolatedPage", () => {
 		assert.deepEqual(fake.calls, ["goto about:blank", "interception false", "off request"]);
 		await cleanup();
 		assert.equal(fake.calls.length, 3, "retirement is idempotent");
-		assert.equal(fake.handlers.size, 0);
+		assert.equal(fake.requestListenerCount(), 0);
 	});
 
 	it("moves off any other document first, since setContent keeps the current origin", async () => {
@@ -116,15 +122,52 @@ describe("loadIsolatedPage", () => {
 		const fake = fakePage({ setContentError: new Error("Navigation timeout of 30000 ms exceeded") });
 		await assert.rejects(loadIsolatedPage(fake.page, "<p>demo</p>"), /Navigation timeout/);
 		assert.deepEqual(fake.calls.slice(-3), ["goto about:blank", "interception false", "off request"]);
-		assert.equal(fake.handlers.size, 0);
+		assert.equal(fake.requestListenerCount(), 0);
 	});
 
 	it("keeps guarding if retirement fails rather than releasing a live document", async () => {
 		const fake = fakePage({ resetError: new Error("reset failed") });
 		const cleanup = await loadIsolatedPage(fake.page, "<p>demo</p>");
 		await assert.rejects(cleanup(), /Could not retire/);
-		assert.equal(fake.handlers.size, 1);
+		assert.equal(fake.requestListenerCount(), 1);
 		assert.deepEqual(fake.request("file:///canary"), ["abort accessdenied"]);
 		assert.ok(!fake.calls.includes("interception false"));
+	});
+
+	it("allows only self-contained widget resources while retaining inline markup", async () => {
+		const fake = fakePage();
+		const cleanup = await loadIsolatedPage(fake.page, '<!doctype html><html lang="en"><head><title>Widget</title></head><body style="color: red">Widget</body></html>', true);
+		assert.match(fake.calls[2]!, /^setContent <!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy"[^>]+><title>Widget<\/title>/);
+		assert.match(fake.calls[2]!, /<body style="color: red">Widget<\/body>/);
+		assert.deepEqual(fake.request("https://cdn.example/lib.js"), ["abort accessdenied"]);
+		assert.deepEqual(fake.request("data:image/png;base64,AAAA"), ["continue"]);
+		assert.deepEqual(fake.request("blob:null/example"), ["continue"]);
+		await cleanup();
+		assert.equal(fake.requestListenerCount(), 0);
+	});
+
+	it("releases a widget's observation window and skips the probe once a delayed fault rejects it", async (t) => {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const fake = fakePage();
+		const loaded = Promise.withResolvers<void>();
+		const invalidated: string[] = [];
+		const attempt = runDemoOnPage(fake.page, "<p>widget</p>", {
+			widget: true,
+			settleMs: 2000,
+			probe: "true",
+			onLoaded: () => {
+				setTimeout(() => fake.emit("pageerror", new Error("failed after load")), 500);
+				loaded.resolve();
+			},
+			onLoadInvalidated: () => { invalidated.push("withdrawn"); },
+		});
+		await loaded.promise;
+		t.mock.timers.tick(500);
+		const result = await attempt;
+		assert.equal(result.ok, false);
+		assert.deepEqual(result.pageErrors, ["failed after load"]);
+		assert.deepEqual(invalidated, ["withdrawn"]);
+		assert.ok(!fake.calls.includes("evaluate true"));
+		assert.equal(fake.requestListenerCount(), 0);
 	});
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -43,6 +43,9 @@ export function Home({
 	rendering?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const modeSwitch = useRef<HTMLDivElement>(null);
+	const modeHighlight = useRef<HTMLSpanElement>(null);
+	const modeHighlightReady = useRef(false);
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -110,6 +113,27 @@ export function Home({
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	useLayoutEffect(() => {
+		const root = modeSwitch.current;
+		const marker = modeHighlight.current;
+		const selected = root?.querySelector<HTMLElement>(`[data-home-mode-option="${mode}"]`);
+		if (!root || !marker || !selected) return;
+		const move = () => {
+			if (!modeHighlightReady.current) marker.style.transition = "none";
+			marker.style.transform = `translateX(${selected.offsetLeft}px)`;
+			marker.style.width = `${selected.offsetWidth}px`;
+			if (!modeHighlightReady.current) {
+				void marker.offsetWidth;
+				marker.style.transition = "";
+				modeHighlightReady.current = true;
+			}
+		};
+		move();
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(move);
+		observer?.observe(root);
+		observer?.observe(selected);
+		return () => observer?.disconnect();
+	}, [mode]);
 	const teachingStyles = useTeachingStyles(mode === "teach");
 	const styleId = teachingStyles.styleId;
 	const [documents, setDocuments] = useState<File[]>([]);
@@ -332,10 +356,11 @@ export function Home({
 						dictationSlot={<DictationBar dictation={dictation} />}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
-							<div className="flex h-7 items-center rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
+							<div ref={modeSwitch} className="relative flex h-7 items-center rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
+								<span ref={modeHighlight} data-home-mode-highlight="" aria-hidden="true" className="pointer-events-none absolute inset-y-0.5 left-0 rounded-(--lh-radius-pill) bg-accent shadow-xs transition-[transform,width] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none" />
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
-									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "bg-accent text-foreground font-semibold shadow-xs" : "text-muted-foreground hover:text-foreground hover:bg-muted/30")}>
+									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
 									</button>;
 								})}

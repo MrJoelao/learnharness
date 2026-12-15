@@ -1,0 +1,136 @@
+import type { WidgetSpec } from "../../../src/core/widgets.ts";
+
+/** Specs written the way the teacher prompt asks for them, one per widget family. */
+export const SPECS: Record<string, WidgetSpec> = {
+	binsearch: {
+		title: "Binary search for 23",
+		description: "A row of the sorted values 4, 8, 15, 16, 23, 42. Mark low, mid and high; fade the discarded cells. Step through the search for 23.",
+		type: "graph_stepper",
+		steps: [
+			{ title: "Look at the middle", state: { low: 0, mid: 2, high: 5 } },
+			{ title: "Go right", state: { low: 3, mid: 4, high: 5 } },
+			{ title: "Found", state: { low: 4, mid: 4, high: 4, found: 4 } },
+		],
+		controls: ["prev", "next", "reset"],
+	},
+	projectile: {
+		title: "Projectile motion",
+		description: "A projectile launched from the ground at speed v (5 to 30 m/s, default 20) and angle θ (10 to 80 degrees, default 45), g = 9.81. Draw the full parabola, an animated ball moving along it when launched, and the velocity vector split in horizontal and vertical components at the ball. Show range, maximum height and flight time as values.",
+		type: "simulation",
+		controls: ["slider speed", "slider angle", "launch", "reset"],
+		interactions: ["drag sliders to reshape the trajectory live"],
+	},
+	market: {
+		title: "Supply, demand and a price ceiling",
+		description: "Linear demand P = 100 - Q and supply P = 20 + Q on axes Q 0..100, P 0..120. Equilibrium at Q=40, P=60. One slider shifts demand up or down by -30..30; another sets a price ceiling from 20 to 100. Shade consumer surplus, producer surplus and deadweight loss, and show the shortage when the ceiling binds.",
+		type: "chart",
+		controls: ["slider demand shift", "slider price ceiling", "reset"],
+		interactions: ["hover_tooltip"],
+	},
+	dijkstra: {
+		title: "Dijkstra from A",
+		description: "Undirected weighted graph: A-B 4, A-C 1, C-B 2, B-D 5, C-D 8, D-E 3. Show nodes with their current distance, edge weights, the visited set and the current node; highlight the edge being relaxed. Below it, the priority queue as a row of cells.",
+		type: "graph_stepper",
+		steps: [
+			{ title: "Start", state: { dist: { A: 0 }, visited: [], current: "A", queue: ["A:0"] } },
+			{ title: "Expand A", state: { dist: { A: 0, B: 4, C: 1 }, visited: ["A"], current: "A", relaxed: ["A-B", "A-C"], queue: ["C:1", "B:4"] } },
+			{ title: "Expand C", state: { dist: { A: 0, B: 3, C: 1, D: 9 }, visited: ["A", "C"], current: "C", relaxed: ["C-B", "C-D"], queue: ["B:3", "D:9"] } },
+			{ title: "Expand B", state: { dist: { A: 0, B: 3, C: 1, D: 8 }, visited: ["A", "C", "B"], current: "B", relaxed: ["B-D"], queue: ["D:8"] } },
+			{ title: "Expand D", state: { dist: { A: 0, B: 3, C: 1, D: 8, E: 11 }, visited: ["A", "C", "B", "D"], current: "D", relaxed: ["D-E"], queue: ["E:11"] } },
+			{ title: "Done", state: { dist: { A: 0, B: 3, C: 1, D: 8, E: 11 }, visited: ["A", "C", "B", "D", "E"], current: "E", queue: [], path: ["A", "C", "B", "D", "E"] } },
+		],
+		controls: ["prev", "next", "play_pause", "reset"],
+		interactions: ["hover_tooltip"],
+	},
+	unitcircle: {
+		title: "Unit circle and sine wave",
+		description: "Left: the unit circle with a draggable point at angle θ, the radius, and the sin (vertical) and cos (horizontal) projections in different colours. Right: the sine curve from 0 to 2π with a point moving in sync with θ and a dashed line joining the two points. Show θ in degrees and radians, sin θ and cos θ.",
+		type: "diagram",
+		controls: ["slider theta", "play_pause"],
+		interactions: ["drag the point on the circle"],
+	},
+	// Held out: never used while tuning the prompt or the kit.
+	lens: {
+		title: "Thin converging lens",
+		description: "Ray diagram on a horizontal optical axis: converging lens at the centre, focal points F on both sides, an upright object arrow of height 1 on the left. Draw the three principal rays and the image arrow. Image distance from 1/f = 1/do + 1/di. When the object is inside the focal length the image is virtual, upright and on the object's side: draw the backward ray extensions dashed. When do = f show that no image forms. Show di, magnification and real/virtual.",
+		type: "simulation",
+		controls: ["slider object distance 0.5 to 6 (default 4)", "slider focal length 1 to 3 (default 1.5)", "reset"],
+		interactions: ["drag the object along the axis"],
+	},
+	partition: {
+		title: "Quicksort partition",
+		description: "Array 7, 2, 9, 4, 1, 8, 5 as bars with their value, pivot 5 (last element), Lomuto scheme. Show pointers i (end of the smaller region) and j (scanning), colour the smaller region, the larger region and the pivot; animate swaps.",
+		type: "graph_stepper",
+		steps: [
+			{ title: "Start", state: { array: [7, 2, 9, 4, 1, 8, 5], i: -1, j: 0 } },
+			{ title: "2 < 5: swap", state: { array: [2, 7, 9, 4, 1, 8, 5], i: 0, j: 1, swapped: [0, 1] } },
+			{ title: "4 < 5: swap", state: { array: [2, 4, 9, 7, 1, 8, 5], i: 1, j: 3, swapped: [1, 3] } },
+			{ title: "1 < 5: swap", state: { array: [2, 4, 1, 7, 9, 8, 5], i: 2, j: 4, swapped: [2, 4] } },
+			{ title: "Scan ends", state: { array: [2, 4, 1, 7, 9, 8, 5], i: 2, j: 5 } },
+			{ title: "Place pivot", state: { array: [2, 4, 1, 5, 9, 8, 7], i: 3, j: 6, swapped: [3, 6], pivotIndex: 3 } },
+		],
+		controls: ["prev", "next", "play_pause", "reset"],
+	},
+	power: {
+		title: "Type I and type II error",
+		description: "Two normal curves of the sample mean with standard error 10/sqrt(n): H0 centred at 100, H1 centred at 100 + d. One-sided (upper) test. Mark the critical value, shade alpha (right tail of H0) and beta (H1 left of the critical value). Show critical value, beta and power as numbers.",
+		type: "chart",
+		controls: ["slider alpha 0.01 to 0.20 (default 0.05)", "slider d 0 to 10 (default 5)", "slider n 5 to 100 (default 25)"],
+	},
+	bst: {
+		title: "Insert into a binary search tree",
+		description: "Start from the tree built by inserting 8, 3, 10, 1, 6, 14 in this order. The learner types a number from 0 to 99 and presses insert: highlight the comparison path node by node, then add the new node at its place. Duplicates are not inserted: flash the existing node. Reset goes back to the initial tree.",
+		type: "other",
+		controls: ["number input", "insert", "reset"],
+		interactions: ["hover_tooltip"],
+	},
+	secant: {
+		title: "From secant to tangent",
+		description: "Plot f(x) = x^3/6 - x on x -4..4, y -4..4. A draggable point A on the curve at x = a (default 1) and a second point at a + h. Draw the secant through both and the tangent at A in different colours. Show the secant slope and f'(a) = a^2/2 - 1. An animate button shrinks h from its value towards 0 so the secant rotates into the tangent.",
+		type: "chart",
+		controls: ["slider a -3 to 3", "slider h 0.01 to 2 (default 1.5)", "animate", "reset"],
+		interactions: ["drag point A"],
+	},
+	// Second held-out set, written after the first one had informed kit fixes.
+	matrix: {
+		title: "A matrix moves the plane",
+		description: "The 2x2 matrix [[a, b], [c, d]] applied to the unit square and to the basis vectors i and j, on a grid x -4..4, y -4..4 with equal scales. Draw the original square faded, the transformed parallelogram filled, and the images of i = (a, c) and j = (b, d) as arrows in two colours. Show the determinant ad - bc; when it is negative colour the parallelogram differently (orientation flipped), when it is 0 show that the area collapses.",
+		type: "diagram",
+		controls: ["slider a -2 to 2 (default 1)", "slider b -2 to 2 (default 0.5)", "slider c -2 to 2 (default 0)", "slider d -2 to 2 (default 1)", "reset"],
+		interactions: ["drag the tip of each arrow"],
+	},
+	riemann: {
+		title: "Riemann sum",
+		description: "f(x) = x^2/4 + 1 on [0, 4] with n rectangles. The learner switches between left, right and midpoint rule. Show the sum, the exact integral 28/3 and the error.",
+		type: "chart",
+		controls: ["slider n 1 to 50 (default 6)", "select rule left/right/midpoint", "reset"],
+		interactions: ["hover_tooltip on each rectangle with its x, height and area"],
+	},
+	rc: {
+		title: "Charging a capacitor",
+		description: "RC circuit: V0 = 10 V source, resistor R, capacitor C, switch. After closing the switch V_C(t) = V0(1 - e^(-t/RC)) and I(t) = V0/R e^(-t/RC). Left: the circuit with the capacitor plates filling with charge and dots moving along the wire at a speed proportional to the current. Right: V_C against t from 0 to 5 tau, with a moving point and a dashed mark at tau (63%). Show tau, V_C and I.",
+		type: "simulation",
+		controls: ["slider R 1 to 10 kOhm (default 5)", "slider C 10 to 200 microF (default 100)", "close switch", "reset"],
+	},
+	hash: {
+		title: "Hash table with chaining",
+		description: "7 buckets in a column, h(k) = k mod 7. Insert the keys 15, 11, 27, 8, 12, 22 one per step; each new key goes to the end of its bucket's chain. Show the computation h(k) for the key being inserted, highlight its bucket, and draw the chains as linked cells.",
+		type: "graph_stepper",
+		steps: [
+			{ title: "Empty table", state: { table: [[], [], [], [], [], [], []] } },
+			{ title: "Insert 15", state: { key: 15, bucket: 1, table: [[], [15], [], [], [], [], []] } },
+			{ title: "Insert 11", state: { key: 11, bucket: 4, table: [[], [15], [], [], [11], [], []] } },
+			{ title: "Insert 27", state: { key: 27, bucket: 6, table: [[], [15], [], [], [11], [], [27]] } },
+			{ title: "Insert 8: collision", state: { key: 8, bucket: 1, table: [[], [15, 8], [], [], [11], [], [27]] } },
+			{ title: "Insert 12", state: { key: 12, bucket: 5, table: [[], [15, 8], [], [], [11], [12], [27]] } },
+			{ title: "Insert 22: collision", state: { key: 22, bucket: 1, table: [[], [15, 8, 22], [], [], [11], [12], [27]] } },
+		],
+		controls: ["prev", "next", "play_pause", "reset"],
+	},
+	bayes: {
+		title: "Base rate and a positive test",
+		description: "1000 people as a grid of dots. Prevalence p, sensitivity s, false positive rate f. Colour true positives, false negatives, false positives and true negatives. Show the number of each and the probability of being ill given a positive test, TP / (TP + FP).",
+		type: "diagram",
+		controls: ["slider prevalence 0.1% to 20% (default 1%)", "slider sensitivity 50% to 100% (default 90%)", "slider false positive rate 0% to 20% (default 5%)"],
+	},
+};
