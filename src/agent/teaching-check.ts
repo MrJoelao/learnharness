@@ -1,53 +1,56 @@
-import type { AgentMessage, AgentTurnContext } from "@earendil-works/pi-agent-core";
+import type { AgentTurnContext } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { SEND_TO_USER_TOOL, userFacingTextOf } from "../core/native-messages.ts";
-
-/** "feedback" answers a question whose outcome is still unknown; "wrong" is a certain miss or don't-know. */
-export type TeachingCheck = "lesson" | "feedback" | "wrong" | "worked-example";
+import type { TurnInput } from "../core/input-events.ts";
+import type { LhMessage } from "../core/native-messages.ts";
 
 export const CHECK_FAILED_MESSAGE = "The model ended the lesson without posing its check question. Use Retry, or send a new message to continue.";
 
-/** Both styles reserve a final labeled blockquote, localized by the model. */
-const CHECK_HANDOFF = /^>[ \t]*\*\*[^*\n]+[:：]\*\*[ \t]*\S/;
-const PLAIN_TAKEAWAY = /^\*\*(?:takeaway|key takeaway|da ricordare)[:：]\*\*[ \t]*\S/i;
-const QUESTION = /[?？؟]$/;
-const HEADING = /^#{1,6}[ \t]+\S[^\n]*$/;
+const CHECK_TOOLS = new Set(["quiz", "explain"]);
+const ANSWER_TOOLS = new Set(["quiz", "explain", "ask_user_question"]);
 
-/** True when the explanation ended where its check should have been called. */
-export function missingTeachingCheck(turn: AgentTurnContext, kind: TeachingCheck): boolean {
-	if (turn.message.stopReason !== "stop" || turn.toolResults.length > 0) return false;
-	if (turn.newMessages.some(m => m.role === "toolResult" && m.toolName === "plan_init")) return false;
-	const paragraphs = deliveredText(turn).split(/\r?\n[ \t]*\r?\n/).map(p => p.trim()).filter(Boolean);
-	if (kind === "worked-example") return CHECK_HANDOFF.test(paragraphs.at(-1) ?? "");
-	const endedWithQuestion = QUESTION.test(paragraphs.at(-1) ?? "");
-	// After a miss or "I don't know" the style forbids moving on without a new check.
-	if (kind === "wrong") return paragraphs.length > 0 && !endedWithQuestion;
-	let promised = false;
-	if (endedWithQuestion && paragraphs.length > 1) paragraphs.pop();
-	if (HEADING.test(paragraphs.at(-1) ?? "")) { paragraphs.pop(); promised = true; }
-	const last = paragraphs.at(-1) ?? "";
-	if (paragraphs.length > 1 && (CHECK_HANDOFF.test(last) || PLAIN_TAKEAWAY.test(last))) return true;
-	if (kind === "lesson" || paragraphs.length === 0) return false;
-	// After an answer, a correction that announces the check instead of calling it.
-	if (promised || (!endedWithQuestion && /[:：]$/.test(last))) return true;
-	return false;
+function calls(message: LhMessage): Array<{ name: string; nodeId?: unknown }> {
+	if (message.role !== "assistant") return [];
+	return message.content.flatMap(block => block.type === "toolCall" ? [{ name: block.name, nodeId: (block.arguments as { nodeId?: unknown } | undefined)?.nodeId }] : []);
 }
 
-/** The final text, or, when it is empty, the prose the previous response
- * delivered through successful `send_to_user` calls only. */
-function deliveredText(turn: AgentTurnContext): string {
-	const own = userFacingTextOf(turn.message.content).join("\n\n").trim();
-	if (own) return own;
-	const end = turn.newMessages.lastIndexOf(turn.message);
-	let start = end - 1;
-	while (start >= 0 && turn.newMessages[start]!.role === "toolResult") start--;
-	const owner = turn.newMessages[start];
-	if (owner?.role !== "assistant") return "";
-	const results = turn.newMessages.slice(start + 1, end) as AgentMessage[];
-	const calls = owner.content.filter(block => block.type === "toolCall");
-	const delivered = calls.length > 0 && calls.every(call => call.name === SEND_TO_USER_TOOL &&
-		results.some(r => r.role === "toolResult" && r.toolCallId === call.id && !r.isError));
-	return delivered ? userFacingTextOf(owner.content).join("\n\n").trim() : "";
+type Learner = "text" | { correct?: boolean; dontKnow?: boolean; kind?: string; dismissed?: boolean } | null;
+
+/** What the learner just did: this input, or for Retry/Continue the input already on disk. */
+function learnerAction(messages: readonly LhMessage[], input: TurnInput): Learner {
+	if (input.type === "text") return "text";
+	if (input.type === "answer") return input.answer;
+	if (input.type !== "retry" && input.type !== "continue") return null;
+	const last = messages.findLast(message => message.role === "user" || (message.role === "toolResult" && ANSWER_TOOLS.has(message.toolName)));
+	if (last?.role === "user") return "text";
+	return last?.role === "toolResult" && last.details && typeof last.details === "object" ? last.details as Learner : null;
+}
+
+/**
+ * The learner just acted in a built-in lesson style and the teacher still owes
+ * them a graded question: a learner answer (a miss always owes one, otherwise
+ * until the plan's last nodes have been checked), or a message or answer right
+ * after the plan was presented, which starts the first lesson. Looks only at the
+ * record's structure, never at the words the model wrote.
+ */
+export function checkOwed(messages: readonly LhMessage[], tree: { nodes: ReadonlyArray<{ id: string }>; edges: ReadonlyArray<{ from: string }> }, input: TurnInput): boolean {
+	const learner = learnerAction(messages, input);
+	if (!learner || (learner !== "text" && learner.dismissed)) return false;
+	const checked = new Set<unknown>();
+	let planned = false;
+	for (const message of messages) {
+		if (message.role === "toolResult" && message.toolName === "plan_init" && !message.isError) { planned = true; checked.clear(); }
+		for (const call of calls(message)) if (CHECK_TOOLS.has(call.name)) checked.add(call.nodeId);
+	}
+	if (learner === "text" || learner.kind === "ask") return planned && checked.size === 0;
+	if (learner.dontKnow || learner.correct === false) return true;
+	const hasSuccessor = new Set(tree.edges.map(edge => edge.from));
+	return tree.nodes.some(node => !hasSuccessor.has(node.id) && !checked.has(node.id));
+}
+
+/** The run stopped on plain text: no question tool call, and no plan presented either. */
+export function endedWithoutCheck(turn: AgentTurnContext): boolean {
+	return turn.message.stopReason === "stop" && turn.toolResults.length === 0 &&
+		!turn.newMessages.some(m => m.role === "toolResult" && m.toolName === "plan_init");
 }
 
 /** The turn ended where its check should have been: a retryable error the

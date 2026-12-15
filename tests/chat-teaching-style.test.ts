@@ -211,7 +211,9 @@ describe("chat handler wiring", () => {
 	const widget = '```widget-spec\n{"title":"BST","description":"Show a rotation."}\n```\n\n';
 	const narration = { type: "thinking" as const, thinking: "", thinkingSignature: Buffer.from("\x08\x04B\tnarration\x12payload").toString("base64") };
 	type GuidedOptions = {
-		style?: string; answer?: { correct?: boolean; dontKnow?: boolean; kind?: "quiz" | "explain" }; free?: boolean; plan?: boolean; modelId?: string;
+		style?: string; answer?: { correct?: boolean; dontKnow?: boolean; kind?: "quiz" | "explain" | "ask" }; free?: boolean; plan?: boolean; modelId?: string;
+		/** Plan nodes: bst -> n1 -> ... (the last one is the goal); the answered check is about bst. */ nodes?: number;
+		/** The plan was just presented and no check posed since (checked: a check was posed). */ planned?: boolean; checked?: boolean;
 		onRequest?: (index: number, agent: TeachingAgent) => void;
 		contextUpdates?: AgentBuildOptions["contextUpdates"];
 		watch?: (agent: TeachingAgent) => void;
@@ -219,7 +221,13 @@ describe("chat handler wiring", () => {
 	async function guidedTurn(steps: AssistantMessage[], options: GuidedOptions = {}) {
 		const { id } = configured(options.style ?? "guided-lesson");
 		const history = probeDone();
-		if (options.plan !== false) chatStore.saveTree(id, { nodes: [{ id: "bst", title: "BST" }], edges: [], version: 1 });
+		const ids = ["bst", ...Array.from({ length: (options.nodes ?? 1) - 1 }, (_, i) => `n${i + 1}`)];
+		if (options.plan !== false) chatStore.saveTree(id, { nodes: ids.map(node => ({ id: node, title: node })), edges: ids.slice(1).map((to, i) => ({ from: ids[i]!, to })), version: 1 });
+		if (options.planned) history.push(
+			{ id: "plan-call", role: "assistant", content: [{ type: "toolCall", id: "pi", name: "plan_init", arguments: {} }], api: "openai-completions", provider: "openrouter", model: "test", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, stopReason: "toolUse", timestamp: 1 } as never,
+			{ id: "plan-result", role: "toolResult", toolCallId: "pi", toolName: "plan_init", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 1 } as never,
+			...(options.checked ? [{ ...fauxAssistantMessage(check("early"), { stopReason: "toolUse" }), id: "early-message" } as never] : []),
+		);
 		const { answer } = options;
 		if (answer) history.push({ ...fauxAssistantMessage(check("prior"), { stopReason: "toolUse" }), id: "prior-message" });
 		chatStore.saveMessages(id, history);
@@ -253,54 +261,57 @@ describe("chat handler wiring", () => {
 		return { messages, pending: pendingQuestionOf(messages), requests, wire, last: messages.at(-1) };
 	}
 	const missingCheck = (result: Awaited<ReturnType<typeof guidedTurn>>, text?: string, requests = 1) => {
-		assert.equal(result.requests.length, requests, "no recovery request");
+		assert.equal(result.requests.length, requests, "no hidden second request");
 		assert.equal(result.pending, null);
 		assert.equal(needsContinuation(result.messages), false);
 		assert.ok(result.last?.role === "assistant");
 		assert.equal(result.last.stopReason, "error");
 		assert.match(result.last.errorMessage ?? "", /without posing its check question/);
 		if (text) assert.match(JSON.stringify(result.last.content), new RegExp(text));
-		assert.doesNotMatch(JSON.stringify(result.messages) + result.wire, /Automatic reminder/);
 	};
-	const leaked = "Il costo del livello è la somma dei suoi nodi: n/2 + n/2 = n.\n\nQuindi il livello costa n.\n\n## Nuova verifica**\n\nAfter a missing question pattern, call quiz. Maybe new case T(n)=3T(n/3)+n next level 3 nodes n/3 totals n. But only just showed same expression, test understanding. Use quiz.";
+	const untouched = (result: Awaited<ReturnType<typeof guidedTurn>>) => {
+		assert.equal(result.requests.length, 1, JSON.stringify(result.messages.at(-1)));
+		assert.doesNotMatch(JSON.stringify(result.last), /without posing its check question/);
+	};
+	const leaked = "Il costo del livello è la somma dei suoi nodi.\n\n## Nuova verifica**\n\nAfter a missing question pattern, call quiz. Use quiz.";
 
-	it("ends an \"I don't know\" correction that leaked its reasoning instead of calling quiz as a retryable error", async () => {
+	it("ends a miss or an \"I don't know\" that stops on plain text as a retryable error, in any language", async () => {
 		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { dontKnow: true } }), "Nuova verifica");
 		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { correct: false } }));
+		missingCheck(await guidedTurn([fauxAssistantMessage("正解ではありません。もう一度説明します。")], { answer: { correct: false }, style: "worked-examples" }));
 	});
 
-	it("ends a lesson that stops before its check as a retryable error without asking the model again", async () => {
-		missingCheck(await guidedTurn([fauxAssistantMessage(widget + lesson.replace("> ", "") + "\n\n### Verifica</final>")]), "Ordine|ordine");
-		missingCheck(await guidedTurn([fauxAssistantMessage("Rotating the tree changes the root.\n\n> **Takeaway:** Order is preserved.\n\nWhich key moves up?")], { answer: { correct: true }, free: true }));
-		missingCheck(await guidedTurn([fauxAssistantMessage("Abbiamo confrontato 30 e 20.\n\n> **Da completare:** Individuare la nuova radice.")], { style: "worked-examples", answer: { correct: false } }));
-		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)]));
+	it("ends a right answer that only confirms while the plan still has unchecked nodes", async () => {
+		missingCheck(await guidedTurn([fauxAssistantMessage("Confirmed. Next is lesson 2.")], { answer: { correct: true }, nodes: 2 }));
+		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: true }, nodes: 2, style: "worked-examples" }));
+		missingCheck(await guidedTurn([fauxAssistantMessage("Great.")], { answer: { correct: true }, free: true, nodes: 2 }));
+	});
+
+	it("ends the lesson that should follow the plan when it stops on plain text", async () => {
+		missingCheck(await guidedTurn([fauxAssistantMessage("Let's begin with the first lesson.")], { planned: true }));
 	});
 
 	it("ends after a delivered send_to_user lesson without its check", async () => {
 		missingCheck(await guidedTurn([
 			fauxAssistantMessage(fauxToolCall("send_to_user", { message: lesson }, { id: "out" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(""),
-		], { modelId: "claude-test" }), undefined, 2);
+		], { answer: { correct: true }, nodes: 2, modelId: "claude-test" }), undefined, 2);
 	});
 
-	it("leaves an existing check, planning, recaps, clarifications, interrupted output and other styles alone", async () => {
+	it("leaves an existing check, planning, recaps, free chat, interrupted output and other styles alone", async () => {
 		for (const result of [
-			await guidedTurn([fauxAssistantMessage([fauxText(lesson), check("ready")], { stopReason: "toolUse" })]),
+			await guidedTurn([fauxAssistantMessage([fauxText(lesson), check("ready")], { stopReason: "toolUse" })], { answer: { correct: true }, nodes: 2 }),
 			await guidedTurn([fauxAssistantMessage([fauxText(leaked), check("ready")], { stopReason: "toolUse" })], { answer: { dontKnow: true } }),
 			await guidedTurn([fauxAssistantMessage(lesson)], { plan: false }),
 			await guidedTurn([fauxAssistantMessage("Correct. We covered all three rotations.")], { answer: { correct: true } }),
-			await guidedTurn([fauxAssistantMessage("Ottimo! Hai spiegato bene la rotazione.\n\nPossiamo passare al prossimo argomento.")], { answer: { kind: "explain" }, free: true }),
-			await guidedTurn([fauxAssistantMessage("This is **important**.\n\n### Verifica")]),
-			await guidedTurn([fauxAssistantMessage("Vuoi un altro esempio?")], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage("Abbiamo visto tre rotazioni.\n\n**Riepilogo:** l’ordine si conserva sempre.")]),
-			await guidedTurn([fauxAssistantMessage("Il nodo sale perché il suo genitore scende.\n\nVuoi un altro esempio?")], { style: "worked-examples", answer: { correct: false } }),
+			await guidedTurn([fauxAssistantMessage("Ottimo! Hai spiegato bene la rotazione.")], { answer: { kind: "explain", correct: true }, free: true }),
+			await guidedTurn([fauxAssistantMessage("What would you like to know?")]),
+			await guidedTurn([fauxAssistantMessage("Say more.")], { answer: { kind: "ask" }, nodes: 2 }),
+			await guidedTurn([fauxAssistantMessage("Because the plan builds up.")], { planned: true, checked: true }),
 			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "aborted" })], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "length" })]),
-			await guidedTurn([fauxAssistantMessage(lesson)], { style: "socratic" }),
-		]) {
-			assert.equal(result.requests.length, 1, JSON.stringify(result.messages.at(-1)));
-			assert.doesNotMatch(JSON.stringify(result.last), /without posing its check question/);
-		}
+			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "length" })], { answer: { correct: false } }),
+			await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: "socratic" }),
+		]) untouched(result);
 	});
 
 	it("passes the session style body to the teacher", async () => {

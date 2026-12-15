@@ -32,7 +32,7 @@ import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePlugi
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
-import { checkFailure, missingTeachingCheck, type TeachingCheck } from "./teaching-check.ts";
+import { checkFailure, endedWithoutCheck } from "./teaching-check.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -186,8 +186,8 @@ export interface AgentBuildOptions {
 	/** Teacher only: the resolved teaching-style body. Absent → the default
 	 *  (Socratic) built-in style. Ignored by prober and practice. */
 	teachingStyleBody?: string;
-	/** Eligible learner turns in the built-in teaching styles with check recovery. */
-	teachingCheck?: TeachingCheck;
+	/** The teacher owes the learner a graded question this turn: ending on plain text is a retryable error. */
+	checkOwed?: boolean;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -396,7 +396,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
-	const checkEligible = kind === "teacher" && opts.teachingCheck && !nativeAcp;
+	const checkEligible = kind === "teacher" && opts.checkOwed && !nativeAcp;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -430,7 +430,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)))) return { action: "end" };
 			// A lesson that ends without its check is shown as a retryable error,
 			// never repaired by a hidden second request.
-			if (checkEligible && !signal?.aborted && missingTeachingCheck(turn, opts.teachingCheck!)) {
+			if (checkEligible && !signal?.aborted && endedWithoutCheck(turn)) {
 				const failed = checkFailure(turn.message);
 				agent.state.messages = agent.state.messages.map(message => message === turn.message ? failed : message);
 				return { action: "end" };
