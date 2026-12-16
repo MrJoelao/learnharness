@@ -39,7 +39,17 @@ Globals
   loop("play", dt => …) ties it to the button of that name, which then toggles play and pause.
   every(0.7, i => …) is the same at that pace in seconds, i counting from 0: use it to show a process step by step.
 - drag(selector, (p, el) => …) and click(selector, el => …); p = {x, y} in SVG coordinates. fmt(number, decimals).
+- answer(value, summary) reports the learner's current answer to the host (only for specs with answerFormat, see below).
 `;
+
+/** Added to the builder's request when the spec has an answerFormat (a widget_check exercise). */
+export const answerModeSection = (answerFormat: string) => `Answer mode: this widget is an exercise. The learner's answer is what they leave in it.
+- Report it by calling answer(value, summary) in every render, with value a JSON value in exactly this format: ${answerFormat}
+  and summary a short human-readable string of it (for an order, "C → A → B"). Call answer(null) while the learner has not yet
+  made an answer that is ready to submit. Start in the state the spec gives, so the first answer() is already correct about it.
+- Do NOT draw a submit, check or done button: the host provides it. Do NOT show or hint whether the answer is right, and do
+  not mark anything correct or wrong: the learner is graded after submitting.
+- Everything the learner must manipulate has to work by pointer and by keyboard (click(), buttons or inputs, not only drag).`;
 
 export const BUILDER_PROMPT = `You build ONE interactive teaching widget from a JSON spec. It appears inline in a chat lesson while you
 type: the learner watches it take shape. So reply with the HTML fragment only, starting at the first character,
@@ -106,6 +116,8 @@ errors; your job is whether it is TRUE and complete. A learner will believe what
 Work through it in this order: each formula and data item against the spec and the subject; each region, line, arrow and
 label against the quantity it stands for; the first state, the last state, every slider extreme and every condition that
 switches the picture; every control, interaction and element the spec names. Ignore taste and style.
+
+For a spec with answerFormat also check that answer() reports exactly that format, that there is no submit button, and that nothing reveals whether the answer is right.
 
 If nothing is false, missing or broken reply exactly OK.
 Otherwise reply only with the smallest edits that fix it, each as

@@ -21,6 +21,8 @@ import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
 import { expandCitationsForModel } from "./citations.ts";
 import type { PluginSubmissionImages } from "./plugin-submissions.ts";
+import { isJsonValue, jsonEqual, type WidgetAnswer } from "./widget-answer.ts";
+import { parseWidgetSpec, widgetCheckSpecText } from "./widgets.ts";
 
 // ─── shared types ───────────────────────────────────────────────────────────
 
@@ -360,6 +362,68 @@ export function explainInputProblems(input: { correctAnswer: string }): string[]
  *  whichever is armed. */
 export const QUIZ_TOOL_NAMES = ["quiz", "explain"] as const;
 
+// ─── the widget_check tool (answer by interacting with a widget) ──────────
+//
+// Quiz lifecycle (ends the turn, client-answered, same position fields), but
+// the learner answers by manipulating a widget the builder makes from `widget`
+// + `answerFormat`. With `correctAnswer` the grade is deep-equal of the
+// submitted value; without it the answer is ungraded and the model reads it.
+
+export const widgetCheckInputObject = Type.Object({
+	type: predictCheckType,
+	nodeId: Type.String({
+		description:
+			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
+			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you).",
+	}),
+	question: Type.String({ description: "The task shown above the widget, e.g. \"Put the steps in order\"." }),
+	widget: Type.Object({
+		title: Type.String(),
+		description: Type.String({ description: "What the widget shows and every element the learner manipulates, precisely enough to build it." }),
+		type: Type.Optional(Type.String()),
+		steps: Type.Optional(Type.Array(Type.Object({ title: Type.String(), state: Type.Optional(Type.Unknown()) }))),
+		controls: Type.Optional(Type.Array(Type.String())),
+		interactions: Type.Optional(Type.Array(Type.String())),
+	}, { description: "The widget spec, same shape as a widget-spec fence. It must NOT contain a submit button or reveal the answer." }),
+	answerFormat: Type.String({
+		description: "What value the widget reports as the learner's answer, in one short phrase, e.g. \"array of item ids in the learner's order\".",
+	}),
+	correctAnswer: Type.Optional(Type.Unknown({
+		description: "The correct submitted value as JSON, exactly in answerFormat. When given, the answer is graded by deep equality. Omit for an open task you will assess yourself.",
+	})),
+	explanation: Type.String({ description: "REQUIRED. Revealed after the learner answers. Reason it out before committing correctAnswer." }),
+});
+
+/** The widget_check authoring contract, enforced at the call boundary. */
+export function widgetCheckInputProblems(input: WidgetCheckToolInput): string[] {
+	const problems: string[] = [];
+	if (input.question.trim().length === 0) problems.push("question is empty.");
+	if (input.answerFormat.trim().length === 0) problems.push("answerFormat is empty.");
+	if (input.explanation.trim().length === 0) problems.push("explanation is empty.");
+	if (input.correctAnswer !== undefined && !isJsonValue(input.correctAnswer)) problems.push("correctAnswer must be a JSON value (at most 16 KB, 8 levels deep, arrays of at most 200 items).");
+	const spec = parseWidgetSpec(widgetCheckSpecText(input));
+	if (!spec.ok) problems.push(spec.error);
+	return problems;
+}
+
+/** The learner's submission as a stored answer. Graded only when the call carries a correctAnswer. */
+export function buildWidgetAnswer(input: WidgetCheckToolInput, submitted: WidgetAnswer, extra: { thinking?: string; readingThinking?: string } = {}): QuestionAnswerData {
+	const expected = input.correctAnswer;
+	return {
+		kind: "widget",
+		tool: "widget_check",
+		questionText: input.question,
+		dontKnow: false,
+		answers: [],
+		widget: submitted,
+		...(expected !== undefined && isJsonValue(expected) ? { correct: jsonEqual(submitted.value, expected) } : {}),
+		explanation: input.explanation,
+		...(extra.thinking?.trim() ? { thinking: extra.thinking.trim() } : {}),
+		...(extra.readingThinking?.trim() ? { readingThinking: extra.readingThinking.trim() } : {}),
+		answeredAt: new Date().toISOString(),
+	};
+}
+
 /** The TEACHER's quiz declaration (base + the position field). */
 export const quizInputSchema = quizInputObject;
 
@@ -392,6 +456,7 @@ export const askInputSchema = Type.Object({
 export type QuizToolInput = Static<typeof quizInputObject>;
 export type AskToolInput = Static<typeof askInputSchema>;
 export type ExplainToolInput = Static<typeof explainInputObject>;
+export type WidgetCheckToolInput = Static<typeof widgetCheckInputObject>;
 export type ProbeExplainToolInput = Static<typeof explainInputBase>;
 
 
@@ -402,7 +467,7 @@ export interface OptionAnswer {
 	index: number; // 1-based display index
 }
 
-export type QuestionKind = "quiz" | "ask" | "explain";
+export type QuestionKind = "quiz" | "ask" | "explain" | "widget";
 export type SelectMode = "single-select" | "multi-select";
 export type QuestionMode = SelectMode | "text";
 
@@ -454,6 +519,8 @@ export interface QuestionAnswerData {
 	answers: OptionAnswer[];
 	other?: string; // ask: "Other" free text
 	text?: string; // ask/explain: text-mode answer
+	/** widget_check only: what the learner submitted from the widget. */
+	widget?: WidgetAnswer;
 	/** The learner's reasoning on the QUESTION (renamed from `note`, owner
 	 *  2026-10-03 — "that's what it is"). */
 	thinking?: string;
@@ -827,6 +894,7 @@ export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, un
 			const letter = displayedOptionLetter(ad.optionOrder, a.index);
 			return { index: a.index, label: a.label, ...(letter ? { letter } : {}) };
 		});
+	if (ad.widget) out.submitted = { summary: ad.widget.summary, value: ad.widget.value };
 	if (ad.text) out.text = expandCitationsForModel(ad.text);
 	if (ad.other) out.other = expandCitationsForModel(ad.other);
 	// The verdict + stated confidence are the learner's PERFORMANCE — new

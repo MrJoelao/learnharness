@@ -300,7 +300,7 @@ export function parseChatInput(input: unknown): ChatInput {
  * the learner answered, so this turn continues to its next question. */
 export const NEXT_QUESTION_NOTE = "Continue in this same turn and end it by calling quiz or explain.";
 
-const GRADED_TOOLS = new Set(["quiz", "explain"]);
+const GRADED_TOOLS = new Set(["quiz", "explain", "widget_check"]);
 
 type PlanShape = { nodes: ReadonlyArray<{ id: string }>; edges: ReadonlyArray<{ from: string }> };
 

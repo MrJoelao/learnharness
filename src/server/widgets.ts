@@ -31,6 +31,8 @@ import {
 	MAX_WIDGETS_PER_MESSAGE,
 	parseWidgetSpec,
 	utf8Bytes,
+	widgetCheckId,
+	widgetCheckSpecText,
 	widgetId,
 	type WidgetPreview,
 	type WidgetViewRecord,
@@ -100,6 +102,8 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	/** Fence ids already handled per streamed message, so updates re-hash nothing. */
 	const seen = new Map<string, Set<string>>();
 	const scans = new Set<Promise<void>>();
+	/** widget_check arguments by call id, between execution start and end. */
+	const checkInputs = new Map<string, { widget: object; answerFormat: string }>();
 
 	function put(chatId: string, record: WidgetRecord): WidgetRecord {
 		const stored = record.status === "failed" ? { ...record, error: record.error.slice(0, MAX_WIDGET_ERROR_LENGTH) } : record;
@@ -253,8 +257,28 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record?.status === "building" && preview ? { ...record, preview } : record;
 	}
 
+	/** A widget_check call that passed validation builds its widget; the id
+	 * comes from the call alone, so a replayed record finds the same one. */
+	function observeCheck(chatId: string, event: AgentEvent): void {
+		if (event.type === "tool_execution_start" && event.toolName === "widget_check") {
+			const { widget, answerFormat } = (event.args ?? {}) as { widget?: unknown; answerFormat?: unknown };
+			if (typeof widget === "object" && widget !== null && typeof answerFormat === "string") checkInputs.set(event.toolCallId, { widget, answerFormat });
+		} else if (event.type === "tool_execution_end" && event.toolName === "widget_check") {
+			const input = checkInputs.get(event.toolCallId);
+			checkInputs.delete(event.toolCallId);
+			if (!input || event.isError) return;
+			const specText = widgetCheckSpecText(input);
+			const pending = widgetCheckId({ chatId, toolCallId: event.toolCallId })
+				.then((id) => admit(chatId, id, specText, 0))
+				.catch((err) => console.error(`[chat ${chatId}] widget_check detection failed:`, err))
+				.finally(() => scans.delete(pending));
+			scans.add(pending);
+		}
+	}
+
 	return {
 		observe(chatId, event) {
+			observeCheck(chatId, event);
 			if (!mayCloseFence(event)) return;
 			const message = (event as { message: { role?: string; timestamp?: unknown; content?: unknown } }).message;
 			if (message.role !== "assistant" || typeof message.timestamp !== "number") return;

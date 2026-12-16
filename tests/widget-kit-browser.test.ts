@@ -129,6 +129,47 @@ describe("widget kit in Chromium", () => {
 		}
 	});
 
+	it("reports its answer to the host and becomes read-only when locked", { timeout: 60_000 }, async () => {
+		const executablePath = resolveChromeExecutablePath();
+		if (!executablePath) return;
+		const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+		try {
+			const page = await browser.newPage();
+			await page.setContent(composeWidgetDocument(`<svg viewBox="0 0 640 100"><g id="scene"></g></svg>
+<button name="pick">Pick</button>
+<script>
+state({ n: 0 });
+render(S => { put("#scene", "c", "circle", { cx: 50, cy: 50, r: 10 }); answer(S.n ? [S.n] : null, "n = " + S.n); });
+on("pick", () => set({ n: S.n + 1 }));
+</script>`, { ...SPEC, answerFormat: "array with n" }));
+			await page.evaluate(() => {
+				const seen: unknown[] = [];
+				(window as unknown as { seen: unknown[] }).seen = seen;
+				window.addEventListener("message", (event) => { if (event.data?.type === "widget-answer") seen.push(event.data); });
+			});
+			const seen = () => page.evaluate(() => (window as unknown as { seen: unknown[] }).seen);
+			const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["x"], "X"));
+			await settle();
+			assert.deepEqual(await seen(), [{ type: "widget-answer", value: ["x"], summary: "X" }]);
+
+			await page.evaluate(() => window.postMessage({ type: "widget-lock" }, "*"));
+			await settle();
+			const locked = await page.evaluate(() => ({
+				flag: (window as unknown as { S: { locked: boolean } }).S.locked,
+				pointer: getComputedStyle(document.body).pointerEvents,
+				inert: document.body.inert,
+			}));
+			assert.deepEqual(locked, { flag: true, pointer: "none", inert: true });
+			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["y"], "Y"));
+			await settle();
+			assert.equal((await seen() as unknown[]).length, 1, "a locked widget reports nothing more");
+		} finally {
+			await browser.close();
+		}
+	});
+
 	it("measures what nobody could read or use, and nothing in a sound widget", { timeout: 60_000 }, async () => {
 		const executablePath = resolveChromeExecutablePath();
 		if (!executablePath) return;

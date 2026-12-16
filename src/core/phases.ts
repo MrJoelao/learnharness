@@ -165,7 +165,7 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 					}
 					if (
 						block.type === "toolCall" &&
-						(block.name === "quiz" || block.name === "explain") &&
+						(block.name === "quiz" || block.name === "explain" || block.name === "widget_check") &&
 						taggedNodeId(block.arguments)
 					) {
 						phase = "teach";

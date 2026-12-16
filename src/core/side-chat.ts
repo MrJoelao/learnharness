@@ -352,6 +352,7 @@ function quizHeading(answer: QuestionAnswerData, tool: string): string {
 	if (tool === "recall") return "Recall question";
 	if (tool === "explain") return "Explain question";
 	if (tool === "ask_user_question") return "Question to the learner";
+	if (tool === "widget_check") return "Widget question";
 	return answer.questionType === "predict" ? "Prediction question" : "Check question";
 }
 
