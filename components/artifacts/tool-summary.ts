@@ -1,18 +1,16 @@
-/** One-line human summary of a settled tool call, from its input and rendered
+/** One-line human summary of a settled tool call, from its rendered
  *  output text. Pure; `null` means "nothing useful to add". */
-export function toolSummary(tool: string, input: unknown, output: string | null): string | null {
+export function toolSummary(tool: string, output: string | null): string | null {
 	if (output == null) return null;
-	const inp = (input ?? {}) as Record<string, unknown>;
-	const path = typeof inp.path === "string" && inp.path.length > 0 ? inp.path : null;
 	const lines = output.split("\n").filter((l) => l.trim().length > 0);
 	switch (tool) {
 		case "read": {
 			const body = output.split("\n[")[0] ?? output;
 			const n = body.split("\n").length;
-			return `${path ? `read ${path}` : "read"} (${n} ${n === 1 ? "line" : "lines"})`;
+			return `${n} ${n === 1 ? "line" : "lines"}`;
 		}
 		case "ls":
-			return `${path ?? "~"} (${lines.length} ${lines.length === 1 ? "entry" : "entries"})`;
+			return `${lines.length} ${lines.length === 1 ? "entry" : "entries"}`;
 		case "find": {
 			const files = lines.filter((l) => !l.startsWith("["));
 			return files.length === 0 || /^No |^Search timed out/.test(output)

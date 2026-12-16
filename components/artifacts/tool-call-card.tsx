@@ -73,7 +73,7 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 	const arg = headlineArg(tool, p.input);
 	const out = outputText(p.output);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
-	const summary = failed ? null : toolSummary(tool, p.input, out);
+	const summary = failed ? null : toolSummary(tool, out);
 	const state = failed ? "failed" : p.state === "output-available" ? "done" : "running";
 	const StateIcon = failed ? X : state === "done" ? Check : Loader2;
 	const inputArgs =
