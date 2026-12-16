@@ -1,7 +1,9 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Loader2, X } from "lucide-react";
+import { FilePathChip } from "@/components/file-path-chip";
 import type { ArtifactPartProps } from "@/src/core";
+import { toolSummary } from "./tool-summary";
 
 /**
  * The generic tool-call card (sources v1, 2026-09-19): a quiet, collapsed
@@ -61,23 +63,44 @@ function outputText(output: unknown): string | null {
 	}
 }
 
+function argValue(v: unknown): string {
+	return typeof v === "string" ? v : JSON.stringify(v);
+}
+
 export function ToolCallCard({ part }: ArtifactPartProps) {
 	const p = part as ToolCallPart;
 	const tool = p.type.replace(/^tool-/, "");
 	const arg = headlineArg(tool, p.input);
 	const out = outputText(p.output);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
+	const summary = failed ? null : toolSummary(tool, p.input, out);
+	const state = failed ? "failed" : p.state === "output-available" ? "done" : "running";
+	const StateIcon = failed ? X : state === "done" ? Check : Loader2;
+	const inputArgs =
+		p.input != null && typeof p.input === "object" ? Object.entries(p.input as Record<string, unknown>) : [];
+	const chipPath =
+		(tool === "read" || tool === "ls" || tool === "show_image") &&
+		typeof (p.input as { path?: unknown } | null)?.path === "string" &&
+		(p.input as { path: string }).path.length > 0
+			? (p.input as { path: string }).path
+			: null;
 	return (
 		<details
 			data-testid="tool-call-card"
 			data-tool={tool}
-			className="group my-1 w-full max-w-2xl select-none"
+			className="group my-1 w-full max-w-2xl"
 		>
 			<summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+				<StateIcon
+					aria-hidden="true"
+					className={`size-3 shrink-0 ${failed ? "text-error" : ""} ${state === "running" ? "animate-spin" : ""}`}
+				/>
+				<span role="status" aria-live="polite" className="sr-only">{`${tool} ${state}`}</span>
 				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>
 					{tool}
 				</span>
 				{arg && <span className="truncate">{arg}</span>}
+				{summary && <span className="truncate opacity-70">{summary}</span>}
 				<ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open:rotate-90" />
 			</summary>
 			<div className="mt-2 space-y-2 rounded-xl border bg-card p-3 text-xs">
@@ -86,9 +109,23 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 						<div className="mb-1 text-xs font-medium text-muted-foreground">
 							Input
 						</div>
-						<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
-							{JSON.stringify(p.input, null, 2)}
-						</pre>
+						{chipPath && <FilePathChip path={chipPath} className="mb-1" />}
+						{inputArgs.length > 0 && (
+							<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+								{inputArgs.map(([k, v]) => (
+									<div key={k} className="contents">
+										<dt className="text-muted-foreground">{k}</dt>
+										<dd className="min-w-0 break-all font-mono text-[11px]">{argValue(v)}</dd>
+									</div>
+								))}
+							</dl>
+						)}
+						<details className="mt-1">
+							<summary className="cursor-pointer text-muted-foreground">Raw</summary>
+							<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
+								{JSON.stringify(p.input, null, 2)}
+							</pre>
+						</details>
 					</div>
 				)}
 				{typeof p.errorText === "string" ? (

@@ -52,6 +52,9 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 					{toolActivityLabel(tool)}
 				</Shimmer>
 				{arg && <span className="truncate">{arg}</span>}
+				<span role="status" aria-live="polite" className="sr-only">
+					{`${toolActivityLabel(tool)} running`}
+				</span>
 				<ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open:rotate-90" />
 			</summary>
 			<div className="mt-2 rounded-xl border bg-card p-3 text-xs">
