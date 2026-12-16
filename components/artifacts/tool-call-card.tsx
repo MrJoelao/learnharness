@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect } from "react";
 import { Check, ChevronRight, Loader2, X } from "lucide-react";
 import { FilePathChip } from "@/components/file-path-chip";
 import type { ArtifactPartProps } from "@/src/core";
+import { useAnnounceTool } from "./tool-announcer";
 import { toolSummary } from "./tool-summary";
 
 /**
@@ -75,6 +77,8 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	const summary = failed ? null : toolSummary(tool, out);
 	const state = failed ? "failed" : p.state === "output-available" ? "done" : "running";
+	const announce = useAnnounceTool();
+	useEffect(() => announce(`${tool} ${state}`), [announce, tool, state]);
 	const StateIcon = failed ? X : state === "done" ? Check : Loader2;
 	const inputArgs =
 		p.input != null && typeof p.input === "object" ? Object.entries(p.input as Record<string, unknown>) : [];
@@ -95,7 +99,6 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 					aria-hidden="true"
 					className={`size-3 shrink-0 ${failed ? "text-error" : ""} ${state === "running" ? "animate-spin" : ""}`}
 				/>
-				<span role="status" aria-live="polite" className="sr-only">{`${tool} ${state}`}</span>
 				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>
 					{tool}
 				</span>

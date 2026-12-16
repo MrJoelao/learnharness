@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { PathText } from "@/components/file-path-chip";
@@ -37,6 +37,7 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 	const [pending, setPending] = useState(false);
 	const [forking, setForking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const forkHint = useId();
 	const editButton = useRef<HTMLButtonElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const editing = actions !== undefined && draft !== null;
@@ -65,8 +66,9 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 		if (!actions || draft === null || !canSend) return;
 		if (await run(() => actions.edit(draft.trim()))) setDraft(null);
 	};
+	const canFork = canSend && draft !== null && draft.trim() !== "";
 	const fork = async () => {
-		if (!actions || draft === null || !canSend) return;
+		if (!actions || draft === null || !canFork) return;
 		setForking(true);
 		const done = await run(() => actions.fork(draft.trim()));
 		setForking(false);
@@ -121,10 +123,10 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 				<div className="flex items-center justify-end gap-2 py-1">
 					{hasFollowing && <p className="mr-auto text-muted-foreground">Later messages will be replaced.</p>}
 					<Button type="button" variant="ghost" size="xs" disabled={pending} onClick={cancel}>Cancel</Button>
-					<Button type="button" variant="outline" size="xs" data-testid="edit-message-fork" aria-describedby="fork-note-hint" disabled={!canSend} onClick={() => void fork()}>
+					<Button type="button" variant="outline" size="xs" data-testid="edit-message-fork" aria-describedby={forkHint} disabled={!canFork} onClick={() => void fork()}>
 						{forking ? "Branching…" : "Save as new branch"}
 					</Button>
-					<span id="fork-note-hint" className="sr-only">Copies the conversation up to here into a new session and leaves this one unchanged.</span>
+					<span id={forkHint} className="sr-only">Copies the conversation up to here into a new session and leaves this one unchanged.</span>
 					<Button type="button" size="xs" data-testid="edit-message-send" disabled={!canSend} onClick={() => void submit()}>Send</Button>
 				</div>
 			)}

@@ -73,6 +73,13 @@ function writeChat(record: StoredChatWithSideResume, requireAtomic = false): voi
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
 
+function validBranchOrigin(value: unknown): value is BranchOrigin {
+	const origin = value as Partial<Record<keyof BranchOrigin, unknown>> | null;
+	return typeof origin === "object" && origin !== null
+		&& typeof origin.chatId === "string" && typeof origin.messageId === "string"
+		&& typeof origin.title === "string" && typeof origin.preview === "string";
+}
+
 function getStoredChat(id: string): StoredChatWithSideResume | null {
 	let parsed: unknown;
 	try {
@@ -89,6 +96,7 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 		return null;
 	}
 	const record = parsed as StoredChatWithSideResume;
+	if (!validBranchOrigin(record.branchedFrom)) delete record.branchedFrom;
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	return record;

@@ -116,3 +116,14 @@ test("a failed fork shows the reason and leaves the editor open", () => mounted(
 	assert.equal(find("edit-message-input") === null, false);
 	assert.equal(document.querySelector('[role="alert"]')!.textContent, "No key");
 }, "No key"));
+
+test("an image-only message cannot be forked with an empty draft", async () => {
+	await mounted(async ({ render, find, fire }) => {
+		await render({ text: "", images: [{ type: "image", data: "AA", mimeType: "image/png" }] });
+		await fire("edit-message", "onClick");
+		assert.equal(find("edit-message-fork")!.hasAttribute("disabled"), true);
+		assert.equal(find("edit-message-send")!.hasAttribute("disabled"), false);
+		assert.match(find("edit-message-fork")!.getAttribute("aria-describedby")!, /^.+$/);
+		assert.notEqual(find("edit-message-fork")!.getAttribute("aria-describedby"), "fork-note-hint");
+	});
+});

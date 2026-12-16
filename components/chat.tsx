@@ -8,6 +8,8 @@ import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } 
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
+import { imagesOfParts, trailingLearnerMessage } from "./fork-resend";
+import { ToolAnnouncerProvider } from "@/components/artifacts/tool-announcer";
 import { BranchMarker, stashForkSend, takeForkSend } from "./branch-marker";
 import { UserMessage } from "./user-message";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
@@ -275,10 +277,6 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 			<Shimmer duration={1}>{evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
 		</span>
 	);
-}
-
-function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
-	return parts.filter((part) => part.type === "image").map((part) => ({ type: "image", data: part.data as string, mimeType: part.mimeType as string }));
 }
 
 function useSafeRouter() {
@@ -653,14 +651,18 @@ export function Chat({
 	// server-side — that would double-run the teacher (the server would 409
 	// it; the poll below resumes instead).
 	const mountContinuation = useRef(false);
+	const [unsentFork, setUnsentFork] = useState<ReturnType<typeof trailingLearnerMessage>>(null);
 	useEffect(() => {
 		if (mountContinuation.current) return;
 		mountContinuation.current = true;
 		// A forked session opens ending on the edited message: send it once, as a normal edit.
 		const forkedText = takeForkSend(chatId);
-		const forked = initialMessages.findLast((m) => m.role === "user");
+		const forked = trailingLearnerMessage(messages);
 		if (forkedText !== null && forked && !isArchived) {
-			void editMessage(forked.id, forkedText, []).then((failure) => { if (failure) setPreparationError(failure); });
+			void editMessage(forked.id, forkedText, forked.images).then((failure) => { if (failure) setPreparationError(failure); });
+		} else if (forked && branchedFrom && !isArchived && !turnInFlight) {
+			// The hand-off was lost: offer the unsent message instead of leaving the fork silent.
+			setUnsentFork(forked);
 		} else if (!turnInFlight) continueIfOwed(initialMessages);
 		// mount-only by design (turnInFlight read at initial value)
 	}, []);
@@ -1834,6 +1836,7 @@ export function Chat({
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
 	return (
+		<ToolAnnouncerProvider>
 		<NotesProvider controller={notes}>
 		<ChatActionsContext.Provider
 			value={{
@@ -2295,6 +2298,12 @@ export function Chat({
 					onPreparePluginQuestion={preparePluginQuestion}
 					preparing={submissionRunner.occupied}
 					preparationStatus={<>
+						{unsentFork && !busy && messages.at(-1)?.id === unsentFork.id && (
+							<p data-testid="fork-unsent" className="flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground">
+								This branch has an unsent message.
+								<Button type="button" size="xs" disabled={cutLocked} onClick={() => { setUnsentFork(null); void editMessage(unsentFork.id, unsentFork.text, unsentFork.images).then((failure) => { if (failure) setPreparationError(failure); }); }}>Send</Button>
+							</p>
+						)}
 						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
 					</>}
 					pluginQuestion={pendingPlugin}
@@ -2500,6 +2509,7 @@ export function Chat({
 		/>
 		</ChatActionsContext.Provider>
 		</NotesProvider>
+		</ToolAnnouncerProvider>
 	);
 }
 
