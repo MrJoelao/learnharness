@@ -412,6 +412,7 @@ export function SessionRow({
 	chat,
 	active,
 	onOpen,
+	onRename,
 	kbdSelected = false,
 	onContextMenu,
 	folderPath,
@@ -420,6 +421,8 @@ export function SessionRow({
 	chat: SessionRowItem;
 	active: boolean;
 	onOpen: () => void;
+	/** Double-click starts the inline rename. */
+	onRename?: () => void;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
 	 *  visually distinct from the active session, which stays filled. */
 	kbdSelected?: boolean;
@@ -437,6 +440,7 @@ export function SessionRow({
 		<button
 			type="button"
 			onClick={onOpen}
+			onDoubleClick={onRename}
 			onContextMenu={onContextMenu}
 			data-session-id={chat.id}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
@@ -1779,6 +1783,8 @@ export function SessionsSidebar({
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
 							onSelectFolder={setSelectedFolderId}
+							onRenameFolder={setRenamingFolderId}
+							onRenameChat={setRenamingId}
 							renamingId={renamingId}
 							onCommitRename={commitRename}
 							onCancelRename={() => setRenamingId(null)}
