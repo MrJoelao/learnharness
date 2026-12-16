@@ -86,6 +86,7 @@ import { SettingsGroup, SettingsRow, SettingsMenuTrigger, Toggle, CommitInput } 
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
+import { WizardDialog } from "../wizard/wizard-dialog";
 
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
@@ -412,6 +413,7 @@ export function AgentSection({
 	const [openSegment, setOpenSegment] = useState<string | null>(null);
 	const [segmentDraft, setSegmentDraft] = useState<Record<string, string>>({});
 	const [segmentStatus, setSegmentStatus] = useState<string | null>(null);
+	const [wizardOpen, setWizardOpen] = useState(false);
 	const [personalInstructions, setPersonalInstructions] = useState<string | null>(null);
 	const [personalDraft, setPersonalDraft] = useState("");
 	const [personalStatus, setPersonalStatus] = useState<string | null>(null);
@@ -1167,6 +1169,13 @@ export function AgentSection({
 						))}
 					</div>
 				)}
+			</SettingsGroup>
+			<SettingsGroup label="Tutor voice" testid="group-tutor-voice">
+				<p className="text-xs text-muted-foreground">Choose how the tutor speaks to you: tone, address, length, examples and humor.</p>
+				<div>
+					<button type="button" data-testid="open-wizard" onClick={() => setWizardOpen(true)} className="lh-pill flex cursor-pointer items-center border border-border text-xs text-foreground transition-colors hover:bg-accent">Customize tutor voice</button>
+				</div>
+				<WizardDialog open={wizardOpen} onClose={() => setWizardOpen(false)} />
 			</SettingsGroup>
 			<SettingsGroup label="Personal instructions" testid="group-personal-instructions">
 				<p className="text-xs text-muted-foreground">Added at the end of every agent&apos;s instructions. Use it to correct mistakes the AI keeps making.</p>

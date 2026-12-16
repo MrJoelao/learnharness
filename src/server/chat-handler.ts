@@ -66,7 +66,8 @@ import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.t
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { readPersonalInstructions } from "../agent/prompt-segments.ts";
+import { readPersonalInstructions, readTutorVoice } from "../agent/prompt-segments.ts";
+import { tutorVoicePrompt } from "../core/tutor-voice.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { checkOwed } from "../agent/teaching-check.ts";
 import { teachingStyleBodyForRecord, teachingStyleRequiresQuestion } from "./teaching-styles.ts";
@@ -101,8 +102,9 @@ export function systemPromptFor(
 		switches,
 		kind === "practice" ? undefined : { styleBody: teachingStyleBodyForRecord(record, switches) },
 	);
+	const voice = readTutorVoice();
 	const personal = readPersonalInstructions();
-	return personal ? `${builtinPrompt}\n\n---\n\n${personal}` : builtinPrompt;
+	return [builtinPrompt, ...(voice ? [tutorVoicePrompt(voice)] : []), ...(personal ? [personal] : [])].join("\n\n---\n\n");
 }
 
 /**

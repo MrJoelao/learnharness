@@ -33,9 +33,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PROMPTS_OVERRIDE_DIR } from "../../config.ts";
-import { personalInstructionsPath } from "../agent/prompt-segments.ts";
+import { personalInstructionsPath, tutorVoicePath } from "../agent/prompt-segments.ts";
 import { isValidSegmentPath } from "../core/prompt-segments.ts";
 import type { PromptOverrideStore } from "../core/ports.ts";
+import type { TutorVoice } from "../core/tutor-voice.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 /** Absolute path for an override file (unchecked — validate first). */
@@ -109,4 +110,9 @@ export function writePersonalInstructionsFile(text: string): string {
 	fs.mkdirSync(PROMPTS_OVERRIDE_DIR, { recursive: true });
 	writeFileAtomicSync(target, text, { allowInPlaceFallback: true });
 	return text;
+}
+
+export function writeTutorVoiceFile(voice: TutorVoice): void {
+	fs.mkdirSync(PROMPTS_OVERRIDE_DIR, { recursive: true });
+	writeFileAtomicSync(tutorVoicePath(), JSON.stringify(voice, null, "\t"), { allowInPlaceFallback: true });
 }

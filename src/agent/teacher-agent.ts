@@ -13,9 +13,10 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
+import { tutorVoicePrompt } from "../core/tutor-voice.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, readPersonalInstructions, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
+import { effectivePromptSegments, readPersonalInstructions, readTutorVoice, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
 import { DEFAULT_STYLE_ID, resolveBuiltinStyle } from "./teaching-styles.ts";
 import { sourceDocumentsSegment } from "./source-documents.ts";
 import type { SessionReference } from "../core/contracts/chat.ts";
@@ -414,9 +415,11 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	// Personal instructions always compose LAST, read fresh per construction.
+	// The tutor voice composes just before Personal instructions, which always
+	// compose LAST (the last word); both are read fresh per construction.
+	const voice = readTutorVoice();
 	const personal = readPersonalInstructions();
-	const systemPrompt = [builtinPrompt, ...(contributions?.instructions ?? []), ...(personal ? [personal] : [])]
+	const systemPrompt = [builtinPrompt, ...(contributions?.instructions ?? []), ...(voice ? [tutorVoicePrompt(voice)] : []), ...(personal ? [personal] : [])]
 		.join("\n\n---\n\n");
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
