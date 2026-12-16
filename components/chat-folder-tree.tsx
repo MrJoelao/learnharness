@@ -252,8 +252,6 @@ export function RenameFolderRow({
 	);
 }
 
-const DOUBLE_CLICK_UNDO_MS = 500;
-
 /** One folder row: click or Enter/Space toggles and selects, double-click renames, actions in hover. */
 export function ChatFolderRow({
 	folder,
@@ -297,8 +295,8 @@ export function ChatFolderRow({
 	dragging?: boolean;
 }) {
 	const { appearance: { compactSessionList: compact } } = useAppearance();
-	// Set by the click that toggled this row; a double-click undoes that toggle only if it is recent.
-	const toggledAtRef = useRef<number | null>(null);
+	// True only while the row's own click has toggled; any action-button click clears it first.
+	const toggledByRowClickRef = useRef(false);
 	return (
 		<div
 			role="button"
@@ -320,16 +318,15 @@ export function ChatFolderRow({
 				// Only the first click of a double-click toggles and selects; the
 				// second click (detail 2) is undone by onDoubleClick.
 				if (e.detail > 1) return;
-				toggledAtRef.current = Date.now();
 				onToggle();
 				onSelect?.();
+				toggledByRowClickRef.current = true;
 			}}
 			onDoubleClick={
 				onRename
 					? () => {
-						const toggledAt = toggledAtRef.current;
-						toggledAtRef.current = null;
-						if (toggledAt !== null && Date.now() - toggledAt <= DOUBLE_CLICK_UNDO_MS) onToggle();
+						if (toggledByRowClickRef.current) onToggle();
+						toggledByRowClickRef.current = false;
 						onRename();
 					}
 					: undefined
@@ -396,6 +393,7 @@ export function ChatFolderRow({
 								aria-label={`New session in ${folder.name}`}
 								onClick={(e) => {
 									e.stopPropagation();
+									toggledByRowClickRef.current = false;
 									onNewSession();
 								}}
 								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
@@ -411,6 +409,7 @@ export function ChatFolderRow({
 								aria-label={`Options for folder ${folder.name}`}
 								onClick={(e) => {
 									e.stopPropagation();
+									toggledByRowClickRef.current = false;
 									onOpenOptions(e);
 								}}
 								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
@@ -1108,7 +1107,10 @@ export function ArchiveView({
 					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 					aria-expanded={open}
-					onClick={() => onToggleFolder(folder.id)}
+					onClick={(e) => {
+						if (e.detail > 1) return;
+						onToggleFolder(folder.id);
+					}}
 					onKeyDown={(e) => {
 						if (e.target !== e.currentTarget) return;
 						if (e.key === "Enter" || e.key === " ") {

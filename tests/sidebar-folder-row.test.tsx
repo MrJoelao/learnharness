@@ -261,6 +261,21 @@ describe("Sidebar folder row: click, keyboard and double-click", () => {
 		}
 	});
 
+	it("a late dblclick after a row click leaves the open state unchanged, whatever the time between clicks", async () => {
+		const ui = await mount(false);
+		try {
+			await ui.click(ui.folderRow(), 1);
+			await new Promise((resolve) => setTimeout(resolve, 600));
+			await ui.click(ui.folderRow(), 2);
+			await ui.dblclick(ui.folderRow());
+
+			assert.equal(ui.isOpen(), false);
+			assert.equal(ui.doc.querySelector('[data-testid="folder-rename-input-f1"]') !== null, true);
+		} finally {
+			await ui.cleanup();
+		}
+	});
+
 	it("double-click on a chat row starts its inline rename and navigates exactly once", async () => {
 		const ui = await mount(true);
 		try {
@@ -323,6 +338,31 @@ describe("Archive folder row matches the sidebar folder row", () => {
 			await click(row());
 			assert.equal(row().getAttribute("aria-expanded"), "true");
 			assert.notEqual(doc.querySelector('[data-testid="archive-folder-f1"] .lucide-folder-open'), null);
+			assert.deepEqual(log, ["toggle:f1"]);
+		} finally {
+			await act(async () => root.unmount());
+			restore();
+		}
+	});
+
+	it("a double-click on the archive row toggles it once", async () => {
+		const { dom, restore } = setupDom();
+		const log: string[] = [];
+		const root = createRoot(dom.window.document.getElementById("root")!);
+		const doc = dom.window.document;
+		const row = () => doc.querySelector('[data-testid="archive-folder-f1"] [role="button"]') as HTMLElement;
+		const click = async (detail: number) => {
+			await act(async () => {
+				row().dispatchEvent(new dom.window.CustomEvent("click", { bubbles: true, detail }));
+			});
+		};
+		try {
+			await act(async () => {
+				root.render(<ArchiveHarness log={log} />);
+			});
+			await click(1);
+			await click(2);
+			assert.equal(row().getAttribute("aria-expanded"), "true");
 			assert.deepEqual(log, ["toggle:f1"]);
 		} finally {
 			await act(async () => root.unmount());
@@ -471,6 +511,18 @@ describe("/archive sidebar folder rows", () => {
 		const ui = await mountArchiveSidebar();
 		try {
 			await ui.keyDown(ui.rowOf("f_root"), "Enter");
+			assert.equal(ui.rowOf("f_root").getAttribute("aria-expanded"), "true");
+			assert.deepEqual(ui.pushed, ["/archive?folder=f_root"]);
+		} finally {
+			await ui.cleanup();
+		}
+	});
+
+	it("a double-click on a folder with subfolders filters and toggles once", async () => {
+		const ui = await mountArchiveSidebar();
+		try {
+			await ui.click(ui.rowOf("f_root"), 1);
+			await ui.click(ui.rowOf("f_root"), 2);
 			assert.equal(ui.rowOf("f_root").getAttribute("aria-expanded"), "true");
 			assert.deepEqual(ui.pushed, ["/archive?folder=f_root"]);
 		} finally {

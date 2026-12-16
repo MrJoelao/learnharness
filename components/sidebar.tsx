@@ -16,7 +16,6 @@ import {
 	SearchIcon,
 	SettingsIcon,
 	XIcon,
-	ChevronRightIcon,
 	FolderIcon,
 	FolderOpenIcon,
 	MoreVerticalIcon,
@@ -1467,7 +1466,10 @@ export function SessionsSidebar({
 						isSelected ? "bg-accent text-foreground font-semibold" : "text-muted-foreground hover:text-foreground",
 					)}
 					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
-					onClick={selectFolder}
+					onClick={(e) => {
+						if (e.detail > 1) return;
+						selectFolder();
+					}}
 					onKeyDown={(e) => {
 						if (e.target !== e.currentTarget) return;
 						if (e.key === "Enter" || e.key === " ") {
