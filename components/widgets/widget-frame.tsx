@@ -46,14 +46,23 @@ function useGrowth(shownRef: FrameRef, shown: FrameDocument, ready: boolean): Re
 	return delivered;
 }
 
+export interface WidgetExercise {
+	locked: boolean;
+	/** Each message the shown document posts, after the frame has taken its own. */
+	onMessage: (data: unknown) => void;
+}
+
 /** The widget's iframe. Inline it sizes to its content within the bounds
  *  (taller content scrolls inside); `fill` takes its container. */
-export function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
+export function WidgetFrame({ title, html, themeCss, fill = false, onError, exercise }: {
 	title: string;
 	html: string;
 	themeCss: string;
 	fill?: boolean;
 	onError?: (message: string | null) => void;
+	/** The widget is a `widget_check` exercise: its messages reach the host,
+	 *  and a locked one is told so, again after every document it is rebuilt as. */
+	exercise?: WidgetExercise;
 }) {
 	const [frames, setFrames] = useState<Frames>(() => ({ shown: { serial: 0, loaded: html, current: html, themeCss }, incoming: null }));
 	const [bridge, setBridge] = useState<FrameBridgeState>(INITIAL_FRAME_BRIDGE_STATE);
@@ -62,6 +71,9 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 	const shownRef = useRef<HTMLIFrameElement | null>(null);
 	const incomingRef = useRef<HTMLIFrameElement | null>(null);
 
+	const exerciseRef = useRef(exercise);
+	exerciseRef.current = exercise;
+	const locked = exercise?.locked;
 	const wanted = framesFor(frames, html, themeCss);
 	if (wanted !== frames) setFrames(wanted);
 	const { shown, incoming } = wanted;
@@ -84,10 +96,17 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError }: {
 			if (source !== shownRef.current?.contentWindow || fromShown(data)) return;
 			setReady(true);
 			setBridge((prev) => reduceFrameBridgeState(prev, data, WIDGET_HEIGHT_BOUNDS));
+			exerciseRef.current?.onMessage(data);
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
 	}, [fromIncoming, fromShown]);
+	// A document's lock is not persisted, so it is told again whenever the
+	// shown document changes; an open one is asked to repeat its answer.
+	useEffect(() => {
+		if (!ready || locked === undefined) return;
+		send(shownRef, { type: locked ? "widget-lock" : "widget-answer-request" });
+	}, [ready, locked, shown.serial]);
 	useEffect(() => {
 		if (bridge.error) onError?.(bridge.error);
 	}, [bridge.error, onError]);

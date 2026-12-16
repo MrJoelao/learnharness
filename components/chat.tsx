@@ -35,6 +35,7 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { ToolPartRenderer } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
+import { WidgetCheckDock, WidgetCheckAnswered } from "@/components/widgets/widget-check";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
@@ -591,6 +592,28 @@ export function Chat({
 		readingThinkingRef.current = "";
 		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
+	/** From a pending question the dismiss is silent (A2, 2026-10-03): the
+	 *  skipped toolResult lands via the SILENT route, no turn, no wake — the
+	 *  next plain send is the wake. MID-TURN (owner, 2026-10-04 — the GLM
+	 *  loop): the question can only dangle because a turn is STILL RUNNING,
+	 *  so the discard ALSO kills that turn; the route parks the dismissal
+	 *  (202) and the settle applies it. Returns whether a question was pending. */
+	const dismissPending = useCallback((): boolean => {
+		const p = pendingRef.current;
+		if (!p) return false;
+		const question = (p.input as { question?: string } | null)?.question ?? "";
+		const reading = readingThinkingRef.current.trim() || undefined;
+		clearReadingThinking();
+		void closeSideThreadRef.current(); // its note lands after the skip
+		const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
+		void dismissQuestion(
+			p.toolCallId,
+			reading ? { ...answer, readingThinking: reading } : answer,
+			p.key,
+		);
+		if (busyRef.current) abortInFlightTurn();
+		return true;
+	}, [abortInFlightTurn, dismissQuestion, clearReadingThinking]);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
@@ -603,27 +626,7 @@ export function Chat({
 				abortInFlightTurn();
 				return;
 			}
-			// From a pending question the dismiss is silent (A2, 2026-10-03):
-			// the skipped toolResult lands via the SILENT route, no turn, no
-			// wake — the next plain send is the wake. MID-TURN (owner,
-			// 2026-10-04 — the GLM loop): the question can only dangle because a
-			// turn is STILL RUNNING, so the discard ALSO kills that turn; the
-			// route parks the dismissal (202) and the settle applies it.
-			const p = pendingRef.current;
-			if (p) {
-				const question = (p.input as { question?: string } | null)?.question ?? "";
-				const reading = readingThinkingRef.current.trim() || undefined;
-				clearReadingThinking();
-				void closeSideThreadRef.current(); // its note lands after the skip
-				const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
-				void dismissQuestion(
-					p.toolCallId,
-					reading ? { ...answer, readingThinking: reading } : answer,
-					p.key,
-				);
-				if (busyRef.current) abortInFlightTurn();
-				return;
-			}
+			if (dismissPending()) return;
 			// The practice discard (owner, 2026-10-04): ask-style — the
 			// silent marker route; the conclude synthesis rides the user's
 			// next input. The composer returns immediately. Mid-turn the
@@ -634,7 +637,7 @@ export function Chat({
 				if (busyRef.current) abortInFlightTurn();
 			}
 		},
-		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk, clearReadingThinking],
+		[abortInFlightTurn, dismissPending, dismissProblem, closeAbortAsk],
 	);
 	// Mount continuation: if the stored transcript ends with a fulfilled tool
 	// (a job result landed while no client was open), resume the lesson — the
@@ -2165,7 +2168,8 @@ export function Chat({
 													case "tool-probe":
 													case "tool-ask_user_question":
 													case "tool-explain":
-													case "tool-recall": {
+													case "tool-recall":
+													case "tool-widget_check": {
 														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
 														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
 															reason={pending ? "Answer or discard the remaining question first." : undefined}
@@ -2176,6 +2180,8 @@ export function Chat({
 														// Pending/streaming questions live in the dock, not the
 														// transcript; answered ones render as graded records.
 														if (part.state === "output-available") {
+															const answered = part.output as QuestionAnswerData;
+															if (answered.kind === "widget" && !answered.dismissed) return <WidgetCheckAnswered key={pi} answer={answered} input={part.input} toolCallId={part.toolCallId} />;
 															return (
 																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
 															);
@@ -2355,6 +2361,7 @@ export function Chat({
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
 					}
+					onSkipQuestion={dismissPending}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
@@ -2629,6 +2636,7 @@ export function DockOverlay({
 	pricing,
 	composer,
 	onSubmitAnswer,
+	onSkipQuestion,
 	chatId,
 	onModelChange,
 	onReserve,
@@ -2694,6 +2702,8 @@ export function DockOverlay({
 	pricing?: SessionPricing;
 	composer: React.ReactNode;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
+	/** Dismisses the pending question (the widget exercise's Skip). */
+	onSkipQuestion: () => void;
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
@@ -3203,6 +3213,17 @@ export function DockOverlay({
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
 									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>Dismiss question</Button></>}
 								</div>
+							) : pending?.tool === "widget_check" ? (
+								<WidgetCheckDock
+									key={pending.key}
+									toolCallId={pending.toolCallId}
+									input={pending.input}
+									expanded={expanded}
+									onExpand={expandAndReveal}
+									onSubmit={onSubmitAnswer}
+									onSkip={onSkipQuestion}
+									compactionRunning={compactionRunning}
+								/>
 							) : pending ? (
 								<QuestionDock
 									viewReader={nativeViewReader}
