@@ -26,10 +26,11 @@ const { createTeacherAgent, composeInstructions } = await import("../src/agent/t
 const { resolveBuiltinStyle } = await import("../src/agent/teaching-styles.ts");
 const { handleChatRequest, systemPromptFor } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
-const { deleteBuiltinStyle, rememberLastTeachingStyle, teachingStyleBodyForRecord, teachingStyleRefFor, resolveTeachingStyle, updateBuiltinStyle } = await import("../src/server/teaching-styles.ts");
+const { deleteBuiltinStyle, rememberLastTeachingStyle, teachingStyleBodyForRecord, teachingStyleRefFor, teachingStyleRequiresQuestion, resolveTeachingStyle, updateBuiltinStyle } = await import("../src/server/teaching-styles.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { pendingQuestionOf, needsContinuation } = await import("../src/core/native-messages.ts");
+const { projectView } = await import("../src/core/view.ts");
 const { writePersonalInstructionsFile } = await import("../src/store/prompt-overrides.ts");
 const { teachingStyleStore } = await import("../src/store/teaching-styles.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
@@ -49,7 +50,7 @@ const create = (body: Record<string, unknown>) =>
 	}));
 const idOf = async (res: Response) => ((await res.json()) as { id: string }).id;
 const userStyle = (body = "Teach by analogy only.") =>
-	teachingStyleStore.createStyle({ name: "Analogy", description: "d", icon: "Brain", base: true, body });
+	teachingStyleStore.createStyle({ name: "Analogy", description: "d", icon: "Brain", base: true, requireQuestion: false, body });
 
 describe("POST /api/chats styleId", () => {
 	it("records a built-in by id and name only", async () => {
@@ -114,9 +115,9 @@ describe("POST /api/chats styleId", () => {
 	it("snapshots an overridden built-in style and rejects a deleted built-in style", async () => {
 		const prevSettings = readSettings();
 		try {
-			updateBuiltinStyle("worked-examples", { name: "Worked Custom", description: "d", icon: "Calculator", base: false, body: "Custom worked body." });
+			updateBuiltinStyle("worked-examples", { name: "Worked Custom", description: "d", icon: "Calculator", base: false, requireQuestion: false, body: "Custom worked body." });
 			const ref = teachingStyleRefFor("worked-examples");
-			assert.deepEqual(ref, { id: "worked-examples", name: "Worked Custom", body: "Custom worked body." });
+			assert.deepEqual(ref, { id: "worked-examples", name: "Worked Custom", body: "Custom worked body.", requireQuestion: false });
 			assert.equal(deleteBuiltinStyle("worked-examples"), true);
 			assert.equal(teachingStyleRefFor("worked-examples"), null);
 			assert.equal((await create({ styleId: "worked-examples" })).status, 400);
@@ -161,7 +162,7 @@ describe("teachingStyleBodyForRecord", () => {
 		const record = chatStore.getChat(await idOf(await create({ styleId: style.id })))!;
 		const before = teachingStyleBodyForRecord(record, {});
 		assert.match(before, /Original body/);
-		teachingStyleStore.updateStyle(style.id, { name: "Analogy", description: "d", icon: "Brain", base: true, body: "Edited body." });
+		teachingStyleStore.updateStyle(style.id, { name: "Analogy", description: "d", icon: "Brain", base: true, requireQuestion: false, body: "Edited body." });
 		assert.equal(teachingStyleBodyForRecord(chatStore.getChat(record.id)!, {}), before);
 		teachingStyleStore.deleteStyle(style.id);
 		assert.equal(teachingStyleBodyForRecord(chatStore.getChat(record.id)!, {}), before);
@@ -260,8 +261,8 @@ describe("chat handler wiring", () => {
 		const messages = chatStore.getChat(id)!.messages;
 		return { messages, pending: pendingQuestionOf(messages), requests, wire, last: messages.at(-1) };
 	}
-	const missingCheck = (result: Awaited<ReturnType<typeof guidedTurn>>, text?: string, requests = 1) => {
-		assert.equal(result.requests.length, requests, "no hidden second request");
+	const missingCheck = (result: Awaited<ReturnType<typeof guidedTurn>>, text?: string, requests = 2) => {
+		assert.equal(result.requests.length, requests, "one hidden continuation, then the error");
 		assert.equal(result.pending, null);
 		assert.equal(needsContinuation(result.messages), false);
 		assert.ok(result.last?.role === "assistant");
@@ -276,15 +277,29 @@ describe("chat handler wiring", () => {
 	const leaked = "Il costo del livello è la somma dei suoi nodi.\n\n## Nuova verifica**\n\nAfter a missing question pattern, call quiz. Use quiz.";
 
 	it("ends a miss or an \"I don't know\" that stops on plain text as a retryable error, in any language", async () => {
-		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { dontKnow: true } }), "Nuova verifica");
+		missingCheck(await guidedTurn([fauxAssistantMessage(leaked), fauxAssistantMessage(leaked)], { answer: { dontKnow: true } }), "Nuova verifica");
 		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { correct: false } }));
 		missingCheck(await guidedTurn([fauxAssistantMessage("正解ではありません。もう一度説明します。")], { answer: { correct: false }, style: "worked-examples" }));
+		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: "socratic" }));
 	});
 
 	it("ends a right answer that only confirms while the plan still has unchecked nodes", async () => {
 		missingCheck(await guidedTurn([fauxAssistantMessage("Confirmed. Next is lesson 2.")], { answer: { correct: true }, nodes: 2 }));
 		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: true }, nodes: 2, style: "worked-examples" }));
 		missingCheck(await guidedTurn([fauxAssistantMessage("Great.")], { answer: { correct: true }, free: true, nodes: 2 }));
+	});
+
+	it("continues a lesson that stops on plain text once, hidden, then accepts the quiz the continuation calls", async () => {
+		const result = await guidedTurn([fauxAssistantMessage(lesson), fauxAssistantMessage([check("ready")], { stopReason: "toolUse" })], { answer: { correct: false } });
+		assert.equal(result.requests.length, 2, "exactly one continuation request");
+		assert.match(JSON.stringify(result.requests[1]), /Continue: end this lesson by calling quiz or explain\./);
+		assert.equal(result.last?.role, "assistant");
+		assert.equal(result.last.stopReason, "toolUse");
+		assert.doesNotMatch(JSON.stringify(result.last), /without posing its check question/);
+		assert.ok(result.messages.some(message => message.role === "assistant" && JSON.stringify(message.content).includes("Una rotazione")), "the first prose stays delivered");
+		const continuation = result.messages.find(message => (message as { customType?: string }).customType === "check-continuation") as { display?: boolean } | undefined;
+		assert.equal(continuation?.display, false);
+		assert.doesNotMatch(JSON.stringify(projectView(result.messages)), /Continue: end this lesson/);
 	});
 
 	it("ends the lesson that should follow the plan when it stops on plain text", async () => {
@@ -295,10 +310,10 @@ describe("chat handler wiring", () => {
 		missingCheck(await guidedTurn([
 			fauxAssistantMessage(fauxToolCall("send_to_user", { message: lesson }, { id: "out" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(""),
-		], { answer: { correct: true }, nodes: 2, modelId: "claude-test" }), undefined, 2);
+		], { answer: { correct: true }, nodes: 2, modelId: "claude-test" }), undefined, 3);
 	});
 
-	it("leaves an existing check, planning, recaps, free chat, interrupted output and other styles alone", async () => {
+	it("leaves an existing check, planning, recaps, free chat, interrupted output and a style without requireQuestion alone", async () => {
 		for (const result of [
 			await guidedTurn([fauxAssistantMessage([fauxText(lesson), check("ready")], { stopReason: "toolUse" })], { answer: { correct: true }, nodes: 2 }),
 			await guidedTurn([fauxAssistantMessage([fauxText(leaked), check("ready")], { stopReason: "toolUse" })], { answer: { dontKnow: true } }),
@@ -310,8 +325,21 @@ describe("chat handler wiring", () => {
 			await guidedTurn([fauxAssistantMessage("Because the plan builds up.")], { planned: true, checked: true }),
 			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "aborted" })], { answer: { correct: false } }),
 			await guidedTurn([fauxAssistantMessage(lesson, { stopReason: "length" })], { answer: { correct: false } }),
-			await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: "socratic" }),
 		]) untouched(result);
+	});
+
+	it("runs the check-owed safety net for a style with requireQuestion, not for a style without it", async () => {
+		const on = teachingStyleStore.createStyle({ name: "Ask me", description: "d", icon: "Brain", base: true, requireQuestion: true, body: "Teach." });
+		const off = teachingStyleStore.createStyle({ name: "Tell me", description: "d", icon: "Brain", base: true, requireQuestion: false, body: "Teach." });
+		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: on.id }));
+		untouched(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: off.id }));
+	});
+
+	it("reads requireQuestion from the snapshot, or from the built-in file for an unedited built-in", () => {
+		assert.equal(teachingStyleRequiresQuestion({ id: "guided-lesson", name: "x" }), true);
+		assert.equal(teachingStyleRequiresQuestion({ id: "user-old-0001", name: "x", body: "old snapshot" }), false);
+		assert.equal(teachingStyleRequiresQuestion({ id: "user-new-0001", name: "x", body: "new snapshot", requireQuestion: true }), true);
+		assert.equal(teachingStyleRequiresQuestion(undefined), false);
 	});
 
 	it("passes the session style body to the teacher", async () => {

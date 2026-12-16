@@ -37,7 +37,7 @@ import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, newCheckContinuationMessage, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
@@ -397,6 +397,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const checkEligible = kind === "teacher" && opts.checkOwed && !nativeAcp;
+	let checkContinued = false;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -428,9 +429,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		finishTurn: (turn, signal) => {
 			if (stopper(turn) || turn.toolResults.some(result =>
 				questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)))) return { action: "end" };
-			// A lesson that ends without its check is shown as a retryable error,
-			// never repaired by a hidden second request.
+			// A lesson that ends on plain text without its owed check gets ONE
+			// hidden continuation in this run: the marker steers in and the loop
+			// makes exactly one more request. If that also ends without a check,
+			// the retryable error below is shown, keeping the prose delivered.
 			if (checkEligible && !signal?.aborted && endedWithoutCheck(turn)) {
+				if (!checkContinued) {
+					checkContinued = true;
+					agent.steer(newCheckContinuationMessage());
+					return undefined;
+				}
 				const failed = checkFailure(turn.message);
 				agent.state.messages = agent.state.messages.map(message => message === turn.message ? failed : message);
 				return { action: "end" };

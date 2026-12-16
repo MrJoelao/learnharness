@@ -38,7 +38,7 @@ export function listEffectiveBuiltinStyles(): { active: StyleCardMeta[]; hidden:
 		}
 		const override = stores.teachingStyleStore.getBuiltinOverride(s.id);
 		if (override) {
-			active.push({ id: s.id, name: override.name, description: override.description, icon: override.icon, builtin: true });
+			active.push({ id: s.id, name: override.name, description: override.description, icon: override.icon, requireQuestion: override.requireQuestion, builtin: true });
 		} else {
 			active.push({ ...s, builtin: true });
 		}
@@ -62,7 +62,7 @@ export function getBuiltinStyleDetail(id: string): (TeachingStyleMeta & { base: 
 export function updateBuiltinStyle(id: string, file: TeachingStyleFile): StyleCardMeta | null {
 	if (!isBuiltinStyleId(id) || hiddenBuiltinStyleSet().has(id)) return null;
 	const saved = stores.teachingStyleStore.saveBuiltinOverride(id, file);
-	return { id, name: saved.name, description: saved.description, icon: saved.icon, builtin: true };
+	return { id, name: saved.name, description: saved.description, icon: saved.icon, requireQuestion: saved.requireQuestion, builtin: true };
 }
 
 /** Hide a built-in style and remove any override file. Returns false if unknown or already hidden. */
@@ -96,6 +96,7 @@ export function resolveTeachingStyle(id: string): ResolvedTeachingStyle | null {
 				name: override.name,
 				description: override.description,
 				icon: override.icon,
+				requireQuestion: override.requireQuestion,
 				body: composeStyleBody(override, switches),
 			};
 		}
@@ -108,6 +109,7 @@ export function resolveTeachingStyle(id: string): ResolvedTeachingStyle | null {
 		name: userStyle.name,
 		description: userStyle.description,
 		icon: userStyle.icon,
+		requireQuestion: userStyle.requireQuestion,
 		body: composeStyleBody(userStyle, switches),
 	};
 }
@@ -119,7 +121,16 @@ export function teachingStyleRefFor(id: string): TeachingStyleRef | null {
 	const style = resolveTeachingStyle(id);
 	if (!style) return null;
 	const isUneditedBuiltin = isBuiltinStyleId(id) && !stores.teachingStyleStore.getBuiltinOverride(id);
-	return isUneditedBuiltin ? { id: style.id, name: style.name } : { id: style.id, name: style.name, body: style.body };
+	return isUneditedBuiltin ? { id: style.id, name: style.name } : { id: style.id, name: style.name, body: style.body, requireQuestion: style.requireQuestion };
+}
+
+/** Whether a session's teaching turns must end with a graded question. User
+ * snapshots carry the flag; an unedited built-in reads it from its source
+ * file each turn, like its body. Old snapshots without the field read false. */
+export function teachingStyleRequiresQuestion(ref: TeachingStyleRef | undefined): boolean {
+	if (ref?.body !== undefined) return ref.requireQuestion ?? false;
+	if (ref && isBuiltinStyleId(ref.id)) return resolveBuiltinStyle(ref.id)!.requireQuestion;
+	return false;
 }
 
 /** The teacher prompt body for a session record. Read every turn. Absent

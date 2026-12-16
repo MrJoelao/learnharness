@@ -69,7 +69,7 @@ import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type
 import { readPersonalInstructions } from "../agent/prompt-segments.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { checkOwed } from "../agent/teaching-check.ts";
-import { teachingStyleBodyForRecord } from "./teaching-styles.ts";
+import { teachingStyleBodyForRecord, teachingStyleRequiresQuestion } from "./teaching-styles.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
@@ -832,7 +832,6 @@ export async function handleChatInput(
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
-	const builtinStyleId = record.teachingStyle?.body === undefined ? record.teachingStyle?.id : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
@@ -918,7 +917,7 @@ export async function handleChatInput(
 		// Only the teacher is styled (read per turn from the record); the
 		// prober and practitioner ignore this field.
 		...(record.kind !== "practice" && teaching ? { teachingStyleBody: teachingStyleBodyForRecord(record, effective.agent.prompts) } : {}),
-		...(teaching && (builtinStyleId === "guided-lesson" || builtinStyleId === "worked-examples") && record.tree?.nodes.length &&
+		...(teaching && teachingStyleRequiresQuestion(record.teachingStyle) && record.tree?.nodes.length &&
 			checkOwed(record.messages, record.tree, input) ? { checkOwed: true } : {}),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"

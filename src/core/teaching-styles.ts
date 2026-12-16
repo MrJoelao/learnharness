@@ -6,6 +6,7 @@
  *   description: <text>
  *   icon: <one of TEACHING_STYLE_ICONS>
  *   base: true            (optional; "true" or "false")
+ *   requireQuestion: true (optional; "true" or "false")
  *   ---
  *   <optional markdown body>
  *
@@ -36,6 +37,8 @@ export interface TeachingStyleMeta {
 	name: string;
 	description: string;
 	icon: TeachingStyleIcon;
+	/** True: every teaching turn must end with a graded question. */
+	requireQuestion: boolean;
 }
 
 /** A style with its composed prompt body. */
@@ -50,6 +53,8 @@ export interface TeachingStyleFile {
 	icon: TeachingStyleIcon;
 	/** True: the shared base (system-prompt.md) composes before the body. */
 	base: boolean;
+	/** True: every teaching turn must end with a graded question. */
+	requireQuestion: boolean;
 	body: string;
 }
 
@@ -81,7 +86,7 @@ function isStyleIcon(value: string): value is TeachingStyleIcon {
 	return (TEACHING_STYLE_ICONS as readonly string[]).includes(value);
 }
 
-const KEYS = new Set(["name", "description", "icon", "base"]);
+const KEYS = new Set(["name", "description", "icon", "base", "requireQuestion"]);
 
 /** Parse a style file. Throws TeachingStyleParseError on any grammar violation. */
 export function parseTeachingStyleFile(text: string): TeachingStyleFile {
@@ -112,11 +117,16 @@ export function parseTeachingStyleFile(text: string): TeachingStyleFile {
 	if (baseValue !== undefined && baseValue !== "true" && baseValue !== "false") {
 		throw new TeachingStyleParseError(`base must be true or false, got: ${baseValue}`);
 	}
+	const requireQuestionValue = fields.get("requireQuestion");
+	if (requireQuestionValue !== undefined && requireQuestionValue !== "true" && requireQuestionValue !== "false") {
+		throw new TeachingStyleParseError(`requireQuestion must be true or false, got: ${requireQuestionValue}`);
+	}
 	return {
 		name,
 		description,
 		icon,
 		base: baseValue === "true",
+		requireQuestion: requireQuestionValue === "true",
 		body: lines.slice(close + 1).join("\n").trim(),
 	};
 }
@@ -129,6 +139,7 @@ export function formatTeachingStyleFile(file: TeachingStyleFile): string {
 		`description: ${file.description.trim()}`,
 		`icon: ${file.icon}`,
 		`base: ${file.base ? "true" : "false"}`,
+		`requireQuestion: ${file.requireQuestion ? "true" : "false"}`,
 		"---",
 	].join("\n");
 	const body = file.body.trim();
@@ -174,6 +185,9 @@ export function validateTeachingStyleInput(raw: unknown): TeachingStyleValidatio
 	if (record.base !== undefined && typeof record.base !== "boolean") {
 		return { ok: false, error: "base must be a boolean" };
 	}
+	if (record.requireQuestion !== undefined && typeof record.requireQuestion !== "boolean") {
+		return { ok: false, error: "requireQuestion must be a boolean" };
+	}
 
 	if (typeof record.body !== "string") {
 		return { ok: false, error: "body must be a string" };
@@ -190,6 +204,7 @@ export function validateTeachingStyleInput(raw: unknown): TeachingStyleValidatio
 			description,
 			icon: record.icon,
 			base: record.base ?? false,
+			requireQuestion: record.requireQuestion ?? false,
 			body,
 		},
 	};
@@ -223,6 +238,7 @@ export function buildImportedStyleFromTeacherOverrides(params: {
 		description: "Your previous teacher prompt edits, converted to a style.",
 		icon: "Lightbulb",
 		base: true,
+		requireQuestion: false,
 		body: parts.join("\n\n---\n\n"),
 	};
 }

@@ -10,6 +10,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 const { PATHS, PROMPTS_OVERRIDE_DIR } = await import("../config.ts");
 const {
 	buildImportedStyleFromTeacherOverrides,
+	formatTeachingStyleFile,
 	IMPORTED_TEACHER_STYLE_ID,
 	isValidUserStyleId,
 	parseTeachingStyleFile,
@@ -17,7 +18,9 @@ const {
 	setRestoreBlocked,
 	STYLE_BODY_MAX_BYTES,
 	SYNCED_DATA_DIRS,
+	validateTeachingStyleInput,
 } = await import("../src/core/index.ts");
+const { listBuiltinStyles } = await import("../src/agent/teaching-styles.ts");
 const {
 	promptOverrides,
 	readSettingsRecord,
@@ -51,6 +54,7 @@ describe("teaching styles store", () => {
 			description: "Start every concept with a concrete analogy.",
 			icon: "Brain",
 			base: true,
+			requireQuestion: false,
 			body: "Always begin with an everyday analogy.",
 		});
 		assert.ok(created.id.startsWith("user-"));
@@ -68,6 +72,7 @@ describe("teaching styles store", () => {
 			description: "Updated description.",
 			icon: "Code",
 			base: false,
+			requireQuestion: false,
 			body: "New body.",
 		});
 		assert.equal(updated?.name, "Analogy Second");
@@ -88,6 +93,7 @@ describe("teaching styles store", () => {
 			description: "Works.",
 			icon: "Target",
 			base: true,
+			requireQuestion: false,
 			body: "Body.",
 		});
 
@@ -110,12 +116,41 @@ describe("teaching styles store", () => {
 		assert.throws(() => parseTeachingStyleFile(" ---\nname: Bad\ndescription: Bad\nicon: Brain\n---\n"));
 	});
 
+	it("reads requireQuestion as an optional boolean that defaults to false and round-trips through format", () => {
+		const head = "---\nname: Q\ndescription: d\nicon: Brain\n";
+		assert.equal(parseTeachingStyleFile(`${head}requireQuestion: true\n---\n`).requireQuestion, true);
+		assert.equal(parseTeachingStyleFile(`${head}requireQuestion: false\n---\n`).requireQuestion, false);
+		assert.equal(parseTeachingStyleFile(`${head}---\n`).requireQuestion, false);
+		assert.throws(() => parseTeachingStyleFile(`${head}requireQuestion: yes\n---\n`), /requireQuestion must be true or false/);
+
+		const file = { name: "Q", description: "d", icon: "Brain" as const, base: true, requireQuestion: true, body: "Ask." };
+		assert.deepEqual(parseTeachingStyleFile(formatTeachingStyleFile(file)), file);
+		assert.match(formatTeachingStyleFile({ ...file, requireQuestion: false }), /^requireQuestion: false$/m);
+	});
+
+	it("validates requireQuestion as an optional boolean in style payloads", () => {
+		const payload = { name: "Q", description: "d", icon: "Brain", body: "" };
+		const absent = validateTeachingStyleInput(payload);
+		assert.equal(absent.ok && absent.file.requireQuestion, false);
+		const on = validateTeachingStyleInput({ ...payload, requireQuestion: true });
+		assert.equal(on.ok && on.file.requireQuestion, true);
+		assert.deepEqual(validateTeachingStyleInput({ ...payload, requireQuestion: "true" }), { ok: false, error: "requireQuestion must be a boolean" });
+	});
+
+	it("every built-in style asks a graded question at the end of each teaching turn", () => {
+		assert.deepEqual(listBuiltinStyles().map((s) => [s.id, s.requireQuestion]), [
+			["socratic", true],
+			["guided-lesson", true],
+			["worked-examples", true],
+		]);
+	});
+
 	it("rejects path traversal and invalid ids", () => {
 		for (const bad of ["../secret", "user-a/b", "user-..\\x", ".hidden", "socratic", "user-"]) {
 			assert.equal(isValidUserStyleId(bad), false, `expected invalid: ${bad}`);
 			assert.equal(teachingStyleStore.getStyle(bad), null);
 			assert.equal(teachingStyleStore.updateStyle(bad, {
-				name: "X", description: "Y", icon: "Brain", base: false, body: "",
+				name: "X", description: "Y", icon: "Brain", base: false, requireQuestion: false, body: "",
 			}), null);
 			assert.equal(teachingStyleStore.deleteStyle(bad), false);
 		}
@@ -125,10 +160,10 @@ describe("teaching styles store", () => {
 describe("/api/styles routes", () => {
 	it("lists built-ins in order followed by user styles sorted by name", async () => {
 		await postStyle(jsonReq("http://x/api/styles", "POST", {
-			name: "Zebra", description: "Last", icon: "Code", base: true, body: "Z",
+			name: "Zebra", description: "Last", icon: "Code", base: true, requireQuestion: false, body: "Z",
 		}));
 		await postStyle(jsonReq("http://x/api/styles", "POST", {
-			name: "Alpha", description: "First", icon: "BookOpen", base: false, body: "A",
+			name: "Alpha", description: "First", icon: "BookOpen", base: false, requireQuestion: false, body: "A",
 		}));
 
 		const res = await getStyles();
@@ -202,19 +237,19 @@ describe("/api/styles routes", () => {
 		assert.equal(tooBig.status, 400);
 
 		const createdRes = await postStyle(jsonReq("http://x/api/styles", "POST", {
-			name: "Custom", description: "Desc", icon: "FlaskConical", base: true, body: "Hello",
+			name: "Custom", description: "Desc", icon: "FlaskConical", base: true, requireQuestion: false, body: "Hello",
 		}));
 		assert.equal(createdRes.status, 201);
 		const { style } = (await createdRes.json()) as { style: { id: string; base: boolean } };
 		assert.equal(style.base, true);
 
 		const putRes = await putStyle(jsonReq(`http://x/api/styles/${style.id}`, "PUT", {
-			name: "Custom 2", description: "Desc 2", icon: "Puzzle", base: false, body: "Updated",
+			name: "Custom 2", description: "Desc 2", icon: "Puzzle", base: false, requireQuestion: false, body: "Updated",
 		}), { params: Promise.resolve({ id: style.id }) });
 		assert.equal(putRes.status, 200);
 
 		const builtinPut = await putStyle(jsonReq("http://x/api/styles/socratic", "PUT", {
-			name: "Socratic Edited", description: "Custom Socratic", icon: "Brain", base: true, body: "Edited socratic body",
+			name: "Socratic Edited", description: "Custom Socratic", icon: "Brain", base: true, requireQuestion: false, body: "Edited socratic body",
 		}), { params: Promise.resolve({ id: "socratic" }) });
 		assert.equal(builtinPut.status, 200);
 		const editedGet = await getStyle(new Request("http://x/api/styles/socratic"), {
@@ -296,6 +331,7 @@ describe("resolveTeachingStyle & sync", () => {
 			description: "Standalone",
 			icon: "GraduationCap",
 			base: false,
+			requireQuestion: false,
 			body: "Just my instructions.",
 		});
 		const resolved = resolveTeachingStyle(custom.id);
@@ -367,6 +403,7 @@ describe("teacher override migration", () => {
 			description: "From another device",
 			icon: "Lightbulb",
 			base: true,
+			requireQuestion: false,
 			body: "Synced body",
 		}, IMPORTED_TEACHER_STYLE_ID);
 		assert.equal(existing.id, IMPORTED_TEACHER_STYLE_ID);

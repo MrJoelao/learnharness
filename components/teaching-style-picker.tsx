@@ -9,7 +9,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { MenuShell } from "@/components/menu-shell";
 import { overflowXRef } from "@/components/overflow-x-ref";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { ThinSelect } from "@/components/settings/controls";
+import { ThinSelect, Toggle } from "@/components/settings/controls";
 import { cn } from "@/lib/utils";
 import { TEACHING_STYLE_ICONS, validateTeachingStyleInput, type TeachingStyleIcon } from "@/src/core";
 
@@ -23,6 +23,7 @@ export interface TeachingStyleCard {
 
 interface TeachingStyleDetail extends TeachingStyleCard {
 	base: boolean;
+	requireQuestion: boolean;
 	body: string;
 }
 
@@ -337,8 +338,8 @@ function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onCon
 	);
 }
 
-type EditorSnapshot = { name: string; description: string; icon: TeachingStyleIcon; base: boolean; body: string };
-const EMPTY_SNAPSHOT: EditorSnapshot = { name: "", description: "", icon: "BookOpen", base: true, body: "" };
+type EditorSnapshot = { name: string; description: string; icon: TeachingStyleIcon; base: boolean; requireQuestion: boolean; body: string };
+const EMPTY_SNAPSHOT: EditorSnapshot = { name: "", description: "", icon: "BookOpen", base: true, requireQuestion: false, body: "" };
 
 function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 	editor: EditorState;
@@ -351,6 +352,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 	const [description, setDescription] = useState("");
 	const [icon, setIcon] = useState<TeachingStyleIcon>("BookOpen");
 	const [base, setBase] = useState(true);
+	const [requireQuestion, setRequireQuestion] = useState(false);
 	const [body, setBody] = useState("");
 	const [startFrom, setStartFrom] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -358,7 +360,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 	const [initial, setInitial] = useState<EditorSnapshot>(EMPTY_SNAPSHOT);
 	const [baselineBody, setBaselineBody] = useState("");
 	const [confirm, setConfirm] = useState<{ kind: "discard" } | { kind: "replace"; id: string } | null>(null);
-	const dirty = !loading && (name !== initial.name || description !== initial.description || icon !== initial.icon || base !== initial.base || body !== initial.body);
+	const dirty = !loading && (name !== initial.name || description !== initial.description || icon !== initial.icon || base !== initial.base || requireQuestion !== initial.requireQuestion || body !== initial.body);
 
 	useEffect(() => {
 		if (editor.mode === "create" || !editor.sourceId) return;
@@ -373,6 +375,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 				setDescription(detail.description);
 				setIcon(detail.icon);
 				setBase(detail.base);
+				setRequireQuestion(detail.requireQuestion);
 				setBody(detail.body);
 				setLoading(false);
 			} catch (err) {
@@ -412,6 +415,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 			setBody(detail.body);
 			setBaselineBody(detail.body);
 			setBase(detail.base);
+			setRequireQuestion(detail.requireQuestion);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not load the style.");
 		}
@@ -419,7 +423,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 
 	const save = async () => {
 		if (busy || loading) return;
-		const payload = { name, description, icon, base, body };
+		const payload = { name, description, icon, base, requireQuestion, body };
 		const checked = validateTeachingStyleInput(payload);
 		if (!checked.ok) {
 			setError(checked.error);
@@ -508,6 +512,13 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 						<input type="checkbox" data-testid="teaching-style-base" checked={base} disabled={disabled} onChange={(e) => setBase(e.target.checked)} className="size-4 accent-primary" />
 						Include the LearnHarness base
 					</label>
+				</div>
+				<div className="flex items-center justify-between gap-4">
+					<div className="font-ui text-xs">
+						<p className="text-foreground">End every lesson with a question</p>
+						<p className="text-muted-foreground">If the teacher stops without asking, it is asked to continue once.</p>
+					</div>
+					<Toggle label="End every lesson with a question" checked={requireQuestion} disabled={disabled} onChange={setRequireQuestion} />
 				</div>
 				<label className="block">
 					<span className={label}>Instructions</span>
