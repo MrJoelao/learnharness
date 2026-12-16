@@ -1,7 +1,7 @@
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentTool, AgentTurnContext } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import {
@@ -350,6 +350,34 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	};
 }
 
+/** Per run: a lesson that ends on plain text without its owed check gets ONE
+ *  hidden continuation (steered in); the second miss keeps the delivered prose
+ *  and ends with the retryable check failure. */
+function makeFinishTurn(params: {
+	kind: AgentKind;
+	stopper: ReturnType<typeof makeQuestionStopper>;
+	questionLedger: PluginQuestionLedger | undefined;
+	checkEligible: boolean | undefined;
+	agent: () => ReturnType<typeof createAppAgent>;
+}) {
+	const once = { continued: false };
+	return (turn: AgentTurnContext, signal?: AbortSignal): { action: "end" } | undefined => {
+		const { kind, questionLedger } = params;
+		if (params.stopper(turn) || turn.toolResults.some(result =>
+			questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)))) return { action: "end" };
+		if (!params.checkEligible || signal?.aborted || !endedWithoutCheck(turn)) return undefined;
+		const agent = params.agent();
+		if (!once.continued) {
+			once.continued = true;
+			agent.steer(newCheckContinuationMessage());
+			return undefined;
+		}
+		const failed = checkFailure(turn.message);
+		agent.state.messages = agent.state.messages.map(message => message === turn.message ? failed : message);
+		return { action: "end" };
+	};
+}
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
 	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
@@ -397,7 +425,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const checkEligible = kind === "teacher" && opts.checkOwed && !nativeAcp;
-	let checkContinued = false;
+	const checkOnce = { continued: false };
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -416,9 +444,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			...narrationHooks,
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
-				if (guarded?.block) return guarded;
-				questionLedger?.validatedCall(context);
-				return undefined;
+				if (!guarded?.block) questionLedger?.validatedCall(context);
+				return guarded?.block ? guarded : undefined;
 			},
 		} : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn. Same call point (after
@@ -426,24 +453,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn, signal) => {
-			if (stopper(turn) || turn.toolResults.some(result =>
-				questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)))) return { action: "end" };
-			// A lesson that ends on plain text without its owed check gets ONE
-			// hidden continuation in this run: the marker steers in and the loop
-			// makes exactly one more request. If that also ends without a check,
-			// the retryable error below is shown, keeping the prose delivered.
-			if (checkEligible && !signal?.aborted && endedWithoutCheck(turn)) {
-				if (!checkContinued) {
-					checkContinued = true;
-					agent.steer(newCheckContinuationMessage());
-					return undefined;
-				}
-				const failed = checkFailure(turn.message);
-				agent.state.messages = agent.state.messages.map(message => message === turn.message ? failed : message);
-				return { action: "end" };
-			}
-		},
+		finishTurn: makeFinishTurn({ kind, stopper, questionLedger, checkEligible, agent: () => agent }),
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -506,8 +516,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			if (event.type === "message_end" && event.message.role === "assistant" && "usage" in event.message) {
 				// A cancelled call is not a billed step (partial/estimated
 				// usage on an aborted message is not money spent).
-				if (event.message.stopReason === "aborted" || !usageWasAdmitted(event.message.usage) || (opts.requestCycle && !opts.requestCycle.acceptsUsage(event.message))) return;
-				opts.onUsage!(event.message.usage);
+				if (event.message.stopReason !== "aborted" && usageWasAdmitted(event.message.usage) && (!opts.requestCycle || opts.requestCycle.acceptsUsage(event.message))) {
+					opts.onUsage!(event.message.usage);
+				}
 			}
 		});
 	}

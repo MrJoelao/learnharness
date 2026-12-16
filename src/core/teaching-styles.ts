@@ -150,64 +150,60 @@ export type TeachingStyleValidationResult =
 	| { ok: true; file: TeachingStyleFile }
 	| { ok: false; error: string };
 
+function firstError(errors: (string | undefined)[]): string | undefined {
+	return errors.find(error => error !== undefined);
+}
+
+function textError(value: unknown, field: "name" | "description", max: number): string | undefined {
+	if (typeof value !== "string") return `${field} must be a non-empty string`;
+	const text = value.trim();
+	if (!text || text.length > max) return `${field} must contain 1 to ${max} characters`;
+	return /[\r\n]/.test(text) ? `${field} must be a single line` : undefined;
+}
+
+function booleanError(value: unknown, field: "base" | "requireQuestion"): string | undefined {
+	return value === undefined || typeof value === "boolean" ? undefined : `${field} must be a boolean`;
+}
+
+function bodyError(value: unknown): string | undefined {
+	if (typeof value !== "string") return "body must be a string";
+	return utf8ByteLength(value.trim()) > STYLE_BODY_MAX_BYTES ? `body must not exceed ${STYLE_BODY_MAX_BYTES} bytes` : undefined;
+}
+
+function readIcon(value: unknown): TeachingStyleIcon | undefined {
+	return typeof value === "string" && isStyleIcon(value) ? value : undefined;
+}
+
 /** Validate a style payload from POST /api/styles or PUT /api/styles/[id]. */
 export function validateTeachingStyleInput(raw: unknown): TeachingStyleValidationResult {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		return { ok: false, error: "body must be a JSON object" };
 	}
 	const record = raw as Record<string, unknown>;
-	if (typeof record.name !== "string") {
-		return { ok: false, error: "name must be a non-empty string" };
+	const icon = readIcon(record.icon);
+	const iconMessage = `icon must be one of ${TEACHING_STYLE_ICONS.join(", ")}`;
+	const error = firstError([
+		textError(record.name, "name", STYLE_NAME_MAX_LENGTH),
+		textError(record.description, "description", STYLE_DESCRIPTION_MAX_LENGTH),
+		icon === undefined ? iconMessage : undefined,
+		booleanError(record.base, "base"),
+		booleanError(record.requireQuestion, "requireQuestion"),
+		bodyError(record.body),
+	]);
+	if (error === undefined && icon !== undefined) {
+		return {
+			ok: true,
+			file: {
+				name: String(record.name).trim(),
+				description: String(record.description).trim(),
+				icon,
+				base: record.base === true,
+				requireQuestion: record.requireQuestion === true,
+				body: String(record.body).trim(),
+			},
+		};
 	}
-	const name = record.name.trim();
-	if (!name || name.length > STYLE_NAME_MAX_LENGTH) {
-		return { ok: false, error: `name must contain 1 to ${STYLE_NAME_MAX_LENGTH} characters` };
-	}
-	if (/[\r\n]/.test(name)) {
-		return { ok: false, error: "name must be a single line" };
-	}
-
-	if (typeof record.description !== "string") {
-		return { ok: false, error: "description must be a non-empty string" };
-	}
-	const description = record.description.trim();
-	if (!description || description.length > STYLE_DESCRIPTION_MAX_LENGTH) {
-		return { ok: false, error: `description must contain 1 to ${STYLE_DESCRIPTION_MAX_LENGTH} characters` };
-	}
-	if (/[\r\n]/.test(description)) {
-		return { ok: false, error: "description must be a single line" };
-	}
-
-	if (typeof record.icon !== "string" || !isStyleIcon(record.icon)) {
-		return { ok: false, error: `icon must be one of ${TEACHING_STYLE_ICONS.join(", ")}` };
-	}
-
-	if (record.base !== undefined && typeof record.base !== "boolean") {
-		return { ok: false, error: "base must be a boolean" };
-	}
-	if (record.requireQuestion !== undefined && typeof record.requireQuestion !== "boolean") {
-		return { ok: false, error: "requireQuestion must be a boolean" };
-	}
-
-	if (typeof record.body !== "string") {
-		return { ok: false, error: "body must be a string" };
-	}
-	const body = record.body.trim();
-	if (utf8ByteLength(body) > STYLE_BODY_MAX_BYTES) {
-		return { ok: false, error: `body must not exceed ${STYLE_BODY_MAX_BYTES} bytes` };
-	}
-
-	return {
-		ok: true,
-		file: {
-			name,
-			description,
-			icon: record.icon,
-			base: record.base ?? false,
-			requireQuestion: record.requireQuestion ?? false,
-			body,
-		},
-	};
+	return { ok: false, error: error ?? iconMessage };
 }
 
 /** Build an "Imported" user style when any legacy teacher pedagogy
