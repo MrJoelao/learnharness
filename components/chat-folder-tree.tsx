@@ -153,16 +153,14 @@ export function getFolderPathString(folderId: string | null, folders: ChatFolder
 	return parts.length > 0 ? parts.join(" / ") : null;
 }
 
-/** Indentation metrics for outline list alignment (following Apple Finder & Carbon design guidelines).
- *  Base left padding is 8px.
- *  Each deeper depth adds 16px.
+/** Indentation metrics for outline list alignment.
  *  A folder row's name starts after its icon (size-4 = 16px) and name margin (ml-1.5 = 6px),
- *  so child rows (chats, empty placeholder, rename rows) use the same 22px offset from
- *  the folder's base indentation and their text lines up with the folder name.
+ *  i.e. 22px from the folder's base indentation. Each depth steps by that same 22px, so a
+ *  nested folder's icon and a child chat's text both start exactly under the parent's name.
  */
 export const TREE_BASE_INDENT = 8;
-export const TREE_INDENT_PER_LEVEL = 16;
 export const TREE_CHAT_OFFSET = 22;
+export const TREE_INDENT_PER_LEVEL = TREE_CHAT_OFFSET;
 
 export function folderPaddingLeft(depth: number): number {
 	return TREE_BASE_INDENT + depth * TREE_INDENT_PER_LEVEL;
@@ -254,6 +252,8 @@ export function RenameFolderRow({
 	);
 }
 
+const DOUBLE_CLICK_UNDO_MS = 500;
+
 /** One folder row: click or Enter/Space toggles and selects, double-click renames, actions in hover. */
 export function ChatFolderRow({
 	folder,
@@ -297,9 +297,13 @@ export function ChatFolderRow({
 	dragging?: boolean;
 }) {
 	const { appearance: { compactSessionList: compact } } = useAppearance();
+	// Set by the click that toggled this row; a double-click undoes that toggle only if it is recent.
+	const toggledAtRef = useRef<number | null>(null);
 	return (
 		<div
+			role="button"
 			tabIndex={0}
+			aria-label={`Folder ${folder.name}`}
 			data-testid={`folder-row-${folder.id}`}
 			data-folder-id={folder.id}
 			data-drop-inside={dropIndicator === "inside" ? "true" : undefined}
@@ -315,19 +319,23 @@ export function ChatFolderRow({
 			onClick={(e) => {
 				// Only the first click of a double-click toggles and selects; the
 				// second click (detail 2) is undone by onDoubleClick.
-				if (e.detail !== 1) return;
+				if (e.detail > 1) return;
+				toggledAtRef.current = Date.now();
 				onToggle();
 				onSelect?.();
 			}}
 			onDoubleClick={
 				onRename
 					? () => {
-						onToggle();
+						const toggledAt = toggledAtRef.current;
+						toggledAtRef.current = null;
+						if (toggledAt !== null && Date.now() - toggledAt <= DOUBLE_CLICK_UNDO_MS) onToggle();
 						onRename();
 					}
 					: undefined
 			}
 			onKeyDown={(e) => {
+				if (e.target !== e.currentTarget) return;
 				if (e.key === "ArrowRight") {
 					if (!isOpen) {
 						e.preventDefault();
@@ -1094,10 +1102,26 @@ export function ArchiveView({
 		return (
 			<div key={folder.id} data-testid={`archive-folder-${folder.id}`} className="relative">
 				<div
-					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground"
+					role="button"
+					tabIndex={0}
+					aria-label={`Folder ${folder.name}`}
+					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 					aria-expanded={open}
 					onClick={() => onToggleFolder(folder.id)}
+					onKeyDown={(e) => {
+						if (e.target !== e.currentTarget) return;
+						if (e.key === "Enter" || e.key === " ") {
+							e.preventDefault();
+							onToggleFolder(folder.id);
+						} else if (e.key === "ArrowRight" && !open) {
+							e.preventDefault();
+							onToggleFolder(folder.id);
+						} else if (e.key === "ArrowLeft" && open) {
+							e.preventDefault();
+							onToggleFolder(folder.id);
+						}
+					}}
 					onContextMenu={onContextMenuFolder ? (e) => onContextMenuFolder(e, folder) : undefined}
 				>
 					<span
