@@ -73,11 +73,12 @@ function writeChat(record: StoredChatWithSideResume, requireAtomic = false): voi
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
 
+const BRANCH_ORIGIN_KEYS = ["chatId", "messageId", "title", "preview"] as const;
+
 function validBranchOrigin(value: unknown): value is BranchOrigin {
-	const origin = value as Partial<Record<keyof BranchOrigin, unknown>> | null;
-	return typeof origin === "object" && origin !== null
-		&& typeof origin.chatId === "string" && typeof origin.messageId === "string"
-		&& typeof origin.title === "string" && typeof origin.preview === "string";
+	if (typeof value !== "object" || value === null) return false;
+	const origin = value as Record<string, unknown>;
+	return BRANCH_ORIGIN_KEYS.every((key) => typeof origin[key] === "string");
 }
 
 function getStoredChat(id: string): StoredChatWithSideResume | null {

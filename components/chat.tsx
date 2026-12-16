@@ -659,7 +659,7 @@ export function Chat({
 		const forkedText = takeForkSend(chatId);
 		const forked = trailingLearnerMessage(messages);
 		if (forkedText !== null && forked && !isArchived) {
-			void editMessage(forked.id, forkedText, forked.images).then((failure) => { if (failure) setPreparationError(failure); });
+			resendForked(forked, forkedText);
 		} else if (forked && branchedFrom && !isArchived && !turnInFlight) {
 			// The hand-off was lost: offer the unsent message instead of leaving the fork silent.
 			setUnsentFork(forked);
@@ -1235,6 +1235,9 @@ export function Chat({
 		if (failure === null) composerInputRef.current?.focus();
 		return failure;
 	};
+	const resendForked = (forked: NonNullable<typeof unsentFork>, text: string) => {
+		void editMessage(forked.id, text, forked.images).then((failure) => { if (failure) setPreparationError(failure); });
+	};
 	const [branching, setBranching] = useState(false);
 	/** Copy the session into a new one and open it. With `editedText` the copy ends
 	 * on that learner message; the new session sends it on open. Resolves to the failure. */
@@ -1256,6 +1259,14 @@ export function Chat({
 		const failure = await postBranch(messageId);
 		if (failure) setPreparationError(failure);
 		setBranching(false);
+	};
+	const messageActions = (m: (typeof messages)[number]) => {
+		if (isArchived || !rewindable.has(m.id)) return undefined;
+		return {
+			edit: (text: string) => editMessage(m.id, text, imagesOfParts(m.parts)),
+			remove: () => deleteMessage(m.id),
+			fork: (text: string) => postBranch(m.id, text),
+		};
 	};
 	const renderSideEntry = (sourceMessageId?: string, stepId?: string) => {
 		if (!sourceMessageId) return null;
@@ -2114,11 +2125,7 @@ export function Chat({
 											older={mi < newestTurnFrom}
 											hasFollowing={mi < messages.length - 1}
 											locked={cutLocked}
-											actions={!isArchived && rewindable.has(m.id) ? {
-												edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
-												remove: () => deleteMessage(m.id),
-												fork: (text) => postBranch(m.id, text),
-											} : undefined}
+											actions={messageActions(m)}
 										/>
 									) : (
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
@@ -2301,7 +2308,7 @@ export function Chat({
 						{unsentFork && !busy && messages.at(-1)?.id === unsentFork.id && (
 							<p data-testid="fork-unsent" className="flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground">
 								This branch has an unsent message.
-								<Button type="button" size="xs" disabled={cutLocked} onClick={() => { setUnsentFork(null); void editMessage(unsentFork.id, unsentFork.text, unsentFork.images).then((failure) => { if (failure) setPreparationError(failure); }); }}>Send</Button>
+								<Button type="button" size="xs" disabled={cutLocked} onClick={() => { setUnsentFork(null); resendForked(unsentFork, unsentFork.text); }}>Send</Button>
 							</p>
 						)}
 						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
