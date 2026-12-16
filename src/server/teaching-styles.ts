@@ -129,8 +129,8 @@ export function teachingStyleRefFor(id: string): TeachingStyleRef | null {
  * file each turn, like its body. Old snapshots without the field read false. */
 export function teachingStyleRequiresQuestion(ref: TeachingStyleRef | undefined): boolean {
 	if (ref?.body !== undefined) return ref.requireQuestion ?? false;
-	if (ref && isBuiltinStyleId(ref.id)) return resolveBuiltinStyle(ref.id)!.requireQuestion;
-	return false;
+	const id = ref && isBuiltinStyleId(ref.id) ? ref.id : DEFAULT_STYLE_ID;
+	return resolveBuiltinStyle(id)!.requireQuestion;
 }
 
 /** The teacher prompt body for a session record. Read every turn. Absent

@@ -168,7 +168,7 @@ describe("/api/styles routes", () => {
 
 		const res = await getStyles();
 		assert.equal(res.status, 200);
-		const data = (await res.json()) as { styles: Array<{ id: string; name: string; builtin: boolean }> };
+		const data = (await res.json()) as { styles: Array<{ id: string; name: string; builtin: boolean; requireQuestion: boolean }> };
 		assert.deepEqual(
 			data.styles.slice(0, 3).map((s) => ({ id: s.id, builtin: s.builtin })),
 			[
@@ -178,10 +178,10 @@ describe("/api/styles routes", () => {
 			],
 		);
 		assert.deepEqual(
-			data.styles.slice(3).map((s) => ({ name: s.name, builtin: s.builtin })),
+			data.styles.slice(3).map((s) => ({ name: s.name, builtin: s.builtin, requireQuestion: s.requireQuestion })),
 			[
-				{ name: "Alpha", builtin: false },
-				{ name: "Zebra", builtin: false },
+				{ name: "Alpha", builtin: false, requireQuestion: false },
+				{ name: "Zebra", builtin: false, requireQuestion: false },
 			],
 		);
 	});

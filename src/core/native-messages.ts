@@ -298,7 +298,7 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 
 /** The hidden second request when a lesson ends on plain text without its
  *  owed check: model-facing scaffolding only. No view case renders it. */
-export const CHECK_CONTINUATION_TEXT = "Continue: end this lesson by calling quiz or explain.";
+export const CHECK_CONTINUATION_TEXT = "Continue: pose the graded question this step owes by calling quiz or explain.";
 
 export function newCheckContinuationMessage(): LhMarkerMessage {
 	return {
@@ -1049,9 +1049,9 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "user") return "learner";
 	if (message.role === "system" || message.role === "assistant") return "neutral";
 	if (message.role === "custom") {
-		if (["probe-handoff", "check-continuation", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
+		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
 		if (["practice-thinking", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told"].includes(message.customType) ? "neutral" : "unrecognizable";
+		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told", "check-continuation"].includes(message.customType) ? "neutral" : "unrecognizable";
 	}
 	if (message.role === "toolResult") {
 		const pluginAnswer = readPluginQuestionAnswer(message.details);

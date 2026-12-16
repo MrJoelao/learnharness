@@ -292,14 +292,14 @@ describe("chat handler wiring", () => {
 	it("continues a lesson that stops on plain text once, hidden, then accepts the quiz the continuation calls", async () => {
 		const result = await guidedTurn([fauxAssistantMessage(lesson), fauxAssistantMessage([check("ready")], { stopReason: "toolUse" })], { answer: { correct: false } });
 		assert.equal(result.requests.length, 2, "exactly one continuation request");
-		assert.match(JSON.stringify(result.requests[1]), /Continue: end this lesson by calling quiz or explain\./);
+		assert.match(JSON.stringify(result.requests[1]), /Continue: pose the graded question this step owes by calling quiz or explain\./);
 		assert.equal(result.last?.role, "assistant");
 		assert.equal(result.last.stopReason, "toolUse");
 		assert.doesNotMatch(JSON.stringify(result.last), /without posing its check question/);
 		assert.ok(result.messages.some(message => message.role === "assistant" && JSON.stringify(message.content).includes("Una rotazione")), "the first prose stays delivered");
 		const continuation = result.messages.find(message => (message as { customType?: string }).customType === "check-continuation") as { display?: boolean } | undefined;
 		assert.equal(continuation?.display, false);
-		assert.doesNotMatch(JSON.stringify(projectView(result.messages)), /Continue: end this lesson/);
+		assert.doesNotMatch(JSON.stringify(projectView(result.messages)), /Continue: pose the graded question/);
 	});
 
 	it("ends the lesson that should follow the plan when it stops on plain text", async () => {
@@ -339,7 +339,8 @@ describe("chat handler wiring", () => {
 		assert.equal(teachingStyleRequiresQuestion({ id: "guided-lesson", name: "x" }), true);
 		assert.equal(teachingStyleRequiresQuestion({ id: "user-old-0001", name: "x", body: "old snapshot" }), false);
 		assert.equal(teachingStyleRequiresQuestion({ id: "user-new-0001", name: "x", body: "new snapshot", requireQuestion: true }), true);
-		assert.equal(teachingStyleRequiresQuestion(undefined), false);
+		assert.equal(teachingStyleRequiresQuestion(undefined), true, "no record style reads as Socratic, like its body");
+		assert.equal(teachingStyleRequiresQuestion({ id: "stale-builtin-id", name: "x" }), true, "stale built-in id reads as Socratic, like its body");
 	});
 
 	it("passes the session style body to the teacher", async () => {
