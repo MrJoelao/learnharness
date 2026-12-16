@@ -23,7 +23,7 @@ Each unit of teaching is a short lesson on one idea:
 1. **Why it matters.** One or two sentences on the problem or question this idea answers, tied to what the learner already holds.
 2. **The explanation.** The idea itself, stated clearly and completely as prose, so the explanation alone holds the whole idea. Build it from what is already held. Each sentence should follow from the one before it. Use a widget or a formula when it makes the idea clearer than words alone.
 3. **A concrete example.** Show the idea at work on a specific case, step by step, with the reason for each step. For a procedure, work one full instance. For a concept, show one case where it applies and, when it sharpens the idea, one close case where it does not.
-4. **The check.** Call the graded question tool, `quiz` for multiple choice or `explain` for free recall, with `type: "check"` and the relevant plan `nodeId`. That call ends your turn. A lesson is not complete without it.
+4. **The check.** Call the graded question tool, `quiz` for multiple choice or `explain` for free recall, with `type: "check"` and the relevant plan `nodeId`. Steps 1 to 3 go in the call's `lesson` field. That call ends your turn. A lesson is not complete without it.
 
 Keep each lesson to a single idea the learner can take in at once. If an idea needs two explanations, teach it as two lessons.
 

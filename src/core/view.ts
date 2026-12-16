@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, callProse, failedOutputCallIds, LESSON_QUESTION_TOOLS, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -159,6 +159,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			outputErrors.set(message.toolCallId, message);
 		}
 	}
+	// A rejected question never reached the learner, so neither did its lesson.
+	const failedCalls = failedOutputCallIds(messages);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -255,7 +257,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
 			let fencesBefore = 0;
 			for (const [contentIndex, block] of assistant.content.entries()) {
-				const blockText = block.type === "text" ? block.text : sendToUserText(block);
+				const blockText = block.type === "text" ? block.text : callProse(block);
 				const blockFences = blockText?.includes("widget-spec") ? messageWidgetFences([block]).length : 0;
 				const widgetSource = blockFences > 0 ? { widgetSource: { messageTimestamp: assistant.timestamp, fenceOffset: fencesBefore } } : {};
 				fencesBefore += blockFences;
@@ -280,6 +282,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
 					}
+					if ((LESSON_QUESTION_TOOLS as readonly string[]).includes(block.name)) {
+						const lesson = callProse(block);
+						if (lesson !== undefined && !failedCalls.has(block.id) && part.state !== "output-error") {
+							rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: lesson, state: "done", ...widgetSource });
+						}
+					}
 					if (block.name === SEND_TO_USER_TOOL) {
 						// Failed/aborted generations never execute their calls;
 						// the provider error/abort UI already owns that outcome.
@@ -289,7 +297,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						if (part.state === "output-error") {
 							rest.push(part);
 						} else {
-							const text = sendToUserText(block);
+							const text = callProse(block);
 							if (text !== undefined) {
 								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done", ...widgetSource });
 							}
