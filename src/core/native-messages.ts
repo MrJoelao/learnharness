@@ -77,6 +77,7 @@ export interface LhMarkerMessage {
 	customType:
 		| "graph-context"
 		| "probe-handoff"
+		| "check-continuation"
 		| "subagent-steer"
 		| "subagent-abort"
 		| "plan-block"
@@ -265,13 +266,14 @@ export function newAnswerResult(
 	toolCallId: string,
 	toolName: string,
 	answer: unknown,
+	next?: string,
 ): LhMessage & ToolResultMessage {
 	return {
 		id: newMessageId(),
 		role: "toolResult",
 		toolCallId,
 		toolName,
-		content: nativeAnswerContent(JSON.stringify(compactAnswerForModel(answer as QuestionAnswerData)), (answer as QuestionAnswerData).images),
+		content: nativeAnswerContent(JSON.stringify({ ...compactAnswerForModel(answer as QuestionAnswerData), ...(next ? { next } : {}) }), (answer as QuestionAnswerData).images),
 		// 0.87.1 narrowed ToolResultMessage.details to JsonRepresentation —
 		// our payloads are JSON-safe answer structures, so the cast is honest.
 		details: answer as ToolResultMessage["details"],
@@ -290,6 +292,22 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 		content: HANDOFF_TEXT,
 		display: true,
 		details: { chatId },
+		timestamp: Date.now(),
+	};
+}
+
+/** The hidden second request when a lesson ends on plain text without its
+ *  owed check: model-facing scaffolding only. No view case renders it. */
+export const CHECK_CONTINUATION_TEXT = "Continue: pose the graded question this step owes by calling quiz or explain.";
+
+export function newCheckContinuationMessage(): LhMarkerMessage {
+	return {
+		id: newMessageId(),
+		role: "custom",
+		customType: "check-continuation",
+		content: CHECK_CONTINUATION_TEXT,
+		display: false,
+		details: null,
 		timestamp: Date.now(),
 	};
 }
@@ -1027,30 +1045,52 @@ export type RequestCause = "foreground" | "background";
 export type ReconstructedCause = RequestCause | "ambiguous";
 export type NativeInputCause = "learner" | "automatic" | "neutral" | "unrecognizable";
 /** Native causes only: flattened user roles, IDs' prefixes and prose confer no permission. */
+const CUSTOM_CAUSES = new Map<string, NativeInputCause>([
+	["probe-handoff", "automatic"],
+	["subagent-steer", "automatic"],
+	["subagent-abort", "automatic"],
+	["practice-thinking", "learner"],
+	["plugin-problem-submission", "learner"],
+	["practice-next", "learner"],
+	["graph-context", "neutral"],
+	["plan-block", "neutral"],
+	["problem-dismissed", "neutral"],
+	["compaction", "neutral"],
+	["side-question", "neutral"],
+	["side-question-told", "neutral"],
+	["check-continuation", "neutral"],
+]);
+
+function hasAnswerShape(details: Partial<QuestionAnswerData>): boolean {
+	const fields = typeof details.questionText === "string" && typeof details.dontKnow === "boolean";
+	return ["quiz", "ask", "explain"].includes(details.kind ?? "") && fields && Array.isArray(details.answers) && typeof details.answeredAt === "string";
+}
+
+function questionAnswerCause(message: ToolResultMessage, history: readonly AgentMessage[]): NativeInputCause {
+	if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError) return "neutral";
+	if (message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
+	const details = message.details as Partial<QuestionAnswerData>;
+	if (!hasAnswerShape(details)) return "unrecognizable";
+	const calls = history.flatMap((m) => m.role === "assistant" ? m.content.filter((b) => b.type === "toolCall" && b.id === message.toolCallId) : []);
+	return calls.length === 1 && calls[0]?.type === "toolCall" && calls[0].name === message.toolName ? "learner" : "unrecognizable";
+}
+
+function toolResultCause(message: ToolResultMessage, history: readonly AgentMessage[]): NativeInputCause {
+	if (readPluginQuestionAnswer(message.details)) {
+		return pluginQuestionCallsOf(history as readonly LhMessage[]).some(call => call.annotation.status === "posed" && pluginQuestionResultMatches(message as LhMessage, call.occurrence, call.annotation)) ? "learner" : "unrecognizable";
+	}
+	if (readPluginQuestionCancellation(message.details)) return "neutral";
+	if (message.isError && (message.details as { questionRecovery?: unknown } | null)?.questionRecovery === true) {
+		return questionCallsOf(history as readonly LhMessage[]).some(call => call.status === "malformed" && call.toolCallId === message.toolCallId && call.tool === message.toolName) ? "learner" : "unrecognizable";
+	}
+	return questionAnswerCause(message, history);
+}
+
 export function nativeInputCause(message: AgentMessage, history: readonly AgentMessage[]): NativeInputCause {
+	if (message.role === "toolResult") return toolResultCause(message, history);
+	if (message.role === "custom") return CUSTOM_CAUSES.get(message.customType) ?? "unrecognizable";
 	if (message.role === "user") return "learner";
-	if (message.role === "system" || message.role === "assistant") return "neutral";
-	if (message.role === "custom") {
-		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
-		if (["practice-thinking", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told"].includes(message.customType) ? "neutral" : "unrecognizable";
-	}
-	if (message.role === "toolResult") {
-		const pluginAnswer = readPluginQuestionAnswer(message.details);
-		if (pluginAnswer) {
-			return pluginQuestionCallsOf(history as readonly LhMessage[]).some(call => call.annotation.status === "posed" && pluginQuestionResultMatches(message as LhMessage, call.occurrence, call.annotation)) ? "learner" : "unrecognizable";
-		}
-		if (readPluginQuestionCancellation(message.details)) return "neutral";
-		if (message.isError && (message.details as { questionRecovery?: unknown } | null)?.questionRecovery === true) {
-			return questionCallsOf(history as readonly LhMessage[]).some(call => call.status === "malformed" && call.toolCallId === message.toolCallId && call.tool === message.toolName) ? "learner" : "unrecognizable";
-		}
-		if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError || message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
-		const details = message.details as Partial<QuestionAnswerData>;
-		if (!["quiz", "ask", "explain"].includes(details.kind ?? "") || typeof details.questionText !== "string" || typeof details.dontKnow !== "boolean" || !Array.isArray(details.answers) || typeof details.answeredAt !== "string") return "unrecognizable";
-		const calls = history.flatMap((m) => m.role === "assistant" ? m.content.filter((b) => b.type === "toolCall" && b.id === message.toolCallId) : []);
-		return calls.length === 1 && calls[0]?.type === "toolCall" && calls[0].name === message.toolName ? "learner" : "unrecognizable";
-	}
-	return "unrecognizable";
+	return message.role === "system" || message.role === "assistant" ? "neutral" : "unrecognizable";
 }
 /** Full persisted native record, including pre-compaction causes. Never guessed foreground. */
 export function reconstructRequestCause(messages: readonly LhMessage[]): ReconstructedCause {

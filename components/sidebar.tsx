@@ -16,7 +16,6 @@ import {
 	SearchIcon,
 	SettingsIcon,
 	XIcon,
-	ChevronRightIcon,
 	FolderIcon,
 	FolderOpenIcon,
 	MoreVerticalIcon,
@@ -66,7 +65,7 @@ import {
 	type MoveTargetItem,
 	type OrganizationFeedback,
 } from "@/components/chat-organization-interactions";
-import { ChatFolderTree, ArchiveView, getChatFolderChain, getFolderChatCount, getAncestorFolderIds } from "@/components/chat-folder-tree";
+import { ChatFolderTree, ArchiveView, getChatFolderChain, getFolderChatCount, getAncestorFolderIds, folderPaddingLeft } from "@/components/chat-folder-tree";
 import { kbdEventForAction, bindingForAction, formatBinding } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
@@ -412,6 +411,7 @@ export function SessionRow({
 	chat,
 	active,
 	onOpen,
+	onRename,
 	kbdSelected = false,
 	onContextMenu,
 	folderPath,
@@ -420,6 +420,8 @@ export function SessionRow({
 	chat: SessionRowItem;
 	active: boolean;
 	onOpen: () => void;
+	/** Double-click starts the inline rename. */
+	onRename?: () => void;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
 	 *  visually distinct from the active session, which stays filled. */
 	kbdSelected?: boolean;
@@ -436,7 +438,11 @@ export function SessionRow({
 	return (
 		<button
 			type="button"
-			onClick={onOpen}
+			onClick={(e) => {
+				if (e.detail > 1) return;
+				onOpen();
+			}}
+			onDoubleClick={onRename}
 			onContextMenu={onContextMenu}
 			data-session-id={chat.id}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
@@ -1440,47 +1446,45 @@ export function SessionsSidebar({
 		const count = getFolderChatCount(folder.id, archivedFolders, archivedChats);
 		const childFolders = archivedFolders.filter((f) => f.parentId === folder.id);
 		const hasChildFolders = childFolders.length > 0;
+		const selectFolder = () => {
+			router.push(`/archive?folder=${folder.id}`);
+			window.dispatchEvent(
+				new CustomEvent("lh:archive-select-folder", { detail: { folderId: folder.id } }),
+			);
+			if (hasChildFolders) toggleFolder(folder.id);
+		};
 
 		return (
 			<div key={folder.id} data-testid={`sidebar-archive-folder-${folder.id}`} className="relative">
 				<div
+					role="button"
+					tabIndex={0}
+					aria-label={`Folder ${folder.name}`}
+					aria-expanded={hasChildFolders ? open : undefined}
 					className={cn(
-						"group flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 transition-colors hover:bg-accent/60 cursor-pointer select-none",
+						"group flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 transition-colors hover:bg-accent/60 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
 						isSelected ? "bg-accent text-foreground font-semibold" : "text-muted-foreground hover:text-foreground",
 					)}
-					style={{ paddingLeft: `${8 + depth * 14}px` }}
-					onClick={() => {
-						router.push(`/archive?folder=${folder.id}`);
-						window.dispatchEvent(
-							new CustomEvent("lh:archive-select-folder", { detail: { folderId: folder.id } }),
-						);
+					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
+					onClick={(e) => {
+						if (e.detail > 1) return;
+						selectFolder();
+					}}
+					onKeyDown={(e) => {
+						if (e.target !== e.currentTarget) return;
+						if (e.key === "Enter" || e.key === " ") {
+							e.preventDefault();
+							selectFolder();
+						} else if (e.key === "ArrowRight" && hasChildFolders && !open) {
+							e.preventDefault();
+							toggleFolder(folder.id);
+						} else if (e.key === "ArrowLeft" && hasChildFolders && open) {
+							e.preventDefault();
+							toggleFolder(folder.id);
+						}
 					}}
 					onContextMenu={(e) => openFolderContext(e, folder)}
 				>
-					{hasChildFolders ? (
-						<button
-							type="button"
-							aria-expanded={open}
-							aria-label={`${open ? "Collapse" : "Expand"} folder ${folder.name}`}
-							data-testid={`sidebar-archive-folder-toggle-${folder.id}`}
-							onClick={(e) => {
-								e.stopPropagation();
-								toggleFolder(folder.id);
-							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 hover:text-foreground"
-						>
-							<ChevronRightIcon
-								className={cn("size-3.5 transition-transform duration-(--lh-duration)", open && "rotate-90")}
-							/>
-						</button>
-					) : (
-						<span
-							data-testid={`sidebar-archive-folder-spacer-${folder.id}`}
-							className="size-4 shrink-0"
-							aria-hidden="true"
-						/>
-					)}
-
 					<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
 						{open ? <FolderOpenIcon className="size-3.5" /> : <FolderIcon className="size-3.5" />}
 					</span>
@@ -1779,6 +1783,8 @@ export function SessionsSidebar({
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
 							onSelectFolder={setSelectedFolderId}
+							onRenameFolder={setRenamingFolderId}
+							onRenameChat={setRenamingId}
 							renamingId={renamingId}
 							onCommitRename={commitRename}
 							onCancelRename={() => setRenamingId(null)}

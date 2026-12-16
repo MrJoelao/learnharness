@@ -59,6 +59,8 @@ export interface ChatFolderTreeProps {
 	onFolderContextMenu?: (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => void;
 	selectedFolderId?: string | null;
 	onSelectFolder?: (folderId: string | null) => void;
+	onRenameFolder?: (folderId: string) => void;
+	onRenameChat?: (chatId: string) => void;
 	renamingId?: string | null;
 	onCommitRename?: (id: string, next: string) => void;
 	onCancelRename?: () => void;
@@ -151,16 +153,14 @@ export function getFolderPathString(folderId: string | null, folders: ChatFolder
 	return parts.length > 0 ? parts.join(" / ") : null;
 }
 
-/** Indentation metrics for outline list alignment (following Apple Finder & Carbon design guidelines).
- *  Base left padding is 8px.
- *  Each deeper depth adds 16px.
- *  Sessions inside a folder start offset by 32px from the folder's base indentation,
- *  aligning the session title cleanly under the folder title and avoiding the
- *  paradox where child sessions appeared to the left of parent folder text.
+/** Indentation metrics for outline list alignment.
+ *  A folder row's name starts after its icon (size-4 = 16px) and name margin (ml-1.5 = 6px),
+ *  i.e. 22px from the folder's base indentation. Each depth steps by that same 22px, so a
+ *  nested folder's icon and a child chat's text both start exactly under the parent's name.
  */
 export const TREE_BASE_INDENT = 8;
-export const TREE_INDENT_PER_LEVEL = 16;
-export const TREE_CHAT_OFFSET = 32;
+export const TREE_CHAT_OFFSET = 22;
+export const TREE_INDENT_PER_LEVEL = TREE_CHAT_OFFSET;
 
 export function folderPaddingLeft(depth: number): number {
 	return TREE_BASE_INDENT + depth * TREE_INDENT_PER_LEVEL;
@@ -174,11 +174,13 @@ export function chatPaddingLeft(depth: number): number {
 export function RenameFolderRow({
 	folder,
 	depth,
+	isOpen,
 	onCommit,
 	onCancel,
 }: {
 	folder: ChatFolder;
 	depth: number;
+	isOpen: boolean;
 	onCommit: (next: string) => void;
 	onCancel: () => void;
 }) {
@@ -219,13 +221,13 @@ export function RenameFolderRow({
 			className="relative mb-0.5 flex w-full items-center rounded-lg bg-accent/40 py-1.5 pr-2"
 			style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 		>
-			{/* Spacer matching the chevron button footprint (size-4 = 16px) + gap-1 (4px) + folder icon (16px) */}
-			<div className="flex items-center gap-1 shrink-0" aria-hidden="true">
-				<span className="size-4 shrink-0" />
-				<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-					<FolderIcon className="size-3.5" />
-				</span>
-			</div>
+			<span
+				data-testid={`folder-rename-icon-${folder.id}`}
+				className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+				aria-hidden="true"
+			>
+				{isOpen ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
+			</span>
 			<input
 				ref={inputRef}
 				value={draft}
@@ -250,7 +252,7 @@ export function RenameFolderRow({
 	);
 }
 
-/** One accessible folder row with expand/collapse, icon, name, count, and actions. */
+/** One folder row: click or Enter/Space toggles and selects, double-click renames, actions in hover. */
 export function ChatFolderRow({
 	folder,
 	depth,
@@ -259,6 +261,7 @@ export function ChatFolderRow({
 	selected,
 	onToggle,
 	onSelect,
+	onRename,
 	onNewSession,
 	onContextMenu,
 	onOpenOptions,
@@ -278,6 +281,7 @@ export function ChatFolderRow({
 	selected?: boolean;
 	onToggle: () => void;
 	onSelect?: () => void;
+	onRename?: () => void;
 	onNewSession?: () => void;
 	onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
 	onOpenOptions?: (e: React.MouseEvent<HTMLButtonElement>) => void;
@@ -291,9 +295,13 @@ export function ChatFolderRow({
 	dragging?: boolean;
 }) {
 	const { appearance: { compactSessionList: compact } } = useAppearance();
+	// True only while the row's own click has toggled; any action-button click clears it first.
+	const toggledByRowClickRef = useRef(false);
 	return (
 		<div
+			role="button"
 			tabIndex={0}
+			aria-label={`Folder ${folder.name}`}
 			data-testid={`folder-row-${folder.id}`}
 			data-folder-id={folder.id}
 			data-drop-inside={dropIndicator === "inside" ? "true" : undefined}
@@ -304,9 +312,27 @@ export function ChatFolderRow({
 			onDragOver={onDragOver}
 			onDragLeave={onDragLeave}
 			onDrop={onDrop}
+			aria-expanded={isOpen}
 			onContextMenu={onContextMenu}
-			onClick={onSelect}
+			onClick={(e) => {
+				// Only the first click of a double-click toggles and selects; the
+				// second click (detail 2) is undone by onDoubleClick.
+				if (e.detail > 1) return;
+				onToggle();
+				onSelect?.();
+				toggledByRowClickRef.current = true;
+			}}
+			onDoubleClick={
+				onRename
+					? () => {
+						if (toggledByRowClickRef.current) onToggle();
+						toggledByRowClickRef.current = false;
+						onRename();
+					}
+					: undefined
+			}
 			onKeyDown={(e) => {
+				if (e.target !== e.currentTarget) return;
 				if (e.key === "ArrowRight") {
 					if (!isOpen) {
 						e.preventDefault();
@@ -319,6 +345,7 @@ export function ChatFolderRow({
 					}
 				} else if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
+					onToggle();
 					onSelect?.();
 				}
 			}}
@@ -333,29 +360,13 @@ export function ChatFolderRow({
 			)}
 			style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 		>
-			<div className="flex items-center gap-1 shrink-0">
-				<button
-					type="button"
-					aria-expanded={isOpen}
-					aria-label={`${isOpen ? "Collapse" : "Expand"} folder ${folder.name}`}
-					data-testid={`folder-toggle-${folder.id}`}
-					onClick={(e) => {
-						e.stopPropagation();
-						onToggle();
-					}}
-					className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-				>
-					<ChevronRightIcon className={cn("size-3.5 transition-transform duration-(--lh-duration)", isOpen && "rotate-90")} />
-				</button>
-
-				<span
-					data-testid={`folder-icon-${folder.id}`}
-					className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
-					aria-hidden="true"
-				>
-					{isOpen ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
-				</span>
-			</div>
+			<span
+				data-testid={`folder-icon-${folder.id}`}
+				className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+				aria-hidden="true"
+			>
+				{isOpen ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
+			</span>
 
 			<span className={cn("min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground ml-1.5", compact ? "font-ui" : "font-prose")}>
 				{folder.name}
@@ -371,7 +382,10 @@ export function ChatFolderRow({
 				</span>
 
 				{(onNewSession || onOpenOptions) && (
-					<div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+					<div
+						className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+						onDoubleClick={(e) => e.stopPropagation()}
+					>
 						{onNewSession && (
 							<button
 								type="button"
@@ -379,6 +393,7 @@ export function ChatFolderRow({
 								aria-label={`New session in ${folder.name}`}
 								onClick={(e) => {
 									e.stopPropagation();
+									toggledByRowClickRef.current = false;
 									onNewSession();
 								}}
 								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
@@ -394,6 +409,7 @@ export function ChatFolderRow({
 								aria-label={`Options for folder ${folder.name}`}
 								onClick={(e) => {
 									e.stopPropagation();
+									toggledByRowClickRef.current = false;
 									onOpenOptions(e);
 								}}
 								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
@@ -478,6 +494,8 @@ export function ChatFolderTree({
 	onFolderContextMenu,
 	selectedFolderId,
 	onSelectFolder,
+	onRenameFolder,
+	onRenameChat,
 	renamingId,
 	onCommitRename,
 	onCancelRename,
@@ -869,6 +887,7 @@ export function ChatFolderTree({
 						active={isActive}
 						kbdSelected={isKbd}
 						onOpen={() => onSelectChat(item.id)}
+						onRename={onRenameChat ? () => onRenameChat(item.id) : undefined}
 						onContextMenu={onContextMenuChat ? (e) => onContextMenuChat(e, item) : undefined}
 						folderPath={isSearch ? getFolderPathString(item.folderId, folders) : undefined}
 						style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
@@ -916,6 +935,7 @@ export function ChatFolderTree({
 					<RenameFolderRow
 						folder={folder}
 						depth={depth}
+						isOpen={open}
 						onCommit={(next) => onCommitFolderRename?.(folder.id, next)}
 						onCancel={() => onCancelFolderRename?.()}
 					/>
@@ -930,6 +950,7 @@ export function ChatFolderTree({
 						dragging={draggedItem?.id === folder.id}
 						onToggle={() => onToggleFolder(folder.id)}
 						onSelect={() => onSelectFolder?.(isSelected ? null : folder.id)}
+						onRename={onRenameFolder ? () => onRenameFolder(folder.id) : undefined}
 						onNewSession={onNewSessionInFolder ? () => onNewSessionInFolder(folder.id) : undefined}
 						onContextMenu={onFolderContextMenu ? (e) => onFolderContextMenu(e, folder) : undefined}
 						onOpenOptions={onFolderContextMenu ? (e) => onFolderContextMenu(e, folder) : undefined}
@@ -1080,30 +1101,37 @@ export function ArchiveView({
 		return (
 			<div key={folder.id} data-testid={`archive-folder-${folder.id}`} className="relative">
 				<div
-					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground"
+					role="button"
+					tabIndex={0}
+					aria-label={`Folder ${folder.name}`}
+					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
-					onClick={() => onToggleFolder(folder.id)}
+					aria-expanded={open}
+					onClick={(e) => {
+						if (e.detail > 1) return;
+						onToggleFolder(folder.id);
+					}}
+					onKeyDown={(e) => {
+						if (e.target !== e.currentTarget) return;
+						if (e.key === "Enter" || e.key === " ") {
+							e.preventDefault();
+							onToggleFolder(folder.id);
+						} else if (e.key === "ArrowRight" && !open) {
+							e.preventDefault();
+							onToggleFolder(folder.id);
+						} else if (e.key === "ArrowLeft" && open) {
+							e.preventDefault();
+							onToggleFolder(folder.id);
+						}
+					}}
 					onContextMenu={onContextMenuFolder ? (e) => onContextMenuFolder(e, folder) : undefined}
 				>
-					<div className="flex items-center gap-1 shrink-0">
-						<button
-							type="button"
-							aria-expanded={open}
-							aria-label={`${open ? "Collapse" : "Expand"} folder ${folder.name}`}
-							data-testid={`folder-toggle-${folder.id}`}
-							onClick={(e) => {
-								e.stopPropagation();
-								onToggleFolder(folder.id);
-							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-						>
-							<ChevronRightIcon className={cn("size-3.5 transition-transform duration-(--lh-duration)", open && "rotate-90")} />
-						</button>
-
-						<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
-							{open ? <FolderOpenIcon className="size-3.5" /> : <FolderIcon className="size-3.5" />}
-						</span>
-					</div>
+					<span
+						className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+						aria-hidden="true"
+					>
+						{open ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
+					</span>
 
 					<span className="min-w-0 flex-1 truncate font-prose text-sm font-medium leading-snug text-muted-foreground/90 ml-1.5">
 						{folder.name}

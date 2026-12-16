@@ -296,8 +296,38 @@ export function parseChatInput(input: unknown): ChatInput {
  * else 400s honestly instead of silently interrupting a question or
  * double-answering.
  */
+/** Told to the teacher with a graded answer while a question is still owed:
+ * the learner answered, so this turn continues to its next question. */
+export const NEXT_QUESTION_NOTE = "Continue in this same turn and end it by calling quiz or explain.";
+
+const GRADED_TOOLS = new Set(["quiz", "explain"]);
+
+type PlanShape = { nodes: ReadonlyArray<{ id: string }>; edges: ReadonlyArray<{ from: string }> };
+
+/** Some final plan node has had no graded question since the latest plan. */
+export function planLeavesUnchecked(messages: readonly LhMessage[], tree: PlanShape): boolean {
+	const checked = new Set<unknown>();
+	for (const message of messages) {
+		if (message.role === "toolResult" && message.toolName === "plan_init" && !message.isError) checked.clear();
+		if (message.role !== "assistant") continue;
+		for (const block of message.content) {
+			if (block.type === "toolCall" && GRADED_TOOLS.has(block.name)) checked.add((block.arguments as { nodeId?: unknown } | undefined)?.nodeId);
+		}
+	}
+	const hasSuccessor = new Set(tree.edges.map(edge => edge.from));
+	return tree.nodes.some(node => !hasSuccessor.has(node.id) && !checked.has(node.id));
+}
+
+/** The next-step note for a teacher's graded answer: a miss always owes a new
+ * question, a right answer owes one until the plan's final nodes are checked. */
+function answerNote(record: { messages: LhMessage[]; kind?: string; tree?: PlanShape }, tool: string, answer: QuestionAnswerData): string | undefined {
+	if (record.kind === "practice" || !GRADED_TOOLS.has(tool) || !record.tree?.nodes.length || answer.dismissed) return undefined;
+	const missed = answer.dontKnow || answer.correct === false;
+	return missed || planLeavesUnchecked(record.messages, record.tree) ? NEXT_QUESTION_NOTE : undefined;
+}
+
 export function inputAppends(
-	record: { messages: LhMessage[]; kind?: string },
+	record: { messages: LhMessage[]; kind?: string; tree?: PlanShape },
 	input: ChatInput,
 ): LhMessage[] {
 	assertPluginQuestionInputAllowed(record.messages, input);
@@ -314,7 +344,7 @@ export function inputAppends(
 			if (!pending || pending.toolCallId !== input.toolCallId) {
 				throw new ChatInputError("answer input targets no pending question call");
 			}
-			return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+			return [newAnswerResult(input.toolCallId, pending.tool, input.answer, answerNote(record, pending.tool, input.answer))];
 		}
 		case "continue":
 			return dismissalConclusion(record);

@@ -56,8 +56,8 @@ export function composeStyleBody(
 /** Metadata of every built-in style, in BUILTIN_STYLE_IDS order. */
 export function listBuiltinStyles(): TeachingStyleMeta[] {
 	return BUILTIN_STYLE_IDS.map((id) => {
-		const { name, description, icon } = readBuiltinStyleFile(id);
-		return { id, name, description, icon };
+		const { name, description, icon, requireQuestion } = readBuiltinStyleFile(id);
+		return { id, name, description, icon, requireQuestion };
 	});
 }
 
@@ -70,6 +70,7 @@ export function resolveBuiltinStyle(id: string, switches: Record<string, boolean
 		name: file.name,
 		description: file.description,
 		icon: file.icon,
+		requireQuestion: file.requireQuestion,
 		body: composeStyleBody(file, switches, sourceFragmentTexts(`styles/${id}`)),
 	};
 }
@@ -85,6 +86,7 @@ export function readBuiltinStyleSource(id: string): (TeachingStyleMeta & { base:
 		description: file.description,
 		icon: file.icon,
 		base: file.base,
+		requireQuestion: file.requireQuestion,
 		body: composeStyleBody({ base: false, body: file.body }, {}, sourceFragmentTexts(`styles/${id}`)),
 	};
 }

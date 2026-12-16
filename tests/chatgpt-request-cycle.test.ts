@@ -16,7 +16,7 @@ process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const { runPiTurn } = await import("../src/server/pi/ui-stream.ts");
 const { projectedContextTokens } = await import("../src/server/compaction.ts");
-import { newUserMessage, newNextMessage, newThinkingMessage, newAnswerResult, reconstructRequestCause, concludedByDismissalPair, type LhMessage } from "../src/core/native-messages.ts";
+import { newUserMessage, newNextMessage, newThinkingMessage, newAnswerResult, newCheckContinuationMessage, reconstructRequestCause, concludedByDismissalPair, type LhMessage } from "../src/core/native-messages.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -133,6 +133,25 @@ for (const where of ["lease", "payload"] as const) for (const staged of [false, 
   assert.equal(await r.cycle.admission, false);
  });
 }
+test("background denial still runs a check continuation as the foreground run that owed it", { timeout: 5000 }, async () => {
+ epoch++; revision++; background = false; cut = "lease"; leases = []; fetches = 0; toolFirst = false;
+ await refreshChatGPTModels([model]);
+ const messages: AgentMessage[] = [newUserMessage("Initial learner")];
+ const purpose = { background: false };
+ let settled = 0; let resolve!: () => void; const finished = new Promise<void>((done) => { resolve = done; });
+ const cycle = new ChatGPTRequestCycle({ initialMessages: messages, foregroundOwed: true, purpose, scopeCurrent: chatGPTScopeCurrent,
+  commitStaged: () => {}, restoreAutomatic: () => { throw new Error("continuation must not be restored as automatic"); } });
+ const engine = piEngineForSpec({ provider: "chatgpt", id: model.id }, () => purpose.background, cycle);
+ const agent = createTeacherAgent(undefined, { engine, messages, chatId: "scratch-native-session", tools: {}, callPurpose: purpose, requestCycle: cycle, onUsage: () => {} });
+ agent.steer(newCheckContinuationMessage());
+ const handle = runPiTurn({ agent, requestCycle: cycle, onFinish: () => { settled++; resolve(); } });
+ const wire = await new Response(handle.subscribe()).text();
+ await finished;
+ assert.deepEqual(leases, [false]);
+ assert.equal(fetches, 1);
+ assert.equal(settled, 1);
+ assert(!wire.includes('"stopReason":"error"'));
+});
 test("initial automatic denial without learner creates no usage/visible marker/durable prefix", async () => {
  const r = await nativeRun("lease", true, false); assert.equal(r.fetches, 0); assert.equal(r.usage, 0); assert.equal(r.committed, 0); assert.equal(await r.cycle.admission, false); assert(!r.wire.includes('"id":"auto"'));
 });
