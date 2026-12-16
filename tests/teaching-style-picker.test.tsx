@@ -44,7 +44,7 @@ function server(opts: { last?: string; users?: Style[]; failWrite?: string; unkn
 			const hidden = hiddenBuiltins.find((s) => s.id === id);
 			if (method === "GET") {
 				const target = found ?? hidden;
-				return target ? Response.json({ ...target, base: target.builtin, body: `body of ${id}` }) : Response.json({ error: "no" }, { status: 404 });
+				return target ? Response.json({ ...target, base: target.builtin, requireQuestion: false, body: `body of ${id}` }) : Response.json({ error: "no" }, { status: 404 });
 			}
 			if (method === "PUT") { Object.assign(found!, { name: body.name, description: body.description, icon: body.icon }); return Response.json({ style: found }); }
 			if (method === "DELETE") {
@@ -153,7 +153,7 @@ it("plus creates via POST, then the new card appears and is selected", async () 
 		await click(tid("teaching-style-save"));
 		await settle();
 		const post = s.calls.find((c) => c.method === "POST" && c.url === "/api/styles")!;
-		assert.deepEqual(post.body, { name: "Fresh", description: "A fresh one", icon: "Target", base: true, body: "Be fresh." });
+		assert.deepEqual(post.body, { name: "Fresh", description: "A fresh one", icon: "Target", base: true, requireQuestion: false, body: "Be fresh." });
 		assert.equal(q('[data-testid="teaching-style-dialog"]'), null);
 		assert.deepEqual(checked(), ["teaching-style-user-new-0001"]);
 	});
@@ -181,6 +181,23 @@ it("client validation and server errors are shown inline and keep the dialog ope
 		await settle();
 		assert.equal(tid("teaching-style-error").textContent, "A style with that name already exists");
 		assert.ok(tid("teaching-style-dialog"));
+	});
+});
+
+it("the editor saves the end-with-a-question toggle, off by default", async () => {
+	const s = server();
+	await withNewSession(s, async () => {
+		await click(tid("teaching-style-new"));
+		assert.match(document.querySelector('[data-testid="teaching-style-dialog"]')!.textContent!, /If the teacher stops without asking, it is asked to continue once\./);
+		const toggle = tid("toggle-end-every-lesson-with-a-question");
+		assert.equal(toggle.getAttribute("aria-checked"), "false");
+		await click(toggle);
+		assert.equal(toggle.getAttribute("aria-checked"), "true");
+		await type(tid("teaching-style-name") as HTMLInputElement, "Asker");
+		await type(tid("teaching-style-description") as HTMLInputElement, "Asks");
+		await click(tid("teaching-style-save"));
+		await settle();
+		assert.equal(s.calls.find((c) => c.method === "POST")!.body.requireQuestion, true);
 	});
 });
 

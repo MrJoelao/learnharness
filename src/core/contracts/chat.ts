@@ -87,6 +87,8 @@ export interface TeachingStyleRef {
 	name: string;
 	/** Present only for user-style snapshots. */
 	body?: string;
+	/** Present only for user-style snapshots: the teaching-turn question rule. */
+	requireQuestion?: boolean;
 }
 
 export interface SessionReference {

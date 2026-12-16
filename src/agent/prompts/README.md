@@ -35,11 +35,12 @@ name: Guided lesson
 description: One line shown on the card.
 icon: BookOpen
 base: true
+requireQuestion: true
 ---
 <optional body>
 ```
 
-`icon` is one of `BookOpen`, `Brain`, `Calculator`, `Code`, `FlaskConical`, `GraduationCap`, `Lightbulb`, `Network`, `Puzzle`, `Target`. With `base: true` the style body starts with the effective `system-prompt.md` (its override still applies). The body is then the `style.md` body followed by the style's fragments in filename order. The parser is [`src/core/teaching-styles.ts`](../../core/teaching-styles.ts); built-in discovery is [`src/agent/teaching-styles.ts`](../teaching-styles.ts).
+`icon` is one of `BookOpen`, `Brain`, `Calculator`, `Code`, `FlaskConical`, `GraduationCap`, `Lightbulb`, `Network`, `Puzzle`, `Target`. With `base: true` the style body starts with the effective `system-prompt.md` (its override still applies). `requireQuestion: true` makes the server ask the teacher to continue once when a turn ends without a graded question (optional; default false). The body is then the `style.md` body followed by the style's fragments in filename order. The parser is [`src/core/teaching-styles.ts`](../../core/teaching-styles.ts); built-in discovery is [`src/agent/teaching-styles.ts`](../teaching-styles.ts).
 
 User styles are single `style.md`-format files under the data directory's `styles/` folder, created from the style cards. A session stores a copy of its style when it is created, so editing or deleting a user style only affects new sessions. Built-in styles are resolved from source on every turn.
 
