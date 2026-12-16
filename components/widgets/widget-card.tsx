@@ -78,7 +78,7 @@ function FailedCard({ state, actionError, onRetry, showSpec, onToggleSpec }: {
 			<ActionNotice error={actionError} />
 			<div className="mt-3 flex flex-wrap items-center gap-2">
 				{onRetry && (
-					<button type="button" className="lh-pill border text-xs [--pill:1.5rem] hover:bg-accent" data-icon="start" data-testid="widget-retry" onClick={(e) => { blurAfterPointerClick(e); onRetry(); }}>
+					<button type="button" className="lh-pill flex items-center gap-1.5 border text-xs [--pill:1.5rem] hover:bg-accent" data-icon="start" data-testid="widget-retry" onClick={(e) => { blurAfterPointerClick(e); onRetry(); }}>
 						<RotateCcwIcon aria-hidden="true" />
 						Retry
 					</button>
