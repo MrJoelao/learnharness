@@ -54,9 +54,9 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			</div>
 		);
 	}
+	const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
 	switch (data.kind) {
 		case "plugin": {
-			const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
 			return <PluginWorkerCard result={data.result as PluginBackgroundResult} toolCallId={meta?.toolCallId ?? ""} />;
 		}
 		case "research":
@@ -72,9 +72,9 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 				<PdfCompleteBadge result={data.result as PdfResult} />
 			);
 		case "demo":
-			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
+			return <DemoOutputCard output={data.result} messageId={message.id} toolCallId={meta?.toolCallId} initialInverted={data.ui?.inverted ?? false} />;
 		case "visual":
-			return <VisualOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
+			return <VisualOutputCard output={data.result} messageId={message.id} toolCallId={meta?.toolCallId} initialInverted={data.ui?.inverted ?? false} />;
 	}
 }
 

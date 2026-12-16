@@ -38,6 +38,8 @@ import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
+import { ArtifactPanelProvider } from "@/components/artifacts/artifact-panel";
+import { ARTIFACT_MESSAGE_ATTR } from "@/components/artifacts/artifact-ref";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -1842,6 +1844,7 @@ export function Chat({
 			}}
 		>
 		<ChatWidgetsContext.Provider value={chatWidgets}>
+		<ArtifactPanelProvider messages={messages} surfaceTarget={surfaceTarget}>
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
@@ -2020,7 +2023,9 @@ export function Chat({
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
 									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
 									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+									<div key={m.id || `m-${mi}`} {...{ [ARTIFACT_MESSAGE_ATTR]: m.id }} className="rounded-xl transition-shadow data-[artifact-highlight]:ring-2 data-[artifact-highlight]:ring-primary/60">
+										<SubagentSteerCard message={m} />
+									</div>
 								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
 								// The probe→teach handoff wake (custom-message scheme): the
 								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
@@ -2476,6 +2481,7 @@ export function Chat({
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
+		</ArtifactPanelProvider>
 		</ChatWidgetsContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
