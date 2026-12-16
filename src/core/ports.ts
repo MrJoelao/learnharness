@@ -77,7 +77,7 @@ export interface ChatStore {
 	rewindChat(id: string, cut: import("./chat-cut.ts").ChatCut): void;
 	/** A new session holding the source up to the cut. The source is unchanged;
 	 *  usage logs are not copied. */
-	branchChat(sourceId: string, title: string, cut: import("./chat-cut.ts").ChatCut): ChatRecord;
+	branchChat(sourceId: string, title: string, cut: import("./chat-cut.ts").ChatCut, branchedFrom: import("./contracts.ts").BranchOrigin): ChatRecord;
 	/** Save a processed picture once, without changing conversation activity/order. */
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
 	/** One inline widget, or null when the chat or widget is unknown. */

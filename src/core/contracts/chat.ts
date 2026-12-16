@@ -61,10 +61,22 @@ export interface ChatRecord {
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
 	sideChats?: SideChatThread[];
+	/** Set on a session forked from another: where it came from. Absent on every
+	 * other session, so old records stay valid. */
+	branchedFrom?: BranchOrigin;
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+}
+
+/** The session a branch was copied from and the turn it was cut at. The title
+ * and preview are snapshots, so the marker still reads if the source is gone. */
+export interface BranchOrigin {
+	chatId: string;
+	messageId: string;
+	title: string;
+	preview: string;
 }
 
 /** sha256 identity of one widget fence (core/widgets.ts widgetId). */

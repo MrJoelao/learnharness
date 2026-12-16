@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { PathText } from "@/components/file-path-chip";
@@ -15,6 +15,65 @@ const CONFIRM_MS = 4000;
 export interface UserMessageActions {
 	edit(text: string): Promise<string | null>;
 	remove(): Promise<string | null>;
+	/** Copy the session up to here into a new one that ends on this text. */
+	fork(text: string): Promise<string | null>;
+}
+
+function EditorBar({ hasFollowing, pending, forking, canFork, canSend, onCancel, onFork, onSend }: {
+	hasFollowing: boolean; pending: boolean; forking: boolean; canFork: boolean; canSend: boolean;
+	onCancel: () => void; onFork: () => void; onSend: () => void;
+}) {
+	const forkHint = useId();
+	return (
+		<div className="flex items-center justify-end gap-2 py-1">
+			{hasFollowing && <p className="mr-auto text-muted-foreground">Later messages will be replaced.</p>}
+			<Button type="button" variant="ghost" size="xs" disabled={pending} onClick={onCancel}>Cancel</Button>
+			<Button type="button" variant="outline" size="xs" data-testid="edit-message-fork" aria-describedby={forkHint} disabled={!canFork} onClick={onFork}>
+				{forking ? "Branching…" : "Save as new branch"}
+			</Button>
+			<span id={forkHint} className="sr-only">Copies the conversation up to here into a new session and leaves this one unchanged.</span>
+			<Button type="button" size="xs" data-testid="edit-message-send" disabled={!canSend} onClick={onSend}>Send</Button>
+		</div>
+	);
+}
+
+function DeleteButton({ armed, pending, deleteNote, onRemove, onDisarm }: {
+	armed: boolean; pending: boolean; deleteNote?: string; onRemove: () => void; onDisarm: () => void;
+}) {
+	return (
+		<button type="button" disabled={pending} data-testid="delete-message"
+			aria-label={armed ? ["Confirm delete.", deleteNote].filter(Boolean).join(" ") : "Delete message"}
+			title={armed ? deleteNote ?? "Confirm delete" : "Delete message"}
+			className={cn(
+				"cursor-pointer text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50",
+				armed ? "lh-pill flex items-center border border-destructive/50 text-destructive [--pill:1.5rem] hover:bg-destructive/10"
+					: buttonVariants({ variant: "ghost", size: "icon-xs", className: "text-muted-foreground hover:text-destructive" }),
+			)}
+			onClick={onRemove}
+			onBlur={onDisarm}
+			onKeyDown={(event) => { if (event.key === "Escape" && armed) { event.stopPropagation(); onDisarm(); } }}>
+			{armed ? "Delete" : <Trash2Icon aria-hidden className="size-3" />}
+		</button>
+	);
+}
+
+function RowActions({ armed, pending, deleteNote, editButton, onEdit, onRemove, onDisarm }: {
+	armed: boolean; pending: boolean; deleteNote?: string; editButton: RefObject<HTMLButtonElement | null>;
+	onEdit: () => void; onRemove: () => void; onDisarm: () => void;
+}) {
+	return (
+		<div className={cn(
+			"absolute right-2 top-0.5 flex items-center gap-1 bg-card transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100",
+			armed || pending ? "opacity-100" : "opacity-0",
+		)}>
+			<Button ref={editButton} type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" disabled={pending}
+				data-testid="edit-message" aria-label="Edit message" title="Edit message" onClick={onEdit}>
+				<PencilIcon aria-hidden />
+			</Button>
+			{/* One element in both states, so the second press keeps focus. */}
+			<DeleteButton armed={armed} pending={pending} deleteNote={deleteNote} onRemove={onRemove} onDisarm={onDisarm} />
+		</div>
+	);
 }
 
 /** A learner message in the transcript: a full-width card band with a rail,
@@ -33,6 +92,7 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 	const [draft, setDraft] = useState<string | null>(null);
 	const [armed, setArmed] = useState(false);
 	const [pending, setPending] = useState(false);
+	const [forking, setForking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const editButton = useRef<HTMLButtonElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
@@ -61,6 +121,14 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 	const submit = async () => {
 		if (!actions || draft === null || !canSend) return;
 		if (await run(() => actions.edit(draft.trim()))) setDraft(null);
+	};
+	const canFork = canSend && draft !== null && draft.trim() !== "";
+	const fork = async () => {
+		if (!actions || draft === null || !canFork) return;
+		setForking(true);
+		const done = await run(() => actions.fork(draft.trim()));
+		setForking(false);
+		if (done) setDraft(null);
 	};
 	const cancel = () => {
 		if (pending) return;
@@ -108,36 +176,13 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 			)}
 			<SubmittedImages images={images} />
 			{editing && (
-				<div className="flex items-center justify-end gap-2 py-1">
-					{hasFollowing && <p className="mr-auto text-muted-foreground">Later messages will be replaced.</p>}
-					<Button type="button" variant="ghost" size="xs" disabled={pending} onClick={cancel}>Cancel</Button>
-					<Button type="button" size="xs" data-testid="edit-message-send" disabled={!canSend} onClick={() => void submit()}>Send</Button>
-				</div>
+				<EditorBar hasFollowing={hasFollowing} pending={pending} forking={forking} canFork={canFork} canSend={canSend}
+					onCancel={cancel} onFork={() => void fork()} onSend={() => void submit()} />
 			)}
 			{actions && !editing && !locked && (
-				<div className={cn(
-					"absolute right-2 top-0.5 flex items-center gap-1 bg-card transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100",
-					armed || pending ? "opacity-100" : "opacity-0",
-				)}>
-					<Button ref={editButton} type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" disabled={pending}
-						data-testid="edit-message" aria-label="Edit message" title="Edit message" onClick={() => { setError(null); setArmed(false); setDraft(text); }}>
-						<PencilIcon aria-hidden />
-					</Button>
-					{/* One element in both states, so the second press keeps focus. */}
-					<button type="button" disabled={pending} data-testid="delete-message"
-						aria-label={armed ? ["Confirm delete.", deleteNote].filter(Boolean).join(" ") : "Delete message"}
-						title={armed ? deleteNote ?? "Confirm delete" : "Delete message"}
-						className={cn(
-							"cursor-pointer text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50",
-							armed ? "lh-pill flex items-center border border-destructive/50 text-destructive [--pill:1.5rem] hover:bg-destructive/10"
-								: buttonVariants({ variant: "ghost", size: "icon-xs", className: "text-muted-foreground hover:text-destructive" }),
-						)}
-						onClick={remove}
-						onBlur={() => setArmed(false)}
-						onKeyDown={(event) => { if (event.key === "Escape" && armed) { event.stopPropagation(); setArmed(false); } }}>
-						{armed ? "Delete" : <Trash2Icon aria-hidden className="size-3" />}
-					</button>
-				</div>
+				<RowActions armed={armed} pending={pending} deleteNote={deleteNote} editButton={editButton}
+					onEdit={() => { setError(null); setArmed(false); setDraft(text); }}
+					onRemove={remove} onDisarm={() => setArmed(false)} />
 			)}
 			{error && <p role="alert" className="py-1 text-destructive">{error}</p>}
 		</div>

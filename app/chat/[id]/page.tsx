@@ -29,6 +29,8 @@ export default async function ChatPage({
 			release();
 		}
 	}
+	const origin = chat.branchedFrom;
+	const originAvailable = origin !== undefined && getChat(origin.chatId) !== null && !isChatArchived(stores.chatOrganizationStore.read(), origin.chatId);
 	return (
 		<Chat
 			key={chat.id}
@@ -47,6 +49,8 @@ export default async function ChatPage({
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
 			initialPrompt={prompt}
+			branchedFrom={origin}
+			branchSourceAvailable={originAvailable}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.
 			initiallyInFlight={isTurnRunning(chat.id)}

@@ -6,6 +6,8 @@ import { Toggle } from "@/components/settings/controls";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
+import { CopyButton } from "@/components/artifacts/copy-button";
+import { OpenInPanelButton } from "@/components/artifacts/artifact-panel-context";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import type { ArtifactPartProps, DemoResult } from "@/src/core";
 import { buildFrameSrcDoc, INITIAL_FRAME_BRIDGE_STATE, reduceFrameBridgeState, type FrameBridgeState } from "@/components/artifacts/frame-bridge";
@@ -42,10 +44,15 @@ export function DemoCard({ part }: ArtifactPartProps) {
 export function DemoOutputCard({
 	output,
 	messageId,
+	toolCallId,
+	inPanel = false,
 	initialInverted = false,
 }: {
 	output: unknown;
 	messageId?: string;
+	/** The creating tool call: enables "Open in panel". */
+	toolCallId?: string;
+	inPanel?: boolean;
 	initialInverted?: boolean;
 }) {
 	const result = output as DemoResult | undefined;
@@ -69,7 +76,7 @@ export function DemoOutputCard({
 		);
 	}
 	return (
-		<DemoFrame title={result.title} html={result.html} messageId={messageId} initialInverted={initialInverted} />
+		<DemoFrame title={result.title} html={result.html} messageId={messageId} toolCallId={toolCallId} inPanel={inPanel} initialInverted={initialInverted} />
 	);
 }
 
@@ -77,11 +84,15 @@ function DemoFrame({
 	title,
 	html,
 	messageId,
+	toolCallId,
+	inPanel,
 	initialInverted = false,
 }: {
 	title: string;
 	html: string;
 	messageId?: string;
+	toolCallId?: string;
+	inPanel: boolean;
 	initialInverted?: boolean;
 }) {
 	const actions = useContext(ChatActionsContext);
@@ -137,6 +148,7 @@ function DemoFrame({
 						title="Invert colors"
 						discIcon={<InvertDiscIcon className="size-3" />}
 					/>
+					<CopyButton text={html} label="Copy demo HTML source" testId="demo-copy" />
 					<button
 						type="button"
 						aria-label="Download demo as HTML"
@@ -147,6 +159,7 @@ function DemoFrame({
 					>
 						<DownloadIcon className="size-3.5" />
 					</button>
+					<OpenInPanelButton artifact={toolCallId ? { toolCallId, kind: "demo", title } : undefined} inPanel={inPanel} />
 				</div>
 			</div>
 			{state.error && (

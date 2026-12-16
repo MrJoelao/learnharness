@@ -8,13 +8,16 @@ import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } 
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
+import { imagesOfParts, trailingLearnerMessage } from "./fork-resend";
+import { ToolAnnouncerProvider } from "@/components/artifacts/tool-announcer";
+import { BranchMarker, stashForkSend, takeForkSend } from "./branch-marker";
 import { UserMessage } from "./user-message";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import { activeProblemOccurrenceOf, type BranchOrigin, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -37,6 +40,8 @@ import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
+import { ArtifactPanelProvider } from "@/components/artifacts/artifact-panel";
+import { ARTIFACT_MESSAGE_ATTR } from "@/components/artifacts/artifact-ref";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -274,10 +279,6 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	);
 }
 
-function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
-	return parts.filter((part) => part.type === "image").map((part) => ({ type: "image", data: part.data as string, mimeType: part.mimeType as string }));
-}
-
 function useSafeRouter() {
 	try {
 		return useRouter();
@@ -317,6 +318,8 @@ export function Chat({
 	initialReferences = [],
 	sourceDocuments,
 	initialWidgets,
+	branchedFrom,
+	branchSourceAvailable = false,
 }: {
 	chatId: string;
 	title: string;
@@ -346,6 +349,10 @@ export function Chat({
 	initialNotes?: string;
 	initialReferences?: SessionReference[];
 	sourceDocuments?: readonly SourceDocumentRef[];
+	/** Set when this session was forked from another. */
+	branchedFrom?: BranchOrigin;
+	/** The source still exists and is not archived, so the marker can link back. */
+	branchSourceAvailable?: boolean;
 }) {
 	const router = useSafeRouter();
 	const { notes: notesEnabled } = useGeneralSettings();
@@ -644,10 +651,19 @@ export function Chat({
 	// server-side — that would double-run the teacher (the server would 409
 	// it; the poll below resumes instead).
 	const mountContinuation = useRef(false);
+	const [unsentFork, setUnsentFork] = useState<ReturnType<typeof trailingLearnerMessage>>(null);
 	useEffect(() => {
 		if (mountContinuation.current) return;
 		mountContinuation.current = true;
-		if (!turnInFlight) continueIfOwed(initialMessages);
+		// A forked session opens ending on the edited message: send it once, as a normal edit.
+		const forkedText = takeForkSend(chatId);
+		const forked = trailingLearnerMessage(messages);
+		if (forkedText !== null && forked && !isArchived) {
+			resendForked(forked, forkedText);
+		} else if (forked && branchedFrom && !isArchived && !turnInFlight) {
+			// The hand-off was lost: offer the unsent message instead of leaving the fork silent.
+			setUnsentFork(forked);
+		} else if (!turnInFlight) continueIfOwed(initialMessages);
 		// mount-only by design (turnInFlight read at initial value)
 	}, []);
 
@@ -1219,20 +1235,38 @@ export function Chat({
 		if (failure === null) composerInputRef.current?.focus();
 		return failure;
 	};
+	const resendForked = (forked: NonNullable<typeof unsentFork>, text: string) => {
+		void editMessage(forked.id, text, forked.images).then((failure) => { if (failure) setPreparationError(failure); });
+	};
 	const [branching, setBranching] = useState(false);
+	/** Copy the session into a new one and open it. With `editedText` the copy ends
+	 * on that learner message; the new session sends it on open. Resolves to the failure. */
+	const postBranch = async (messageId: string, editedText?: string) => {
+		try {
+			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId, editedText }) });
+			const body = await response.json().catch(() => null) as { id?: string; error?: string } | null;
+			if (!response.ok || !body?.id) return body?.error || "Could not branch the session. Try again.";
+			if (editedText !== undefined) stashForkSend(body.id, editedText);
+			router.push(`/chat/${encodeURIComponent(body.id)}`);
+			return null;
+		} catch {
+			return "Could not branch the session. Try again.";
+		}
+	};
 	const branchFrom = async (messageId: string) => {
 		setBranching(true);
 		setPreparationError(undefined);
-		try {
-			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId }) });
-			const body = await response.json().catch(() => null) as { id?: string; error?: string } | null;
-			if (!response.ok || !body?.id) throw new Error(body?.error);
-			router.push(`/chat/${encodeURIComponent(body.id)}`);
-		} catch (error) {
-			setPreparationError((error as Error).message || "Could not branch the session. Try again.");
-		} finally {
-			setBranching(false);
-		}
+		const failure = await postBranch(messageId);
+		if (failure) setPreparationError(failure);
+		setBranching(false);
+	};
+	const messageActions = (m: (typeof messages)[number]) => {
+		if (isArchived || !rewindable.has(m.id)) return undefined;
+		return {
+			edit: (text: string) => editMessage(m.id, text, imagesOfParts(m.parts)),
+			remove: () => deleteMessage(m.id),
+			fork: (text: string) => postBranch(m.id, text),
+		};
 	};
 	const renderSideEntry = (sourceMessageId?: string, stepId?: string) => {
 		if (!sourceMessageId) return null;
@@ -1813,6 +1847,7 @@ export function Chat({
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
 	return (
+		<ToolAnnouncerProvider>
 		<NotesProvider controller={notes}>
 		<ChatActionsContext.Provider
 			value={{
@@ -1823,6 +1858,7 @@ export function Chat({
 			}}
 		>
 		<ChatWidgetsContext.Provider value={chatWidgets}>
+		<ArtifactPanelProvider messages={messages} surfaceTarget={surfaceTarget}>
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
@@ -1986,6 +2022,7 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+							{branchedFrom && <BranchMarker origin={branchedFrom} sourceAvailable={branchSourceAvailable} />}
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
@@ -2000,7 +2037,9 @@ export function Chat({
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
 									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
 									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+									<div key={m.id || `m-${mi}`} {...{ [ARTIFACT_MESSAGE_ATTR]: m.id }} className="rounded-xl transition-shadow data-[artifact-highlight]:ring-2 data-[artifact-highlight]:ring-primary/60">
+										<SubagentSteerCard message={m} />
+									</div>
 								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
 								// The probe→teach handoff wake (custom-message scheme): the
 								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
@@ -2086,10 +2125,7 @@ export function Chat({
 											older={mi < newestTurnFrom}
 											hasFollowing={mi < messages.length - 1}
 											locked={cutLocked}
-											actions={!isArchived && rewindable.has(m.id) ? {
-												edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
-												remove: () => deleteMessage(m.id),
-											} : undefined}
+											actions={messageActions(m)}
 										/>
 									) : (
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
@@ -2269,6 +2305,12 @@ export function Chat({
 					onPreparePluginQuestion={preparePluginQuestion}
 					preparing={submissionRunner.occupied}
 					preparationStatus={<>
+						{unsentFork && !busy && messages.at(-1)?.id === unsentFork.id && (
+							<p data-testid="fork-unsent" className="flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground">
+								This branch has an unsent message.
+								<Button type="button" size="xs" disabled={cutLocked} onClick={() => { setUnsentFork(null); resendForked(unsentFork, unsentFork.text); }}>Send</Button>
+							</p>
+						)}
 						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
 					</>}
 					pluginQuestion={pendingPlugin}
@@ -2455,6 +2497,7 @@ export function Chat({
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
+		</ArtifactPanelProvider>
 		</ChatWidgetsContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
@@ -2473,6 +2516,7 @@ export function Chat({
 		/>
 		</ChatActionsContext.Provider>
 		</NotesProvider>
+		</ToolAnnouncerProvider>
 	);
 }
 

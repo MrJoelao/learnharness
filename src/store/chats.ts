@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
+import type { BranchOrigin, ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { ChatCut } from "../core/chat-cut.ts";
@@ -73,6 +73,14 @@ function writeChat(record: StoredChatWithSideResume, requireAtomic = false): voi
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
 
+const BRANCH_ORIGIN_KEYS = ["chatId", "messageId", "title", "preview"] as const;
+
+function validBranchOrigin(value: unknown): value is BranchOrigin {
+	if (typeof value !== "object" || value === null) return false;
+	const origin = value as Record<string, unknown>;
+	return BRANCH_ORIGIN_KEYS.every((key) => typeof origin[key] === "string");
+}
+
 function getStoredChat(id: string): StoredChatWithSideResume | null {
 	let parsed: unknown;
 	try {
@@ -89,6 +97,7 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 		return null;
 	}
 	const record = parsed as StoredChatWithSideResume;
+	if (!validBranchOrigin(record.branchedFrom)) delete record.branchedFrom;
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	return record;
@@ -186,12 +195,12 @@ function rewindChat(id: string, cut: ChatCut): void {
 
 /** Copy a session up to a cut, in one write. Usage logs stay behind (that
  * money was spent by the source), and so do native resume references. */
-function branchChat(sourceId: string, title: string, cut: ChatCut): ChatRecord {
+function branchChat(sourceId: string, title: string, cut: ChatCut, branchedFrom: BranchOrigin): ChatRecord {
 	const source = getChat(sourceId);
 	if (!source) throw new Error(`Chat not found: ${sourceId}`);
 	const { turns: _turns, extractions: _extractions, antigravityResume: _resume, visualArtifacts: _legacy, ...copied } = source;
 	const now = new Date().toISOString();
-	const record: ChatRecord = { ...copied, ...cutFields(cut), id: newChatId(), title, createdAt: now, updatedAt: now };
+	const record: ChatRecord = { ...copied, ...cutFields(cut), id: newChatId(), title, branchedFrom, createdAt: now, updatedAt: now };
 	writeChat(record);
 	emit("chats-changed", {});
 	return record;

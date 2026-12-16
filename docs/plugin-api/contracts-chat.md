@@ -4,6 +4,7 @@
 
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
+- [BranchOrigin](#branchorigin) — supporting declaration
 - [CallUsage](#callusage) — supporting declaration
 - [ChatKind](#chatkind) — supporting declaration
 - [ChatListItem](#chatlistitem)
@@ -22,6 +23,53 @@
 - [TurnUsage](#turnusage) — supporting declaration
 - [WidgetId](#widgetid) — supporting declaration
 - [WidgetRecord](#widgetrecord) — supporting declaration
+
+## BranchOrigin
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+The session a branch was copied from and the turn it was cut at. The title
+and preview are snapshots, so the marker still reads if the source is gone.
+
+```ts
+export interface BranchOrigin {
+    chatId: string;
+    messageId: string;
+    title: string;
+    preview: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [chatId](#branchorigin-chatid)
+- [messageId](#branchorigin-messageid)
+- [title](#branchorigin-title)
+- [preview](#branchorigin-preview)
+
+### BranchOrigin chatId
+
+```ts
+chatId: string;
+```
+
+### BranchOrigin messageId
+
+```ts
+messageId: string;
+```
+
+### BranchOrigin title
+
+```ts
+title: string;
+```
+
+### BranchOrigin preview
+
+```ts
+preview: string;
+```
 
 ## CallUsage
 
@@ -174,11 +222,12 @@ export interface ChatRecord {
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
     sideChats?: SideChatThread[];
+    branchedFrom?: BranchOrigin;
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [WidgetId](contracts-chat.md#widgetid), [WidgetRecord](contracts-chat.md#widgetrecord).
+**Related types:** [BranchOrigin](contracts-chat.md#branchorigin), [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [WidgetId](contracts-chat.md#widgetid), [WidgetRecord](contracts-chat.md#widgetrecord).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -200,6 +249,7 @@ export interface ChatRecord {
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
 - [sideChats](#chatrecord-sidechats)
+- [branchedFrom](#chatrecord-branchedfrom)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -341,6 +391,15 @@ all threads; already-recorded teacher history is never rewritten.
 
 ```ts
 sideChats?: SideChatThread[];
+```
+
+### ChatRecord branchedFrom
+
+Set on a session forked from another: where it came from. Absent on every
+other session, so old records stay valid.
+
+```ts
+branchedFrom?: BranchOrigin;
 ```
 
 ### ChatRecord version

@@ -1,10 +1,12 @@
 "use client";
 
+import { useEffect } from "react";
 import { ChevronRight } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { toolActivityLabel } from "@/src/core";
 import type { ArtifactPartProps } from "@/src/core";
+import { useAnnounceTool } from "./tool-announcer";
 
 /**
  * The LIVE tool-input card (owner, streaming round 2026-10-01): what a
@@ -38,6 +40,8 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 	else if (typeof inp.pattern === "string" && inp.pattern) arg = inp.pattern;
 	else if (typeof inp.session === "string" && inp.session) arg = inp.session;
 
+	const announce = useAnnounceTool();
+	useEffect(() => announce(`${toolActivityLabel(tool)} running`), [announce, tool]);
 	const hasInput = p.input != null && Object.keys(inp).length > 0;
 
 	return (

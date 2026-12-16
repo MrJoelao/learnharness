@@ -1,7 +1,7 @@
 /** Where a saved chat can be cut, and what survives the cut. Edit and delete
  * cut right before a learner message; a branch cuts right after a teacher step.
  * Both keep message ids, so anchors, coverage and citations stay valid. */
-import type { ChatRecord, PlanTree, SideChatThread } from "./contracts.ts";
+import type { BranchOrigin, ChatRecord, PlanTree, SideChatThread } from "./contracts.ts";
 import { hasUnresolvedQuestion, needsContinuation, probeHandoffOwed, type LhMessage } from "./native-messages.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { LhViewPart } from "./view.ts";
@@ -44,6 +44,27 @@ export function branchCut(record: Pick<ChatRecord, "messages" | "sideChats">, me
 	let end = at + 1;
 	while (end < messages.length && belongsToStep(messages[end]!)) end++;
 	return cutAt(record, end);
+}
+
+/** Cut right before one learner message, then put it back with other text.
+ * The source keeps the original; the copy ends on the edit. */
+export function forkCut(record: Pick<ChatRecord, "messages" | "sideChats">, messageId: string, text: string): ChatCut {
+	const cut = rewindCut(record, messageId);
+	const original = record.messages.find((message) => message.id === messageId);
+	if (original?.role !== "user") throw new ChatCutError("This message can no longer be changed. Refresh the session.");
+	const images = typeof original.content === "string" ? [] : original.content.filter((block) => block.type === "image");
+	return { ...cut, messages: [...cut.messages, { ...original, content: images.length ? [{ type: "text", text }, ...images] : text }] };
+}
+
+const PREVIEW_CHARS = 140;
+
+/** A short line of what was said at the fork point. */
+export function branchPreview(message: LhMessage | undefined): string {
+	if (!message || message.role === "toolResult" || message.role === "custom") return "";
+	const text = typeof message.content === "string" ? message.content
+		: message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join(" ");
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS - 1)}…` : flat;
 }
 
 function belongsToStep(message: LhMessage): boolean {

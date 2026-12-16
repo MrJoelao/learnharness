@@ -7,6 +7,8 @@ import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { Toggle } from "@/components/settings/controls";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
+import { CopyButton } from "@/components/artifacts/copy-button";
+import { OpenInPanelButton } from "@/components/artifacts/artifact-panel-context";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import { SvgImage } from "@/components/artifacts/svg-image";
 import { embedLearnerImage, type ArtifactPartProps, type VisualResult } from "@/src/core";
@@ -45,10 +47,15 @@ export function VisualCard({ part }: ArtifactPartProps) {
 export function VisualOutputCard({
 	output,
 	messageId,
+	toolCallId,
+	inPanel = false,
 	initialInverted = false,
 }: {
 	output: unknown;
 	messageId?: string;
+	/** The creating tool call: enables "Open in panel". */
+	toolCallId?: string;
+	inPanel?: boolean;
 	initialInverted?: boolean;
 }) {
 	const result = output as VisualResult | undefined;
@@ -153,6 +160,7 @@ export function VisualOutputCard({
 							discIcon={<InvertDiscIcon className="size-3" />}
 						/>
 					)}
+					<CopyButton text={svg} label="Copy figure SVG source" testId="visual-copy" />
 					<button
 						type="button"
 						aria-label="Download figure as SVG"
@@ -175,6 +183,7 @@ export function VisualOutputCard({
 							<MaximizeIcon className="size-3.5" />
 						</button>
 					)}
+					<OpenInPanelButton artifact={toolCallId ? { toolCallId, kind: "visual", title: "Figure" } : undefined} inPanel={inPanel} />
 				</div>
 			</div>
 		</div>

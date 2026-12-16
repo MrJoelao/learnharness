@@ -163,4 +163,31 @@ describe("routes", () => {
 		assert.deepEqual(stores.graphStore.readCoverage().filter((row) => row.chatId === copyId).map((row) => row.fp), [slots[5]!.fp]);
 		assert.deepEqual(stores.chatStore.getChat(id), before);
 	});
+
+	it("a fork copies the session up to an edited message, leaves the source alone and points back", async () => {
+		const id = seed();
+		const before = stores.chatStore.getChat(id);
+
+		const response = await branch(post({ messageId: "u2", editedText: " rewritten " }), params(id));
+		assert.equal(response.status, 200);
+		const copy = stores.chatStore.getChat((await response.json()).id)!;
+		assert.deepEqual(ids(copy.messages), ["u1", "a1", "r1", "a2", "answer1", "a3", "u2"]);
+		assert.equal(copy.messages.at(-1)?.content, "rewritten");
+		assert.deepEqual(copy.branchedFrom, { chatId: id, messageId: "u2", title: "Limits", preview: "rewritten" });
+		assert.deepEqual(stores.chatStore.getChat(id), before);
+		assert.equal(before!.branchedFrom, undefined);
+	});
+
+	it("refuses a fork of a teacher message or with blank text", async () => {
+		const id = seed();
+		assert.equal((await branch(post({ messageId: "a3", editedText: "x" }), params(id))).status, 400);
+		assert.equal((await branch(post({ messageId: "u2", editedText: "  " }), params(id))).status, 400);
+	});
+
+	it("a teacher-step branch records its origin with a truncated preview", async () => {
+		const id = seed();
+		const { id: copyId } = await (await branch(post({ messageId: "a3" }), params(id))).json();
+		assert.deepEqual(stores.chatStore.getChat(copyId)!.branchedFrom, { chatId: id, messageId: "a3", title: "Limits", preview: "prose a3" });
+		assert.equal(core.branchPreview(user("x", "a ".repeat(200))).length, 140);
+	});
 });

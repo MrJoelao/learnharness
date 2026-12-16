@@ -150,3 +150,14 @@ describe("session kind (practice sessions, 2026-10-04)", () => {
 		});
 	}
 });
+
+describe("stored branchedFrom", () => {
+	it("reads null or malformed origins as absent", () => {
+		for (const bad of [null, "x", { chatId: "c" }]) {
+			const record = chatStore.createChat("t");
+			const file = path.join(TMP_DATA, "chats", `${record.id}.json`);
+			fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf-8")), branchedFrom: bad }));
+			assert.equal(chatStore.getChat(record.id)?.branchedFrom, undefined);
+		}
+	});
+});

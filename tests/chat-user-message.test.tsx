@@ -27,6 +27,7 @@ async function mounted(run: (tools: {
 	const actions = {
 		edit: async (text: string) => { calls.push(`edit:${text}`); return failure; },
 		remove: async () => { calls.push("remove"); return failure; },
+		fork: async (text: string) => { calls.push(`fork:${text}`); return failure; },
 	};
 	const find = (testId: string) => document.querySelector(`[data-testid="${testId}"]`);
 	try {
@@ -97,3 +98,32 @@ test("no controls while locked or without actions; an open editor survives the l
 	assert.equal(find("edit-message-input") === null, false);
 	assert.deepEqual(calls, []);
 }));
+
+test("Save as new branch forks the edit and keeps the editor open when it fails", () => mounted(async ({ render, find, fire, calls }) => {
+	await render();
+	await fire("edit-message", "onClick");
+	await fire("edit-message-input", "onChange", { target: { value: " other " } });
+	assert.match(find("edit-message-fork")!.textContent!, /Save as new branch/);
+	await fire("edit-message-fork", "onClick");
+	assert.deepEqual(calls, ["fork:other"]);
+	assert.equal(find("edit-message-input") === null, true);
+}));
+
+test("a failed fork shows the reason and leaves the editor open", () => mounted(async ({ render, find, fire }) => {
+	await render();
+	await fire("edit-message", "onClick");
+	await fire("edit-message-fork", "onClick");
+	assert.equal(find("edit-message-input") === null, false);
+	assert.equal(document.querySelector('[role="alert"]')!.textContent, "No key");
+}, "No key"));
+
+test("an image-only message cannot be forked with an empty draft", async () => {
+	await mounted(async ({ render, find, fire }) => {
+		await render({ text: "", images: [{ type: "image", data: "AA", mimeType: "image/png" }] });
+		await fire("edit-message", "onClick");
+		assert.equal(find("edit-message-fork")!.hasAttribute("disabled"), true);
+		assert.equal(find("edit-message-send")!.hasAttribute("disabled"), false);
+		assert.match(find("edit-message-fork")!.getAttribute("aria-describedby")!, /^.+$/);
+		assert.notEqual(find("edit-message-fork")!.getAttribute("aria-describedby"), "fork-note-hint");
+	});
+});
