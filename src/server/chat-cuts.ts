@@ -2,7 +2,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
-import { branchCut, branchTitle, ChatCutError, rewindCut, toolCallIds, type ChatCut } from "../core/chat-cut.ts";
+import { branchCut, branchPreview, branchTitle, forkCut, ChatCutError, rewindCut, toolCallIds, type ChatCut } from "../core/chat-cut.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { coverageSlots } from "../core/coverage.ts";
 import { emit } from "../core/events.ts";
@@ -91,17 +91,20 @@ function imagesOf(message: LhMessage | undefined): ImageContent[] {
 	return message.content.filter((block): block is ImageContent => block.type === "image");
 }
 
-/** Copy the session up to one teacher step into a new session beside it. */
-export function branchChatSession(chatId: string, messageId: string): Response {
+/** Copy the session up to one teacher step into a new session beside it.
+ * With `editedText`, `messageId` is a learner message: the copy stops there,
+ * with that message's text replaced. */
+export function branchChatSession(chatId: string, messageId: string, editedText?: string): Response {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return refuse(404, "Unknown chat");
 	if (isTurnRunning(chatId)) return refuse(409, "A turn is running in this session. Try again when it finishes.");
 	if (compactionInFlight(chatId)) return refuse(409, COMPACTING);
-	const cut = cutOrRefusal(() => branchCut(record, messageId));
+	const cut = cutOrRefusal(() => editedText === undefined ? branchCut(record, messageId) : forkCut(record, messageId, editedText));
 	if (cut instanceof Response) return cut;
+	const forked = cut.messages.findLast((message) => message.id === messageId);
 
 	const title = branchTitle(record.title, stores.chatStore.listChats().map((chat) => chat.title));
-	const branch = stores.chatStore.branchChat(chatId, title, cut);
+	const branch = stores.chatStore.branchChat(chatId, title, cut, { chatId, messageId, title: record.title, preview: branchPreview(forked) });
 	// The copy is already usable. Losing its folder or its coverage must not
 	// report a failure that invites a second copy.
 	try {

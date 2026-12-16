@@ -8,13 +8,14 @@ import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } 
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
+import { BranchMarker, stashForkSend, takeForkSend } from "./branch-marker";
 import { UserMessage } from "./user-message";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import { activeProblemOccurrenceOf, type BranchOrigin, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -317,6 +318,8 @@ export function Chat({
 	initialReferences = [],
 	sourceDocuments,
 	initialWidgets,
+	branchedFrom,
+	branchSourceAvailable = false,
 }: {
 	chatId: string;
 	title: string;
@@ -346,6 +349,10 @@ export function Chat({
 	initialNotes?: string;
 	initialReferences?: SessionReference[];
 	sourceDocuments?: readonly SourceDocumentRef[];
+	/** Set when this session was forked from another. */
+	branchedFrom?: BranchOrigin;
+	/** The source still exists and is not archived, so the marker can link back. */
+	branchSourceAvailable?: boolean;
 }) {
 	const router = useSafeRouter();
 	const { notes: notesEnabled } = useGeneralSettings();
@@ -647,7 +654,12 @@ export function Chat({
 	useEffect(() => {
 		if (mountContinuation.current) return;
 		mountContinuation.current = true;
-		if (!turnInFlight) continueIfOwed(initialMessages);
+		// A forked session opens ending on the edited message: send it once, as a normal edit.
+		const forkedText = takeForkSend(chatId);
+		const forked = initialMessages.findLast((m) => m.role === "user");
+		if (forkedText !== null && forked && !isArchived) {
+			void editMessage(forked.id, forkedText, []).then((failure) => { if (failure) setPreparationError(failure); });
+		} else if (!turnInFlight) continueIfOwed(initialMessages);
 		// mount-only by design (turnInFlight read at initial value)
 	}, []);
 
@@ -1220,19 +1232,26 @@ export function Chat({
 		return failure;
 	};
 	const [branching, setBranching] = useState(false);
+	/** Copy the session into a new one and open it. With `editedText` the copy ends
+	 * on that learner message; the new session sends it on open. Resolves to the failure. */
+	const postBranch = async (messageId: string, editedText?: string) => {
+		try {
+			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId, editedText }) });
+			const body = await response.json().catch(() => null) as { id?: string; error?: string } | null;
+			if (!response.ok || !body?.id) return body?.error || "Could not branch the session. Try again.";
+			if (editedText !== undefined) stashForkSend(body.id, editedText);
+			router.push(`/chat/${encodeURIComponent(body.id)}`);
+			return null;
+		} catch {
+			return "Could not branch the session. Try again.";
+		}
+	};
 	const branchFrom = async (messageId: string) => {
 		setBranching(true);
 		setPreparationError(undefined);
-		try {
-			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId }) });
-			const body = await response.json().catch(() => null) as { id?: string; error?: string } | null;
-			if (!response.ok || !body?.id) throw new Error(body?.error);
-			router.push(`/chat/${encodeURIComponent(body.id)}`);
-		} catch (error) {
-			setPreparationError((error as Error).message || "Could not branch the session. Try again.");
-		} finally {
-			setBranching(false);
-		}
+		const failure = await postBranch(messageId);
+		if (failure) setPreparationError(failure);
+		setBranching(false);
 	};
 	const renderSideEntry = (sourceMessageId?: string, stepId?: string) => {
 		if (!sourceMessageId) return null;
@@ -1986,6 +2005,7 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+							{branchedFrom && <BranchMarker origin={branchedFrom} sourceAvailable={branchSourceAvailable} />}
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
@@ -2089,6 +2109,7 @@ export function Chat({
 											actions={!isArchived && rewindable.has(m.id) ? {
 												edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
 												remove: () => deleteMessage(m.id),
+												fork: (text) => postBranch(m.id, text),
 											} : undefined}
 										/>
 									) : (

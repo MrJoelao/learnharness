@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
+import type { BranchOrigin, ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { ChatCut } from "../core/chat-cut.ts";
@@ -186,12 +186,12 @@ function rewindChat(id: string, cut: ChatCut): void {
 
 /** Copy a session up to a cut, in one write. Usage logs stay behind (that
  * money was spent by the source), and so do native resume references. */
-function branchChat(sourceId: string, title: string, cut: ChatCut): ChatRecord {
+function branchChat(sourceId: string, title: string, cut: ChatCut, branchedFrom: BranchOrigin): ChatRecord {
 	const source = getChat(sourceId);
 	if (!source) throw new Error(`Chat not found: ${sourceId}`);
 	const { turns: _turns, extractions: _extractions, antigravityResume: _resume, visualArtifacts: _legacy, ...copied } = source;
 	const now = new Date().toISOString();
-	const record: ChatRecord = { ...copied, ...cutFields(cut), id: newChatId(), title, createdAt: now, updatedAt: now };
+	const record: ChatRecord = { ...copied, ...cutFields(cut), id: newChatId(), title, branchedFrom, createdAt: now, updatedAt: now };
 	writeChat(record);
 	emit("chats-changed", {});
 	return record;

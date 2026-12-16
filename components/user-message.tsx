@@ -15,6 +15,8 @@ const CONFIRM_MS = 4000;
 export interface UserMessageActions {
 	edit(text: string): Promise<string | null>;
 	remove(): Promise<string | null>;
+	/** Copy the session up to here into a new one that ends on this text. */
+	fork(text: string): Promise<string | null>;
 }
 
 /** A learner message in the transcript: a full-width card band with a rail,
@@ -33,6 +35,7 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 	const [draft, setDraft] = useState<string | null>(null);
 	const [armed, setArmed] = useState(false);
 	const [pending, setPending] = useState(false);
+	const [forking, setForking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const editButton = useRef<HTMLButtonElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
@@ -61,6 +64,13 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 	const submit = async () => {
 		if (!actions || draft === null || !canSend) return;
 		if (await run(() => actions.edit(draft.trim()))) setDraft(null);
+	};
+	const fork = async () => {
+		if (!actions || draft === null || !canSend) return;
+		setForking(true);
+		const done = await run(() => actions.fork(draft.trim()));
+		setForking(false);
+		if (done) setDraft(null);
 	};
 	const cancel = () => {
 		if (pending) return;
@@ -111,6 +121,10 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 				<div className="flex items-center justify-end gap-2 py-1">
 					{hasFollowing && <p className="mr-auto text-muted-foreground">Later messages will be replaced.</p>}
 					<Button type="button" variant="ghost" size="xs" disabled={pending} onClick={cancel}>Cancel</Button>
+					<Button type="button" variant="outline" size="xs" data-testid="edit-message-fork" aria-describedby="fork-note-hint" disabled={!canSend} onClick={() => void fork()}>
+						{forking ? "Branching…" : "Save as new branch"}
+					</Button>
+					<span id="fork-note-hint" className="sr-only">Copies the conversation up to here into a new session and leaves this one unchanged.</span>
 					<Button type="button" size="xs" data-testid="edit-message-send" disabled={!canSend} onClick={() => void submit()}>Send</Button>
 				</div>
 			)}
