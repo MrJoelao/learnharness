@@ -17,6 +17,10 @@ export interface PluginHostContext {
 	catalogRecoveryErrors: Record<string, string>;
 	bootstrapErrors: Record<string, string>;
 	bootUpdatesSettled: boolean;
+	communityStartup: Promise<void> | undefined;
+	communityOffEpoch: number;
+	communityModeError: string | undefined;
+	conflicts: { id: string; error: string }[];
 	cancelAutomaticTimer: (() => void) | undefined;
 	assertOpen(): void;
 	live(pkg: Package, activation: Activation): boolean;

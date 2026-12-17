@@ -1,32 +1,33 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 import { z } from "zod";
 import { writeFileAtomicSync } from "../../store/atomic-write.ts";
-import { COMMUNITY_STAGE_PREFIX, PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../../core/plugins.ts";
+import { PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../../core/plugins.ts";
 import { validatePluginSchema } from "../../core/plugin-validation.ts";
-import { createPluginQuestionParameters, preparePluginQuestionType } from "../../core/plugin-questions.ts";
+import { createPluginQuestionParameters } from "../../core/plugin-questions.ts";
 import type { PluginQuestionVariant } from "../../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../../agent/plugin-question-tools.ts";
-import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../../core/plugin-problems.ts";
+import { createPluginProblemParameters, type NativePluginProblemDefinition } from "../../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendDocumentService, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginSubagentService, PluginToolContext, PluginTools, PluginWebService } from "../../core/plugins.ts";
+import type { PluginFrontendContext, PluginInfo, PluginInference, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext } from "../../core/plugins.ts";
 import type { AnyAgentTool } from "../../agent/tool-execute.ts";
 import type { PluginAgentService } from "../../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../../core/plugin-workers.ts";
 import type { ServerEvent } from "../../core/events.ts";
 import { safePluginDataDirectory } from "../../store/plugin-data-paths.ts";
-import { PLUGIN_MODE_ID_PATTERN, preparePluginMode } from "../../core/plugin-modes.ts";
+import { PLUGIN_MODE_ID_PATTERN } from "../../core/plugin-modes.ts";
 import type { PluginModeMetadata, PluginWorkspaceCreateContext } from "../../core/plugins.ts";
 import { parseWorkspaceId, parseWorkspaceTitle, resolveWorkspaceAvailability, type WorkspaceAvailability, type WorkspaceDeletionJournalEntry, type WorkspaceId, type WorkspaceReconciliation, type WorkspaceRecord } from "../../core/workspaces.ts";
 import type { PluginWorkspaceStateStore } from "../../core/ports.ts";
 import { compareCommunityVersions, compatibleCommunityRelease, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../../core/community-catalog.ts";
 import type { PluginUpdateSettings } from "../../core/plugin-update-settings.ts";
-import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, readStoreSourceMetadata, STORE_SOURCE_FILE, type CatalogRecovery } from "../community-plugin-files.ts";
+import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, removeCatalogFiles, retireCatalogRecovery, STORE_SOURCE_FILE, type CatalogRecovery } from "../community-plugin-files.ts";
 import { verifyCommunityPluginPackage } from "../community-plugin-package.ts";
 import { errorText, type PluginHostContext } from "./context.ts";
 import { createWorkspaceOps } from "./workspaces.ts";
+import { createActivationOps, operationId, agentKinds } from "./activation.ts";
+import { createLifecycleOps } from "./lifecycle.ts";
 import { createUpdateOps, type ApprovalCarry } from "./updates.ts";
 import { exists, object, safeSegment, regularFile, readStateSource, parseState, readState, writeState, pluginRoot, snapshot, type CatalogInstall, type State } from "./state.ts";
 import { PluginHostError, isPluginHostError, type PluginHostDependencies, type Instructions, type Tools, type QuestionDefinition, type Activation, type Package } from "./types.ts";
@@ -50,14 +51,8 @@ export type PluginProblemResolution =
 	| { status: "available"; definition: NativePluginProblemDefinition; signal: AbortSignal; requireActive(): void }
 	| { status: "incompatible" | "unavailable" };
 export interface PluginAgentContributions { instructions: string[]; tools: AnyAgentTool[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[] }
-const operationId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 // Common native provider subset: no punctuation, leading digit, or >64-char names.
 const nativeToolName = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
-const agentKinds: readonly PluginAgentKind[] = ["prober", "teacher", "practice"];
-function targets(agents: PluginAgentKind[]): Set<PluginAgentKind> {
-	if (!Array.isArray(agents) || !agents.length || !agents.every(agent => agentKinds.includes(agent))) throw new Error("Plugin contributions require explicit nonempty prober/teacher/practice targets");
-	return new Set(agents);
-}
 
 const mimeTypes: Record<string, string> = {
 	".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -73,14 +68,6 @@ const TrustedPluginsSchema = z.object({
 	})),
 });
 
-interface LhPluginBackendGlobal {
-	__lhLoadedPluginBackends?: Map<string, string>;
-}
-
-function loadedPluginBackends(): Map<string, string> {
-	const g = globalThis as typeof globalThis & LhPluginBackendGlobal;
-	return (g.__lhLoadedPluginBackends ??= new Map<string, string>());
-}
 
 export function trustedPluginsPathFor(pluginDirectory: string): string {
 	return path.resolve(/* turbopackIgnore: true */ pluginDirectory, "..", "sync", "trusted-plugins.json");
@@ -167,7 +154,6 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const trusted = readTrustedCommunityRevisions(trustFile);
 		for (const { id, from, to } of carries) if (trusted[id] === from) await approveCommunityPlugin(id, to);
 	};
-	let communityStartup: Promise<void> | undefined;
 	const core = deps.core ? { ...deps.core, ids: Object.freeze([...deps.core.ids]) } : undefined;
 	const coreIds = new Set(core?.ids ?? []);
 	if (core && (coreIds.size !== core.ids.length || core.ids.some(id => typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)))) throw new Error("Invalid core plugin catalog");
@@ -178,13 +164,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))) throw new Error("Core plugin data must be outside app-owned code");
 	}
 	const coreData = core ? { directory: core.dataDirectory, ids: core.ids } : undefined;
-	let conflicts: { id: string; error: string }[] = [];
 	const packages = new Map<string, Package>();
 	const retiredCatalogIds = new Set<string>();
 	const questionControllers = new WeakMap<QuestionDefinition, AbortController>();
 	const problemControllers = new WeakMap<NativePluginProblemDefinition, AbortController>();
-	let communityModeError: string | undefined;
-	let communityOffEpoch = 0;
 	let serial: Promise<unknown> = Promise.resolve();
 	let disposing: Promise<void> | undefined;
 	const assertOpen = () => { if (ctx.disposed) throw new PluginHostError(503, "Plugin host is disposed"); };
@@ -199,493 +182,18 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		disposed: false, communityEnabled: false, communityGeneration: new AbortController(),
 		catalogRecoveries: new Map(), catalogRecoveryErrors: Object.create(null), bootstrapErrors: Object.create(null),
 		bootUpdatesSettled: false, cancelAutomaticTimer: undefined,
+		communityStartup: undefined, communityOffEpoch: 0, communityModeError: undefined, conflicts: [],
 	};
 	const workspaceOps = createWorkspaceOps(ctx);
-	const updateOps = createUpdateOps(ctx, { stateFile, coreIds, get, enqueue, change, background, initializeInternal, resumeCommunity, carryApprovals });
+	const updateOps = createUpdateOps(ctx, { stateFile, coreIds, get, enqueue, change, background, initializeInternal: () => lifecycleOps.initializeInternal(), resumeCommunity: (state, only) => lifecycleOps.resumeCommunity(state, only), carryApprovals });
 	const { updates, bootUpdateHolds, updatesInFlight, updateFailures, waitingUpdates, failedReceiptWrites, pendingMatchesTree, clearStaleReceipt, cancelOptIn, settleCatalogRecoveries, scheduleAutomaticPass, startCommunity } = updateOps;
 
-	function invalidateActivation(pkg: Package, activation: Activation) {
-		pkg.activation = undefined; // Invalidate callbacks BEFORE abort listeners and cleanup run.
-		activation.ready = false;
-		activation.handlers.clear();
-		activation.instructions.clear();
-		activation.tools.clear();
-		activation.questions.clear();
-		activation.problems.clear();
-		activation.modes.clear();
-		activation.controller.abort();
-	}
-	async function runCleanups(activation: Activation): Promise<string[]> {
-		const failures: string[] = [];
-		for (const cleanup of activation.cleanups.splice(0).reverse()) {
-			try { await cleanup(); } catch (e) { failures.push(errorText(e)); }
-		}
-		return failures;
-	}
-	async function deactivate(pkg: Package): Promise<string[]> {
-		const activation = pkg.activation;
-		if (!activation) return [];
-		invalidateActivation(pkg, activation);
-		return runCleanups(activation);
-	}
-	/** Community teardown never holds the host-wide management queue. The
-	 * old generation is invalidated now; only its own successor waits. */
-	function stopCommunity(pkg: Package, failure?: string): Promise<void> {
-		if (pkg.retiring) return pkg.retiring;
-		const activation = pkg.activation;
-		if (!activation) {
-			delete pkg.contributionWarning;
-			if (!pkg.blocked) { pkg.info.status = "disabled"; pkg.info.error = pkg.restart; }
-			return Promise.resolve();
-		}
-		let finish!: () => void;
-		const retirement = new Promise<void>(resolve => { finish = resolve; });
-		pkg.retiring = retirement;
-		invalidateActivation(pkg, activation);
-		pkg.info.status = failure || pkg.blocked ? "error" : "disabled";
-		if (!pkg.blocked) pkg.info.error = failure ?? pkg.restart ?? "Previous activation is still stopping.";
-		delete pkg.contributionWarning;
-		void (async () => {
-			const failures = await runCleanups(activation);
-			// An interrupted backend may return a cleanup after its signal aborts.
-			// It belongs to this retirement, not to a replacement generation.
-			if (activation.pending) {
-				try {
-					const late = await activation.pending;
-					if (typeof late === "function") await late();
-				} catch (error) { failures.push(errorText(error)); }
-			}
-			while (activation.lateCleanups.size) await Promise.all([...activation.lateCleanups]);
-			delete pkg.retiring;
-			pkg.info.status = failure || failures.length || pkg.blocked ? "error" : "disabled";
-			pkg.info.error = [failure, ...failures.map(value => `Cleanup: ${value}`), pkg.restart, pkg.blocked ? pkg.info.error : undefined].filter(Boolean).join("; ") || undefined;
-			finish(); change();
-			// A fresh opt-in may have requested this package while its previous
-			// activation was stopping. Resume only that still-current choice.
-			if (!failure && !ctx.disposed && ctx.communityEnabled && pkg.info.enabled && !pkg.activation && !pkg.blocked && !pkg.restart && packages.get(pkg.info.id) === pkg) {
-				background(enqueue(async () => {
-					if (!ctx.disposed && ctx.communityEnabled && pkg.info.enabled && !pkg.activation && !pkg.retiring && !pkg.blocked && !pkg.restart) { await activate(pkg); change(); }
-				}));
-			}
-		})();
-		return retirement;
-	}
-	async function activate(pkg: Package): Promise<void> {
-		assertOpen();
-		const gate = pkg.info.origin === "community" ? ctx.communityGeneration.signal : undefined;
-		if ((gate && (!ctx.communityEnabled || bootUpdateHolds.has(pkg.info.id))) || pkg.retiring) return;
-		if (!pkg.info.manifest || pkg.blocked || pkg.restart) {
-			pkg.info.status = "error";
-			return;
-		}
-		if (pkg.info.origin === "community") {
-			const trusted = readTrustedCommunityRevisions(trustFile);
-			if (!pkg.info.revision || trusted[pkg.info.id] !== pkg.info.revision) {
-				pkg.info.status = "error";
-				pkg.info.error = "Community plugin approval required: re-enable this plugin in Settings → Plugins to trust and activate it.";
-				return;
-			}
-		}
-		if (pkg.info.manifest.backend) {
-			try {
-				const entry = regularFile(pkg.directory, pkg.info.manifest.backend);
-				const loadedRevision = loadedPluginBackends().get(`${pkg.info.id}:${entry}`);
-				if (loadedRevision !== undefined && loadedRevision !== pkg.info.revision) {
-					pkg.restart = "Restart required: plugin backend code changed since it was loaded";
-					pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
-					pkg.info.status = "error";
-					return;
-				}
-			} catch (e) {
-				pkg.info.status = "error";
-				pkg.info.error = errorText(e);
-				return;
-			}
-		}
-		const manifest = pkg.info.manifest;
-		pkg.everActivated = true;
-		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), modes: new Map(), dataDirectory: "", ready: false, lateCleanups: new Set() };
-		pkg.activation = activation;
-		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
-		const registerType = <T extends { id: string }>(registry: Map<string, T>, controllers: WeakMap<T, AbortController>, prepare: () => T, label: string) => {
-			requireLive();
-			const registered = prepare();
-			if (registry.has(registered.id)) throw new Error(`Duplicate plugin ${label} type: ${registered.id}`);
-			const controller = new AbortController();
-			controllers.set(registered, controller);
-			registry.set(registered.id, registered);
-			if (activation.ready) change();
-			return () => {
-				if (registry.get(registered.id) !== registered) return;
-				registry.delete(registered.id);
-				controller.abort();
-				if (activation.ready && live(pkg, activation)) change();
-			};
-		};
-		const cleanup = (fn: PluginCleanup) => {
-			if (typeof fn !== "function") throw new Error("Plugin cleanup must be a function");
-			if (live(pkg, activation)) activation.cleanups.push(fn);
-			else {
-				try {
-					const task = Promise.resolve(fn()).catch(() => {});
-					activation.lateCleanups.add(task);
-					void task.then(() => activation.lateCleanups.delete(task));
-				} catch { /* Late cleanup still gets a chance to release resources. */ }
-			}
-		};
-		try {
-			if (manifest.backend) {
-				pluginRoot(pkg.rootDirectory);
-				activation.dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
-				const dataDirectory = activation.dataDirectory;
-				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
-				cleanup(() => services.agents.dispose());
-				cleanup(() => services.workers.dispose());
-				const defaultWebService: PluginWebService = {
-					status: () => ({ available: false, engine: null, reason: "Web service is unavailable" }),
-					async search() { throw new Error("Web search service is unavailable"); },
-					async fetch() { throw new Error("Web fetch service is unavailable"); },
-				};
-				const defaultSubagentService: PluginSubagentService = {
-					async readPdf() { throw new Error("Subagent PDF service is unavailable"); },
-					async research() { throw new Error("Subagent research service is unavailable"); },
-				};
-				const defaultDocumentService: PluginBackendDocumentService = {
-					async extractPdfText() { throw new Error("Document extraction service is unavailable"); },
-				};
-				const webSource = services.web ?? defaultWebService;
-				const subagentsSource = services.subagents ?? defaultSubagentService;
-				const documentsSource = services.documents ?? defaultDocumentService;
-				const combineSignal = (caller?: AbortSignal) =>
-					caller ? AbortSignal.any([activation.controller.signal, caller]) : activation.controller.signal;
-				const web: PluginWebService = {
-					status() { requireLive(); return webSource.status(); },
-					async search(query, count, options) {
-						requireLive();
-						const signal = combineSignal(options?.signal);
-						signal.throwIfAborted();
-						return webSource.search(query, count, { ...options, signal });
-					},
-					async fetch(url, options) {
-						requireLive();
-						const signal = combineSignal(options?.signal);
-						signal.throwIfAborted();
-						return webSource.fetch(url, { ...options, signal });
-					},
-				};
-				const subagents: PluginSubagentService = {
-					async readPdf(input) {
-						requireLive();
-						const signal = combineSignal(input?.signal);
-						signal.throwIfAborted();
-						return subagentsSource.readPdf({ ...input, signal });
-					},
-					async research(input) {
-						requireLive();
-						const signal = combineSignal(input?.signal);
-						signal.throwIfAborted();
-						return subagentsSource.research({ ...input, signal });
-					},
-				};
-				const documents: PluginBackendDocumentService = {
-					async extractPdfText(filePath, options) {
-						requireLive();
-						const signal = combineSignal(options?.signal);
-						signal.throwIfAborted();
-						return documentsSource.extractPdfText(filePath, { ...options, signal });
-					},
-				};
-				const ctx: PluginBackendContext = {
-					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
-					web,
-					subagents,
-					documents,
-					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
-					registerInstructions(contribution: PluginInstructions) {
-						requireLive();
-						const agents = targets(contribution?.agents);
-						if (typeof contribution.text !== "string" || !contribution.text.trim()) throw new Error("Plugin instructions must contain nonempty text");
-						const registered = { agents, text: contribution.text };
-						activation.instructions.add(registered);
-						return () => { activation.instructions.delete(registered); };
-					},
-					registerTools(contribution: PluginTools) {
-						requireLive();
-						const agents = targets(contribution?.agents);
-						if (typeof contribution.create !== "function") throw new Error("Plugin tools require a native tool factory");
-						const registered = { agents, create: contribution.create.bind(contribution) };
-						activation.tools.add(registered);
-						return () => { activation.tools.delete(registered); };
-					},
-					registerQuestionType: (definition) => registerType(activation.questions, questionControllers, () => preparePluginQuestionType(definition), "question"),
-					registerProblemType: (definition) => registerType(activation.problems, problemControllers, () => preparePluginProblemType(definition), "problem"),
-					registerMode(definition) {
-						requireLive();
-						const registered = preparePluginMode(definition, manifest.id);
-						if (activation.modes.has(registered.metadata.id)) throw new Error(`Duplicate plugin mode: ${registered.metadata.id}`);
-						activation.modes.set(registered.metadata.id, registered);
-						if (activation.ready) change();
-						return () => {
-							if (activation.modes.get(registered.metadata.id) !== registered) return;
-							activation.modes.delete(registered.metadata.id);
-							if (activation.ready && live(pkg, activation)) change();
-						};
-					},
-					handle(name, handler) {
-						requireLive();
-						if (!operationId.test(name) || typeof handler !== "function") throw new Error("Invalid plugin operation id or handler");
-						if (activation.handlers.has(name)) throw new Error(`Duplicate plugin operation: ${name}`);
-						// Unique token prevents a stale unregister from deleting a replacement.
-						const registered = (input: unknown) => handler(input);
-						activation.handlers.set(name, registered);
-						return () => { if (activation.handlers.get(name) === registered) activation.handlers.delete(name); };
-					},
-					events: {
-						on(listener) {
-							requireLive();
-							if (typeof listener !== "function") throw new Error("Invalid plugin event listener");
-							let subscribed = true;
-							const unsubscribe = deps.subscribeEvents?.(event => {
-								if (!subscribed || !live(pkg, activation)) return;
-								try { Promise.resolve(listener(event)).catch(() => {}); } catch { /* Isolate plugin listeners. */ }
-							});
-							const off = () => { if (subscribed) { subscribed = false; unsubscribe?.(); } };
-							cleanup(off); return off;
-						},
-						emit(topic, data) {
-							if (!live(pkg, activation)) return;
-							if (!operationId.test(topic)) throw new Error("Invalid plugin notification topic");
-							try { deps.onNotification?.({ pluginId: manifest.id, topic, data }); } catch { /* Isolate observers. */ }
-						},
-					},
-				};
-				if (!pkg.backend) {
-					const entry = regularFile(pkg.directory, manifest.backend);
-					// This absolute runtime path is deliberately NOT an import/require in
-					// Next's module graph. Ship scripts/plugin-loader.cjs alongside app.
-					const sidecar = path.join(process.cwd(), "scripts", "plugin-loader.cjs");
-					const nativeRequire = createRequire(sidecar);
-					const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
-					pkg.backend = loader.load(entry);
-					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
-					loadedPluginBackends().set(`${manifest.id}:${entry}`, pkg.info.revision);
-				}
-				const pending = Promise.resolve(pkg.backend.activate(ctx));
-				if (gate) {
-					activation.pending = pending;
-					const interrupted = Symbol();
-					const signal = AbortSignal.any([gate, activation.controller.signal]);
-					let abort!: () => void;
-					const stop = new Promise<typeof interrupted>(resolve => { abort = () => resolve(interrupted); });
-					if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
-					let returned: PluginCleanup | void | typeof interrupted;
-					try { returned = await Promise.race([pending, stop]); }
-					finally { signal.removeEventListener("abort", abort); }
-					if (returned === interrupted || !live(pkg, activation)) {
-						if (pkg.activation === activation) void stopCommunity(pkg);
-						return;
-					}
-					delete activation.pending;
-					if (returned !== undefined) cleanup(returned);
-				} else {
-					const returned = await pending;
-					if (returned !== undefined) cleanup(returned);
-				}
-			}
-			if (!live(pkg, activation)) {
-				if (pkg.activation === activation) {
-					if (gate) void stopCommunity(pkg);
-					else { await deactivate(pkg); pkg.info.status = "disabled"; }
-				}
-				return;
-			}
-			activation.ready = true;
-			pkg.info.status = "active";
-			if (pkg.contributionWarning) pkg.info.error = pkg.contributionWarning;
-			else delete pkg.info.error;
-		} catch (e) {
-			if (pkg.activation !== activation) return;
-			if (gate) {
-				delete activation.pending; // The activation rejection is the error, not a second cleanup failure.
-				void stopCommunity(pkg, errorText(e));
-			} else {
-				const failures = await deactivate(pkg);
-				pkg.info.status = "error";
-				pkg.info.error = [errorText(e), ...failures.map(f => `Cleanup: ${f}`)].join("; ");
-			}
-		}
-	}
-
-	// The existing catalog provenance is retained when only dist is removed.
-	// A data-only catalog directory is not an installed plugin, and remains
-	// available for explicit reinstallation from the same repository.
-	function retainedCatalogRoot(id: string, state: State): boolean {
-		if (!state.catalog[id]) return false;
-		const root = path.join(directory, id);
-		try { pluginRoot(root); return !exists(path.join(root, "dist")); }
-		catch { return false; }
-	}
-	function requireCatalogRestart(pkg: Package, message: string) {
-		pkg.restart = message; pkg.info.error = message; pkg.info.restartRequired = true;
-	}
-	async function discover(state: State, resumeCommunity = true, approvedRevisions?: Record<string, string>): Promise<void> {
-		const installationErrors = { ...deps.installationErrors, ...ctx.bootstrapErrors };
-		const failed = (id: string) => Object.hasOwn(installationErrors, id);
-		const communityIds = fs.readdirSync(/* turbopackIgnore: true */ directory).filter(id => {
-			if (id.startsWith(COMMUNITY_STAGE_PREFIX)) return false;
-			const stat = fs.lstatSync(path.join(/* turbopackIgnore: true */ directory, id));
-			return stat.isDirectory() || stat.isSymbolicLink();
-		});
-		conflicts = communityIds.filter(id => coreIds.has(id)).sort().map(id => ({ id, error: `Community package ${id} was skipped: this ID is reserved for a Core plugin. Its files were not changed.` }));
-		const ids = new Set([...communityIds.filter(id => !coreIds.has(id) && !retainedCatalogRoot(id, state)), ...coreIds, ...Object.keys(installationErrors).filter(id => !id.startsWith(COMMUNITY_STAGE_PREFIX))]);
-		for (const id of [...ids].sort()) {
-			const origin = coreIds.has(id) ? "core" : "community";
-			const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
-			let candidate: Package;
-			try {
-				// An unverified interrupted catalog publication must never run; task-recovery errors only warn.
-				if (Object.hasOwn(ctx.catalogRecoveryErrors, id)) throw new Error("unverified catalog publication");
-				if (origin === "core") pluginRoot(core!.directory);
-				candidate = snapshot(root, id, deps.appVersion, origin);
-				if (failed(id)) candidate.contributionWarning = installationErrors[id];
-			} catch (e) {
-				const errorMsg = failed(id) ? `Plugin startup failed: ${installationErrors[id]}` : errorText(e);
-				candidate = { rootDirectory: root, directory: origin === "core" ? root : path.join(/* turbopackIgnore: true */ root, "dist"), files: new Map(), info: { id, origin, enabled: false, status: "error", error: errorMsg, revision: "" }, blocked: true };
-			}
-			const install = state.catalog[id];
-			const repository = origin === "community" && candidate.info.revision && install?.revision === candidate.info.revision ? install.repository : undefined;
-			const storeSource = origin === "community" && !repository ? readStoreSourceMetadata(directory, id)?.sourceUrl : undefined;
-			const current = packages.get(id);
-			if (current && storeSource && !current.info.repository) current.info.storeSource = storeSource;
-			// An unbuilt/invalid package has never admitted executable code. Its
-			// first valid build is ordinary discovery, not a code reload.
-			if (current && !(current.blocked && !current.info.manifest)) {
-				if (failed(id) && candidate.blocked) {
-					current.blocked = true; current.info.status = "error";
-					current.info.error = candidate.info.error;
-					if (current.info.origin === "community") void stopCommunity(current);
-					else await deactivate(current);
-				} else if (candidate.info.revision !== current.info.revision || candidate.info.error !== undefined) {
-					current.restart = `Restart required: plugin package changed${candidate.info.error ? ` (${candidate.info.error})` : ""}`;
-					current.info.error = [current.restart, current.contributionWarning].filter(Boolean).join("; ");
-				}
-				continue;
-			}
-			if (repository) candidate.info.repository = repository;
-			if (storeSource) candidate.info.storeSource = storeSource;
-			candidate.info.enabled = state.enabled[id] === true && (origin === "core" || ctx.communityEnabled);
-			if (origin === "community" && retiredCatalogIds.has(id)) {
-				requireCatalogRestart(candidate, "Restart required before enabling this reinstalled version");
-				candidate.info.enabled = false;
-			}
-			packages.set(id, candidate);
-			if (approvedRevisions && Object.hasOwn(approvedRevisions, id) && candidate.info.revision !== approvedRevisions[id]) {
-				candidate.blocked = true;
-				candidate.info.status = "error";
-				candidate.info.error = "Community plugin package changed during approval; re-enable to trust the current version.";
-			} else if (candidate.info.enabled && !candidate.blocked && (origin === "core" || resumeCommunity)) await activate(candidate);
-		}
-		for (const [id, pkg] of packages) if (!ids.has(id)) {
-			pkg.restart = "Restart required: plugin package removed";
-			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
-		}
-	}
-	async function resumeCommunity(state: State, only?: ReadonlyMap<string, string>) {
-		const gate = ctx.communityGeneration.signal;
-		for (const pkg of packages.values()) {
-			if (gate.aborted || !ctx.communityEnabled || ctx.disposed) break;
-			if (pkg.info.origin !== "community" || (only && !only.has(pkg.info.id)) || bootUpdateHolds.has(pkg.info.id) || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked || pkg.restart) continue;
-			pkg.info.enabled = true;
-			if (!pkg.retiring) await activate(pkg);
-			if (!gate.aborted) { change(); deps.onWorkspaceChanged?.(); }
-		}
-	}
+	const activationOps = createActivationOps(ctx, { change, enqueue, background, bootUpdateHolds, trustedRevisions: () => readTrustedCommunityRevisions(trustFile), questionControllers, problemControllers });
+	const { activate, deactivate, stopCommunity } = activationOps;
+	const lifecycleOps = createLifecycleOps(ctx, { stateFile, coreIds, coreDirectory: core?.directory, retiredCatalogIds, enqueue, change, background, activate, deactivate, stopCommunity, updateOps, workspaceOps });
+	const { discover, resumeCommunity, initializeInternal, disableCommunity, retainedCatalogRoot, requireCatalogRestart } = lifecycleOps;
 	function background(task: Promise<void>) {
 		void task.catch(error => { if (!ctx.disposed) console.error("Community plugin lifecycle failed:", errorText(error)); });
-	}
-	async function initializeInternal(): Promise<void> {
-		assertOpen();
-		if (ctx.initialized) return;
-		const state = readState(stateFile); // Never hide corrupt/future state or execute code first.
-		fs.mkdirSync(directory, { recursive: true });
-		pluginRoot(directory);
-		// Pre-opt-in state: someone already running community plugins stays on.
-		if (state.communityEnabled === undefined && Object.entries(state.enabled).some(([id, on]) => on && !coreIds.has(id))) {
-			state.communityEnabled = true;
-			writeState(stateFile, state);
-		}
-		const recovery = recoverCatalogPublications(directory, state.catalog, coreIds, {
-			allowCompletion: state.communityEnabled === true,
-			proveSettingsCandidate(id, live) {
-				const install = state.catalog[id], pending = updates.read(id, true);
-				return !!install && !!pending?.zip && pending.metadata.repository === install.repository &&
-					pending.metadata.installedRevision === install.revision && pending.metadata.installedTree === install.tree &&
-					pendingMatchesTree(id, pending.metadata, pending.zip, live);
-			},
-			commit(id, live, tree) {
-				const installed = state.catalog[id]!;
-				const candidate = snapshot(path.dirname(live), id, deps.appVersion, "community");
-				if (catalogTreeDigest(live) !== tree) throw new Error("The live candidate changed before recovery committed");
-				const install = { repository: installed.repository, revision: candidate.info.revision, tree };
-				writeState(stateFile, { ...state, catalog: { ...state.catalog, [id]: install } });
-				state.catalog[id] = install;
-			},
-		});
-		ctx.catalogRecoveries = recovery.publications;
-		ctx.catalogRecoveryErrors = recovery.errors;
-		ctx.bootstrapErrors = { ...deps.recoverTaskRecords?.(), ...ctx.catalogRecoveryErrors };
-		ctx.communityEnabled = state.communityEnabled === true;
-		await discover(state, false);
-		if (deps.workspaces) {
-			const pendingJournal = workspaceOps.getJournalEntries();
-			for (const entry of pendingJournal) {
-				try {
-					await workspaceOps.deleteWorkspaceInternal(entry.workspaceId, entry);
-				} catch (error) {
-					console.warn(`[plugin-host] failed to resume interrupted deletion for workspace ${entry.workspaceId}: ${errorText(error)}`);
-				}
-			}
-		}
-		ctx.initialized = true;
-		if (ctx.communityEnabled) {
-			communityStartup = startCommunity(ctx.communityGeneration.signal);
-			background(communityStartup);
-		} else ctx.bootUpdatesSettled = true;
-		change();
-	}
-
-	function disableCommunity(backgroundCleanup = false): Promise<void> {
-		assertOpen();
-		if (!ctx.initialized) return enqueue(initializeInternal).then(() => disableCommunity(backgroundCleanup));
-		communityOffEpoch++;
-		ctx.communityEnabled = false; // Fence admission before even attempting persistence.
-		const community = [...packages.values()].filter(pkg => pkg.info.origin === "community");
-		for (const pkg of community) {
-			pkg.info.enabled = false;
-			if (!pkg.blocked) pkg.info.status = "disabled";
-		}
-		ctx.communityGeneration.abort();
-		ctx.bootUpdatesSettled = true;
-		ctx.cancelAutomaticTimer?.(); ctx.cancelAutomaticTimer = undefined;
-		bootUpdateHolds.clear();
-		updatesInFlight.clear();
-		// Abort every generation before invoking any registered cleanup. Each
-		// package owns its retirement; a stuck cleanup cannot hold the queue.
-		for (const pkg of community) pkg.activation?.controller.abort();
-		const stopped = Promise.all(community.map(pkg => stopCommunity(pkg))).then(() => {});
-		try {
-			const state = readState(stateFile);
-			if (state.communityEnabled) { state.communityEnabled = false; writeState(stateFile, state); }
-			communityModeError = undefined;
-		} catch (error) {
-			communityModeError = `Community plugins are off in this process, but Restricted mode could not be saved: ${errorText(error)}. They may resume after restart; retry saving Restricted mode before restarting.`;
-			change();
-			return Promise.reject(new PluginHostError(500, communityModeError));
-		}
-		change();
-		deps.onWorkspaceChanged?.();
-		if (backgroundCleanup) { background(stopped); return Promise.resolve(); }
-		return stopped;
 	}
 
 	function catalogAction(listing: CommunityListing, release: CommunityRelease): "Install" | "Update" | null {
@@ -837,7 +345,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 
 	return {
 		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(initializeInternal)
-			.then(() => options?.backgroundCommunity ? undefined : communityStartup),
+			.then(() => options?.backgroundCommunity ? undefined : ctx.communityStartup),
 		agentContributions,
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
@@ -867,7 +375,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (!live(pkg, activation) || activation.problems.get(typeId) !== definition) throw new PluginHostError(409, `Plugin ${pkg.info.id} is disabled or unavailable`);
 				} };
 		},
-		conflicts(): { id: string; error: string }[] { assertOpen(); return conflicts.map(value => ({ ...value })); },
+		conflicts(): { id: string; error: string }[] { assertOpen(); return ctx.conflicts.map(value => ({ ...value })); },
 		list(): PluginInfo[] {
 			assertOpen();
 			return [...packages.values()].map(({ info }) => ({ ...info, ...(info.manifest ? { manifest: { ...info.manifest } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
@@ -925,7 +433,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			}
 		},
 		communityEnabled: () => ctx.communityEnabled,
-		communityModeError: () => communityModeError,
+		communityModeError: () => ctx.communityModeError,
 		catalogAction,
 		catalogUninstallable,
 		catalogUninstallableIds(): string[] {
@@ -1036,11 +544,11 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		},
 		async setCommunityEnabled(enabled: boolean, options?: { background: boolean }): Promise<void> {
 			if (!enabled) return disableCommunity(options?.background);
-			const offEpoch = communityOffEpoch;
+			const offEpoch = ctx.communityOffEpoch;
 			let resume: Promise<void> | undefined;
 			await enqueue(async () => {
 				assertOpen(); await initializeInternal();
-				if (ctx.communityEnabled || offEpoch !== communityOffEpoch) return;
+				if (ctx.communityEnabled || offEpoch !== ctx.communityOffEpoch) return;
 				const state = readState(stateFile);
 				state.communityEnabled = true;
 				writeState(stateFile, state);
@@ -1048,7 +556,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				// applies a pending update or fetches for it in this session.
 				await carryApprovals(settleCatalogRecoveries(state));
 				ctx.communityGeneration = new AbortController();
-				communityModeError = undefined;
+				ctx.communityModeError = undefined;
 				ctx.communityEnabled = true;
 				scheduleAutomaticPass();
 				const gate = ctx.communityGeneration.signal;
