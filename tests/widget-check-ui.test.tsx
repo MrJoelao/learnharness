@@ -128,6 +128,17 @@ test("Send emits the graded widget answer once; Skip emits the dismissal request
 	} finally { await unmount(); }
 });
 
+test("submitting locks the widget with the submitted value", async () => {
+	const { host, posted, post, unmount } = await mount(dock(() => {}));
+	try {
+		await post({ type: "widget-answer", value: ["b", "a"], summary: "b → a" });
+		assert.ok(!posted.some((message) => (message as { type?: string }).type === "widget-lock"));
+		const form = host.querySelector("form")!;
+		await act(async () => { form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+		assert.deepEqual(posted.filter((message) => (message as { type?: string }).type === "widget-lock"), [{ type: "widget-lock", value: ["b", "a"] }]);
+	} finally { await unmount(); }
+});
+
 test("a widget still being built cannot be sent and says so", async () => {
 	const { host, unmount } = await mount(dock(() => {}), (id) => ({ id, specText: "{}", status: "building", attempt: 1, startedAt: "2026-01-01" }));
 	try {
@@ -163,7 +174,7 @@ test("answered: the widget is locked, with the submitted summary and a correct b
 	const { host, posted, post, unmount } = await mount(() => <WidgetCheckAnswered answer={answered(true)} input={input} toolCallId={CALL} />);
 	try {
 		await post({ type: "widget-answer", value: ["x"], summary: "x" });
-		assert.ok(posted.some((message) => (message as { type?: string }).type === "widget-lock"));
+		assert.deepEqual(posted.filter((message) => (message as { type?: string }).type === "widget-lock"), [{ type: "widget-lock", value: ["split", "sort", "merge"] }]);
 		assert.ok(!posted.some((message) => (message as { type?: string }).type === "widget-answer-request"));
 		assert.match(host.querySelector('[data-testid="answered-widget-summary"]')!.textContent!, /Your answer: split → sort → merge/);
 		assert.equal(host.querySelector('[data-testid="answered-widget-card"]')!.getAttribute("data-correct"), "true");

@@ -170,6 +170,50 @@ on("pick", () => set({ n: S.n + 1 }));
 		}
 	});
 
+	it("hands the submitted value to the restore handler, before or after it registers, and locks regardless", { timeout: 60_000 }, async () => {
+		const executablePath = resolveChromeExecutablePath();
+		if (!executablePath) return;
+		const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+		try {
+			const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+			const run = async (script: string, register: string) => {
+				const page = await browser.newPage();
+				await page.setContent(composeWidgetDocument(`<div id="v"></div><script>state({ n: 0 }); window.got = []; ${script}</script>`, { ...SPEC, answerFormat: "number" }));
+				const lock = () => page.evaluate(() => window.postMessage({ type: "widget-lock", value: [3, 1] }, "*"));
+				return { page, lock, register: () => page.evaluate(register) };
+			};
+			const read = (page: Awaited<ReturnType<typeof browser.newPage>>) => page.evaluate(() => ({
+				got: (window as unknown as { got: unknown[] }).got,
+				locked: (window as unknown as { S: { locked: boolean } }).S.locked,
+				inert: document.body.inert,
+			}));
+
+			const before = await run(`onRestoreAnswer(v => got.push(v));`, "");
+			await before.lock(); await settle();
+			assert.deepEqual(await read(before.page), { got: [[3, 1]], locked: true, inert: true });
+
+			const after = await run("", `onRestoreAnswer(v => got.push(v))`);
+			await after.lock(); await settle();
+			assert.deepEqual(await read(after.page), { got: [], locked: true, inert: true });
+			await after.register(); await settle();
+			assert.deepEqual((await read(after.page)).got, [[3, 1]]);
+
+			const none = await run("", "");
+			await none.lock(); await settle();
+			assert.deepEqual(await read(none.page), { got: [], locked: true, inert: true });
+
+			const throws = await run(`onRestoreAnswer(() => { throw new Error("boom"); });`, "");
+			await throws.lock(); await settle();
+			assert.deepEqual(await read(throws.page), { got: [], locked: true, inert: true });
+
+			const plain = await run(`onRestoreAnswer(v => got.push(v));`, "");
+			await plain.page.evaluate(() => window.postMessage({ type: "widget-lock" }, "*")); await settle();
+			assert.deepEqual(await read(plain.page), { got: [], locked: true, inert: true });
+		} finally {
+			await browser.close();
+		}
+	});
+
 	it("measures what nobody could read or use, and nothing in a sound widget", { timeout: 60_000 }, async () => {
 		const executablePath = resolveChromeExecutablePath();
 		if (!executablePath) return;

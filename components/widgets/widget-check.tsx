@@ -138,15 +138,18 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 	const card = useCheckCard(chat, toolCallId, input, REGISTRATION_GRACE_MS);
 	const [answer, setAnswer] = useState<WidgetAnswer | null>(null);
 	const sent = useRef(false);
+	const [submitted, setSubmitted] = useState<WidgetAnswer | null>(null);
 	const exercise = useMemo<WidgetExercise>(() => ({
-		locked: false,
+		locked: submitted !== null,
+		lockValue: submitted?.value,
 		onMessage: (data) => setAnswer((current) => reduceWidgetAnswer(current, data)),
-	}), []);
+	}), [submitted]);
 	const ready = card.state.kind === "ready";
 	const canSend = ready && answer !== null && !compactionRunning;
 	const send = () => {
 		if (!canSend || sent.current) return;
 		sent.current = true;
+		setSubmitted(answer);
 		onSubmit(buildWidgetAnswer(input, answer));
 	};
 	return (
@@ -204,7 +207,8 @@ export function WidgetCheckAnswered({ answer, input, toolCallId }: { answer: Que
 	const chat = useContext(ChatWidgetsContext);
 	const parsed = useMemo(() => parseWidgetCheckInput(input), [input]);
 	const [whyOpen, setWhyOpen] = useDisclosure("why");
-	const exercise = useMemo<WidgetExercise>(() => ({ locked: true, onMessage: NO_MESSAGES }), []);
+	const lockValue = answer.widget?.value;
+	const exercise = useMemo<WidgetExercise>(() => ({ locked: true, lockValue, onMessage: NO_MESSAGES }), [lockValue]);
 	return (
 		<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="answered-widget-card" data-correct={answer.correct === undefined ? undefined : String(answer.correct)}>
 			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">

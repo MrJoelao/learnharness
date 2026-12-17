@@ -15,7 +15,7 @@ import {
 	type FrameBridgeState,
 } from "@/components/artifacts/frame-bridge";
 import { send, useHandover, WIDGET_HEIGHT_BOUNDS, type FrameDocument, type FrameRef } from "@/components/widgets/use-frame-handover";
-import { composedFragment, widgetGrowth, withWidgetContentPolicy } from "@/src/core";
+import { composedFragment, widgetGrowth, withWidgetContentPolicy, type WidgetAnswer } from "@/src/core";
 
 interface Frames {
 	shown: FrameDocument;
@@ -48,6 +48,8 @@ function useGrowth(shownRef: FrameRef, shown: FrameDocument, ready: boolean): Re
 
 export interface WidgetExercise {
 	locked: boolean;
+	/** The submitted answer, sent with the lock so the widget can show it. */
+	lockValue?: WidgetAnswer["value"];
 	/** Each message the shown document posts, after the frame has taken its own. */
 	onMessage: (data: unknown) => void;
 }
@@ -74,6 +76,7 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError, exer
 	const exerciseRef = useRef(exercise);
 	exerciseRef.current = exercise;
 	const locked = exercise?.locked;
+	const lockValue = exercise?.lockValue;
 	const wanted = framesFor(frames, html, themeCss);
 	if (wanted !== frames) setFrames(wanted);
 	const { shown, incoming } = wanted;
@@ -105,8 +108,8 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError, exer
 	// shown document changes; an open one is asked to repeat its answer.
 	useEffect(() => {
 		if (!ready || locked === undefined) return;
-		send(shownRef, { type: locked ? "widget-lock" : "widget-answer-request" });
-	}, [ready, locked, shown.serial]);
+		send(shownRef, locked ? { type: "widget-lock", value: lockValue } : { type: "widget-answer-request" });
+	}, [ready, locked, lockValue, shown.serial]);
 	useEffect(() => {
 		if (bridge.error) onError?.(bridge.error);
 	}, [bridge.error, onError]);
