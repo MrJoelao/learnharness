@@ -14,7 +14,7 @@ import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { ChatWidgetsContext } from "@/components/widgets/inline-widget";
-import { CheckWidget, REGISTRATION_GRACE_MS, WidgetAnswerSummary, useCheckCard, useWidgetAnswer } from "@/components/widgets/widget-check";
+import { CheckWidget, REGISTRATION_GRACE_MS, useCheckCard, useWidgetAnswer } from "@/components/widgets/widget-check";
 import { useAppearance } from "@/components/settings/appearance";
 import { cn } from "@/lib/utils";
 import { jsonEqual, parseProblemWidget, type WidgetAnswer } from "@/src/core";
@@ -127,14 +127,18 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 		onSubmit(text, widgetAnswer);
 	};
 
-	/* "Submit thinking" carries the widget's answer too (sendWidgetWithThinking):
-	 * only one that is ready and differs from the last answer sent, and only
-	 * when the thinking itself can be sent. */
+	/* The widget's answer rides the one send. The "YOUR THINKING" label
+	 * switches it: by default (sendWidgetWithThinking) it is on for a ready
+	 * answer that differs from the last one sent; a click overrides that
+	 * until the widget's answer or the last sent one changes. */
 	const { sendWidgetWithThinking } = useAppearance().appearance;
 	const [readyAnswer, setReadyAnswer] = useState<WidgetAnswer | null>(null);
-	const attachAnswer = sendWidgetWithThinking && widget && readyAnswer && !(restoreAnswer && jsonEqual(readyAnswer.value, restoreAnswer.value)) ? readyAnswer : undefined;
-	const thinkingSendable = () => Boolean(thinkingRef.current.trim() || hasPendingInput || clipboard.images.length);
-	const submitThinking = () => submit(!customInput && thinkingSendable() ? attachAnswer : undefined);
+	const answerKey = readyAnswer ? `${JSON.stringify(readyAnswer.value)}\u0000${JSON.stringify(restoreAnswer?.value ?? null)}` : null;
+	const [override, setOverride] = useState<{ key: string; attach: boolean } | null>(null);
+	const autoAttach = sendWidgetWithThinking && !(readyAnswer && restoreAnswer && jsonEqual(readyAnswer.value, restoreAnswer.value));
+	const attachAnswer = widget && readyAnswer && answerKey && (override?.key === answerKey ? override.attach : autoAttach) ? readyAnswer : undefined;
+	const toggleAttach = () => { if (answerKey) setOverride({ key: answerKey, attach: !attachAnswer }); };
+	const submitThinking = () => submit(customInput ? undefined : attachAnswer);
 
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): dictation
 	 * means the field is often never focused — the window-level Enter
@@ -174,7 +178,7 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 					<ToolContentResponse>{input.statement}</ToolContentResponse>
 				</div>
 				{widget && chat && !customInput && (
-					<PracticeWidget chat={chat} problemCallId={problemCallId} widget={widget} restoreAnswer={restoreAnswer} disabled={compactionRunning || preparing} onSend={submit} onReadyAnswer={setReadyAnswer} />
+					<PracticeWidget chat={chat} problemCallId={problemCallId} widget={widget} restoreAnswer={restoreAnswer} onReadyAnswer={setReadyAnswer} />
 				)}
 			</div>
 
@@ -186,9 +190,21 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 				data-testid="practice-thinking-field"
 				className="m-1.5 rounded-(--lh-radius-2xl-in6) border border-border lh-field transition-colors focus-within:border-primary/50"
 			>
-				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					YOUR THINKING
-				</div>
+				{widget && readyAnswer ? (
+					<button
+						type="button"
+						data-testid="practice-attach-toggle"
+						aria-pressed={Boolean(attachAnswer)}
+						onClick={toggleAttach}
+						className="block cursor-pointer px-2.5 pt-2 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground"
+					>
+						{attachAnswer ? "YOUR THINKING + ANSWER" : "YOUR THINKING"}
+					</button>
+				) : (
+					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+						YOUR THINKING
+					</div>
+				)}
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
 					onPasteImages={clipboard.onPasteImages}
@@ -231,12 +247,11 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 					<Button
 						type="button"
 						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
+						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length && !attachAnswer)) || compactionRunning || preparing}
 						onClick={() => submitThinking()}
-						variant={widget ? "secondary" : "default"}
 						className="ml-auto h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium"
 					>
-						{customInput ? "Submit" : attachAnswer ? "Submit thinking + answer" : "Submit thinking"}
+						{customInput ? "Submit" : attachAnswer ? (thinking.trim() || clipboard.images.length ? "Submit thinking + answer" : "Submit answer") : "Submit thinking"}
 					</Button>
 				</div>
 			</div>
@@ -245,18 +260,16 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 	);
 }
 
-/** The problem's widget in the learner's half: it reports an answer, the
- *  footer shows it, and "Send answer" submits it with whatever thinking is
- *  written. Mounted for as long as the dock, so the learner's state survives
- *  the turns between submissions. */
-function PracticeWidget({ chat, problemCallId, widget, restoreAnswer, disabled, onSend, onReadyAnswer }: {
+/** The problem's widget in the learner's half: it reports its ready answer
+ *  up, and the thinking send carries it when the label says so. Mounted for
+ *  as long as the dock, so the learner's state survives the turns between
+ *  submissions. */
+function PracticeWidget({ chat, problemCallId, widget, restoreAnswer, onReadyAnswer }: {
 	chat: NonNullable<React.ContextType<typeof ChatWidgetsContext>>;
 	problemCallId: string;
 	widget: NonNullable<ReturnType<typeof parseProblemWidget>>;
 	restoreAnswer: WidgetAnswer | undefined;
-	disabled: boolean;
-	onSend: (answer: WidgetAnswer) => void;
-	/** The answer "Send answer" would send right now, or null. */
+	/** The answer the widget could send right now, or null. */
 	onReadyAnswer: (answer: WidgetAnswer | null) => void;
 }) {
 	const card = useCheckCard(chat, problemCallId, widget, REGISTRATION_GRACE_MS);
@@ -267,18 +280,6 @@ function PracticeWidget({ chat, problemCallId, widget, restoreAnswer, disabled, 
 	return (
 		<div data-testid="practice-widget">
 			<CheckWidget card={card} exercise={exercise} />
-			<div className="mt-2 flex items-center gap-2 rounded-(--lh-radius-2xl-in6) border border-border lh-field p-1 pl-3">
-				<WidgetAnswerSummary card={card} answer={answer} />
-				<Button
-					type="button"
-					data-testid="practice-send-answer"
-					disabled={!canSend || disabled}
-					onClick={() => { if (answer) onSend(answer); }}
-					className="h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium"
-				>
-					Send answer
-				</Button>
-			</div>
 		</div>
 	);
 }

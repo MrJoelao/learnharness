@@ -469,8 +469,9 @@ export interface AppearanceSettings {
 	/** Practice: a dock folded by a send opens again when the agent's reply
 	 *  ends. Default false (the learner opens it: scroll back to the bottom, or the bar). */
 	reopenPracticeAfterReply?: boolean;
-	/** Practice: "Submit thinking" also carries the problem widget's answer
-	 *  when it is ready and differs from the last one sent. Default true. */
+	/** Practice: the send carries the problem widget's answer by default when
+	 *  it is ready and differs from the last one sent; the "YOUR THINKING"
+	 *  label switches it per answer. Default true. */
 	sendWidgetWithThinking?: boolean;
 	/** Single-line monospace rows in the session sidebar. Default false. */
 	compactSessionList?: boolean;

@@ -1,7 +1,7 @@
 /**
  * The practice problem's widget: the dock shows it above the thinking field,
- * "Send answer" submits what the widget reports (plus any thinking), the
- * text-only send is unchanged, and the transcript shows the submitted answer
+ * the one send carries what the widget reports when the "YOUR THINKING"
+ * label says so, and the transcript shows the submitted answer
  * (ThinkingCard) and locks it once the problem is concluded (ProblemCard).
  */
 import React, { act } from "react";
@@ -82,21 +82,23 @@ test("the dock shows the widget above the thinking field only when the problem h
 	const plain = await mount(dock({ input: { statement: "Plain problem." } }));
 	try {
 		assert.equal(byId(plain.host, "practice-widget"), null);
-		assert.equal(byId(plain.host, "practice-send-answer"), null);
+		assert.equal(byId(plain.host, "practice-attach-toggle"), null);
 		assert.equal(plain.host.querySelector("iframe"), null);
 	} finally { await plain.unmount(); }
 });
 
-test("Send answer waits for a valid widget answer and sends it with the thinking", async () => {
+test("a ready widget answer alone enables the send, and the label shows what is sent", async () => {
 	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
 	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }) }));
 	try {
-		const send = () => byId(host, "practice-send-answer")!;
+		const send = () => byId(host, "practice-send")!;
 		assert.equal(send().disabled, true);
-		assert.equal(host.querySelector('[data-testid="widget-answer-summary"]')!.textContent, "Interact with the widget to answer");
+		assert.equal(byId(host, "practice-attach-toggle"), null, "no answer yet: the label is plain text");
+		assert.equal(host.querySelector('[data-testid="widget-answer-summary"]'), null, "the widget has no footer of its own");
 		await post(answerOf(["split", "sort"]));
+		assert.equal(byId(host, "practice-attach-toggle")!.textContent, "YOUR THINKING + ANSWER");
 		assert.equal(send().disabled, false);
-		assert.equal(host.querySelector('[data-testid="widget-answer-summary"]')!.textContent, "Your answer: split → sort");
+		assert.equal(send().textContent, "Submit answer");
 		await act(async () => send().click());
 		assert.deepEqual(sent, [{ text: "", answer: { value: ["split", "sort"], summary: "split → sort" } }]);
 		await post({ type: "widget-answer", value: null, summary: "" });
@@ -104,17 +106,14 @@ test("Send answer waits for a valid widget answer and sends it with the thinking
 	} finally { await unmount(); }
 });
 
-test("the prepare path carries the widget answer, and the text-only send does not", async () => {
+test("the prepare path carries the widget answer", async () => {
 	const prepared: Array<{ text: string; answer?: WidgetAnswer }> = [];
 	const { host, post, unmount } = await mount(dock({
 		onPrepareSubmission: (capture, _clear, _images, answer) => { prepared.push({ text: capture(), answer }); },
 	}));
 	try {
-		const thinking = byId(host, "practice-send")!;
-		assert.equal(thinking.disabled, true, "no text, no answer: text-only send stays off");
 		await post(answerOf(["merge"]));
-		assert.equal(thinking.disabled, true, "a widget answer alone does not enable the text-only send");
-		await act(async () => byId(host, "practice-send-answer")!.click());
+		await act(async () => byId(host, "practice-send")!.click());
 		assert.deepEqual(prepared, [{ text: "", answer: { value: ["merge"], summary: "merge" } }]);
 	} finally { await unmount(); }
 });
@@ -131,6 +130,7 @@ test("with sendWidgetWithThinking off, the thinking send carries no widget answe
 	try {
 		await post(answerOf(["split"]));
 		await typeThinking(host, "  my reasoning\n");
+		assert.equal(byId(host, "practice-attach-toggle")!.textContent, "YOUR THINKING");
 		assert.equal(byId(host, "practice-send")!.textContent, "Submit thinking");
 		await act(async () => byId(host, "practice-send")!.click());
 		assert.deepEqual(sent, [{ text: "my reasoning", answer: undefined }]);
@@ -167,6 +167,30 @@ test("the thinking send does not repeat the answer last sent, and Enter follows 
 		assert.deepEqual(sent, [
 			{ text: "one more thought", answer: undefined },
 			{ text: "changed my mind", answer: { value: ["merge"], summary: "merge" } },
+		]);
+	} finally { await unmount(); }
+});
+
+test("clicking the label switches the answer on or off until the widget's answer changes", async () => {
+	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
+	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }), restoreAnswer: { value: ["split"], summary: "split" } }));
+	try {
+		const label = () => byId(host, "practice-attach-toggle")!;
+		await post(answerOf(["split"]));
+		assert.equal(label().textContent, "YOUR THINKING", "the answer already sent is off");
+		await act(async () => label().click());
+		assert.equal(label().textContent, "YOUR THINKING + ANSWER");
+		assert.equal(label().getAttribute("aria-pressed"), "true");
+		await typeThinking(host, "resending on purpose");
+		await act(async () => byId(host, "practice-send")!.click());
+		await post(answerOf(["merge"]));
+		assert.equal(label().textContent, "YOUR THINKING + ANSWER", "a new answer follows the default");
+		await act(async () => label().click());
+		await typeThinking(host, "text only");
+		await act(async () => byId(host, "practice-send")!.click());
+		assert.deepEqual(sent, [
+			{ text: "resending on purpose", answer: { value: ["split"], summary: "split" } },
+			{ text: "text only", answer: undefined },
 		]);
 	} finally { await unmount(); }
 });
