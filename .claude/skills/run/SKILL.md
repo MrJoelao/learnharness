@@ -40,9 +40,10 @@ It creates `SCRATCH` (`${TMPDIR:-/tmp}/lh-run.XXXXXX`, outside the repo) with `d
 PORT=3105
 URL=http://localhost:3105
 SCRATCH=/tmp/lh-run.V2wR5j
+AB_SESSION=lh-run-V2wR5j
 ```
 
-Keep `SCRATCH`; you need it to stop. On failure it prints the tail of `server.log`; still run `stop` on that `SCRATCH`.
+Keep `SCRATCH`; you need it to stop. `AB_SESSION` names this instance's agent-browser session (see below). On failure it prints the tail of `server.log`; still run `stop` on that `SCRATCH`.
 
 `--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Activities or plugin-view work. It never copies a real profile or auth file. The `dev:test-ui` npm script is gone; this flag replaces it.
 
@@ -59,6 +60,51 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 ```
 
 ## Drive and inspect
+
+Three tools, by job:
+
+| Job | Tool |
+| --- | --- |
+| Click through the UI step by step and read the result as text | `ab.sh` (agent-browser) |
+| Errors: build, type, runtime with source-mapped stacks, server and browser logs | `next-devtools` MCP |
+| Load a list of routes once, screenshot each, report every console/network/"Plugin Error" problem | `check.mjs` |
+
+### agent-browser (`ab.sh`)
+
+`ab.sh` runs a pinned [agent-browser](https://agent-browser.dev) through `npx` (fetched on first use, nothing added to `package.json`). Each call is one short shell command. The page comes back as an accessibility tree with refs (`@e1`), about 400 tokens for the home screen, instead of a screenshot. The browser stays open between calls.
+
+```sh
+AB=".claude/skills/run/scripts/ab.sh --session $AB_SESSION"
+bash $AB open "$URL"
+bash $AB wait --load networkidle
+bash $AB snapshot -i -c                      # interactive elements only, empty nodes dropped
+bash $AB click @e5                           # act on a ref from the last snapshot
+bash $AB find role button click --name SETTINGS
+bash $AB wait '[role="dialog"]'
+bash $AB snapshot -i -c -s '[role="dialog"]' # scope to one region
+bash $AB errors                              # uncaught page errors
+bash $AB console                             # console messages
+bash $AB screenshot "$SCRATCH/shots/settings.png"
+```
+
+- Before the first use in a session, run `bash $AB skills get core` once and follow it; it matches the pinned version. Do not install a second copy of the upstream skill.
+- Always pass `--session $AB_SESSION`. `ab.sh` refuses to run without a session, and refuses `--profile`, `--auto-connect`, `--cdp`, `--state` and `--restore`: every session is a fresh temporary profile, never the user's browser.
+- Refs go stale after navigation or a DOM change; take a new snapshot before using them again. A click on a covered or disabled element fails instead of silently landing elsewhere.
+- `ab.sh` hides the Next dev badge (`hide-next-badge.js`), which otherwise sits over Archive and Settings.
+- Browser: `CHROME_PATH` or a system Chrome found by `scripts/isolated-env.mjs`; with neither, run `bash .claude/skills/run/scripts/ab.sh install` once for agent-browser's Chrome for Testing. Chrome runs with `--no-sandbox`, like the E2E harness; set `AGENT_BROWSER_ARGS` to override.
+- `instance.sh stop` closes the session. If you stop early or reuse nothing, `bash $AB close` does it too.
+
+### Next.js dev MCP (`next-devtools`)
+
+`.mcp.json` (Claude Code) and `.codex/config.toml` (Codex, trusted projects only) register [`next-devtools-mcp`](https://github.com/vercel/next-devtools-mcp), which proxies the `/_next/mcp` endpoint every Next 16 dev server exposes. Call `nextjs_index` to list running servers and their tools; it finds the scratch port on its own. Then `nextjs_call` with that `port` and a `toolName`:
+
+- `get_errors`: build and type errors, plus runtime and hydration errors from browser sessions that have the page open (open it with `ab.sh` first).
+- `get_logs`: path of the dev log with browser console and server output.
+- `get_routes`, `compile_route`, `get_page_metadata`.
+
+Check the `port`: other agents' instances and the user's own servers (3000-3004) show up in the same list. Never call tools on a port you did not start. Its `browser_eval` tool only points at agent-browser; use `ab.sh` instead so the isolation rules apply.
+
+### Route sweep (`check.mjs`)
 
 Use `check.mjs` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 
@@ -91,7 +137,7 @@ What to check:
 - `server.log` in `SCRATCH` holds the server side: API status codes and stack traces.
 - Routes: `/`, `/chat/new`, `/chat/<id>`, `/activities`, `/archive`, `/workspaces/<id>`, `/plugins/<pluginId>/<viewId>` (see `app/`).
 
-If your harness has its own browser tools (for example a preview browser), you can point them at `URL` instead; the isolation rules still apply.
+If your harness has its own browser tools (for example a preview browser), you can point them at `URL` instead of `ab.sh`; the isolation rules still apply.
 
 ## Stop and clean up
 
@@ -99,7 +145,7 @@ If your harness has its own browser tools (for example a preview browser), you c
 bash .claude/skills/run/scripts/instance.sh stop "$SCRATCH"
 ```
 
-It sends SIGTERM to the server's process group (npm, next, next-server), escalates to SIGKILL after 10 s, and deletes `SCRATCH`, screenshots included; copy any screenshot you want to keep first. Confirm the port is free (`curl -fs http://localhost:$PORT/` fails). Do this even when verification failed.
+It closes the `AB_SESSION` browser, sends SIGTERM to the server's process group (npm, next, next-server), escalates to SIGKILL after 10 s, and deletes `SCRATCH`, screenshots included; copy any screenshot you want to keep first. Confirm the port is free (`curl -fs http://localhost:$PORT/` fails). Do this even when verification failed.
 
 ## Models and credentials
 

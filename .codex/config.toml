@@ -1,0 +1,5 @@
+# Project MCP servers for Codex (read only when the project is trusted). Keep in step with .mcp.json.
+[mcp_servers.next-devtools]
+command = "npx"
+args = ["-y", "next-devtools-mcp@0.4.2"]
+env = { NEXT_TELEMETRY_DISABLED = "1" }

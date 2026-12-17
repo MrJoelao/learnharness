@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Isolated LearnHarness dev instance for agents.
 #
-#   instance.sh start [--port N] [--sample-modes]  # prints PORT, URL, SCRATCH once HTTP answers
-#   instance.sh stop  SCRATCH                     # kills the server's process group, deletes SCRATCH
+#   instance.sh start [--port N] [--sample-modes]  # prints PORT, URL, SCRATCH, AB_SESSION once HTTP answers
+#   instance.sh stop  SCRATCH                     # closes AB_SESSION, kills the server's process group, deletes SCRATCH
 #
 # start creates SCRATCH=$(mktemp -d) holding data/ (LH_DATA_DIR), auth.json ({},
 # LH_AUTH_FILE), server.log, server.pid and shots/, then runs `npm run dev`.
@@ -120,10 +120,20 @@ cmd_start() {
 	echo "PORT=$port"
 	echo "URL=$url"
 	echo "SCRATCH=$scratch"
+	echo "AB_SESSION=$(ab_session "$scratch")"
+}
+
+# agent-browser session names allow letters, digits, - and _ only.
+ab_session() {
+	local name
+	name="$(basename -- "$1")"
+	echo "${name//./-}"
 }
 
 stop_scratch() {
 	local scratch="$1"
+	# --no-install: never download agent-browser just to close a session that was never opened.
+	npx --no-install "agent-browser@$(sed -n 's/^VERSION=//p' "$ROOT/.claude/skills/run/scripts/ab.sh")" --session "$(ab_session "$scratch")" close > /dev/null 2>&1 || true
 	if [ -f "$scratch/server.pid" ]; then
 		local pid
 		pid="$(cat "$scratch/server.pid")"
