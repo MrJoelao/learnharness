@@ -98,7 +98,7 @@ bash $AB screenshot "$SCRATCH/shots/settings.png"
 
 ### Next.js dev MCP (`next-devtools`)
 
-[`next-devtools-mcp`](https://github.com/vercel/next-devtools-mcp) is configured for every agent on the machine, not in this repo (in T3 Code: its MCP server settings; elsewhere add `npx -y next-devtools-mcp@0.4.2` with `NEXT_TELEMETRY_DISABLED=1` to your agent's user config). If its tools are missing, skip this section. It proxies the `/_next/mcp` endpoint every Next 16 dev server exposes. Call `nextjs_index` with `port` set to your scratch `PORT` (without it, it probes every running server, the user's included), then `nextjs_call` with the same `port` and a `toolName`:
+[`next-devtools-mcp`](https://github.com/vercel/next-devtools-mcp) comes with the repo for Claude Code (`.mcp.json`) and Codex (`.codex/config.toml`, trusted projects only). Antigravity reads neither; in T3 Code give it the same server as a project MCP server (`npx -y next-devtools-mcp@0.4.2`, `NEXT_TELEMETRY_DISABLED=1`). If its tools are missing, skip this section. It proxies the `/_next/mcp` endpoint every Next 16 dev server exposes. Call `nextjs_index` with `port` set to your scratch `PORT` (without it, it probes every running server, the user's included), then `nextjs_call` with the same `port` and a `toolName`:
 
 - `get_errors`: build and type errors, plus runtime and hydration errors from browser sessions that have the page open (open it with `ab.sh` first).
 - `get_logs`: path of the dev log with browser console and server output.
