@@ -4,7 +4,6 @@ import {
 	folderIsEmptyV2 as folderIsEmpty,
 	pluginPageKey,
 	workspaceKey,
-	type ChatDirectoryItem,
 	type ChatFolder,
 	type ChatListItem,
 	type ChatOrganization,
@@ -20,8 +19,7 @@ import { getSiblingMoveAction, type MoveTargetItem } from "@/components/chat-org
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { MenuShell } from "@/components/menu-shell";
 import type { useSidebarMenus } from "@/components/use-sidebar-menus";
-
-type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+import type { SidebarItem } from "@/components/use-sidebar-archive";
 
 interface SidebarContextMenusProps {
 	menus: ReturnType<typeof useSidebarMenus>["contextMenus"];

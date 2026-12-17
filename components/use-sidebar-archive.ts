@@ -1,10 +1,9 @@
-"use client";
-
 import { useMemo } from "react";
 import type { ChatFolder, ChatDirectoryItem, WorkspaceDirectoryEntry, PluginPageDirectoryEntry } from "@/src/core";
 import { getAncestorFolderIds } from "@/components/chat-folder-tree";
 
-type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+/** Everything the sidebar list shows: chats, workspaces and plugin pages. */
+export type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
 
 export function useSidebarArchive(pathname: string, searchParams: { get(name: string): string | null } | null, folders: ChatFolder[], chats: SidebarItem[] | null, archivedFolders: ChatFolder[], archivedChats: SidebarItem[]) {
 	const isArchiveRoute = pathname === "/archive";

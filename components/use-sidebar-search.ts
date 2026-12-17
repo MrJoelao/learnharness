@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fuzzyScore, type ChatDirectoryItem, type PluginPageDirectoryEntry, type WorkspaceDirectoryEntry } from "@/src/core";
-
-type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+import { fuzzyScore } from "@/src/core";
+import type { SidebarItem } from "@/components/use-sidebar-archive";
 
 /** The three-way kind filter (practice sessions, owner 2026-10-04):
  *  Teaching / All / Practice — a client-side filter over the same

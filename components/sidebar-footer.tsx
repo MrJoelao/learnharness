@@ -13,7 +13,7 @@ interface SidebarFooterProps {
 	hasActiveJobs: boolean;
 	pathname: string;
 	isArchiveMode: boolean;
-	newSession: () => void;
+	onNewSession: () => void;
 	onStartPractice: () => void;
 	onOpenArchive: () => void;
 	openSettings: () => void;
@@ -25,7 +25,7 @@ export function SidebarFooter({
 	hasActiveJobs,
 	pathname,
 	isArchiveMode,
-	newSession,
+	onNewSession,
 	onStartPractice,
 	onOpenArchive,
 	openSettings,
@@ -83,7 +83,7 @@ export function SidebarFooter({
 									data-testid="new-session"
 									onClick={() => {
 										setIsNewMenuOpen(false);
-										void newSession();
+										void onNewSession();
 									}}
 									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>

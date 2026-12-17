@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useSidebarArchive } from "@/components/use-sidebar-archive";
+import { useSidebarArchive, type SidebarItem } from "@/components/use-sidebar-archive";
 import { SidebarArchiveNavigation } from "@/components/sidebar-archive-navigation";
 import { SidebarContextMenus } from "@/components/sidebar-context-menus";
 import { SidebarFooter } from "@/components/sidebar-footer";
@@ -568,8 +568,6 @@ export function RenameRow({
 	);
 }
 
-export type { SessionKindFilter } from "@/components/use-sidebar-search";
-
 function useSafePathname() {
 	try {
 		const p = usePathname();
@@ -599,9 +597,6 @@ function useSafeSearchParams() {
 function pluginPagePath(page: Pick<PluginPageDirectoryEntry, "pluginId" | "viewId">): string {
 	return `/plugins/${encodeURIComponent(page.pluginId)}/${encodeURIComponent(page.viewId)}`;
 }
-
-/** Everything the sidebar list shows: chats, workspaces and plugin pages. */
-type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
 
 export function SessionsSidebar({
 	initialArchivedFolders,
@@ -1399,7 +1394,7 @@ export function SessionsSidebar({
 					hasActiveJobs={hasActiveJobs}
 					pathname={pathname}
 					isArchiveMode={isArchiveMode}
-					newSession={newSession}
+					onNewSession={newSession}
 					onStartPractice={() => router.push("/chat/new?mode=practice")}
 					onOpenArchive={() => router.push("/archive")}
 					openSettings={openSettings}
