@@ -73,6 +73,8 @@ Three tools, by job:
 
 `ab.sh` runs a pinned [agent-browser](https://agent-browser.dev) through `npx` (fetched on first use, nothing added to `package.json`). Each call is one short shell command. The page comes back as an accessibility tree with refs (`@e1`), about 400 tokens for the home screen, instead of a screenshot. The browser stays open between calls.
 
+From the repo root:
+
 ```sh
 AB=".claude/skills/run/scripts/ab.sh --session $AB_SESSION"
 bash $AB open "$URL"
@@ -88,21 +90,21 @@ bash $AB screenshot "$SCRATCH/shots/settings.png"
 ```
 
 - Before the first use in a session, run `bash $AB skills get core` once and follow it; it matches the pinned version. Do not install a second copy of the upstream skill.
-- Always pass `--session $AB_SESSION`. `ab.sh` refuses to run without a session, and refuses `--profile`, `--auto-connect`, `--cdp`, `--state` and `--restore`: every session is a fresh temporary profile, never the user's browser.
+- `--session $AB_SESSION` comes first, before the command. Every session is a fresh temporary profile that may only load `localhost` (`agent-browser.json`, which replaces any `~/.agent-browser/config.json`); agent-browser then also refuses profiles, auto-connect, CDP and saved state. `ab.sh` drops inherited `AGENT_BROWSER_*` variables and refuses `connect`, `auth`, `state`, `profiles`, `close --all` and the flags that pick another session, profile, provider, config or browser. Never work around it.
 - Refs go stale after navigation or a DOM change; take a new snapshot before using them again. A click on a covered or disabled element fails instead of silently landing elsewhere.
-- `ab.sh` hides the Next dev badge (`hide-next-badge.js`), which otherwise sits over Archive and Settings.
-- Browser: `CHROME_PATH` or a system Chrome found by `scripts/isolated-env.mjs`; with neither, run `bash .claude/skills/run/scripts/ab.sh install` once for agent-browser's Chrome for Testing. Chrome runs with `--no-sandbox`, like the E2E harness; set `AGENT_BROWSER_ARGS` to override.
-- `instance.sh stop` closes the session. If you stop early or reuse nothing, `bash $AB close` does it too.
+- `ab.sh` hides the Next dev indicator (`hide-next-badge.js`), which otherwise sits over Archive and Settings. The Next error overlay stays visible, and it no longer shows an issue count: check `errors` and `get_errors` after each step.
+- Browser: `CHROME_PATH` or a system Chrome found by `scripts/isolated-env.mjs`; with neither, run `bash .claude/skills/run/scripts/ab.sh install` once for agent-browser's Chrome for Testing. Chrome runs with `--no-sandbox`, like the E2E harness.
+- `instance.sh stop` closes the session; `bash $AB close` does it earlier. A session left open shuts down after 30 minutes without commands. Chrome can take up to 30 seconds to exit after a close.
 
 ### Next.js dev MCP (`next-devtools`)
 
-`.mcp.json` (Claude Code) and `.codex/config.toml` (Codex, trusted projects only) register [`next-devtools-mcp`](https://github.com/vercel/next-devtools-mcp), which proxies the `/_next/mcp` endpoint every Next 16 dev server exposes. Call `nextjs_index` to list running servers and their tools; it finds the scratch port on its own. Then `nextjs_call` with that `port` and a `toolName`:
+`.mcp.json` (Claude Code) and `.codex/config.toml` (Codex, trusted projects only) register [`next-devtools-mcp`](https://github.com/vercel/next-devtools-mcp), which proxies the `/_next/mcp` endpoint every Next 16 dev server exposes. Call `nextjs_index` with `port` set to your scratch `PORT` (without it, it probes every running server, the user's included), then `nextjs_call` with the same `port` and a `toolName`:
 
 - `get_errors`: build and type errors, plus runtime and hydration errors from browser sessions that have the page open (open it with `ab.sh` first).
 - `get_logs`: path of the dev log with browser console and server output.
 - `get_routes`, `compile_route`, `get_page_metadata`.
 
-Check the `port`: other agents' instances and the user's own servers (3000-3004) show up in the same list. Never call tools on a port you did not start. Its `browser_eval` tool only points at agent-browser; use `ab.sh` instead so the isolation rules apply.
+Only call `nextjs_index` and `nextjs_call` with the read tools above, only on a port you started. Its `browser_eval` only points at agent-browser: use `ab.sh` so the isolation rules apply.
 
 ### Route sweep (`check.mjs`)
 
