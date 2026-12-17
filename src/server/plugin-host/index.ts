@@ -3,95 +3,36 @@ import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { z } from "zod";
-import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { COMMUNITY_STAGE_PREFIX, PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
-import { validatePluginSchema } from "../core/plugin-validation.ts";
-import { createPluginQuestionParameters, preparePluginQuestionType } from "../core/plugin-questions.ts";
-import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
-import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
-import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
-import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendDocumentService, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginSubagentService, PluginToolContext, PluginTools, PluginWebService } from "../core/plugins.ts";
-import type { AnyAgentTool } from "../agent/tool-execute.ts";
-import type { PluginAgentService } from "../core/plugin-agents.ts";
-import type { PluginWorkerService } from "../core/plugin-workers.ts";
-import type { ServerEvent } from "../core/events.ts";
-import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
-import { PLUGIN_MODE_ID_PATTERN, preparePluginMode } from "../core/plugin-modes.ts";
-import type { PluginModeMetadata, PluginWorkspaceCreateContext } from "../core/plugins.ts";
-import { parseWorkspaceId, parseWorkspaceTitle, resolveWorkspaceAvailability, type WorkspaceAvailability, type WorkspaceDeletionJournalEntry, type WorkspaceId, type WorkspaceReconciliation, type WorkspaceRecord } from "../core/workspaces.ts";
-import type { PluginWorkspaceStateStore } from "../core/ports.ts";
-import { compareCommunityVersions, compatibleCommunityRelease, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
-import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
-import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, readStoreSourceMetadata, STORE_SOURCE_FILE, type CatalogRecovery } from "./community-plugin-files.ts";
-import { verifyCommunityPluginPackage } from "./community-plugin-package.ts";
-import { catalogUpdateId, createCommunityUpdateStore, verifyCommunityUpdate, type StagedCommunityUpdate } from "./community-plugin-updates.ts";
+import { writeFileAtomicSync } from "../../store/atomic-write.ts";
+import { COMMUNITY_STAGE_PREFIX, PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../../core/plugins.ts";
+import { validatePluginSchema } from "../../core/plugin-validation.ts";
+import { createPluginQuestionParameters, preparePluginQuestionType } from "../../core/plugin-questions.ts";
+import type { PluginQuestionVariant } from "../../core/plugin-questions.ts";
+import type { NativePluginQuestionDefinition } from "../../agent/plugin-question-tools.ts";
+import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../../core/plugin-problems.ts";
+import type { NativePluginProblemContribution } from "../../agent/plugin-problem-tools.ts";
+import type { PluginAgentKind, PluginBackendContext, PluginBackendDocumentService, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginSubagentService, PluginToolContext, PluginTools, PluginWebService } from "../../core/plugins.ts";
+import type { AnyAgentTool } from "../../agent/tool-execute.ts";
+import type { PluginAgentService } from "../../core/plugin-agents.ts";
+import type { PluginWorkerService } from "../../core/plugin-workers.ts";
+import type { ServerEvent } from "../../core/events.ts";
+import { safePluginDataDirectory } from "../../store/plugin-data-paths.ts";
+import { PLUGIN_MODE_ID_PATTERN, preparePluginMode } from "../../core/plugin-modes.ts";
+import type { PluginModeMetadata, PluginWorkspaceCreateContext } from "../../core/plugins.ts";
+import { parseWorkspaceId, parseWorkspaceTitle, resolveWorkspaceAvailability, type WorkspaceAvailability, type WorkspaceDeletionJournalEntry, type WorkspaceId, type WorkspaceReconciliation, type WorkspaceRecord } from "../../core/workspaces.ts";
+import type { PluginWorkspaceStateStore } from "../../core/ports.ts";
+import { compareCommunityVersions, compatibleCommunityRelease, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../../core/community-catalog.ts";
+import type { PluginUpdateSettings } from "../../core/plugin-update-settings.ts";
+import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, readStoreSourceMetadata, STORE_SOURCE_FILE, type CatalogRecovery } from "../community-plugin-files.ts";
+import { verifyCommunityPluginPackage } from "../community-plugin-package.ts";
+import { errorText, type PluginHostContext } from "./context.ts";
+import { createWorkspaceOps } from "./workspaces.ts";
+import { PluginHostError, isPluginHostError, type PluginHostDependencies, type Instructions, type Tools, type QuestionDefinition, type Activation, type Package } from "./types.ts";
+import { catalogUpdateId, createCommunityUpdateStore, verifyCommunityUpdate, type StagedCommunityUpdate } from "../community-plugin-updates.ts";
 
-/** Expected host/transport failure. Exceptions thrown by plugin handlers stay ordinary 500 errors. */
-export class PluginHostError extends Error {
-	constructor(public readonly status: number, message: string) {
-		super(message); this.name = "PluginHostError";
-		Object.defineProperty(this, Symbol.for("learnharness.plugin-host-error"), { value: true });
-	}
-}
-/** Works across Next module instances holding the same process-global host. */
-export function isPluginHostError(error: unknown): error is { status: number; message: string } {
-	if (!error || typeof error !== "object") return false;
-	try {
-		const value = error as Record<string | symbol, unknown>;
-		return value[Symbol.for("learnharness.plugin-host-error")] === true &&
-			typeof value.message === "string" && typeof value.status === "number" &&
-			[400, 404, 409, 413, 500, 503].includes(value.status);
-	} catch { return false; }
-}
-
-export interface PluginHostDependencies {
-	directory: string;
-	/** App-owned flat built packages and a separate writable data root. */
-	core?: { directory: string; dataDirectory: string; ids: readonly string[] };
-	appVersion: string;
-	createServices(info: { manifest: PluginManifest; directory: string; dataDirectory: string; signal: AbortSignal; cleanup: (fn: PluginCleanup) => void }): {
-		learning: PluginLearningData; inference: PluginInference; agents: PluginAgentService; workers: PluginWorkerService;
-		createBackgroundTool: PluginBackendContext["createBackgroundTool"];
-		web?: PluginWebService;
-		subagents?: PluginSubagentService;
-		documents?: PluginBackendDocumentService;
-	};
-	/** One process-wide pure converter; no backend services are needed for uploads. */
-	convertDocument?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
-	onChange?: (communityEnabled: boolean) => void;
-	onNotification?: (notification: PluginNotification) => void;
-	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
-	/** Startup installation/recovery failures, including failures before a package directory exists. */
-	installationErrors?: Record<string, string>;
-	workspaces?: {
-		create(input: { pluginId: string; modeId: string; title: string }): WorkspaceRecord;
-		read(id: WorkspaceId): WorkspaceRecord | null;
-		rename(id: WorkspaceId, title: string): WorkspaceRecord;
-		delete(id: WorkspaceId): void;
-		inspect?(): WorkspaceReconciliation;
-		recoverOrphan?(id: WorkspaceId): void;
-		removeMissingReference?(id: WorkspaceId): void;
-		readDeletionJournal?(): WorkspaceDeletionJournalEntry[];
-		recordPendingDeletion?(entry: WorkspaceDeletionJournalEntry): void;
-		clearPendingDeletion?(id: WorkspaceId): void;
-	};
-	workspaceStateStore?: PluginWorkspaceStateStore;
-	onWorkspaceDeleted?: (id: WorkspaceId) => void;
-	onWorkspaceChanged?: () => void;
-	onApproveCommunityPlugin?: (id: string, revision: string) => void | Promise<void>;
-	/** Recover task records after publication recovery, before discovery. */
-	recoverTaskRecords?: () => Record<string, string>;
-	/** Same bounded, credential-free catalog reader used by the HTTP adapter. */
-	readCommunityCatalog?: (signal: AbortSignal) => Promise<CommunityFeed>;
-	downloadCommunityUpdate?: (listing: CommunityListing, release: CommunityRelease, signal: AbortSignal) => Promise<Buffer>;
-	/** In-process cadence only; the monotonic clock is injectable for tests. */
-	automaticUpdateClock?: { now(): number; schedule(run: () => void, delay: number): () => void };
-}
-interface Instructions { agents: Set<PluginAgentKind>; text: string }
-interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
-type QuestionDefinition = NativePluginQuestionDefinition;
 /** Frozen per-turn provenance, admitted atomically with ordinary package contributions. */
+export { PluginHostError, isPluginHostError };
+export type { PluginHostDependencies };
 export interface PluginQuestionContribution {
 	pluginId: string;
 	definition: QuestionDefinition;
@@ -107,35 +48,6 @@ export type PluginProblemResolution =
 	| { status: "available"; definition: NativePluginProblemDefinition; signal: AbortSignal; requireActive(): void }
 	| { status: "incompatible" | "unavailable" };
 export interface PluginAgentContributions { instructions: string[]; tools: AnyAgentTool[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[] }
-interface Activation {
-	controller: AbortController;
-	cleanups: PluginCleanup[];
-	handlers: Map<string, (input: unknown) => unknown | Promise<unknown>>;
-	instructions: Set<Instructions>;
-	tools: Set<Tools>;
-	questions: Map<string, QuestionDefinition>;
-	problems: Map<string, NativePluginProblemDefinition>;
-	modes: Map<string, { metadata: PluginModeMetadata; initializeWorkspace: (context: PluginWorkspaceCreateContext) => void | Promise<void> }>;
-	dataDirectory: string;
-	ready: boolean;
-	pending?: Promise<PluginCleanup | void>;
-	lateCleanups: Set<Promise<void>>;
-}
-interface Package {
-	info: PluginInfo;
-	rootDirectory: string;
-	directory: string;
-	files: Map<string, Buffer>;
-	activation?: Activation;
-	backend?: PluginBackendModule;
-	// Code admission may leave module caches even after cooperative disabling.
-	everActivated?: boolean;
-	restart?: string;
-	blocked?: boolean;
-	contributionWarning?: string;
-	/** Per-package retirement gate, including a late activation and cleanup. */
-	retiring?: Promise<void>;
-}
 interface CatalogInstall { repository: string; revision: string; tree: string }
 interface State { version: 1; enabled: Record<string, boolean>; /** Absent until a choice is stored. */ communityEnabled?: boolean; catalog: Record<string, CatalogInstall>; automaticUpdates: Record<string, string> }
 const AUTOMATIC_PERIOD = 24 * 60 * 60 * 1000;
@@ -143,7 +55,6 @@ const automaticUpdateClock = {
 	now: () => performance.now(),
 	schedule(run: () => void, delay: number) { const timer = setTimeout(run, delay); timer.unref(); return () => clearTimeout(timer); },
 };
-const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 const exists = (p: string) => { try { fs.lstatSync(p); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; } };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const operationId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
@@ -393,7 +304,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const retiredCatalogIds = new Set<string>();
 	const questionControllers = new WeakMap<QuestionDefinition, AbortController>();
 	const problemControllers = new WeakMap<NativePluginProblemDefinition, AbortController>();
-	let initialized = false, disposed = false, communityEnabled = false;
+	let disposed = false, communityEnabled = false;
 	let communityModeError: string | undefined;
 	let communityGeneration = new AbortController();
 	let communityOffEpoch = 0;
@@ -406,6 +317,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	};
 	const get = (id: string) => { const pkg = packages.get(id); if (!pkg) throw new PluginHostError(404, `Unknown plugin: ${id}`); return pkg; };
 	const live = (pkg: Package, activation: Activation) => !disposed && (pkg.info.origin === "core" || communityEnabled) && pkg.activation === activation && !activation.controller.signal.aborted;
+	const ctx: PluginHostContext = { deps, directory, coreData, packages, initialized: false, assertOpen, live };
+	const workspaceOps = createWorkspaceOps(ctx);
 
 	function invalidateActivation(pkg: Package, activation: Activation) {
 		pkg.activation = undefined; // Invalidate callbacks BEFORE abort listeners and cleanup run.
@@ -793,105 +706,6 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
 		}
 	}
-	const inMemoryJournal = new Map<WorkspaceId, WorkspaceDeletionJournalEntry>();
-
-	function getJournalEntries(): WorkspaceDeletionJournalEntry[] {
-		if (deps.workspaces?.readDeletionJournal) {
-			try {
-				return deps.workspaces.readDeletionJournal();
-			} catch {
-				return [...inMemoryJournal.values()];
-			}
-		}
-		return [...inMemoryJournal.values()];
-	}
-
-	function recordJournal(entry: WorkspaceDeletionJournalEntry): void {
-		inMemoryJournal.set(entry.workspaceId, entry);
-		if (deps.workspaces?.recordPendingDeletion) {
-			try {
-				deps.workspaces.recordPendingDeletion(entry);
-			} catch (error) {
-				console.warn(`[plugin-host] failed to persist deletion journal for ${entry.workspaceId}: ${errorText(error)}`);
-			}
-		}
-	}
-
-	function clearJournal(id: WorkspaceId): void {
-		inMemoryJournal.delete(id);
-		if (deps.workspaces?.clearPendingDeletion) {
-			try {
-				deps.workspaces.clearPendingDeletion(id);
-			} catch (error) {
-				console.warn(`[plugin-host] failed to clear deletion journal for ${id}: ${errorText(error)}`);
-			}
-		}
-	}
-
-	async function deleteWorkspaceInternal(id: WorkspaceId, existingEntry?: WorkspaceDeletionJournalEntry): Promise<void> {
-		const pendingEntry = existingEntry ?? getJournalEntries().find((e) => e.workspaceId === id);
-		const workspace = deps.workspaces?.read(id);
-
-		if (!workspace && !pendingEntry) {
-			// Workspace record not found and no deletion was in progress.
-			// Clean up any dangling placement in directory.
-			if (deps.onWorkspaceDeleted) {
-				try { deps.onWorkspaceDeleted(id); } catch { /* ignore */ }
-			}
-			throw new PluginHostError(404, "Workspace not found");
-		}
-
-		const pluginId = workspace ? workspace.pluginId : pendingEntry!.pluginId;
-		let stage: "started" | "state-deleted" | "metadata-deleted" = pendingEntry ? pendingEntry.stage : "started";
-
-		if (!pendingEntry) {
-			recordJournal({ workspaceId: id, pluginId, stage: "started", startedAt: new Date().toISOString() });
-		}
-
-		let stateRemoved = stage === "state-deleted" || stage === "metadata-deleted";
-		if (!stateRemoved) {
-			const dataDirectory = safePluginDataDirectory(directory, pluginId, coreData, false);
-			if (deps.workspaceStateStore && dataDirectory) {
-				try {
-					deps.workspaceStateStore.remove(dataDirectory, id);
-					stateRemoved = true;
-					stage = "state-deleted";
-					recordJournal({ workspaceId: id, pluginId, stage: "state-deleted", startedAt: pendingEntry?.startedAt || new Date().toISOString() });
-				} catch (error) {
-					throw new PluginHostError(500, `Failed to delete plugin workspace state: ${errorText(error)} (workspace metadata remains intact)`);
-				}
-			} else {
-				stateRemoved = true;
-				stage = "state-deleted";
-				recordJournal({ workspaceId: id, pluginId, stage: "state-deleted", startedAt: pendingEntry?.startedAt || new Date().toISOString() });
-			}
-		}
-
-		let metadataRemoved = stage === "metadata-deleted";
-		if (!metadataRemoved) {
-			try {
-				deps.workspaces!.delete(id);
-				metadataRemoved = true;
-				stage = "metadata-deleted";
-				recordJournal({ workspaceId: id, pluginId, stage: "metadata-deleted", startedAt: pendingEntry?.startedAt || new Date().toISOString() });
-				deps.onWorkspaceChanged?.();
-			} catch (error) {
-				const stateNote = stateRemoved ? " (plugin state was already deleted; metadata remains)" : "";
-				throw new PluginHostError(500, `Failed to delete workspace metadata: ${errorText(error)}${stateNote}`);
-			}
-		}
-
-		if (deps.onWorkspaceDeleted) {
-			try {
-				deps.onWorkspaceDeleted(id);
-			} catch (error) {
-				throw new PluginHostError(500, `Failed to remove workspace placement from directory: ${errorText(error)} (workspace metadata and state were deleted)`);
-			}
-		}
-
-		clearJournal(id);
-	}
-
 	async function resumeCommunity(state: State, only?: ReadonlyMap<string, string>) {
 		const gate = communityGeneration.signal;
 		for (const pkg of packages.values()) {
@@ -907,7 +721,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	}
 	async function initializeInternal(): Promise<void> {
 		assertOpen();
-		if (initialized) return;
+		if (ctx.initialized) return;
 		const state = readState(stateFile); // Never hide corrupt/future state or execute code first.
 		fs.mkdirSync(directory, { recursive: true });
 		pluginRoot(directory);
@@ -939,16 +753,16 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		communityEnabled = state.communityEnabled === true;
 		await discover(state, false);
 		if (deps.workspaces) {
-			const pendingJournal = getJournalEntries();
+			const pendingJournal = workspaceOps.getJournalEntries();
 			for (const entry of pendingJournal) {
 				try {
-					await deleteWorkspaceInternal(entry.workspaceId, entry);
+					await workspaceOps.deleteWorkspaceInternal(entry.workspaceId, entry);
 				} catch (error) {
 					console.warn(`[plugin-host] failed to resume interrupted deletion for workspace ${entry.workspaceId}: ${errorText(error)}`);
 				}
 			}
 		}
-		initialized = true;
+		ctx.initialized = true;
 		if (communityEnabled) {
 			communityStartup = startCommunity(communityGeneration.signal);
 			background(communityStartup);
@@ -958,7 +772,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 
 	function disableCommunity(backgroundCleanup = false): Promise<void> {
 		assertOpen();
-		if (!initialized) return enqueue(initializeInternal).then(() => disableCommunity(backgroundCleanup));
+		if (!ctx.initialized) return enqueue(initializeInternal).then(() => disableCommunity(backgroundCleanup));
 		communityOffEpoch++;
 		communityEnabled = false; // Fence admission before even attempting persistence.
 		const community = [...packages.values()].filter(pkg => pkg.info.origin === "community");
@@ -1376,7 +1190,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	/** One synchronous per-turn snapshot. Failed packages contribute nothing, not even instructions. */
 	function agentContributions(context: PluginToolContext, reservedToolNames: readonly string[]): PluginAgentContributions {
 		assertOpen();
-		if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+		if (!ctx.initialized) throw new PluginHostError(503, "Plugin host is not ctx.initialized");
 		if (!context || typeof context.chatId !== "string" || !context.chatId.trim() || !agentKinds.includes(context.agent)) throw new PluginHostError(400, "Invalid plugin tool context");
 		const turn = Object.freeze({ chatId: context.chatId, agent: context.agent });
 		const names = new Set(reservedToolNames);
@@ -1487,7 +1301,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		agentContributions,
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!ctx.initialized) throw new PluginHostError(503, "Plugin host is not ctx.initialized");
 			const pkg = packages.get(pluginId), activation = pkg?.activation;
 			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return { status: "unavailable" };
 			const definition = activation.questions.get(typeId);
@@ -1501,7 +1315,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		},
 		resolveProblemType(pluginId: string, typeId: string, contractVersion: number): PluginProblemResolution {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!ctx.initialized) throw new PluginHostError(503, "Plugin host is not ctx.initialized");
 			const pkg = packages.get(pluginId), activation = pkg?.activation;
 			if (!pkg || !pkg.info.enabled || !activation?.ready || !live(pkg, activation)) return { status: "unavailable" };
 			const definition = activation.problems.get(typeId);
@@ -1520,24 +1334,17 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		},
 		modes(): PluginModeMetadata[] {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!ctx.initialized) throw new PluginHostError(503, "Plugin host is not ctx.initialized");
 			return [...packages.values()].flatMap(pkg => {
 				const activation = pkg.activation;
 				if (!pkg.info.enabled || pkg.restart || !activation?.ready || !live(pkg, activation)) return [];
 				return [...activation.modes.values()].map(mode => ({ ...mode.metadata }));
 			}).sort((a, b) => a.name.localeCompare(b.name) || a.pluginId.localeCompare(b.pluginId) || a.id.localeCompare(b.id));
 		},
-		workspaceAvailability(workspace: WorkspaceRecord) {
-			const snapshots = [...packages.values()].map(candidate => ({
-				id: candidate.info.id,
-				enabled: candidate.info.enabled && !!candidate.activation?.ready && !candidate.restart,
-				modeIds: candidate.activation?.ready ? [...candidate.activation.modes.keys()] : [],
-			}));
-			return resolveWorkspaceAvailability(workspace, snapshots);
-		},
+		...workspaceOps.api,
 		async createWorkspace(input: { pluginId: string; modeId: string; title?: string }): Promise<WorkspaceRecord> {
 			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!ctx.initialized) throw new PluginHostError(503, "Plugin host is not ctx.initialized");
 			if (!deps.workspaces) throw new PluginHostError(503, "Workspace creation is unavailable");
 			if (!input || typeof input !== "object" || typeof input.pluginId !== "string" || !PLUGIN_ID_PATTERN.test(input.pluginId)
 				|| typeof input.modeId !== "string" || !PLUGIN_MODE_ID_PATTERN.test(input.modeId)) throw new PluginHostError(400, "Invalid workspace mode identity");
@@ -1574,110 +1381,6 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					try { deps.onWorkspaceChanged?.(); } catch { /* ignore */ }
 				}
 				throw new PluginHostError(500, `Workspace initialization failed (${workspace.id}): ${errorText(error)}${rollbackErrors.length ? `; rollback diagnostics: ${rollbackErrors.join("; ")}${rollbackErrors.some(item => item.startsWith("state namespace")) ? "; host record rollback was skipped to preserve the workspace identity" : ""}; workspace remains identifiable for recovery` : "; workspace record and plugin state namespace were rolled back"}`);
-			}
-		},
-		workspaceState(idValue: string, key: string, operation: "get" | "set" | "delete", value?: unknown): { found: boolean; value?: unknown } {
-			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
-			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
-			let id: WorkspaceId;
-			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
-			if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(key)) throw new PluginHostError(400, "Invalid workspace state key");
-			const workspace = deps.workspaces.read(id);
-			if (!workspace) throw new PluginHostError(404, "Workspace not found");
-			const pkg = packages.get(workspace.pluginId), activation = pkg?.activation;
-			if (!pkg || !pkg.info.enabled || pkg.restart || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Workspace plugin is disabled or unavailable");
-			if (!activation.modes.has(workspace.modeId)) throw new PluginHostError(409, "Workspace mode is unavailable");
-			const storage = deps.workspaceStateStore?.open(activation.dataDirectory, id);
-			if (!storage) throw new PluginHostError(503, "Plugin workspace state storage is unavailable");
-			if (operation === "get") { const stored = storage.get(key); return stored === undefined ? { found: false } : { found: true, value: stored }; }
-			if (operation === "set") { storage.set(key, value); return { found: true }; }
-			storage.delete(key); return { found: false };
-		},
-		getWorkspace(idValue: string): { workspace: WorkspaceRecord; availability: WorkspaceAvailability } {
-			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
-			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
-			let id: WorkspaceId;
-			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
-			const workspace = deps.workspaces.read(id);
-			if (!workspace) throw new PluginHostError(404, "Workspace not found");
-			const availability = this.workspaceAvailability(workspace);
-			return { workspace, availability };
-		},
-		renameWorkspace(idValue: string, title: string): WorkspaceRecord {
-			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
-			if (!deps.workspaces) throw new PluginHostError(503, "Workspace metadata is unavailable");
-			let id: WorkspaceId;
-			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
-			if (!deps.workspaces.read(id)) throw new PluginHostError(404, "Workspace not found");
-			try {
-				const workspace = deps.workspaces.rename(id, parseWorkspaceTitle(title));
-				deps.onWorkspaceChanged?.();
-				return workspace;
-			}
-			catch (error) { if (error instanceof PluginHostError) throw error; throw new PluginHostError(400, error instanceof Error ? error.message : "Invalid workspace title"); }
-		},
-		async deleteWorkspace(idValue: string): Promise<void> {
-			assertOpen();
-			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
-			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
-			let id: WorkspaceId;
-			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
-			await deleteWorkspaceInternal(id);
-		},
-		inspectWorkspaces(): WorkspaceReconciliation & { interruptedDeletions: WorkspaceDeletionJournalEntry[] } {
-			assertOpen();
-			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
-			const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
-			const journal = getJournalEntries();
-			return {
-				...reconciliation,
-				interruptedDeletions: journal,
-			};
-		},
-		async recoverWorkspace(input: { id: string; action: "recover-orphan" | "remove-missing-reference" | "resume-deletion" }): Promise<{ ok: boolean; message: string; reconciliation: WorkspaceReconciliation }> {
-			assertOpen();
-			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
-			let id: WorkspaceId;
-			try { id = parseWorkspaceId(input.id); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
-
-			switch (input.action) {
-				case "recover-orphan": {
-					if (!deps.workspaces.recoverOrphan) throw new PluginHostError(501, "Orphan recovery is not supported");
-					try {
-						deps.workspaces.recoverOrphan(id);
-						deps.onWorkspaceChanged?.();
-						const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
-						return { ok: true, message: `Orphan workspace ${id} successfully recovered`, reconciliation };
-					} catch (error) {
-						throw new PluginHostError(400, error instanceof Error ? error.message : "Failed to recover orphan workspace");
-					}
-				}
-				case "remove-missing-reference": {
-					if (!deps.workspaces.removeMissingReference) throw new PluginHostError(501, "Missing reference removal is not supported");
-					try {
-						deps.workspaces.removeMissingReference(id);
-						if (deps.onWorkspaceDeleted) {
-							try { deps.onWorkspaceDeleted(id); } catch { /* ignore */ }
-						}
-						deps.onWorkspaceChanged?.();
-						const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
-						return { ok: true, message: `Missing reference for workspace ${id} successfully removed`, reconciliation };
-					} catch (error) {
-						throw new PluginHostError(400, error instanceof Error ? error.message : "Failed to remove missing reference");
-					}
-				}
-				case "resume-deletion": {
-					await deleteWorkspaceInternal(id);
-					const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
-					return { ok: true, message: `Interrupted deletion for workspace ${id} successfully completed`, reconciliation };
-				}
-				default: {
-					const action = typeof input === "object" && input !== null && "action" in input ? String((input as { action: unknown }).action) : String(input);
-					throw new PluginHostError(400, `Unknown recovery action: ${action}`);
-				}
 			}
 		},
 		communityEnabled: () => communityEnabled,

@@ -37,7 +37,7 @@ const {
 	tryEnterAdmittedWrite,
 } = await import("../src/core/restore-gate.ts");
 const { writeFileAtomicSync } = await import("../src/store/atomic-write.ts");
-const { computeCommunityPluginRevision } = await import("../src/server/plugin-host.ts");
+const { computeCommunityPluginRevision } = await import("../src/server/plugin-host/index.ts");
 const { assertNotRestoring, hasActiveWork } = await import("../src/server/sync/active-work.ts");
 const { SyncEngine, recoverPendingSyncRestore } = await import("../src/server/sync/engine.ts");
 import type { SyncRemoteProvider } from "../src/server/sync/provider.ts";

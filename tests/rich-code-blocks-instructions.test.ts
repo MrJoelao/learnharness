@@ -19,7 +19,7 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in Rich code blocks instruction tests"); };
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
-const { createPluginHost } = await import("../src/server/plugin-host.ts");
+const { createPluginHost } = await import("../src/server/plugin-host/index.ts");
 const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
 
 test("actual Rich code blocks backend appends enabled-family instructions to every lesson role, including probing", async t => {
