@@ -172,7 +172,7 @@ export const SEND_TO_USER_TOOL = "send_to_user";
  * the question rides inside the call, so the question is always the last
  * thing the response emits (a model that closes its answer after prose can
  * no longer call a tool). */
-export const LESSON_QUESTION_TOOLS = ["quiz", "explain"] as const;
+export const LESSON_QUESTION_TOOLS = ["quiz", "explain", "widget_check"] as const;
 
 /** The learner-facing prose a tool call carries, without changing the native
  * call: `send_to_user`'s message, or a teach question's `lesson`. Also

@@ -415,7 +415,7 @@ export function widgetCheckToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatSt
 			const problems = widgetCheckInputProblems(input);
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			if (problems.length > 0) return invalidInputResult("widget_check", problems);
+			if (problems.length > 0) return invalidInputResult("widget_check", withLessonNotice(problems, input.lesson));
 			return questionResult();
 		},
 	};

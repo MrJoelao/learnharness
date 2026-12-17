@@ -407,6 +407,7 @@ export const widgetCheckInputObject = Type.Object({
 			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
 			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you).",
 	}),
+	lesson: lessonField,
 	question: Type.String({ description: "The task shown above the widget, e.g. \"Put the steps in order\"." }),
 	widget: widgetInputSchema,
 	answerFormat: Type.String({
