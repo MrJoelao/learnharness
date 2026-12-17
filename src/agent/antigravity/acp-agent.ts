@@ -65,7 +65,7 @@ type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>
  * is run in parallel with AGY. */
 export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: AssistantMessage["usage"], model: string) => void) | AcpFrontendOptions, runAcpArg?: RunAcpBinary): Agent {
 	const opts: AcpFrontendOptions = typeof onUsageOrOpts === "function" ? { onUsage: onUsageOrOpts, runAcp: runAcpArg } : onUsageOrOpts ?? {};
-	const { chatId, onUsage, acquireRequest } = opts;
+	const { chatId } = opts;
 	const runAcp = opts.runAcp ?? defaultRunAcp;
 	const resume = { reference: opts.resume };
 	const listeners = new Set<Listener>();
@@ -106,7 +106,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		active = currentRun;
 		errorMessage = undefined;
 		currentRun.done = Promise.resolve().then(() => {
-			const run = new AcpRun(base, state, opts, { chatId, runAcp, onUsage, acquireRequest }, resume, steering, followUps, controller.signal, emit);
+			const run = new AcpRun(base, state, opts, runAcp, resume, steering, followUps, controller.signal, emit);
 			return run.run(input, callback => { currentRun.steer = callback; });
 		}).finally(() => {
 			active = undefined;

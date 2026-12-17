@@ -111,7 +111,6 @@ function terminalError(reason: StopReason, silentReply: boolean | undefined): st
 	if (reason === "aborted") return "Request was aborted";
 }
 
-type RunServices = Pick<AcpFrontendOptions, "chatId" | "onUsage" | "acquireRequest"> & { runAcp: RunAcpBinary };
 
 export class AcpRun {
 	private readonly initialCount: number;
@@ -158,7 +157,7 @@ export class AcpRun {
 		private readonly base: Agent,
 		private readonly state: AgentState,
 		private readonly opts: AcpFrontendOptions,
-		private readonly services: RunServices,
+		private readonly runAcp: RunAcpBinary,
 		private readonly resume: { reference: AntigravityResumeReference | undefined },
 		private readonly steering: AgentMessage[],
 		private readonly followUps: AgentMessage[],
@@ -238,12 +237,11 @@ export class AcpRun {
 	}
 
 	private release() {
-		const releasePermit = this.releasePermit;
-		releasePermit?.();
+		this.releasePermit?.();
 		this.releasePermit = undefined;
 	}
 	private async acquire() {
-		const { acquireRequest } = this.services;
+		const { acquireRequest } = this.opts;
 		if (!this.releasePermit && acquireRequest) this.releasePermit = await acquireRequest(this.permitSignal);
 		this.permitSignal.throwIfAborted();
 	}
@@ -272,7 +270,7 @@ export class AcpRun {
 	}
 
 	private sendPrompt(blocks: AcpContentBlock[]) {
-		const { onUsage } = this.services;
+		const { onUsage } = this.opts;
 		if (!this.live) throw new Error("Missing ACP session");
 		this.dispatched = true;
 		const source = [...this.state.messages];
@@ -313,7 +311,7 @@ export class AcpRun {
 	};
 
 	private invalidate(durableAlreadyInvalidated = false) {
-		const { chatId } = this.services;
+		const { chatId } = this.opts;
 		// Durable invalidation must succeed before any native mutation.
 		// A staged durable answer consumes that reference atomically with
 		// the accepted occurrence, never in a second store write.
@@ -326,7 +324,7 @@ export class AcpRun {
 	}
 
 	private beforeNativeMutation(resumeRef: AntigravityResumeReference | undefined, target: AntigravityResumeReference | undefined, handoff: AcpFrontendOptions["historyHandoff"]) {
-		const { chatId } = this.services;
+		const { chatId } = this.opts;
 		if (!this.mutationStarted) {
 			// Registration/occurrence and current reference checks immediately
 			// precede the host acceptance. No await through consumption and spawn.
@@ -352,7 +350,8 @@ export class AcpRun {
 		handoff: AcpFrontendOptions["historyHandoff"],
 		target?: AntigravityResumeReference,
 	): Promise<LiveAcpChatSession> {
-		const { chatId, runAcp } = this.services;
+		const { chatId } = this.opts;
+		const runAcp = this.runAcp;
 		const { cwd: tempDir, systemPrompt } = config;
 		if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
 		await mkdir(tempDir, { mode: 0o700 });
@@ -574,7 +573,7 @@ export class AcpRun {
 		const config = { modelId: this.model.id, thinkingLevel: this.level, systemPrompt, toolSignature, cwd: tempDir };
 		const canonical = canonicalMessages(this.state.messages);
 		const handoff = this.opts.historyHandoff;
-		const { chatId } = this.services;
+		const { chatId } = this.opts;
 		if (handoff && (!chatId || !this.opts.invalidateResume || !Number.isSafeInteger(handoff.inputStart) || handoff.inputStart < 0 || handoff.inputStart > canonical.length)) throw new Error("Antigravity history handoff requires a durable owner and exact input boundary");
 		return { config, annotatedNames, promptContext: { canonical, tools, externalNames, opts: this.opts, chatId, handoff } };
 	}
@@ -594,7 +593,7 @@ export class AcpRun {
 
 	private publishSettlement() {
 		const { live } = this;
-		const { chatId } = this.services;
+		const { chatId } = this.opts;
 		if (chatId && live && liveChatSessions.get(chatId) === live) {
 			liveChatSessions.delete(chatId);
 			if (this.retired && this.candidate) candidates.set(chatId, this.candidate);
@@ -603,7 +602,8 @@ export class AcpRun {
 	}
 
 	async run(input: AgentMessage[], registerSteer: (callback: () => void) => void): Promise<void> {
-		const { chatId, runAcp } = this.services;
+		const { chatId } = this.opts;
+		const runAcp = this.runAcp;
 		this.signal.addEventListener("abort", this.onAbort, { once: true });
 		registerSteer(this.scheduleSteer);
 		try {
