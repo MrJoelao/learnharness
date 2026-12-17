@@ -248,6 +248,19 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
 });
 
 
+/** The teaching that leads into a teach question, carried by the call
+ *  itself (owner, 2026-12-16): models that close their answer after prose
+ *  (ChatGPT's final_answer phase) can no longer call a tool, so the lesson
+ *  rides inside the question and the question is always the response's
+ *  last act. The view renders it as ordinary prose above the question. */
+const lessonField = Type.Optional(Type.String({
+	description:
+		"The teaching this question follows or sets up, as markdown: the full explanation, examples and widgets you " +
+		"would otherwise write as a message before the call. The learner sees it as your message, right above the " +
+		"question. Put the turn's teaching here instead of in ordinary text before the call. Omit it only when the " +
+		"turn has nothing to say before the question.",
+}));
+
 /** The TEACH-side quiz object. The required pair leads the property
  *  order (owner, 2026-10-09): glm-5.3 dropped `type`/`nodeId` on long
  *  calls BECAUSE they trailed every content field — fields generated
@@ -264,6 +277,7 @@ export const quizInputObject = Type.Object({
 			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
 			"For off-map checks use ask_user_question.",
 	}),
+	lesson: lessonField,
 	...quizInputBase.properties,
 });
 
@@ -333,6 +347,7 @@ export const explainInputObject = Type.Object({
 			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
 			"For off-map checks use ask_user_question.",
 	}),
+	lesson: lessonField,
 	...explainInputBase.properties,
 });
 

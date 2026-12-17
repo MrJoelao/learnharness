@@ -167,20 +167,33 @@ function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
 
 export const SEND_TO_USER_TOOL = "send_to_user";
 
-/** Read the output tool's message without changing the native call. Also
- * accepts partial arguments while streaming; malformed/empty inputs carry
- * no prose. This projection is independent of the currently selected model. */
-export function sendToUserText(block: unknown): string | undefined {
+/** Teach question tools that carry their own lesson: the prose leading into
+ * the question rides inside the call, so the question is always the last
+ * thing the response emits (a model that closes its answer after prose can
+ * no longer call a tool). */
+export const LESSON_QUESTION_TOOLS = ["quiz", "explain"] as const;
+
+/** The learner-facing prose a tool call carries, without changing the native
+ * call: `send_to_user`'s message, or a teach question's `lesson`. Also
+ * accepts partial arguments while streaming; malformed/empty inputs carry no
+ * prose. This projection is independent of the currently selected model. */
+export function callProse(block: unknown): string | undefined {
 	if (!block || typeof block !== "object") return undefined;
 	const call = block as { type?: unknown; name?: unknown; arguments?: unknown };
-	if (call.type !== "toolCall" || call.name !== SEND_TO_USER_TOOL) return undefined;
-	if (!call.arguments || typeof call.arguments !== "object") return undefined;
-	const message = (call.arguments as { message?: unknown }).message;
-	return typeof message === "string" && message.trim() ? message : undefined;
+	if (call.type !== "toolCall" || !call.arguments || typeof call.arguments !== "object") return undefined;
+	const field = call.name === SEND_TO_USER_TOOL ? "message"
+		: (LESSON_QUESTION_TOOLS as readonly unknown[]).includes(call.name) ? "lesson" : undefined;
+	if (!field) return undefined;
+	const text = (call.arguments as Record<string, unknown>)[field];
+	return typeof text === "string" && text.trim() ? text : undefined;
 }
 
-/** Learner-facing prose, in content order. Only the explicit output tool
- * joins ordinary text here — thinking and all other tool inputs stay out.
+function carriesProse(name: string): boolean {
+	return name === SEND_TO_USER_TOOL || (LESSON_QUESTION_TOOLS as readonly string[]).includes(name);
+}
+
+/** Learner-facing prose, in content order. Only prose-carrying calls join
+ * ordinary text here — thinking and all other tool inputs stay out.
  * Shared by coverage/extraction and Markdown; native history stays intact. */
 export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>): string[] {
 	if (typeof content === "string") return content.trim() ? [content] : [];
@@ -189,23 +202,24 @@ export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlyS
 	for (const block of content) {
 		if (!block || typeof block !== "object") continue;
 		if (block.type === "toolCall" && failedOutputCalls?.has(block.id)) continue;
-		const text = block.type === "text" ? block.text : sendToUserText(block);
+		const text = block.type === "text" ? block.text : callProse(block);
 		if (typeof text === "string" && text.trim()) out.push(text);
 	}
 	return out;
 }
 
-/** Failed output calls remain retry context, not delivered teaching.
- * Truncated calls can have valid-looking partial arguments. Failed/aborted
- * generations do not execute their calls at all, so may have no result. */
+/** Failed prose-carrying calls remain retry context, not delivered teaching:
+ * a rejected call never reached the learner. Truncated calls can have
+ * valid-looking partial arguments. Failed/aborted generations do not
+ * execute their calls at all, so may have no result. */
 export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet<string> {
 	const failed = new Set<string>();
 	for (const message of messages) {
-		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
+		if (message.role === "toolResult" && carriesProse(message.toolName) && message.isError) {
 			failed.add(message.toolCallId);
 		} else if (message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")) {
 			for (const block of message.content) {
-				if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) failed.add(block.id);
+				if (block.type === "toolCall" && carriesProse(block.name)) failed.add(block.id);
 			}
 		}
 	}
