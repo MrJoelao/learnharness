@@ -27,6 +27,7 @@ import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-a
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
+import { createPendingAssistantMessage } from "../subscription-request-cycle.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliStopDetails, type CliUsage } from "./cli-events.ts";
 import { ClaudeCodeError } from "./constants.ts";
@@ -122,26 +123,6 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 	];
 }
 
-function createOutput(model: Model<Api>): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "pending",
-		timestamp: Date.now(),
-	};
-}
-
 function getAssistantErrorMessage(error: string, text: string): string {
 	return error === NOT_SIGNED_IN_ERROR ? ClaudeCodeError.NotSignedIn : text || error;
 }
@@ -193,7 +174,7 @@ class ClaudeTurn {
 		model: Model<Api>,
 		private readonly harnessToolNames: ReadonlySet<string>,
 	) {
-		this.output = createOutput(model);
+		this.output = createPendingAssistantMessage(model);
 	}
 
 	handle(event: CliEvent): void {

@@ -938,6 +938,40 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// an honest refusal.
 	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
 		override ?? deps.engineFor?.(role);
+	/** Background topic-assign pass after a merge; `label` only tags the logs. */
+	function startTopicAssign(label: string): void {
+		const topicStore = deps.topicOrganizationStore;
+		if (!topicStore) return;
+		const engine = stageEngine("extractor", deps.extractor);
+		if (!engine) return;
+		const allNodes = deps.graphStore.readNodes();
+		const prevRunAt = topicStore.read().lastAutoRunAt;
+		const topicSettings = deps.settingsStore
+			? resolveSettings(deps.settingsStore.readSettings()).graph.topics
+			: undefined;
+		void runTopicAssign(allNodes, {
+			topicStore,
+			engine,
+			chatStore: deps.chatStore,
+			chatOrganizationStore: deps.chatOrganizationStore,
+			sourceOrganizationStore: deps.sourceOrganizationStore,
+			graphStore: deps.graphStore,
+			topicSettings,
+			mode: "delta",
+		})
+			.then((count) => {
+				if (isRestoreBlocked()) return;
+				if (count !== null && topicStore.read().lastAutoRunAt !== prevRunAt) {
+					settleGraphLayout(deps.graphStore, {
+						topicStore,
+						resetAnchors: false,
+					});
+					emit("topics-changed", {});
+					emit("sources-changed", {});
+				}
+			})
+			.catch((err) => console.error(`[extraction ${label}] topic-assign background pass failed:`, err));
+	}
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
@@ -1369,39 +1403,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				`[extraction ${chatId}] merged: ${stats.nodes} nodes, ${stats.chains ?? 0} chains ` +
 					`(${Math.round(performance.now() - t0)}ms total, ${batches.length} batch job(s))`,
 			);
-			if (stats.nodes > 0 && deps.topicOrganizationStore) {
-				const engine = stageEngine("extractor", deps.extractor);
-				if (engine) {
-					const allNodes = deps.graphStore.readNodes();
-					const topicStore = deps.topicOrganizationStore;
-					const prevRunAt = topicStore.read().lastAutoRunAt;
-					const topicSettings = deps.settingsStore
-						? resolveSettings(deps.settingsStore.readSettings()).graph.topics
-						: undefined;
-					void runTopicAssign(allNodes, {
-						topicStore,
-						engine,
-						chatStore: deps.chatStore,
-						chatOrganizationStore: deps.chatOrganizationStore,
-						sourceOrganizationStore: deps.sourceOrganizationStore,
-						graphStore: deps.graphStore,
-						topicSettings,
-						mode: "delta",
-					})
-						.then((count) => {
-							if (isRestoreBlocked()) return;
-							if (count !== null && topicStore.read().lastAutoRunAt !== prevRunAt) {
-								settleGraphLayout(deps.graphStore, {
-									topicStore,
-									resetAnchors: false,
-								});
-								emit("topics-changed", {});
-								emit("sources-changed", {});
-							}
-						})
-						.catch((err) => console.error(`[extraction ${chatId}] topic-assign background pass failed:`, err));
-				}
-			}
+			if (stats.nodes > 0) startTopicAssign(chatId);
 			return stats;
 		} catch (err) {
 			if (!(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
@@ -1672,39 +1674,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				`[extraction ${id}] merged: ${stats.nodes} nodes, ${stats.chains ?? 0} chains ` +
 					`(${Math.round(performance.now() - t0)}ms total, ${chunks.length} chunk job(s))`,
 			);
-			if (stats.nodes > 0 && deps.topicOrganizationStore) {
-				const engine = stageEngine("extractor", deps.extractor);
-				if (engine) {
-					const allNodes = deps.graphStore.readNodes();
-					const topicStore = deps.topicOrganizationStore;
-					const prevRunAt = topicStore.read().lastAutoRunAt;
-					const topicSettings = deps.settingsStore
-						? resolveSettings(deps.settingsStore.readSettings()).graph.topics
-						: undefined;
-					void runTopicAssign(allNodes, {
-						topicStore,
-						engine,
-						chatStore: deps.chatStore,
-						chatOrganizationStore: deps.chatOrganizationStore,
-						sourceOrganizationStore: deps.sourceOrganizationStore,
-						graphStore: deps.graphStore,
-						topicSettings,
-						mode: "delta",
-					})
-						.then((count) => {
-							if (isRestoreBlocked()) return;
-							if (count !== null && topicStore.read().lastAutoRunAt !== prevRunAt) {
-								settleGraphLayout(deps.graphStore, {
-									topicStore,
-									resetAnchors: false,
-								});
-								emit("topics-changed", {});
-								emit("sources-changed", {});
-							}
-						})
-						.catch((err) => console.error(`[extraction ${id}] topic-assign background pass failed:`, err));
-				}
-			}
+			if (stats.nodes > 0) startTopicAssign(id);
 			return stats;
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);

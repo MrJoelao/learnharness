@@ -288,14 +288,14 @@ export function SyncSection({
 		}
 	};
 
-	const resolveConflict = async (choice: SyncResolutionChoice) => {
+	const postSyncAction = async (url: string, payload: unknown, failureMessage: string) => {
 		setBusy(true);
 		setError(null);
 		try {
-			const res = await fetch("/api/sync/resolve", {
+			const res = await fetch(url, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ choice }),
+				body: JSON.stringify(payload),
 			});
 			const body = (await res.json().catch(() => null)) as {
 				error?: string;
@@ -305,7 +305,7 @@ export function SyncSection({
 				if (body?.status) {
 					setData((prev) => (prev ? { ...prev, status: body.status! } : prev));
 				}
-				setError(body?.error ?? `Failed to resolve conflict (${res.status})`);
+				setError(body?.error ?? `${failureMessage} (${res.status})`);
 				return;
 			}
 			if (body?.status) {
@@ -320,37 +320,11 @@ export function SyncSection({
 		}
 	};
 
-	const triggerSyncNow = async (direction: "auto" | "push" | "pull") => {
-		setBusy(true);
-		setError(null);
-		try {
-			const res = await fetch("/api/sync/now", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ direction }),
-			});
-			const body = (await res.json().catch(() => null)) as {
-				error?: string;
-				status?: SyncStatusSnapshot;
-			} | null;
-			if (!res.ok) {
-				if (body?.status) {
-					setData((prev) => (prev ? { ...prev, status: body.status! } : prev));
-				}
-				setError(body?.error ?? `Sync failed (${res.status})`);
-				return;
-			}
-			if (body?.status) {
-				setData((prev) => (prev ? { ...prev, status: body.status! } : prev));
-			} else {
-				await loadSync();
-			}
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setBusy(false);
-		}
-	};
+	const resolveConflict = (choice: SyncResolutionChoice) =>
+		postSyncAction("/api/sync/resolve", { choice }, "Failed to resolve conflict");
+
+	const triggerSyncNow = (direction: "auto" | "push" | "pull") =>
+		postSyncAction("/api/sync/now", { direction }, "Sync failed");
 
 	const isSyncing = status?.phase === "syncing" || status?.phase === "restoring";
 	const shadowedByEnv = Boolean(credentials?.shadowedByEnv || status?.auth.shadowedByEnv);

@@ -71,7 +71,7 @@ import {
 	SearchIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
-import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection, TopicOrganization, TopicAction } from "@/src/core";
+import type { GraphChain, GraphNode, GraphSnapshot, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection, TopicOrganization, TopicAction } from "@/src/core";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { cn } from "@/lib/utils";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
@@ -1332,5 +1332,47 @@ export function ChainTableOverlay({
 				}}
 			/>}
 		</InteractionLayerOwner.Provider>
+	);
+}
+
+/** ChainTableOverlay fed by a live graph snapshot, with the practice-select
+ *  bridge: ids picked in the table resolve to nodes against the snapshot. */
+export function SnapshotChainTableOverlay({
+	open,
+	snapshot,
+	onClose,
+	selectMode,
+	practiceSelection,
+	onPracticeSelectionChange,
+}: {
+	open: boolean;
+	snapshot: GraphSnapshot | null;
+	onClose: () => void;
+	selectMode: boolean;
+	practiceSelection?: ReadonlySet<string>;
+	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
+}) {
+	return (
+		<ChainTableOverlay
+			open={open}
+			nodes={snapshot?.propositions ?? []}
+			chains={snapshot?.chains ?? []}
+			sessions={snapshot?.sessions ?? {}}
+			fileSources={snapshot?.fileSources ?? {}}
+			onClose={onClose}
+			selectMode={selectMode}
+			controlledSelection={practiceSelection}
+			onSelectionChange={(ids) => {
+				// Resolve ids → nodes against the live snapshot; the
+				// caller holds the pick set (count + seed).
+				const props = snapshot?.propositions ?? [];
+				const picked: { id: string; name: string; statement: string }[] = [];
+				for (const id of ids) {
+					const n = props.find((node) => node.id === id);
+					if (n) picked.push({ id: n.id, name: n.name, statement: n.statement });
+				}
+				onPracticeSelectionChange?.(picked);
+			}}
+		/>
 	);
 }

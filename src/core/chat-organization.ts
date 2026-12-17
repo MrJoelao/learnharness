@@ -110,7 +110,7 @@ export function canMoveChatFolder(
 
 /** Collect all descendant folder IDs of a folder (including the folder itself if inclusive). */
 export function getFolderDescendantIds(
-	state: ChatOrganization,
+	state: { folders: ChatFolder[] },
 	folderId: string,
 	inclusive = false,
 ): Set<string> {

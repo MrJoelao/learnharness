@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefO
 import { flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
+import { endPanDrag, fitGraphView, fitZoomFor, zoomedGraphView, type PanDrag, type Viewport } from "@/components/pan-zoom";
 import {
 	blockLayout,
 	chartMeasure,
@@ -677,7 +677,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	// per-frame — the transition is off while dragging or it rubber-bands.
 	const [panning, setPanning] = useState(false);
 	const contentRef = useRef<HTMLDivElement>(null);
-	const dragRef = useRef<{ px: number; py: number; x: number; y: number; zoom: number; lastX: number; lastY: number; moved: boolean } | null>(null);
+	const dragRef = useRef<PanDrag | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement).closest("button")) return;
@@ -704,17 +704,8 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	};
 	const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
-		if (contentRef.current) {
-			contentRef.current.style.willChange = "";
-			contentRef.current.style.transition = "";
-		}
-		if (d) {
-			dragRef.current = null;
-			if (d.moved) {
-				userAdjustedRef.current = true;
-				setView((v) => (v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.lastX, y: d.lastY }));
-			}
-		}
+		dragRef.current = null;
+		endPanDrag(d, contentRef.current, fitZoom, setView, () => { userAdjustedRef.current = true; });
 		setPanning(false);
 		e.currentTarget.classList.remove("cursor-grabbing");
 	};

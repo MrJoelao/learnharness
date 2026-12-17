@@ -1,5 +1,5 @@
 import type { AgentEvent, AgentMessage, PrepareRequestContext } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { nativeInputCause, needsContinuation, type LhMessage } from "../core/native-messages.ts";
 
 export interface AdmissionScope { accountId: string; epoch: number; authorityRevision: number; selectedModelId: string }
@@ -8,6 +8,15 @@ const USAGE_KEY = Symbol.for("lh.subscription.unadmittedUsage");
 const usageGlobal = globalThis as typeof globalThis & { [USAGE_KEY]?: WeakSet<object> };
 const unadmittedUsage = usageGlobal[USAGE_KEY] ??= new WeakSet<object>();
 /** Transient identity only: no new provenance field enters saved native messages. */
+/** Empty in-flight assistant message with zeroed usage. */
+export function createPendingAssistantMessage(model: Model<Api>): AssistantMessage {
+	return {
+		role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "pending", timestamp: Date.now(),
+	};
+}
+
 export function markUnadmittedUsage(usage: object): void { unadmittedUsage.add(usage); }
 export function usageWasAdmitted(usage: object): boolean { return !unadmittedUsage.has(usage); }
 export interface SubscriptionDispatchLifecycle {

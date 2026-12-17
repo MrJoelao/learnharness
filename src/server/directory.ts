@@ -361,25 +361,32 @@ export const directoryService = createDirectoryService({
 
 /**
  * Bound actual JSON bytes as well as declared size; never buffer an unbounded
- * operation body. Reuse the same streaming logic as the chat organization route.
+ * operation body. Shared by the directory and chat-organization action routes.
  */
-export async function readDirectoryAction(request: Request): Promise<unknown> {
+export async function readBoundedActionJson(
+	request: Request,
+	label: string,
+	createInputError: (message: string) => Error,
+): Promise<unknown> {
 	const limit = 64 * 1024;
+	const noun = label.toLowerCase();
 	if (Number(request.headers.get("content-length")) > limit) {
 		void request.body?.cancel().catch(() => undefined);
-		throw new DirectoryInputError("Directory request is too large.");
+		throw createInputError(`${label} request is too large.`);
 	}
 	const reader = request.body?.getReader();
-	if (!reader) throw new DirectoryInputError("Missing directory action.");
+	if (!reader) throw createInputError(`Missing ${noun} action.`);
 	const chunks: Uint8Array[] = [];
 	let total = 0;
+	let oversized = false;
 	try {
 		for (;;) {
 			const { value, done } = await reader.read();
 			if (done) break;
 			total += value.byteLength;
 			if (total > limit) {
-				throw new DirectoryInputError("Directory request is too large.");
+				oversized = true;
+				throw createInputError(`${label} request is too large.`);
 			}
 			chunks.push(value);
 		}
@@ -391,10 +398,14 @@ export async function readDirectoryAction(request: Request): Promise<unknown> {
 		}
 		return JSON.parse(new TextDecoder().decode(bytes));
 	} catch (error) {
-		if (error instanceof DirectoryInputError) throw error;
-		throw new DirectoryInputError("Could not read directory action.");
+		if (oversized) throw error;
+		throw createInputError(`Could not read ${noun} action.`);
 	} finally {
 		void reader.cancel().catch(() => undefined);
 		reader.releaseLock();
 	}
+}
+
+export function readDirectoryAction(request: Request): Promise<unknown> {
+	return readBoundedActionJson(request, "Directory", (message) => new DirectoryInputError(message));
 }
