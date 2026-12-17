@@ -49,6 +49,7 @@ import {
 	pluginQuestionCallsOf,
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
+import { parseProblemWidget } from "./tool-parts.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
@@ -362,7 +363,7 @@ export function inputAppends(
 				throw new ChatInputError("thinking input targets no active problem");
 			}
 			if (active.pluginProblem) throw new ChatInputError("This problem requires its registered submission editor");
-			if (input.widgetAnswer && !problemHasWidget(active.input)) throw new ChatInputError("This problem has no widget to answer");
+			if (input.widgetAnswer && parseProblemWidget(active.input) === undefined) throw new ChatInputError("This problem has no widget to answer");
 			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images, input.widgetAnswer)];
 		}
 		case "next": {
@@ -501,9 +502,4 @@ function parseWidgetAnswer(raw: unknown): WidgetAnswer {
 	const answer = typeof raw === "object" && raw !== null ? reduceWidgetAnswer(null, { type: "widget-answer", ...raw }) : null;
 	if (!answer) throw new ChatInputError("widgetAnswer must be { value, summary } within the widget answer limits");
 	return answer;
-}
-
-function problemHasWidget(input: unknown): boolean {
-	const { widget, answerFormat } = (input ?? {}) as { widget?: unknown; answerFormat?: unknown };
-	return typeof widget === "object" && widget !== null && typeof answerFormat === "string";
 }

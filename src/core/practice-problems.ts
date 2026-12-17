@@ -60,7 +60,7 @@ export function practiceProblemWidgetProblems(input: Pick<NativeProblemInput, "w
 	const spec = parseWidgetSpec(specText);
 	if (!spec.ok) return [spec.error];
 	const solution = normalizeSpace(input.modelSolution);
-	if (solution.length >= MIN_LEAK_CHECK_LENGTH && specStrings(spec.spec).some((text) => normalizeSpace(text).includes(solution))) {
+	if (solution.length >= MIN_LEAK_CHECK_LENGTH && [...specStrings(spec.spec), JSON.stringify(spec.spec)].some((text) => normalizeSpace(text).includes(solution))) {
 		return ["the widget spec contains the modelSolution verbatim; the widget must not reveal or hint the solution."];
 	}
 	return [];

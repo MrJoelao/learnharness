@@ -277,7 +277,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		// `problem` carries an optional widget; without one it builds nothing.
 		if (event.toolName !== "widget_check" && event.toolName !== "problem") return;
 		if (event.type === "tool_execution_start") {
-			// The same heal + coercion the tool boundary and the display apply, so the built spec is the one the UI hashes.
+			// widget_check applies the same heal as the tool boundary; a problem is coerced by parseProblemWidget (no heal), as the dock and tool do, so the built spec is the one the UI hashes.
 			const parsed = event.toolName === "widget_check" ? parseWidgetCheckInput(event.args) : parseProblemWidget(event.args);
 			if (parsed) checkInputs.set(event.toolCallId, { widget: parsed.widget, answerFormat: parsed.answerFormat });
 		} else {

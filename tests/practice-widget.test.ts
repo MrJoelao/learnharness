@@ -80,6 +80,12 @@ describe("problem call contract", () => {
 		assert.match(practiceProblemWidgetProblems(spaced).join(), /modelSolution verbatim/);
 	});
 
+	it("rejects a non-string model solution copied into the spec", () => {
+		const arr = { ...base, modelSolution: '["A","C","B","D"]' };
+		const leaking = { ...arr, widget: { ...widget, steps: [{ title: "s", state: { order: ["A", "C", "B", "D"] } }] }, answerFormat: "x" };
+		assert.match(practiceProblemWidgetProblems(leaking as never).join(), /modelSolution verbatim/);
+	});
+
 	it("the tool refuses an invalid widget without taking the gate", async () => {
 		const ctx: PracticeToolContext = { chatId: "c", chatStore: { getChat: () => ({ messages: [] }) } };
 		const gate = createPracticeGate(ctx);
@@ -172,6 +178,12 @@ describe("thinking input with a widget answer", () => {
 	it("is refused when the active problem has no widget", () => {
 		const input = parseChatInput(wire({ widgetAnswer: answer }));
 		assert.throws(() => inputAppends(record(pose(base)), input), /no widget/);
+	});
+
+	it("accepts a widgetAnswer when answerFormat was posed as a number (coerced like the dock and tool)", () => {
+		const posed = { ...withWidget, answerFormat: 1 };
+		const out = inputAppends(record(pose(posed)), parseChatInput(wire({ widgetAnswer: answer })));
+		assert.equal(out.length >= 1, true);
 	});
 
 	it("allows several submissions on one problem", () => {
