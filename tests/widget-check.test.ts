@@ -143,6 +143,15 @@ describe("grading and what the model reads", () => {
 		assert.equal("correct" in ungraded, false);
 	});
 
+	it("I don't know carries no value, counts as wrong when graded, and keeps the reasoning", () => {
+		const gap = buildWidgetAnswer(input, null, { thinking: "  not sure where merge goes  " });
+		assert.equal(gap.dontKnow, true);
+		assert.equal(gap.correct, false);
+		assert.equal("widget" in gap, false);
+		assert.deepEqual(compactAnswerForModel(gap), { kind: "widget", dontKnow: true, thinking: "not sure where merge goes" });
+		assert.equal("correct" in buildWidgetAnswer({ ...input, correctAnswer: undefined }, null), false);
+	});
+
 	it("records a dismissal like quiz does", () => {
 		assert.deepEqual(compactAnswerForModel(dismissedAnswer("widget", "?")), { kind: "widget", dismissed: true });
 	});

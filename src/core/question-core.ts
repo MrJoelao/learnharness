@@ -446,17 +446,19 @@ function isEncodedNonString(text: string): boolean {
 	}
 }
 
-/** The learner's submission as a stored answer. Graded only when the call carries a correctAnswer. */
-export function buildWidgetAnswer(input: WidgetCheckToolInput, submitted: WidgetAnswer, extra: { thinking?: string; readingThinking?: string } = {}): QuestionAnswerData {
+/** The learner's submission as a stored answer. Graded only when the call carries a correctAnswer.
+ *  `submitted` null is "I don't know": no widget value, and a graded exercise counts it as wrong, like quiz. */
+export function buildWidgetAnswer(input: WidgetCheckToolInput, submitted: WidgetAnswer | null, extra: { thinking?: string; readingThinking?: string } = {}): QuestionAnswerData {
 	const expected = input.correctAnswer;
+	const graded = expected !== undefined && isJsonValue(expected);
 	return {
 		kind: "widget",
 		tool: "widget_check",
 		questionText: input.question,
-		dontKnow: false,
+		dontKnow: submitted === null,
 		answers: [],
-		widget: submitted,
-		...(expected !== undefined && isJsonValue(expected) ? { correct: jsonEqual(submitted.value, expected) } : {}),
+		...(submitted ? { widget: submitted } : {}),
+		...(graded ? { correct: submitted !== null && jsonEqual(submitted.value, expected) } : {}),
 		explanation: input.explanation,
 		...(extra.thinking?.trim() ? { thinking: extra.thinking.trim() } : {}),
 		...(extra.readingThinking?.trim() ? { readingThinking: extra.readingThinking.trim() } : {}),

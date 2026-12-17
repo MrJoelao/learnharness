@@ -195,12 +195,15 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const body: BodyLine[] = [`**Q:** ${typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)"}`];
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else {
-			const summary = typeof out?.widget?.summary === "string" ? out.widget.summary.trim() : "";
-			const value = out?.widget?.value !== undefined ? ` (value: ${widgetValueText(out.widget.value)})` : "";
-			const line = `The learner submitted: ${summary || "(no summary)"}${value}`;
-			body.push(learnerRecord ? { quotedText: line } : line);
-			if (out?.correct === true) body.push("The learner answered correctly.");
-			else if (out?.correct === false) body.push("The learner answered incorrectly.");
+			if (out?.dontKnow === true) body.push("The learner did not know.");
+			else {
+				const summary = typeof out?.widget?.summary === "string" ? out.widget.summary.trim() : "";
+				const value = out?.widget?.value !== undefined ? ` (value: ${widgetValueText(out.widget.value)})` : "";
+				const line = `The learner submitted: ${summary || "(no summary)"}${value}`;
+				body.push(learnerRecord ? { quotedText: line } : line);
+				if (out?.correct === true) body.push("The learner answered correctly.");
+				else if (out?.correct === false) body.push("The learner answered incorrectly.");
+			}
 			if (typeof out?.explanation === "string" && out.explanation.trim()) body.push("**Explanation:**", learnerRecord ? { quotedText: out.explanation } : out.explanation);
 		}
 		appendThinking(body, out, learnerRecord);

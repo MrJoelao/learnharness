@@ -137,6 +137,13 @@ describe("messageMarkdown", () => {
 		const skipped = messageMarkdown(result("w2", "c2", "widget_check", { kind: "widget", questionText: "Q?", dismissed: true, answers: [], dontKnow: false }), "w2")!;
 		assert.match(skipped, /skipped/);
 		assert.doesNotMatch(skipped, /submitted/);
+		const gap = messageMarkdown(result("w3", "c3", "widget_check", {
+			kind: "widget", tool: "widget_check", questionText: "Q?", dontKnow: true, answers: [], correct: false,
+			explanation: "a goes first.", answeredAt: "2026-01-01",
+		}), "w3")!;
+		assert.match(gap, /did not know/);
+		assert.doesNotMatch(gap, /submitted|answered incorrectly/);
+		assert.match(gap, /a goes first\./);
 	});
 
 	it("the side-chat lesson document shows a widget answer's summary and verdict", () => {

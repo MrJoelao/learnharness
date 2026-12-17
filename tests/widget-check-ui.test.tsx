@@ -150,6 +150,60 @@ test("Send emits the graded widget answer; Skip emits the dismissal request", as
 	} finally { await unmount(); }
 });
 
+const typeThinking = async (host: HTMLElement, text: string) => {
+	await act(async () => {
+		const editor = host.querySelector<HTMLElement>('[data-testid="thinking-field"] [data-file-path-input]')!;
+		editor.textContent = text;
+		editor.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+};
+
+test("the reasoning typed in Your thinking is sent with the widget answer, and Enter sends", async () => {
+	const sent: QuestionAnswerData[] = [];
+	const { host, post, unmount } = await mount(dock((a) => sent.push(a)));
+	try {
+		assert.match(host.querySelector('[data-testid="thinking-field"]')!.textContent!, /YOUR THINKING/);
+		await post({ type: "widget-answer", value: ["split", "sort", "merge"], summary: "split → sort → merge" });
+		await typeThinking(host, "merge needs sorted halves");
+		const editor = host.querySelector<HTMLElement>('[data-testid="thinking-field"] [data-file-path-input]')!;
+		await act(async () => { editor.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" })); });
+		assert.equal(sent.length, 1);
+		assert.equal(sent[0]!.thinking, "merge needs sorted halves");
+		assert.deepEqual(sent[0]!.widget, { value: ["split", "sort", "merge"], summary: "split → sort → merge" });
+		assert.equal(sent[0]!.correct, true);
+	} finally { await unmount(); }
+});
+
+test("I don't know sets the widget aside and sends the gap with the reasoning, even before any widget answer", async () => {
+	const sent: QuestionAnswerData[] = [];
+	const { host, post, unmount } = await mount(dock((a) => sent.push(a)));
+	try {
+		const toggle = button(host, "I don't know");
+		const exercise = host.querySelector('[data-testid="widget-check-exercise"]')!;
+		assert.equal(button(host, "Send answer").disabled, true);
+		await act(async () => { toggle.click(); });
+		assert.equal(toggle.getAttribute("aria-pressed"), "true");
+		assert.ok(exercise.hasAttribute("inert"));
+		assert.equal(summary(host), "Your answer: I don't know");
+		assert.equal(button(host, "Send answer").disabled, false);
+
+		await act(async () => { toggle.click(); });
+		assert.equal(toggle.getAttribute("aria-pressed"), "false");
+		assert.ok(!exercise.hasAttribute("inert"));
+		assert.equal(button(host, "Send answer").disabled, true);
+
+		await post({ type: "widget-answer", value: ["sort", "split"], summary: "sort → split" });
+		await act(async () => { toggle.click(); });
+		await typeThinking(host, "I don't see where merge goes");
+		await act(async () => { host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+		assert.equal(sent.length, 1);
+		assert.equal(sent[0]!.dontKnow, true);
+		assert.equal(sent[0]!.correct, false);
+		assert.equal(sent[0]!.widget, undefined);
+		assert.equal(sent[0]!.thinking, "I don't see where merge goes");
+	} finally { await unmount(); }
+});
+
 test("a send the session refuses leaves the widget interactive and Send usable again", async () => {
 	const sent: QuestionAnswerData[] = [];
 	const { host, posted, post, unmount } = await mount(dock((a) => { sent.push(a); }));
@@ -305,4 +359,15 @@ test("answered replay of a widget the server no longer knows shows the failed st
 		globalThis.fetch = realFetch;
 		await act(async () => root.unmount()); host.remove();
 	}
+});
+
+test("answered I don't know shows the gap, no summary, and the reasoning", async () => {
+	const answer = buildWidgetAnswer(input, null, { thinking: "no idea" });
+	const { host, unmount } = await mount(() => <WidgetCheckAnswered answer={answer} input={input} toolCallId={CALL} />);
+	try {
+		assert.equal(host.querySelector('[data-testid="answered-widget-card"]')!.getAttribute("data-correct"), "false");
+		assert.match(host.querySelector('[data-testid="answered-widget-dont-know"]')!.textContent!, /I don't know/);
+		assert.equal(host.querySelector('[data-testid="answered-widget-summary"]'), null);
+		assert.match(host.querySelector('[data-testid="your-thinking"]')!.textContent!, /YOUR THINKING/);
+	} finally { await unmount(); }
 });

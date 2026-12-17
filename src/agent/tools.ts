@@ -408,6 +408,7 @@ export function widgetCheckToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatSt
 			"Ask a GRADED or assessed question the learner answers by interacting with a widget (reordering, matching, placing, setting a value) " +
 			"and submitting, instead of typing. You supply the widget spec and what value it reports (answerFormat); the host builds the widget, " +
 			"adds the submit button and never reveals correctness. With correctAnswer the answer is graded by deep equality of the submitted JSON value. " +
+			"The learner can add their reasoning or answer I don't know (graded as wrong). It always arrives open, never behind the check reveal. " +
 			"Every call declares `type` and a plan `nodeId` exactly like quiz.",
 		parameters: widgetCheckInputObject,
 		executionMode: "sequential",

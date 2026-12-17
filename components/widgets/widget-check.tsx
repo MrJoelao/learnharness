@@ -15,6 +15,8 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
+import { PathInput } from "@/components/path-input";
+import { ThinkingBlock } from "@/components/thinking-block";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useDisclosure } from "@/components/disclosure-store";
 import { QC_LABEL, QC_QUESTION, QuestionDockBar, questionCardLabel } from "@/components/question-dock";
@@ -140,10 +142,16 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 }) {
 	const card = useCheckCard(chat, toolCallId, input, REGISTRATION_GRACE_MS);
 	const { exercise, answer, canSend: answerable } = useWidgetAnswer(card, undefined);
-	const canSend = answerable && !compactionRunning;
+	// "I don't know" is a toggle, as in the quiz: while on, the widget is set
+	// aside (not locked: the kit cannot unlock) and Send sends the gap.
+	const [dontKnow, setDontKnow] = useState(false);
+	const [thinking, setThinking] = useState("");
+	const thinkingRef = useRef("");
+	const canSend = (dontKnow || answerable) && !compactionRunning;
 	const send = () => {
-		if (!canSend || !answer) return;
-		onSubmit(buildWidgetAnswer(input, answer));
+		if (!canSend) return;
+		if (!dontKnow && !answer) return;
+		onSubmit(buildWidgetAnswer(input, dontKnow ? null : answer, { thinking: thinkingRef.current }));
 	};
 	return (
 		<div data-testid="widget-check-dock" className="relative">
@@ -152,7 +160,9 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 				<div className={QC_QUESTION}>
 					<ToolContentResponse>{input.question}</ToolContentResponse>
 				</div>
-				<CheckWidget card={card} exercise={exercise} />
+				<div data-testid="widget-check-exercise" inert={dontKnow} className={cn("transition-opacity", dontKnow && "opacity-40")}>
+					<CheckWidget card={card} exercise={exercise} />
+				</div>
 			</div>
 			<form
 				className="border-t border-border p-1.5"
@@ -161,14 +171,42 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 					send();
 				}}
 			>
-				<div className="flex items-center gap-2 rounded-(--lh-radius-2xl-in6) border border-border lh-field p-1 pl-3">
-					<WidgetAnswerSummary card={card} answer={answer} />
-					<Button type="button" variant="ghost" onClick={onSkip} className="h-9 rounded-(--lh-radius-2xl-in10) px-3 text-sm font-medium text-muted-foreground">
-						Skip
-					</Button>
-					<Button type="submit" disabled={!canSend} className="h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium">
-						Send answer
-					</Button>
+				<div data-testid="thinking-field" className="rounded-(--lh-radius-2xl-in6) border border-border lh-field transition-colors focus-within:border-primary/50">
+					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">YOUR THINKING</div>
+					<PathInput
+						value={thinking}
+						onValueChange={(value) => {
+							thinkingRef.current = value;
+							setThinking(value);
+						}}
+						onKeyDown={(e) => {
+							// The standard chord: Enter sends, Shift+Enter is a newline, ⌘/Ctrl+Enter too.
+							if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+								e.preventDefault();
+								send();
+							}
+						}}
+						placeholder="Why this answer? Whatever comes to mind."
+						className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70"
+					/>
+					<div className="flex items-center gap-2 p-1 pl-2.5">
+						<WidgetAnswerSummary card={card} answer={answer} dontKnow={dontKnow} />
+						<Button
+							type="button"
+							variant="ghost"
+							aria-pressed={dontKnow}
+							onClick={() => setDontKnow((v) => !v)}
+							className={cn("h-9 rounded-(--lh-radius-2xl-in10) border border-dashed px-3 text-sm font-medium", dontKnow ? "border-primary text-foreground" : "border-border text-muted-foreground")}
+						>
+							I don't know
+						</Button>
+						<Button type="button" variant="ghost" onClick={onSkip} className="h-9 rounded-(--lh-radius-2xl-in10) px-3 text-sm font-medium text-muted-foreground">
+							Skip
+						</Button>
+						<Button type="submit" disabled={!canSend} className="h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium">
+							Send answer
+						</Button>
+					</div>
 				</div>
 			</form>
 		</div>
@@ -200,11 +238,16 @@ export function useWidgetAnswer(card: ReturnType<typeof useCheckCard>, restoreVa
 }
 
 /** The footer line of an answerable exercise: the live answer, or what to do next. */
-export function WidgetAnswerSummary({ card, answer }: { card: ReturnType<typeof useCheckCard>; answer: WidgetAnswer | null }) {
+export function WidgetAnswerSummary({ card, answer, dontKnow = false }: { card: ReturnType<typeof useCheckCard>; answer: WidgetAnswer | null; dontKnow?: boolean }) {
 	const verifying = card.state.kind === "ready" && card.state.verifying === true;
 	return (
 		<p aria-live="polite" aria-atomic="true" data-testid="widget-answer-summary" className="min-w-0 flex-1 text-sm wrap-anywhere">
-			{answer && !verifying ? (
+			{dontKnow ? (
+				<>
+					<span className="text-muted-foreground">Your answer: </span>
+					<span className="font-medium">I don't know</span>
+				</>
+			) : answer && !verifying ? (
 				<>
 					<span className="text-muted-foreground">Your answer: </span>
 					<span className="font-medium">{answer.summary.trim() || "ready to send"}</span>
@@ -252,6 +295,8 @@ export function WidgetCheckAnswered({ answer, input, toolCallId }: { answer: Que
 					<span className="font-medium">{answer.widget.summary.trim() || "sent"}</span>
 				</div>
 			)}
+			{answer.dontKnow && <div className="mt-3 text-sm text-muted-foreground" data-testid="answered-widget-dont-know">Answered “I don't know”.</div>}
+			{answer.thinking && <ThinkingBlock testId="your-thinking" label="YOUR THINKING" text={answer.thinking} inCard />}
 			{answer.explanation && (
 				<div className="mt-2" data-testid="tucked-explanation">
 					<button type="button" onClick={() => setWhyOpen((v) => !v)} className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
