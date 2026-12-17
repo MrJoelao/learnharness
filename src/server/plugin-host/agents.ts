@@ -9,6 +9,7 @@ import { errorText, type PluginHostContext } from "./context.ts";
 import { agentKinds } from "./activation.ts";
 import { PluginHostError, type QuestionDefinition } from "./types.ts";
 
+/** Frozen per-turn provenance, admitted atomically with ordinary package contributions. */
 export interface PluginQuestionContribution {
 	pluginId: string;
 	definition: QuestionDefinition;

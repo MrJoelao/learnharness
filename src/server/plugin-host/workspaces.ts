@@ -105,13 +105,13 @@ export function createWorkspaceOps(ctx: PluginHostContext) {
 	}
 
 	function workspaceAvailability(workspace: WorkspaceRecord) {
-				const snapshots = [...ctx.packages.values()].map(candidate => ({
-					id: candidate.info.id,
-					enabled: candidate.info.enabled && !!candidate.activation?.ready && !candidate.restart,
-					modeIds: candidate.activation?.ready ? [...candidate.activation.modes.keys()] : [],
-				}));
-				return resolveWorkspaceAvailability(workspace, snapshots);
-			}
+		const snapshots = [...ctx.packages.values()].map(candidate => ({
+			id: candidate.info.id,
+			enabled: candidate.info.enabled && !!candidate.activation?.ready && !candidate.restart,
+			modeIds: candidate.activation?.ready ? [...candidate.activation.modes.keys()] : [],
+		}));
+		return resolveWorkspaceAvailability(workspace, snapshots);
+	}
 
 	return {
 		getJournalEntries,

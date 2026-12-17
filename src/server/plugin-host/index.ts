@@ -16,7 +16,6 @@ import { safeSegment, regularFile, readState, writeState, pluginRoot, snapshot }
 import { PluginHostError, isPluginHostError, type PluginHostDependencies, type Activation, type Package, type QuestionDefinition } from "./types.ts";
 import type { NativePluginProblemDefinition } from "../../core/plugin-problems.ts";
 
-/** Frozen per-turn provenance, admitted atomically with ordinary package contributions. */
 export { PluginHostError, isPluginHostError };
 export type { PluginHostDependencies };
 export { trustedPluginsPathFor, readTrustedCommunityRevisions, recordTrustedCommunityPlugin, computeCommunityPluginRevision } from "./trust.ts";
@@ -27,7 +26,6 @@ const mimeTypes: Record<string, string> = {
 	".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 	".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
 };
-
 
 /** Injectable, trusted-local-code host. Importing this module does no IO. */
 export function createPluginHost(deps: PluginHostDependencies) {
