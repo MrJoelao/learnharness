@@ -28,8 +28,8 @@
  */
 
 import { Value } from "typebox/value";
-import { Type, type TSchema } from "typebox";
-import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, widgetCheckInputObject, widgetCheckInputProblems, type WidgetCheckToolInput, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
+import { Type, type Static, type TSchema } from "typebox";
+import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, widgetCheckInputObject, widgetCheckInputProblems, widgetInputSchema, type WidgetCheckToolInput, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
 import { readPluginQuestionSnapshot, type PluginQuestionSnapshot } from "./plugin-questions.ts";
@@ -131,6 +131,13 @@ export function parseWidgetCheckInput(input: unknown): WidgetCheckToolInput | un
 	const cleaned = boundaryParse<WidgetCheckToolInput>(widgetCheckInputObject, healEncodedArguments(input, widgetCheckHealShape));
 	if (!cleaned || widgetCheckInputProblems(cleaned).length > 0) return undefined;
 	return cleaned;
+}
+
+const problemWidgetObject = Type.Object({ widget: widgetInputSchema, answerFormat: Type.String({ minLength: 1 }) });
+
+/** The widget a practice `problem` call carries (both `widget` and `answerFormat`), or undefined for a text-only problem. */
+export function parseProblemWidget(input: unknown): Static<typeof problemWidgetObject> | undefined {
+	return boundaryParse<Static<typeof problemWidgetObject>>(problemWidgetObject, input);
 }
 
 /** One display-validity decision for dock authority and recovery. Does not

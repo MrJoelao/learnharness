@@ -228,6 +228,12 @@ on("pick", () => set({ n: S.n + 1 }));
 			await throws.lock(); await settle();
 			assert.deepEqual(await read(throws.page), { got: [], locked: true, inert: true });
 
+			const open = await run(`onRestoreAnswer(v => got.push(v));`, "");
+			await open.page.evaluate(() => window.postMessage({ type: "widget-restore-answer", value: [2, 5] }, "*")); await settle();
+			assert.deepEqual(await read(open.page), { got: [[2, 5]], locked: false, inert: false });
+			await open.lock(); await settle();
+			assert.deepEqual((await read(open.page)).locked, true);
+
 			const plain = await run(`onRestoreAnswer(v => got.push(v));`, "");
 			await plain.page.evaluate(() => window.postMessage({ type: "widget-lock" }, "*")); await settle();
 			assert.deepEqual(await read(plain.page), { got: [], locked: true, inert: true });

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type React from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -12,7 +13,10 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
+import { ChatWidgetsContext } from "@/components/widgets/inline-widget";
+import { CheckWidget, REGISTRATION_GRACE_MS, WidgetAnswerSummary, useCheckCard, useWidgetAnswer } from "@/components/widgets/widget-check";
 import { cn } from "@/lib/utils";
+import { parseProblemWidget, type WidgetAnswer } from "@/src/core";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -40,12 +44,15 @@ export interface PracticeDockProps {
 	problemCallId: string;
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
-	input: { statement: string };
+	input: { statement: string; widget?: unknown; answerFormat?: unknown };
+	/** The answer last submitted through the problem's widget: the widget shows
+	 *  it again, still editable, whenever it is mounted afresh. */
+	restoreAnswer?: WidgetAnswer;
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
 	/** text — POST {type:"thinking"} (one lane; the register is read from the text). */
-	onSubmit: (text: string) => void;
+	onSubmit: (text: string, widgetAnswer?: WidgetAnswer) => void;
 	onPrepareSubmission?: PrepareThinkingSubmission;
 	/** Host-owned alternative editor. The native statement/thinking/controls stay shared. */
 	customInput?: {
@@ -66,7 +73,7 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
@@ -99,29 +106,31 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	);
 
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, thinking]);
-	const submit = () => {
+	const chat = useContext(ChatWidgetsContext);
+	const widget = useMemo(() => (customInput ? undefined : parseProblemWidget(input)), [customInput, input]);
+	const submit = (widgetAnswer?: WidgetAnswer) => {
 		if (compactionRunning || preparing) return;
 		const prepare = customInput?.prepare ?? onPrepareSubmission;
 		if (prepare) {
-			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
+			if (customInput ? !customInput.ready : (!widgetAnswer && !thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
 			let capturedRevision = editRevision.current;
 			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
 				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
-			}, customInput ? undefined : clipboard.capture);
+			}, customInput ? undefined : clipboard.capture, widgetAnswer);
 			return;
 		}
 		const text = thinkingRef.current.trim();
-		if (text.length === 0) return;
+		if (text.length === 0 && !widgetAnswer) return;
 		thinkingRef.current = "";
 		setThinking("");
-		onSubmit(text);
+		onSubmit(text, widgetAnswer);
 	};
 
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): dictation
 	 * means the field is often never focused — the window-level Enter
 	 * (typing surfaces and buttons excluded) submits the trace. Mounted
 	 * while the dock is — collapsed bar included (the trace survives). */
-	useEnterSubmits(submit, rootRef);
+	useEnterSubmits(() => submit(), rootRef);
 
 	/* ── the collapsed bar ── */
 	const bar = (
@@ -153,6 +162,9 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				<div className="lh-prose text-[15px]">
 					<ToolContentResponse>{input.statement}</ToolContentResponse>
 				</div>
+				{widget && chat && !customInput && (
+					<PracticeWidget chat={chat} problemCallId={problemCallId} widget={widget} restoreAnswer={restoreAnswer} disabled={compactionRunning || preparing} onSend={submit} />
+				)}
 			</div>
 
 			{customInput?.editor}
@@ -210,12 +222,46 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 						data-testid="practice-send"
 						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
 						onClick={() => submit()}
+						variant={widget ? "secondary" : "default"}
 						className="ml-auto h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium"
 					>
 						{customInput ? "Submit" : "Submit thinking"}
 					</Button>
 				</div>
 			</div>
+			</div>
+		</div>
+	);
+}
+
+/** The problem's widget in the learner's half: it reports an answer, the
+ *  footer shows it, and "Send answer" submits it with whatever thinking is
+ *  written. Mounted for as long as the dock, so the learner's state survives
+ *  the turns between submissions. */
+function PracticeWidget({ chat, problemCallId, widget, restoreAnswer, disabled, onSend }: {
+	chat: NonNullable<React.ContextType<typeof ChatWidgetsContext>>;
+	problemCallId: string;
+	widget: NonNullable<ReturnType<typeof parseProblemWidget>>;
+	restoreAnswer: WidgetAnswer | undefined;
+	disabled: boolean;
+	onSend: (answer: WidgetAnswer) => void;
+}) {
+	const card = useCheckCard(chat, problemCallId, widget, REGISTRATION_GRACE_MS);
+	const { exercise, answer, canSend } = useWidgetAnswer(card, restoreAnswer?.value);
+	return (
+		<div data-testid="practice-widget">
+			<CheckWidget card={card} exercise={exercise} />
+			<div className="mt-2 flex items-center gap-2 rounded-(--lh-radius-2xl-in6) border border-border lh-field p-1 pl-3">
+				<WidgetAnswerSummary card={card} answer={answer} />
+				<Button
+					type="button"
+					data-testid="practice-send-answer"
+					disabled={!canSend || disabled}
+					onClick={() => { if (answer) onSend(answer); }}
+					className="h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium"
+				>
+					Send answer
+				</Button>
 			</div>
 		</div>
 	);

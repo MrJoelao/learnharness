@@ -50,6 +50,9 @@ export interface WidgetExercise {
 	locked: boolean;
 	/** The submitted answer, sent with the lock so the widget can show it. */
 	lockValue?: WidgetAnswer["value"];
+	/** The last submitted answer of an open exercise, shown again (not locked)
+	 *  whenever a document is loaded; read at that moment, never a trigger. */
+	restoreValue?: WidgetAnswer["value"];
 	/** Each message the shown document posts, after the frame has taken its own. */
 	onMessage: (data: unknown) => void;
 	/** A replacement document starts loading (any reason, a theme change included): the shown document's answer is stale. */
@@ -119,7 +122,12 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError, exer
 	// shown document changes; an open one is asked to repeat its answer.
 	useEffect(() => {
 		if (!ready || locked === undefined) return;
-		send(shownRef, locked ? { type: "widget-lock", value: lockValue } : { type: "widget-answer-request" });
+		const restoreValue = exerciseRef.current?.restoreValue;
+		if (locked) send(shownRef, { type: "widget-lock", value: lockValue });
+		else {
+			if (restoreValue !== undefined) send(shownRef, { type: "widget-restore-answer", value: restoreValue });
+			send(shownRef, { type: "widget-answer-request" });
+		}
 	}, [ready, locked, lockValue, shown.serial]);
 	useEffect(() => {
 		if (bridge.error) onError?.(bridge.error);

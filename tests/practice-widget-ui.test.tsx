@@ -1,0 +1,174 @@
+/**
+ * The practice problem's widget: the dock shows it above the thinking field,
+ * "Send answer" submits what the widget reports (plus any thinking), the
+ * text-only send is unchanged, and the transcript shows the submitted answer
+ * (ThinkingCard) and locks it once the problem is concluded (ProblemCard).
+ */
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { ChatWidgetsContext } from "../components/widgets/inline-widget.tsx";
+import { PracticeDock } from "../components/practice-dock.tsx";
+import { ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
+import { DEFAULT_THEME } from "../src/core/themes.ts";
+import { widgetCheckId, type WidgetAnswer, type WidgetRecord } from "../src/core/index.ts";
+
+const dom = parseHTML("<html><body></body></html>");
+Object.assign(globalThis, {
+	window: Object.assign(dom.window, {
+		matchMedia: () => ({ addEventListener: () => {}, removeEventListener: () => {} }),
+	}),
+	document: dom.document, HTMLElement: dom.window.HTMLElement, MutationObserver: dom.window.MutationObserver,
+	getComputedStyle: () => ({ getPropertyValue: () => "" }),
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
+
+const widgetInput = {
+	statement: "Order the merge sort steps.",
+	widget: { title: "Merge sort steps", description: "Three draggable step cards." },
+	answerFormat: "array of step ids in the learner's order",
+	modelSolution: "split, sort, merge",
+};
+const CALL = "problem-1";
+const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+async function mount(node: () => React.ReactNode) {
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	const id = await widgetCheckId({ chatId: "c1", toolCallId: CALL });
+	const chat = { chatId: "c1", records: new Map<string, WidgetRecord>([[id, { id, specText: "{}", status: "ready", repairs: 0, builtAt: "2026-01-01", html: "<p>sortable</p>" }]]) };
+	await act(async () => root.render(
+		<AppearanceProvider initialAppearance={{}} initialTheme={DEFAULT_THEME}>
+			<InteractionLayersProvider>
+				<ChatWidgetsContext.Provider value={chat}>{node()}</ChatWidgetsContext.Provider>
+			</InteractionLayersProvider>
+		</AppearanceProvider>,
+	));
+	await tick();
+	const frame = host.querySelector("iframe");
+	const posted: unknown[] = [];
+	const widgetWindow = { postMessage: (message: unknown) => { posted.push(message); } };
+	if (frame) Object.defineProperty(frame, "contentWindow", { configurable: true, value: widgetWindow });
+	const post = async (data: unknown) => {
+		await act(async () => {
+			const event = new dom.window.Event("message");
+			Object.assign(event, { source: widgetWindow, data });
+			dom.window.dispatchEvent(event);
+		});
+		await tick();
+	};
+	const unmount = async () => { await act(async () => root.unmount()); host.remove(); };
+	return { host, posted, post, unmount };
+}
+
+const byId = (host: HTMLElement, id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+const answerOf = (value: string[]): unknown => ({ type: "widget-answer", value, summary: value.join(" → ") });
+const dock = (props: Partial<React.ComponentProps<typeof PracticeDock>> & { input?: unknown } = {}) => () => (
+	<PracticeDock problemCallId={CALL} input={widgetInput} expanded onExpand={() => {}} onSubmit={() => {}} {...props as object} />
+);
+
+test("the dock shows the widget above the thinking field only when the problem has one", async () => {
+	const withWidget = await mount(dock());
+	try {
+		assert.ok(byId(withWidget.host, "practice-widget"));
+		assert.ok(withWidget.host.querySelector("iframe"));
+		assert.ok(byId(withWidget.host, "practice-thinking-field"));
+	} finally { await withWidget.unmount(); }
+	const plain = await mount(dock({ input: { statement: "Plain problem." } }));
+	try {
+		assert.equal(byId(plain.host, "practice-widget"), null);
+		assert.equal(byId(plain.host, "practice-send-answer"), null);
+		assert.equal(plain.host.querySelector("iframe"), null);
+	} finally { await plain.unmount(); }
+});
+
+test("Send answer waits for a valid widget answer and sends it with the thinking", async () => {
+	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
+	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }) }));
+	try {
+		const send = () => byId(host, "practice-send-answer")!;
+		assert.equal(send().disabled, true);
+		assert.equal(host.querySelector('[data-testid="widget-answer-summary"]')!.textContent, "Interact with the widget to answer");
+		await post(answerOf(["split", "sort"]));
+		assert.equal(send().disabled, false);
+		assert.equal(host.querySelector('[data-testid="widget-answer-summary"]')!.textContent, "Your answer: split → sort");
+		await act(async () => send().click());
+		assert.deepEqual(sent, [{ text: "", answer: { value: ["split", "sort"], summary: "split → sort" } }]);
+		await post({ type: "widget-answer", value: null, summary: "" });
+		assert.equal(send().disabled, true);
+	} finally { await unmount(); }
+});
+
+test("the prepare path carries the widget answer, and the text-only send does not", async () => {
+	const prepared: Array<{ text: string; answer?: WidgetAnswer }> = [];
+	const { host, post, unmount } = await mount(dock({
+		onPrepareSubmission: (capture, _clear, _images, answer) => { prepared.push({ text: capture(), answer }); },
+	}));
+	try {
+		const thinking = byId(host, "practice-send")!;
+		assert.equal(thinking.disabled, true, "no text, no answer: text-only send stays off");
+		await post(answerOf(["merge"]));
+		assert.equal(thinking.disabled, true, "a widget answer alone does not enable the text-only send");
+		await act(async () => byId(host, "practice-send-answer")!.click());
+		assert.deepEqual(prepared, [{ text: "", answer: { value: ["merge"], summary: "merge" } }]);
+	} finally { await unmount(); }
+});
+
+test("text-only send is unchanged: it sends the thinking with no widget answer", async () => {
+	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
+	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }) }));
+	try {
+		await post(answerOf(["split"]));
+		await act(async () => { const editor = host.querySelector<HTMLElement>("[data-file-path-input]")!; editor.textContent = "  my reasoning\n"; editor.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
+		await act(async () => byId(host, "practice-send")!.click());
+		assert.deepEqual(sent, [{ text: "my reasoning", answer: undefined }]);
+	} finally { await unmount(); }
+});
+
+test("a remounted dock restores the last submitted value without locking", async () => {
+	const { posted, post, unmount } = await mount(dock({ restoreAnswer: { value: ["sort", "split"], summary: "sort → split" } }));
+	try {
+		await post(answerOf(["sort", "split"]));
+		const types = posted.map((message) => (message as { type: string }).type);
+		assert.deepEqual(posted.filter((message) => (message as { type: string }).type === "widget-restore-answer"), [{ type: "widget-restore-answer", value: ["sort", "split"] }]);
+		assert.ok(!types.includes("widget-lock"));
+	} finally { await unmount(); }
+});
+
+test("ThinkingCard shows the submitted widget summary, the value only on hover, and the text when there is any", async () => {
+	const only = await mount(() => <ThinkingCard data={{ problemCallId: CALL, text: "", widgetAnswer: { value: ["a", "b"], summary: "a → b" } }} />);
+	try {
+		const line = only.host.querySelector('[data-testid="thinking-widget-answer"]')!;
+		assert.match(line.textContent!, /Widget answer/);
+		assert.match(line.textContent!, /a → b/);
+		assert.equal(line.getAttribute("title"), '["a","b"]');
+		assert.equal(byId(only.host, "thinking-card"), null, "no empty thinking row");
+	} finally { await only.unmount(); }
+	const both = await mount(() => <ThinkingCard data={{ problemCallId: CALL, text: "because", widgetAnswer: { value: [1], summary: "" } }} />);
+	try {
+		assert.match(both.host.querySelector('[data-testid="thinking-widget-answer"]')!.textContent!, /sent/);
+		assert.match(byId(both.host, "thinking-card")!.textContent!, /because/);
+	} finally { await both.unmount(); }
+});
+
+test("a concluded problem locks its widget with the last submitted value; an open one shows none", async () => {
+	const part = { type: "tool-problem", state: "input-available", toolCallId: CALL, input: widgetInput };
+	const concluded = await mount(() => <ProblemCard part={{ ...part, widgetAnswer: { value: ["split", "sort", "merge"], summary: "split → sort → merge" } }} />);
+	try {
+		assert.ok(concluded.host.querySelector("iframe"));
+		await concluded.post({ type: "widget-ready" });
+		assert.deepEqual(concluded.posted.filter((message) => (message as { type: string }).type === "widget-lock"), [{ type: "widget-lock", value: ["split", "sort", "merge"] }]);
+		assert.match(byId(concluded.host, "problem-widget-summary")!.textContent!, /Your answer: split → sort → merge/);
+		assert.equal(concluded.host.querySelector('[data-testid="answered-widget-card"]'), null);
+		assert.doesNotMatch(concluded.host.textContent!, /correct/i);
+	} finally { await concluded.unmount(); }
+	const open = await mount(() => <ProblemCard part={part} />);
+	try {
+		assert.equal(open.host.querySelector("iframe"), null);
+	} finally { await open.unmount(); }
+});

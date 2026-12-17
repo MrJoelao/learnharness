@@ -11,7 +11,7 @@
  * read-only replay (the widget locked, the verdict and the explanation).
  */
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
@@ -41,14 +41,17 @@ import {
 /** A fresh call may be asked for before the server has registered it; a
  *  record still unknown after this long is one the server will not build
  *  (it restarted first). */
-const REGISTRATION_GRACE_MS = 4_000;
+export const REGISTRATION_GRACE_MS = 4_000;
 
 const MISSING = "This exercise's visualization is no longer available.";
 
 const NO_MESSAGES = () => {};
 
+/** What a call needs to carry a widget exercise: a `widget_check`, or a practice problem with a widget. */
+export type ExerciseWidget = Pick<WidgetCheckToolInput, "widget" | "answerFormat">;
+
 /** The call's widget as a card: its record, the live theme, retry and repair. */
-function useCheckCard(chat: ChatWidgets, toolCallId: string, input: WidgetCheckToolInput, graceMs: number) {
+export function useCheckCard(chat: ChatWidgets, toolCallId: string, input: ExerciseWidget, graceMs: number) {
 	const themeCss = useWidgetThemeCss();
 	const [id, setId] = useState<WidgetId | null>(null);
 	const [idError, setIdError] = useState<string | undefined>();
@@ -85,7 +88,7 @@ function useCheckCard(chat: ChatWidgets, toolCallId: string, input: WidgetCheckT
 	};
 }
 
-function CheckWidget({ card, exercise }: { card: ReturnType<typeof useCheckCard>; exercise: WidgetExercise }) {
+export function CheckWidget({ card, exercise }: { card: ReturnType<typeof useCheckCard>; exercise: WidgetExercise }) {
 	const { state, themeCss, actionError, onRetry, onRepair, generation } = card;
 	return (
 		<div className="[&>*]:my-0">
@@ -136,24 +139,10 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 	compactionRunning: boolean;
 }) {
 	const card = useCheckCard(chat, toolCallId, input, REGISTRATION_GRACE_MS);
-	// The answer belongs to the document that reported it: a retry, repair or
-	// rebuild replaces the iframe, and the old one's answer must not be sent.
-	const doc = card.state.kind === "ready" ? `${card.generation}\u0000${card.state.html}` : null;
-	const [reported, setReported] = useState<{ doc: string | null; answer: WidgetAnswer | null }>({ doc: null, answer: null });
-	const answer = reported.doc === doc ? reported.answer : null;
-	// Like QuestionDock: the dock stays interactive and a successful send
-	// unmounts it (the answered transcript card locks the widget); a refused
-	// send leaves the learner able to try again.
-	const exercise = useMemo<WidgetExercise>(() => ({
-		locked: false,
-		onMessage: (data) => setReported((current) => ({ doc, answer: reduceWidgetAnswer(current.doc === doc ? current.answer : null, data) })),
-		onReplace: () => setReported((current) => ({ doc: current.doc, answer: null })),
-	}), [doc]);
-	// A building record's draft preview is shown, but only a checked document can be answered.
-	const verifying = card.state.kind === "ready" && card.state.verifying === true;
-	const canSend = doc !== null && answer !== null && !verifying && !compactionRunning;
+	const { exercise, answer, canSend: answerable } = useWidgetAnswer(card, undefined);
+	const canSend = answerable && !compactionRunning;
 	const send = () => {
-		if (!canSend) return;
+		if (!canSend || !answer) return;
 		onSubmit(buildWidgetAnswer(input, answer));
 	};
 	return (
@@ -173,16 +162,7 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 				}}
 			>
 				<div className="flex items-center gap-2 rounded-(--lh-radius-2xl-in6) border border-border lh-field p-1 pl-3">
-					<p aria-live="polite" aria-atomic="true" data-testid="widget-answer-summary" className="min-w-0 flex-1 text-sm wrap-anywhere">
-						{answer && !verifying ? (
-							<>
-								<span className="text-muted-foreground">Your answer: </span>
-								<span className="font-medium">{answer.summary.trim() || "ready to send"}</span>
-							</>
-						) : (
-							<span className="text-muted-foreground">{footerHint(card.state)}</span>
-						)}
-					</p>
+					<WidgetAnswerSummary card={card} answer={answer} />
 					<Button type="button" variant="ghost" onClick={onSkip} className="h-9 rounded-(--lh-radius-2xl-in10) px-3 text-sm font-medium text-muted-foreground">
 						Skip
 					</Button>
@@ -192,6 +172,47 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 				</div>
 			</form>
 		</div>
+	);
+}
+
+/** The answer the shown document has reported. It belongs to the document that
+ *  reported it: a retry, repair or rebuild replaces the iframe, and the old
+ *  one's answer must not be sent. `restoreValue` is shown again, unlocked, in
+ *  each document the exercise loads as. */
+export function useWidgetAnswer(card: ReturnType<typeof useCheckCard>, restoreValue: WidgetAnswer["value"] | undefined) {
+	const doc = card.state.kind === "ready" ? `${card.generation}\u0000${card.state.html}` : null;
+	const [reported, setReported] = useState<{ doc: string | null; answer: WidgetAnswer | null }>({ doc: null, answer: null });
+	const answer = reported.doc === doc ? reported.answer : null;
+	// Like QuestionDock: the dock stays interactive and a successful send
+	// unmounts it (the answered transcript card locks the widget); a refused
+	// send leaves the learner able to try again.
+	const restoreRef = useRef(restoreValue);
+	restoreRef.current = restoreValue;
+	const exercise = useMemo<WidgetExercise>(() => ({
+		locked: false,
+		get restoreValue() { return restoreRef.current; },
+		onMessage: (data) => setReported((current) => ({ doc, answer: reduceWidgetAnswer(current.doc === doc ? current.answer : null, data) })),
+		onReplace: () => setReported((current) => ({ doc: current.doc, answer: null })),
+	}), [doc]);
+	// A building record's draft preview is shown, but only a checked document can be answered.
+	const verifying = card.state.kind === "ready" && card.state.verifying === true;
+	return { exercise, answer, canSend: doc !== null && answer !== null && !verifying };
+}
+
+/** The footer line of an answerable exercise: the live answer, or what to do next. */
+export function WidgetAnswerSummary({ card, answer }: { card: ReturnType<typeof useCheckCard>; answer: WidgetAnswer | null }) {
+	const verifying = card.state.kind === "ready" && card.state.verifying === true;
+	return (
+		<p aria-live="polite" aria-atomic="true" data-testid="widget-answer-summary" className="min-w-0 flex-1 text-sm wrap-anywhere">
+			{answer && !verifying ? (
+				<>
+					<span className="text-muted-foreground">Your answer: </span>
+					<span className="font-medium">{answer.summary.trim() || "ready to send"}</span>
+				</>
+			) : (
+				<span className="text-muted-foreground">{footerHint(card.state)}</span>
+			)}
+		</p>
 	);
 }
 
@@ -248,7 +269,7 @@ export function WidgetCheckAnswered({ answer, input, toolCallId }: { answer: Que
 	);
 }
 
-function LockedWidget({ chat, toolCallId, input, exercise }: { chat: ChatWidgets; toolCallId: string; input: WidgetCheckToolInput; exercise: WidgetExercise }) {
+export function LockedWidget({ chat, toolCallId, input, exercise }: { chat: ChatWidgets; toolCallId: string; input: ExerciseWidget; exercise: WidgetExercise }) {
 	const card = useCheckCard(chat, toolCallId, input, 0);
 	return <CheckWidget card={card} exercise={exercise} />;
 }

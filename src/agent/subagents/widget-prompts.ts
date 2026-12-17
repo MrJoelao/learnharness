@@ -52,8 +52,9 @@ export const answerModeSection = (answerFormat: string) => `Answer mode: this wi
   made an answer that is ready to submit. Start in the state the spec gives, so the first answer() is already correct about it.
 - Do NOT draw a submit, check or done button: the host provides it. Do NOT show or hint whether the answer is right, and do
   not mark anything correct or wrong: the learner is graded after submitting.
-- Call onRestoreAnswer(value => …) once: when the exercise is shown again after submitting, the host calls it with the submitted
-  value (same format as answer()); set the state so the widget visibly shows exactly that answer.
+- Call onRestoreAnswer(value => …) once: when the exercise is shown again after submitting (locked, or still open to edit further),
+  the host calls it with the submitted value (same format as answer()); set the state so the widget visibly shows exactly that answer
+  and keep it editable: the learner may continue from it.
 - Everything the learner must manipulate has to work by pointer and by keyboard (click(), buttons or inputs, not only drag).`;
 
 export const BUILDER_PROMPT = `You build ONE interactive teaching widget from a JSON spec. It appears inline in a chat lesson while you

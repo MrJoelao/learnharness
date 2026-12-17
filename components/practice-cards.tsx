@@ -20,10 +20,14 @@ import type { ArtifactPartProps } from "@/src/core";
  *   language in a faint user-side shell, never collapsible.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ThinkingBlock } from "@/components/thinking-block";
+import { ChatWidgetsContext } from "@/components/widgets/inline-widget";
+import { LockedWidget } from "@/components/widgets/widget-check";
+import type { WidgetExercise } from "@/components/widgets/widget-frame";
+import { parseProblemWidget, widgetValueText, type WidgetAnswer } from "@/src/core";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -56,6 +60,8 @@ export interface PracticeThinkingData {
 	commit?: boolean;
 	text: string;
 	images?: readonly Readonly<import("@earendil-works/pi-ai").ImageContent>[];
+	/** Submitted by interacting with the problem's widget. */
+	widgetAnswer?: WidgetAnswer;
 }
 
 export function ProblemCard({ part }: ArtifactPartProps) {
@@ -70,6 +76,25 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse>{statement}</ToolContentResponse>
+			</div>
+			{part.widgetAnswer && <ConcludedWidget toolCallId={part.toolCallId} input={part.input} answer={part.widgetAnswer} />}
+		</div>
+	);
+}
+
+/** A concluded problem's widget, locked as the learner left it. The verdict
+ *  is the ConcludeCard's, so there is no correctness mark here. */
+function ConcludedWidget({ toolCallId, input, answer }: { toolCallId: string; input: unknown; answer: WidgetAnswer }) {
+	const chat = useContext(ChatWidgetsContext);
+	const widget = useMemo(() => parseProblemWidget(input), [input]);
+	const exercise = useMemo<WidgetExercise>(() => ({ locked: true, lockValue: answer.value, onMessage: () => {} }), [answer.value]);
+	if (!widget) return null;
+	return (
+		<div className="mt-3" data-testid="problem-widget-locked">
+			{chat && <LockedWidget chat={chat} toolCallId={toolCallId} input={widget} exercise={exercise} />}
+			<div className="mt-3 text-sm wrap-anywhere" data-testid="problem-widget-summary">
+				<span className="text-muted-foreground">Your answer: </span>
+				<span className="font-medium">{answer.summary.trim() || "sent"}</span>
 			</div>
 		</div>
 	);
@@ -296,5 +321,22 @@ export function ThinkingCard({ data }: { data: PracticeThinkingData }) {
 	// 50%-italic quote block on expand. Legacy records' commit flag is
 	// deliberately unread (one lane now). A TRANSCRIPT row (owner round,
 	// 2026-10-07): full-width band + rail, arriving expanded.
-	return <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} images={data.images} defaultOpen />;
+	const { widgetAnswer } = data;
+	return (
+		<>
+			{widgetAnswer && (
+				<div
+					data-testid="thinking-widget-answer"
+					title={widgetValueText(widgetAnswer.value)}
+					className="lh-card-enter my-2 flex w-full items-baseline gap-2 border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+				>
+					<span className="shrink-0 font-medium uppercase tracking-wide text-muted-foreground">Widget answer</span>
+					<span className="min-w-0 text-[15px] text-foreground/70 wrap-anywhere">{widgetAnswer.summary.trim() || "sent"}</span>
+				</div>
+			)}
+			{(!widgetAnswer || data.text.trim() !== "" || (data.images?.length ?? 0) > 0) && (
+				<ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} images={data.images} defaultOpen />
+			)}
+		</>
+	);
 }

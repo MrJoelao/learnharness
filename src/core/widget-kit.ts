@@ -151,6 +151,7 @@ function plain(v){try{return JSON.parse(JSON.stringify(v))}catch(e){return null}
 W.addEventListener("message",function(e){if(e.source!==parent||!e.data)return;var m=e.data;
  if(m.type==="widget-append"&&typeof m.html==="string"){var r=D.createRange();r.selectNodeContents(D.body);var f=r.createContextualFragment(m.html);D.body.appendChild(f);var N=D.querySelectorAll("nav[data-steps]");if(N.length>1)N.forEach(function(q){if(q._host)q.remove()});adopt();set()}
  else if(m.type==="widget-lock"){if(m.value!==undefined){restored={v:m.value};restore()}lock()}
+ else if(m.type==="widget-restore-answer"){if(m.value!==undefined&&!S.locked){restored={v:m.value};restore()}}
  else if(m.type==="widget-answer-request"&&lastAnswer&&!S.locked)parent.postMessage(lastAnswer,"*");
  else if(m.type==="widget-save"){if(busy()){parent.postMessage({type:"widget-busy"},"*");waitIdle()}else save()}
  else if(m.type==="widget-restore"&&m.state){Object.keys(m.state).forEach(function(k){if(own(S,k)&&typeof S[k]===typeof m.state[k])S[k]=m.state[k]});if(steps.length)go(S.stepIndex);set()}});

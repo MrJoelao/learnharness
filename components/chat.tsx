@@ -133,6 +133,8 @@ import { CoverageRing } from "@/components/extraction-coverage";
 import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
+	lastWidgetAnswerOf,
+	type WidgetAnswer,
 	pendingQuestionOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
@@ -717,10 +719,10 @@ export function Chat({
 	// the dock stays mounted (the problem is still active until the agent
 	// concludes).
 	const submitThinking = useCallback(
-		(text: string) => {
+		(text: string, widgetAnswer?: WidgetAnswer) => {
 			const problem = activeProblemRef.current;
 			if (!problem) return;
-			void send({ type: "thinking", problemCallId: problem.toolCallId, text });
+			void send({ type: "thinking", problemCallId: problem.toolCallId, text, ...(widgetAnswer ? { widgetAnswer } : {}) });
 		},
 		[send],
 	);
@@ -849,7 +851,7 @@ export function Chat({
 		if (!surfaceTarget || !activeProblem || activeProblem.pluginProblem || !occurrence) return;
 		return { type: "thinking", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"], problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement } };
 	};
-	const prepareThinking: PrepareThinkingSubmission = (capture, clear, captureImages) => {
+	const prepareThinking: PrepareThinkingSubmission = (capture, clear, captureImages, widgetAnswer) => {
 		const target = thinkingTarget();
 		if (!target || busyRef.current || compacting) return;
 		let captured = "";
@@ -860,8 +862,8 @@ export function Chat({
 			return { type: "thinking", content: { text: captured, images: await encodeClipboardImages(clipboard?.files ?? [], signal) } };
 		}, () => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence), async (prepared, attempt) => {
 			if (prepared.type !== "thinking") return false;
-			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Thinking text or images are required. Your input has been kept.");
-			const input = { type: "thinking" as const, problemCallId: target.problem.occurrence.toolCallId, occurrence: target.problem.occurrence, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
+			if (!prepared.content.text.trim() && !prepared.content.images.length && !widgetAnswer) throw new Error("Thinking text, images or a widget answer are required. Your input has been kept.");
+			const input = { type: "thinking" as const, problemCallId: target.problem.occurrence.toolCallId, occurrence: target.problem.occurrence, text: prepared.content.text, ...(widgetAnswer ? { widgetAnswer } : {}), ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			attempt.deliver();
 			return send(input, () => { clear(captured); clipboard?.accepted(); attempt.accepted(); }, undefined, attempt.refused);
@@ -2300,6 +2302,7 @@ export function Chat({
 					} : undefined}
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
+					practiceWidgetAnswer={activeProblem ? lastWidgetAnswerOf(nativeMessages, activeProblem.toolCallId) : undefined}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
@@ -2624,7 +2627,7 @@ export function DockOverlay({
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
-	onSubmitThinking,
+	onSubmitThinking, practiceWidgetAnswer,
 	requiresReveal,
 	readingThinking,
 	readingThinkingRevision,
@@ -2685,7 +2688,9 @@ export function DockOverlay({
 	practice: { toolCallId: string; input: unknown } | null;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
 	/** (commit, text) — the practice dock's two submit lanes. */
-	onSubmitThinking: (text: string) => void;
+	onSubmitThinking: (text: string, widgetAnswer?: WidgetAnswer) => void;
+	/** The answer last submitted through the active problem's widget. */
+	practiceWidgetAnswer?: WidgetAnswer;
 	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
 	requiresReveal: boolean;
 	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so
@@ -3255,6 +3260,7 @@ export function DockOverlay({
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
 									input={practice.input as { statement: string }}
+									restoreAnswer={practiceWidgetAnswer}
 									expanded={expanded}
 									onExpand={() => {
 										setExpanded(true);

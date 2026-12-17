@@ -499,6 +499,17 @@ export function practiceProblemForCall(messages: readonly LhMessage[], occurrenc
 	return pluginProblem ? { input: pluginProblem.input, pluginProblem } : null;
 }
 
+/** The widget answer of the learner's newest submission on a problem, or undefined when none carried one. */
+export function lastWidgetAnswerOf(messages: readonly LhMessage[], problemCallId: string): WidgetAnswer | undefined {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if ((m as { role?: string }).role !== "custom" || (m as LhMarkerMessage).customType !== "practice-thinking") continue;
+		const details = (m as LhMarkerMessage).details as { problemCallId?: string; widgetAnswer?: WidgetAnswer } | undefined;
+		if (details?.problemCallId === problemCallId && details.widgetAnswer) return details.widgetAnswer;
+	}
+	return undefined;
+}
+
 /** The conclusion reveals the solution committed by the newest clean pose
  * BEFORE this physical conclude call, never a later pose in the same batch.
  * Legacy conclude-only solutionReveal fallback remains owned by the card. */
