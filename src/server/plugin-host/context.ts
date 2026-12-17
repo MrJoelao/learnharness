@@ -1,3 +1,4 @@
+import type { CatalogRecovery } from "../community-plugin-files.ts";
 import type { PluginHostDependencies, Package, Activation } from "./types.ts";
 
 export const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -9,6 +10,14 @@ export interface PluginHostContext {
 	readonly coreData: { directory: string; ids: readonly string[] } | undefined;
 	readonly packages: Map<string, Package>;
 	initialized: boolean;
+	disposed: boolean;
+	communityEnabled: boolean;
+	communityGeneration: AbortController;
+	catalogRecoveries: Map<string, CatalogRecovery>;
+	catalogRecoveryErrors: Record<string, string>;
+	bootstrapErrors: Record<string, string>;
+	bootUpdatesSettled: boolean;
+	cancelAutomaticTimer: (() => void) | undefined;
 	assertOpen(): void;
 	live(pkg: Package, activation: Activation): boolean;
 }
