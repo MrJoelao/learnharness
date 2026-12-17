@@ -58,7 +58,8 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			const source = session(id);
 			identifier(options?.definitionId, "definition id");
 			if (!definitions.has(options.definitionId)) throw new Error(`Plugin agent definition unavailable: ${options.definitionId}`);
-			return add(options.definitionId, historyPrefix(source.record.messages, options.messageCount));
+			const messages = historyPrefix(source.record.messages, options.messageCount);
+			return add(options.definitionId, messages);
 		},
 		rewind(id, messageCount) {
 			open(); assertNotRestoring();

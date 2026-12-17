@@ -41,7 +41,7 @@ export function createConversation(authority: Authority, ops: SessionOps, launch
 	/** Answer a pending native input: the run is reserved now, but the answer is
 	 * accepted only at the runtime's verified native-mutation boundary. A failed
 	 * local admission must leave the occurrence available for the learner to retry. */
-	const answerNative = async (s: Session, d: PluginAgentDefinition, pending: PluginPendingInput, nativeInput: { toolCallId: string; toolName: string }, messages: AgentMessage[], options: PluginAgentInputOptions) => {
+	const answerNative = (s: Session, d: PluginAgentDefinition, pending: PluginPendingInput, nativeInput: { toolCallId: string; toolName: string }, messages: AgentMessage[], options: PluginAgentInputOptions) => {
 		if (!accept(s, options)) return snapshot(s);
 		if (definition(s) !== d || !s.record.pending.includes(pending)) throw new Error("External input changed before admission");
 		authority.requirePendingAuthority(s, d);
