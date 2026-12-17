@@ -409,7 +409,7 @@ export function newThinkingMessage(problemCallId: string, text: string, images?:
 		id: newMessageId(),
 		role: "custom",
 		customType: "practice-thinking",
-		content: [`${THINKING_LABEL}:`, ...(widgetAnswer ? [`Submitted through the problem's widget: ${widgetAnswer.summary || "(no summary)"}`, `Widget value: ${JSON.stringify(widgetAnswer.value)}`] : []), ...(text.trim() ? [text] : [])].join("\n"),
+		content: [`${THINKING_LABEL}:`, ...(widgetAnswer ? [`Submitted through the problem's widget: ${widgetAnswer.summary || "(no summary)"}`, `Widget value: ${JSON.stringify(widgetAnswer.value)}`] : []), text].join("\n"),
 		display: true,
 		details: { problemCallId, text, ...(widgetAnswer ? { widgetAnswer } : {}), ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) },
 		timestamp: Date.now(),
