@@ -35,7 +35,8 @@ else
 		--session | --session=* | --session-name | --session-name=* | --namespace | --namespace=* | \
 			--profile | --profile=* | --auto-connect | --auto-connect=* | --cdp | --cdp=* | \
 			--state | --state=* | --restore | --restore=* | -p | --provider | --provider=* | \
-			--config | --config=* | --allowed-domains | --allowed-domains=* | --extension | --extension=* | --all)
+			--config | --config=* | --allowed-domains | --allowed-domains=* | --extension | --extension=* | \
+			--executable-path | --executable-path=* | --engine | --engine=* | --all)
 			refuse "ab.sh refuses $arg: every session is a fresh local browser, closed on its own" ;;
 		esac
 	done

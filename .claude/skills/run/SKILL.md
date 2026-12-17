@@ -94,7 +94,7 @@ bash $AB screenshot "$SCRATCH/shots/settings.png"
 - Refs go stale after navigation or a DOM change; take a new snapshot before using them again. A click on a covered or disabled element fails instead of silently landing elsewhere.
 - `ab.sh` hides the Next dev indicator (`hide-next-badge.js`), which otherwise sits over Archive and Settings. The Next error overlay stays visible, and it no longer shows an issue count: check `errors` and `get_errors` after each step.
 - Browser: `CHROME_PATH` or a system Chrome found by `scripts/isolated-env.mjs`; with neither, run `bash .claude/skills/run/scripts/ab.sh install` once for agent-browser's Chrome for Testing. Chrome runs with `--no-sandbox`, like the E2E harness.
-- `instance.sh stop` closes the session; `bash $AB close` does it earlier. A session left open shuts down after 30 minutes without commands. Chrome can take up to 30 seconds to exit after a close.
+- `instance.sh stop` closes the session; `bash $AB close` does it earlier. A session left open shuts down after 30 minutes without commands. Chrome can take up to a minute to exit after a close.
 
 ### Next.js dev MCP (`next-devtools`)
 
@@ -104,7 +104,7 @@ bash $AB screenshot "$SCRATCH/shots/settings.png"
 - `get_logs`: path of the dev log with browser console and server output.
 - `get_routes`, `compile_route`, `get_page_metadata`.
 
-Only call `nextjs_index` and `nextjs_call` with the read tools above, only on a port you started. Its `browser_eval` only points at agent-browser: use `ab.sh` so the isolation rules apply.
+Only call `nextjs_index` and `nextjs_call` with the tools above, only on a port you started. Its `browser_eval` only points at agent-browser: use `ab.sh` so the isolation rules apply.
 
 ### Route sweep (`check.mjs`)
 

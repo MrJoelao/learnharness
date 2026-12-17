@@ -133,8 +133,14 @@ ab_session() {
 stop_scratch() {
 	local scratch="$1"
 	# --no-install: never download agent-browser just to close a session that was never opened.
-	# timeout: a wedged daemon must not keep stop from killing the server.
-	timeout 15 npx --no-install "agent-browser@$(sed -n 's/^VERSION=//p' "$ROOT/.claude/skills/run/scripts/ab.sh")" --session "$(ab_session "$scratch")" close > /dev/null 2>&1 || true
+	# timeout: a wedged daemon must not keep stop from killing the server (the idle timeout covers hosts without timeout).
+	# Same environment as ab.sh (no inherited AGENT_BROWSER_*, its config), so close reaches the same daemon.
+	(
+		while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep '^AGENT_BROWSER_' || true)
+		export AGENT_BROWSER_CONFIG="$ROOT/.claude/skills/run/scripts/agent-browser.json"
+		timeout -k 5 15 npx --no-install "agent-browser@$(sed -n 's/^VERSION=//p' "$ROOT/.claude/skills/run/scripts/ab.sh")" \
+			--session "$(ab_session "$scratch")" close > /dev/null 2>&1
+	) || true
 	if [ -f "$scratch/server.pid" ]; then
 		local pid
 		pid="$(cat "$scratch/server.pid")"
