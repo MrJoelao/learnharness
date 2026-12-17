@@ -11,7 +11,7 @@
  * read-only replay (the widget locked, the verdict and the explanation).
  */
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
@@ -136,20 +136,21 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 	compactionRunning: boolean;
 }) {
 	const card = useCheckCard(chat, toolCallId, input, REGISTRATION_GRACE_MS);
-	const [answer, setAnswer] = useState<WidgetAnswer | null>(null);
-	const sent = useRef(false);
-	const [submitted, setSubmitted] = useState<WidgetAnswer | null>(null);
+	// The answer belongs to the document that reported it: a retry, repair or
+	// rebuild replaces the iframe, and the old one's answer must not be sent.
+	const doc = card.state.kind === "ready" ? `${card.generation}\u0000${card.state.html}` : null;
+	const [reported, setReported] = useState<{ doc: string | null; answer: WidgetAnswer | null }>({ doc: null, answer: null });
+	const answer = reported.doc === doc ? reported.answer : null;
+	// Like QuestionDock: the dock stays interactive and a successful send
+	// unmounts it (the answered transcript card locks the widget); a refused
+	// send leaves the learner able to try again.
 	const exercise = useMemo<WidgetExercise>(() => ({
-		locked: submitted !== null,
-		lockValue: submitted?.value,
-		onMessage: (data) => setAnswer((current) => reduceWidgetAnswer(current, data)),
-	}), [submitted]);
-	const ready = card.state.kind === "ready";
-	const canSend = ready && answer !== null && !compactionRunning;
+		locked: false,
+		onMessage: (data) => setReported((current) => ({ doc, answer: reduceWidgetAnswer(current.doc === doc ? current.answer : null, data) })),
+	}), [doc]);
+	const canSend = doc !== null && answer !== null && !compactionRunning;
 	const send = () => {
-		if (!canSend || sent.current) return;
-		sent.current = true;
-		setSubmitted(answer);
+		if (!canSend) return;
 		onSubmit(buildWidgetAnswer(input, answer));
 	};
 	return (

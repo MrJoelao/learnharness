@@ -121,6 +121,37 @@ describe("messageMarkdown", () => {
 		assert.match(recall, /^### Recall · r2$/m);
 	});
 
+	it("widget_check: question, submitted summary, verdict and explanation", () => {
+		const md = messageMarkdown(
+			result("w1", "c1", "widget_check", {
+				kind: "widget", tool: "widget_check", questionText: "Order the steps.", dontKnow: false, answers: [],
+				widget: { value: ["b", "a"], summary: "b then a" }, correct: false, explanation: "a goes first.", answeredAt: "2026-01-01",
+			}),
+			"w1",
+		)!;
+		assert.match(md, /^### Widget check · w1$/m);
+		assert.match(md, /Order the steps\./);
+		assert.match(md, /The learner submitted: b then a/);
+		assert.match(md, /answered incorrectly/);
+		assert.match(md, /a goes first\./);
+		const skipped = messageMarkdown(result("w2", "c2", "widget_check", { kind: "widget", questionText: "Q?", dismissed: true, answers: [], dontKnow: false }), "w2")!;
+		assert.match(skipped, /skipped/);
+		assert.doesNotMatch(skipped, /submitted/);
+	});
+
+	it("the side-chat lesson document shows a widget answer's summary and verdict", () => {
+		const call = callMsg("a1", "w1", "widget_check", { question: "Order the steps." });
+		const answer = newAnswerResult("w1", "widget_check", {
+			kind: "widget", tool: "widget_check", questionText: "Order the steps.", dontKnow: false, answers: [],
+			widget: { value: ["b", "a"], summary: "b then a" }, correct: false, explanation: "a goes first.", answeredAt: "2026-01-01",
+		});
+		const doc = sideChatLessonDocument([call, answer]);
+		assert.match(doc, /Widget question \(answered\)/);
+		assert.match(doc, /The learner submitted: "b then a"/);
+		assert.match(doc, /Verdict: incorrect\./);
+		assert.match(doc, /a goes first\./);
+	});
+
 	it("ask blocks: question + chosen options + free text", () => {
 		const chosen = messageMarkdown(
 			result("r1", "a1", "ask_user_question", { questionText: "Which way?", answers: ["second"], other: "also the third" }),

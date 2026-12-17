@@ -17,7 +17,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 import { widgetCheckToolFor } from "../src/agent/tools.ts";
 import { checkOwed } from "../src/agent/teaching-check.ts";
 import { dismissedAnswer, buildWidgetAnswer, compactAnswerForModel, widgetCheckInputObject, widgetCheckInputProblems, type WidgetCheckToolInput } from "../src/core/question-core.ts";
-import { inputAppends, type TurnInput } from "../src/core/input-events.ts";
+import { inputAppends, NEXT_QUESTION_NOTE, type TurnInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../src/core/pending.ts";
 import { reduceWidgetAnswer } from "../src/core/widget-answer.ts";
@@ -48,6 +48,20 @@ describe("widget_check input", () => {
 	it("rejects a widget spec the pipeline would refuse", () => {
 		assert.match(widgetCheckInputProblems({ ...input, widget: { title: " ", description: "x" } }).join(), /Invalid widget spec/);
 		assert.match(widgetCheckInputProblems({ ...input, answerFormat: " " }).join(), /answerFormat is empty/);
+	});
+
+	it("rejects a null or double-encoded correctAnswer and says to pass the value itself", () => {
+		assert.match(widgetCheckInputProblems({ ...input, correctAnswer: null }).join(), /must not be null/);
+		for (const encoded of ['["split","sort"]', '{"a":1}', "42", "true"]) {
+			assert.match(widgetCheckInputProblems({ ...input, correctAnswer: encoded }).join(), /not JSON text/, encoded);
+		}
+		assert.deepEqual(widgetCheckInputProblems({ ...input, correctAnswer: "merge" }), []);
+		assert.deepEqual(widgetCheckInputProblems({ ...input, correctAnswer: ["a", "b"] }), []);
+		assert.match(JSON.stringify(widgetCheckInputObject.properties.correctAnswer), /not JSON text/);
+	});
+
+	it("does not promise the reveal collapse in its own type description", () => {
+		assert.doesNotMatch(JSON.stringify(widgetCheckInputObject.properties.type), /collapsed|reveal/i);
 	});
 
 	it("is a client-answered question tool of its own kind", () => {
@@ -144,6 +158,23 @@ describe("teaching check", () => {
 	});
 });
 
+describe("widget answers are plain JSON", () => {
+	it("a sparse array is not a widget answer and a correctAnswer with holes is rejected", () => {
+		const sparse: unknown[] = [];
+		sparse[2] = "c";
+		assert.equal(reduceWidgetAnswer(null, { type: "widget-answer", value: sparse, summary: "s" }), null);
+		assert.match(widgetCheckInputProblems({ ...input, correctAnswer: sparse }).join(), /JSON value/);
+		const dense = reduceWidgetAnswer(null, { type: "widget-answer", value: ["a", "b"], summary: "s" });
+		assert.deepEqual(dense?.value, ["a", "b"]);
+	});
+});
+
+describe("the teacher is told widget_check continues the cycle", () => {
+	it("the next-question note names widget_check", () => {
+		assert.match(NEXT_QUESTION_NOTE, /widget_check/);
+	});
+});
+
 describe("the server builds a widget for a widget_check call", () => {
 	let service: import("../src/server/widgets.ts").WidgetService;
 	let chatId: string;
@@ -180,5 +211,13 @@ describe("the server builds a widget for a widget_check call", () => {
 		assert.equal(id, await widgetCheckId({ chatId, toolCallId: "call-1" }));
 		assert.notEqual(id, await widgetCheckId({ chatId, toolCallId: "call-2" }));
 		assert.equal(service.get(chatId, await widgetCheckId({ chatId, toolCallId: "call-bad" })), null);
+	});
+
+	it("ignores answerFormat in a prose widget-spec fence: no answer mode for an inline widget", async () => {
+		builds.length = 0;
+		const spec = JSON.stringify({ title: "Inline figure", description: "A figure.", answerFormat: "anything" });
+		service.observe(chatId, { type: "message_end", message: { role: "assistant", timestamp: 77, content: [{ type: "text", text: "```widget-spec\n" + spec + "\n```" }] } } as unknown as AgentEvent);
+		await service.idle();
+		assert.deepEqual(builds, [{ specTitle: "Inline figure" }]);
 	});
 });

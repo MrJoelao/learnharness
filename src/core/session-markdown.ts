@@ -183,6 +183,21 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 	const out = result.details as SavedAnswer | undefined;
 
+	if (result.toolName === "widget_check") {
+		const body: BodyLine[] = [`**Q:** ${typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)"}`];
+		if (out?.dismissed === true) body.push("The learner skipped this check.");
+		else {
+			const summary = typeof out?.widget?.summary === "string" ? out.widget.summary.trim() : "";
+			const line = `The learner submitted: ${summary || "(no summary)"}`;
+			body.push(learnerRecord ? { quotedText: line } : line);
+			if (out?.correct === true) body.push("The learner answered correctly.");
+			else if (out?.correct === false) body.push("The learner answered incorrectly.");
+			if (typeof out?.explanation === "string" && out.explanation.trim()) body.push("**Explanation:**", learnerRecord ? { quotedText: out.explanation } : out.explanation);
+		}
+		appendThinking(body, out, learnerRecord);
+		return { heading: "Widget check", body };
+	}
+
 	if (
 		result.toolName === "quiz" ||
 		result.toolName === "probe" ||

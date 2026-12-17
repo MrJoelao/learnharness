@@ -229,3 +229,13 @@ test("phaseAt3 + phaseAt3Lh: a tagged explain CALL is the plan→teach seam too"
 		"the two folds agree on the explain mechanic",
 	);
 });
+
+test("phaseAt3: a nodeId-tagged widget_check is a teach question like quiz", () => {
+	const messages = [
+		user("teach me"),
+		assistantTool("probe_done", "output-available", DONE_ASSESSMENT),
+		assistantTool("plan_init", "output-available", PLAN_OK),
+		{ id: "a_wc", role: "assistant", parts: [{ type: "tool-widget_check", input: { nodeId: "n1" } } as never] } as LhViewMessage,
+	];
+	assert.equal(phaseAt3(messages), "teach");
+});

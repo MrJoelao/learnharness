@@ -298,7 +298,7 @@ export function parseChatInput(input: unknown): ChatInput {
  */
 /** Told to the teacher with a graded answer while a question is still owed:
  * the learner answered, so this turn continues to its next question. */
-export const NEXT_QUESTION_NOTE = "Continue in this same turn and end it by calling quiz or explain.";
+export const NEXT_QUESTION_NOTE = "Continue in this same turn and end it by calling quiz, explain or widget_check.";
 
 const GRADED_TOOLS = new Set(["quiz", "explain", "widget_check"]);
 

@@ -389,8 +389,9 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	}
 	if (answer.other) lines.push(`The learner wrote their own option: "${answer.other}"`);
 	if (answer.text) lines.push(`The learner answered: "${answer.text}"`);
+	if (answer.widget) lines.push(`The learner submitted: "${answer.widget.summary.trim() || "(no summary)"}"`);
 	if (answer.dontKnow) lines.push("The learner answered \"I don't know\".");
-	if (isQuiz && !answer.dontKnow && typeof answer.correct === "boolean") {
+	if ((isQuiz || answer.kind === "widget") && !answer.dontKnow && typeof answer.correct === "boolean") {
 		lines.push(`Verdict: ${answer.correct ? "correct" : "incorrect"}.`);
 	}
 	if (typeof answer.confidence === "number") lines.push(`The learner's stated confidence: ${answer.confidence}%.`);

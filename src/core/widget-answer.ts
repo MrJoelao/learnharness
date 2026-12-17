@@ -25,7 +25,7 @@ function isJson(value: unknown, depth: number): value is JsonValue {
 	if (value === null || typeof value === "boolean" || typeof value === "string") return true;
 	if (typeof value === "number") return Number.isFinite(value);
 	if (typeof value !== "object" || depth >= MAX_WIDGET_ANSWER_DEPTH) return false;
-	if (Array.isArray(value)) return value.length <= MAX_WIDGET_ANSWER_ARRAY && value.every((item) => isJson(item, depth + 1));
+	if (Array.isArray(value)) return value.length <= MAX_WIDGET_ANSWER_ARRAY && Array.from(value).every((item) => isJson(item, depth + 1));
 	const proto = Object.getPrototypeOf(value);
 	if (proto !== Object.prototype && proto !== null) return false;
 	return Object.values(value).every((item) => isJson(item, depth + 1));

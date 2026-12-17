@@ -109,14 +109,14 @@ test("invalid messages and messages from another window never become the answer"
 	} finally { await unmount(); }
 });
 
-test("Send emits the graded widget answer once; Skip emits the dismissal request", async () => {
+test("Send emits the graded widget answer; Skip emits the dismissal request", async () => {
 	const sent: QuestionAnswerData[] = [];
 	let skipped = 0;
 	const { host, post, unmount } = await mount(dock((a) => sent.push(a), () => { skipped++; }));
 	try {
 		await post({ type: "widget-answer", value: ["split", "sort", "merge"], summary: "split → sort → merge" });
 		const submit = () => host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
-		await act(async () => { submit(); submit(); });
+		await act(async () => { submit(); });
 		assert.equal(sent.length, 1);
 		const { answeredAt: _t, ...answer } = sent[0]!;
 		const { answeredAt: _e, ...expected } = buildWidgetAnswer(input, { value: ["split", "sort", "merge"], summary: "split → sort → merge" });
@@ -128,15 +128,45 @@ test("Send emits the graded widget answer once; Skip emits the dismissal request
 	} finally { await unmount(); }
 });
 
-test("submitting locks the widget with the submitted value", async () => {
-	const { host, posted, post, unmount } = await mount(dock(() => {}));
+test("a send the session refuses leaves the widget interactive and Send usable again", async () => {
+	const sent: QuestionAnswerData[] = [];
+	const { host, posted, post, unmount } = await mount(dock((a) => { sent.push(a); }));
 	try {
 		await post({ type: "widget-answer", value: ["b", "a"], summary: "b → a" });
+		const submit = () => host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+		await act(async () => { submit(); });
+		assert.equal(sent.length, 1);
 		assert.ok(!posted.some((message) => (message as { type?: string }).type === "widget-lock"));
-		const form = host.querySelector("form")!;
-		await act(async () => { form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
-		assert.deepEqual(posted.filter((message) => (message as { type?: string }).type === "widget-lock"), [{ type: "widget-lock", value: ["b", "a"] }]);
+		assert.equal(button(host, "Send answer").disabled, false);
+		await act(async () => { submit(); });
+		assert.equal(sent.length, 2);
 	} finally { await unmount(); }
+});
+
+test("a rebuilt widget document drops the old document's answer until it reports its own", async () => {
+	const sent: QuestionAnswerData[] = [];
+	const realFetch = globalThis.fetch;
+	const { host, post, unmount } = await mount(dock((a) => { sent.push(a); }));
+	try {
+		await post({ type: "widget-answer", value: ["old"], summary: "old" });
+		assert.equal(button(host, "Send answer").disabled, false);
+		globalThis.fetch = async () => Response.json({ id: await widgetCheckId({ chatId: "c1", toolCallId: CALL }), specText: "{}", status: "ready", repairs: 1, builtAt: "2026-01-02", html: "<p>rebuilt</p>" });
+		await post({ type: "demo-error", message: "boom" });
+		const fix = host.querySelector('[data-testid="widget-fix"]')!;
+		const propsKey = Object.keys(fix).find((key) => key.startsWith("__reactProps"))!;
+		await act(async () => (fix as unknown as Record<string, { onClick: (e: unknown) => void }>)[propsKey]!.onClick({ detail: 0, currentTarget: fix }));
+		await tick();
+		await tick();
+		assert.match(host.querySelector("iframe")!.getAttribute("srcdoc") ?? host.innerHTML, /rebuilt/);
+		assert.equal(button(host, "Send answer").disabled, true);
+		assert.equal(summary(host), "Interact with the widget to answer");
+		const frame = host.querySelector("iframe")!;
+		const fresh = { postMessage: () => {} };
+		Object.defineProperty(frame, "contentWindow", { configurable: true, value: fresh });
+		await post({ type: "widget-answer", value: ["new"], summary: "new" }, fresh);
+		assert.equal(summary(host), "Your answer: new");
+		assert.equal(button(host, "Send answer").disabled, false);
+	} finally { globalThis.fetch = realFetch; await unmount(); }
 });
 
 test("a widget still being built cannot be sent and says so", async () => {

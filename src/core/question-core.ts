@@ -369,8 +369,15 @@ export const QUIZ_TOOL_NAMES = ["quiz", "explain"] as const;
 // + `answerFormat`. With `correctAnswer` the grade is deep-equal of the
 // submitted value; without it the answer is ungraded and the model reads it.
 
+const widgetCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check")], {
+	description:
+		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
+		"you teach the step; check = posed AFTER the step's teaching is complete. The exercise always arrives open " +
+		"(the interaction itself).",
+});
+
 export const widgetCheckInputObject = Type.Object({
-	type: predictCheckType,
+	type: widgetCheckType,
 	nodeId: Type.String({
 		description:
 			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
@@ -389,7 +396,7 @@ export const widgetCheckInputObject = Type.Object({
 		description: "What value the widget reports as the learner's answer, in one short phrase, e.g. \"array of item ids in the learner's order\".",
 	}),
 	correctAnswer: Type.Optional(Type.Unknown({
-		description: "The correct submitted value as JSON, exactly in answerFormat. When given, the answer is graded by deep equality. Omit for an open task you will assess yourself.",
+		description: "The correct submitted value as JSON, exactly in answerFormat: pass the value itself, not JSON text. When given, the answer is graded by deep equality. Never null. Omit for an open task you will assess yourself.",
 	})),
 	explanation: Type.String({ description: "REQUIRED. Revealed after the learner answers. Reason it out before committing correctAnswer." }),
 });
@@ -400,10 +407,22 @@ export function widgetCheckInputProblems(input: WidgetCheckToolInput): string[] 
 	if (input.question.trim().length === 0) problems.push("question is empty.");
 	if (input.answerFormat.trim().length === 0) problems.push("answerFormat is empty.");
 	if (input.explanation.trim().length === 0) problems.push("explanation is empty.");
-	if (input.correctAnswer !== undefined && !isJsonValue(input.correctAnswer)) problems.push("correctAnswer must be a JSON value (at most 16 KB, 8 levels deep, arrays of at most 200 items).");
+	const expected = input.correctAnswer;
+	if (expected === null) problems.push("correctAnswer must not be null (null means \"not ready\"); omit it for an ungraded task.");
+	else if (expected !== undefined && !isJsonValue(expected)) problems.push("correctAnswer must be a JSON value (at most 16 KB, 8 levels deep, arrays of at most 200 items).");
+	else if (typeof expected === "string" && isEncodedNonString(expected)) problems.push("correctAnswer arrived as JSON text; pass the value itself, not JSON text (an array or object, not a string containing one).");
 	const spec = parseWidgetSpec(widgetCheckSpecText(input));
 	if (!spec.ok) problems.push(spec.error);
 	return problems;
+}
+
+/** A string that parses as JSON into something other than a string: a double-encoded value. */
+function isEncodedNonString(text: string): boolean {
+	try {
+		return typeof JSON.parse(text) !== "string";
+	} catch {
+		return false;
+	}
 }
 
 /** The learner's submission as a stored answer. Graded only when the call carries a correctAnswer. */

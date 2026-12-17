@@ -205,6 +205,18 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record;
 	}
 
+	/** `answerFormat` switches the builder to answer mode (no Send, host-owned): only widget_check may set it, never a prose fence. */
+	function withoutAnswerFormat(specText: string): string {
+		try {
+			const json: unknown = JSON.parse(specText);
+			if (typeof json !== "object" || json === null || Array.isArray(json) || !("answerFormat" in json)) return specText;
+			const { answerFormat: _ignored, ...rest } = json as Record<string, unknown>;
+			return JSON.stringify(rest);
+		} catch {
+			return specText;
+		}
+	}
+
 	function admit(chatId: string, id: WidgetId, specText: string, index: number): void {
 		if (inFlight.has(id) || chatStore.getWidget(chatId, id)) return;
 		if (index >= MAX_WIDGETS_PER_MESSAGE) {
@@ -229,7 +241,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			if (handled.has(fenceKey)) continue;
 			handled.add(fenceKey);
 			const id = await widgetId({ chatId, messageTimestamp: message.timestamp, index: fence.index, specText: fence.specText });
-			admit(chatId, id, fence.specText, fence.index);
+			admit(chatId, id, withoutAnswerFormat(fence.specText), fence.index);
 		}
 	}
 
