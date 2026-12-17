@@ -155,17 +155,17 @@ W.addEventListener("message",function(e){if(e.source!==parent||!e.data)return;va
  else if(m.type==="widget-answer-request"&&lastAnswer&&!S.locked)parent.postMessage(lastAnswer,"*");
  else if(m.type==="widget-save"){if(busy()){parent.postMessage({type:"widget-busy"},"*");waitIdle()}else save()}
  else if(m.type==="widget-restore"&&m.state){Object.keys(m.state).forEach(function(k){if(own(S,k)&&typeof S[k]===typeof m.state[k])S[k]=m.state[k]});if(steps.length)go(S.stepIndex);set()}});
-var touched=0,held=false,idle=0;
-D.addEventListener("pointerdown",function(){held=true;touched=Date.now()},true);["pointerup","pointercancel"].forEach(function(n){D.addEventListener(n,function(){held=false;touched=Date.now()},true)});
-["input","click","keydown"].forEach(function(n){D.addEventListener(n,function(){touched=Date.now()},true)});
+var touched=0,held=false,idle=0,acted=false;
+D.addEventListener("pointerdown",function(e){held=true;touched=Date.now();if(e.isTrusted)acted=true},true);["pointerup","pointercancel"].forEach(function(n){D.addEventListener(n,function(){held=false;touched=Date.now()},true)});
+["input","click","keydown"].forEach(function(n){D.addEventListener(n,function(e){touched=Date.now();if(e.isTrusted&&e.key!=="Tab")acted=true},true)});
 function busy(){return held||loops.length>0||!!timer||Date.now()-touched<1200}
 function waitIdle(){clearInterval(idle);var until=Date.now()+10000;idle=setInterval(function(){if(busy()&&Date.now()<until)return;clearInterval(idle);save()},100)}
 var lastAnswer,restorer,restored;
-function restore(){if(restorer&&restored){var v=restored.v;restored=null;try{restorer(v)}catch(e){}}}
+function restore(){if(restorer&&restored){var v=restored.v;restored=null;acted=true;try{restorer(v)}catch(e){}}}
 function onRestoreAnswer(fn){if(typeof fn==="function"){restorer=fn;restore()}}
 function isJson(v,d){if(v===null||typeof v==="string"||typeof v==="boolean")return true;if(typeof v==="number")return isFinite(v);if(d>20||typeof v!=="object")return false;if(Array.isArray(v)){for(var i=0;i<v.length;i++)if(!(i in v)||!isJson(v[i],d+1))return false;return true}var p=Object.getPrototypeOf(v);return(p===Object.prototype||p===null)&&Object.keys(v).every(function(k){return isJson(v[k],d+1)})}
 function clip(t){return t.length>${MAX_WIDGET_ANSWER_SUMMARY}?t.slice(0,${MAX_WIDGET_ANSWER_SUMMARY - 1})+"\u2026":t}
-function answer(v,s){if(S.locked)return;if(!isJson(v,0)){console.warn("answer() needs plain JSON (no undefined, functions, sparse arrays or non-finite numbers); reporting not ready");v=null}lastAnswer={type:"widget-answer",value:v,summary:v===null||s==null?"":clip(String(s))};parent.postMessage(lastAnswer,"*")}
+function answer(v,s){if(S.locked||!acted)return;if(!isJson(v,0)){console.warn("answer() needs plain JSON (no undefined, functions, sparse arrays or non-finite numbers); reporting not ready");v=null}lastAnswer={type:"widget-answer",value:v,summary:v===null||s==null?"":clip(String(s))};parent.postMessage(lastAnswer,"*")}
 function lock(){S.locked=true;D.documentElement.classList.add("locked");D.body.inert=true;set()}
 function save(){var o={};Object.keys(S).forEach(function(k){if(k!=="step"&&k!=="locked"&&mirrored.indexOf(k)<0&&typeof S[k]!=="function"&&typeof S[k]!=="object")o[k]=S[k]});parent.postMessage({type:"widget-state",state:plain(o)},"*")}
 Object.assign(W,{S:S,$:$,fmt:fmt,set:set,state:state,render:render,put:put,arrow:arrow,values:values,layout:layout,tree:tree,every:every,axes:axes,loop:loop,on:on,click:click,drag:drag,answer:answer,onRestoreAnswer:onRestoreAnswer});

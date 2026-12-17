@@ -150,9 +150,21 @@ on("pick", () => set({ n: S.n + 1 }));
 			const seen = () => page.evaluate(() => (window as unknown as { seen: unknown[] }).seen);
 			const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
 
+			// Nothing counts as an answer before the learner has touched the widget: a first render reports nothing.
 			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["x"], "X"));
 			await settle();
-			assert.deepEqual(await seen(), [{ type: "widget-answer", value: ["x"], summary: "X" }]);
+			assert.deepEqual(await seen(), []);
+			await page.keyboard.press("Tab");
+			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["x"], "X"));
+			await settle();
+			assert.deepEqual(await seen(), [], "moving focus is not an interaction");
+			await page.click("button[name=pick]");
+			await settle();
+			assert.deepEqual(await seen(), [{ type: "widget-answer", value: [1], summary: "n = 1" }]);
+
+			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["x"], "X"));
+			await settle();
+			assert.deepEqual((await seen() as unknown[]).at(-1), { type: "widget-answer", value: ["x"], summary: "X" });
 
 			// Only plain JSON is a reportable answer: anything else means "not ready", never a coerced value.
 			await page.evaluate(() => {
@@ -163,7 +175,7 @@ on("pick", () => set({ n: S.n + 1 }));
 				w.answer(() => 1, "fn");
 			});
 			await settle();
-			assert.deepEqual((await seen() as unknown[]).slice(1), [
+			assert.deepEqual((await seen() as unknown[]).slice(2), [
 				{ type: "widget-answer", value: null, summary: "" },
 				{ type: "widget-answer", value: null, summary: "" },
 				{ type: "widget-answer", value: null, summary: "" },
@@ -186,7 +198,7 @@ on("pick", () => set({ n: S.n + 1 }));
 			assert.deepEqual(locked, { flag: true, pointer: "none", inert: true });
 			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["y"], "Y"));
 			await settle();
-			assert.equal((await seen() as unknown[]).length, 6, "a locked widget reports nothing more");
+			assert.equal((await seen() as unknown[]).length, 7, "a locked widget reports nothing more");
 		} finally {
 			await browser.close();
 		}
@@ -233,6 +245,16 @@ on("pick", () => set({ n: S.n + 1 }));
 			assert.deepEqual(await read(open.page), { got: [[2, 5]], locked: false, inert: false });
 			await open.lock(); await settle();
 			assert.deepEqual((await read(open.page)).locked, true);
+
+			// A restored answer is the learner's own: the widget reports it as ready without a new interaction.
+			const reopened = await run(`onRestoreAnswer(v => { got.push(v); answer(v, "restored"); });`, "");
+			await reopened.page.evaluate(() => {
+				const answers: unknown[] = [];
+				(window as unknown as { answers: unknown[] }).answers = answers;
+				window.addEventListener("message", (event) => { if (event.data?.type === "widget-answer") answers.push(event.data); });
+			});
+			await reopened.page.evaluate(() => window.postMessage({ type: "widget-restore-answer", value: [4] }, "*")); await settle();
+			assert.deepEqual(await reopened.page.evaluate(() => (window as unknown as { answers: unknown[] }).answers), [{ type: "widget-answer", value: [4], summary: "restored" }]);
 
 			const plain = await run(`onRestoreAnswer(v => got.push(v));`, "");
 			await plain.page.evaluate(() => window.postMessage({ type: "widget-lock" }, "*")); await settle();
