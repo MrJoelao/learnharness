@@ -171,5 +171,5 @@ export const chatDirectory = createChatDirectory({
 });
 
 export function readChatOrganizationAction(request: Request): Promise<unknown> {
-	return readBoundedActionJson(request, "Chat organization", (message) => new ChatOrganizationInputError(message));
+	return readBoundedActionJson(request, "Chat organization", ChatOrganizationInputError);
 }

@@ -7,7 +7,6 @@ export type NoDispatchKind = "background" | "all" | "other";
 const USAGE_KEY = Symbol.for("lh.subscription.unadmittedUsage");
 const usageGlobal = globalThis as typeof globalThis & { [USAGE_KEY]?: WeakSet<object> };
 const unadmittedUsage = usageGlobal[USAGE_KEY] ??= new WeakSet<object>();
-/** Transient identity only: no new provenance field enters saved native messages. */
 /** Empty in-flight assistant message with zeroed usage. */
 export function createPendingAssistantMessage(model: Model<Api>): AssistantMessage {
 	return {
@@ -17,6 +16,7 @@ export function createPendingAssistantMessage(model: Model<Api>): AssistantMessa
 	};
 }
 
+/** Transient identity only: no new provenance field enters saved native messages. */
 export function markUnadmittedUsage(usage: object): void { unadmittedUsage.add(usage); }
 export function usageWasAdmitted(usage: object): boolean { return !unadmittedUsage.has(usage); }
 export interface SubscriptionDispatchLifecycle {

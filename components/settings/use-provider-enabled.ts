@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 
-/** Reads and saves a provider's `enabled` flag (`/api/settings/<key>`), with
- *  aborts so a newer read or write supersedes an older in-flight one. */
+/** Reads and saves a provider's `enabled` flag (`/api/settings/<key>`). A save
+ *  aborts any in-flight read; unmount aborts both. */
 export function useProviderEnabled(key: "antigravity" | "claudeCode", label: string) {
 	const [enabled, setEnabled] = useState(false);
 	const [loaded, setLoaded] = useState(false);

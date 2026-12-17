@@ -366,27 +366,25 @@ export const directoryService = createDirectoryService({
 export async function readBoundedActionJson(
 	request: Request,
 	label: string,
-	createInputError: (message: string) => Error,
+	InputError: new (message: string) => Error,
 ): Promise<unknown> {
 	const limit = 64 * 1024;
 	const noun = label.toLowerCase();
 	if (Number(request.headers.get("content-length")) > limit) {
 		void request.body?.cancel().catch(() => undefined);
-		throw createInputError(`${label} request is too large.`);
+		throw new InputError(`${label} request is too large.`);
 	}
 	const reader = request.body?.getReader();
-	if (!reader) throw createInputError(`Missing ${noun} action.`);
+	if (!reader) throw new InputError(`Missing ${noun} action.`);
 	const chunks: Uint8Array[] = [];
 	let total = 0;
-	let oversized = false;
 	try {
 		for (;;) {
 			const { value, done } = await reader.read();
 			if (done) break;
 			total += value.byteLength;
 			if (total > limit) {
-				oversized = true;
-				throw createInputError(`${label} request is too large.`);
+				throw new InputError(`${label} request is too large.`);
 			}
 			chunks.push(value);
 		}
@@ -398,8 +396,8 @@ export async function readBoundedActionJson(
 		}
 		return JSON.parse(new TextDecoder().decode(bytes));
 	} catch (error) {
-		if (oversized) throw error;
-		throw createInputError(`Could not read ${noun} action.`);
+		if (error instanceof InputError) throw error;
+		throw new InputError(`Could not read ${noun} action.`);
 	} finally {
 		void reader.cancel().catch(() => undefined);
 		reader.releaseLock();
@@ -407,5 +405,5 @@ export async function readBoundedActionJson(
 }
 
 export function readDirectoryAction(request: Request): Promise<unknown> {
-	return readBoundedActionJson(request, "Directory", (message) => new DirectoryInputError(message));
+	return readBoundedActionJson(request, "Directory", DirectoryInputError);
 }
