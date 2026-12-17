@@ -19,7 +19,7 @@ export const INVALID_JSON_SEND_TO_USER_BLOCK_REASON =
 export const SEND_TO_USER_DELIVERY_RULE =
 	"## Delivering your prose\n\n" +
 	"Deliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. " +
-	"Teaching that leads into a graded question (`quiz` or `explain`) goes in that call's `lesson` field instead. " +
+	"Teaching that leads into a graded question (`quiz`, `explain` or `widget_check`) goes in that call's `lesson` field instead. " +
 	"Question-only turns do not require an extra message. " +
 	"A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.";
 

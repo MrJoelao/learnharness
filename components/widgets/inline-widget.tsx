@@ -75,7 +75,7 @@ function readWidgetThemeCss(): string {
 /** The live theme tokens. Appearance applies themes as inline custom
  *  properties/classes on <html> with no event, so watch those attributes;
  *  an unchanged result keeps the same string (no iframe reload). */
-function useWidgetThemeCss(): string {
+export function useWidgetThemeCss(): string {
 	const [css, setCss] = useState(readWidgetThemeCss);
 	useEffect(() => {
 		const update = () => setCss(readWidgetThemeCss());
@@ -116,15 +116,19 @@ function revisionOf(load: WidgetLoad): { html: string } | undefined {
 	return record.status === "building" ? record.preview : undefined;
 }
 
-function cardState(fence: WidgetFence, load: WidgetLoad): WidgetCardState {
-	const title = specTitle(fence.specText);
-	if (!fence.closed) return { kind: "building", title };
-	if (load.kind === "error") return { kind: "failed", title, error: load.error, specText: fence.specText };
+/** The card a closed widget's record (or failure to read one) shows. */
+export function loadedCardState(title: string | undefined, specText: string, load: WidgetLoad): WidgetCardState {
+	if (load.kind === "error") return { kind: "failed", title, error: load.error, specText };
 	const revision = revisionOf(load);
 	const record = load.kind === "record" ? load.record : null;
 	if (revision) return { kind: "ready", title: title ?? "Visualization", html: revision.html, verifying: record?.status === "building" };
 	if (record?.status === "failed") return { kind: "failed", title, error: record.error, specText: record.specText, invalidSpec: record.kind === "invalid_spec" };
 	return { kind: "building", title };
+}
+
+function cardState(fence: WidgetFence, load: WidgetLoad): WidgetCardState {
+	const title = specTitle(fence.specText);
+	return fence.closed ? loadedCardState(title, fence.specText, load) : { kind: "building", title };
 }
 
 /** One fence → its widget. `fence.index` is per-text; `fenceOffset` (from

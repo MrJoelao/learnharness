@@ -10,6 +10,7 @@
  * The composed document is self-contained and stored whole: a later kit never
  * changes a widget already built.
  */
+import { MAX_WIDGET_ANSWER_SUMMARY } from "./widget-answer.ts";
 import type { WidgetSpec } from "./widgets.ts";
 
 const KIT_CSS = String.raw`
@@ -20,6 +21,7 @@ body{color:var(--text);font:14px/1.4 var(--font-sans);padding:2px}
 svg{display:block;width:100%;height:auto;overflow:visible;fill:var(--text);font-family:var(--font-sans);font-size:14px}
 svg *,.cell{transition:fill .3s,stroke .3s,opacity .3s,transform .3s,cx .3s,cy .3s,r .3s,x .3s,y .3s,width .3s,height .3s,d .3s,background-color .3s}
 .live *{transition:none!important}
+html.locked body{pointer-events:none;opacity:.6}
 .row,nav[data-steps]{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:8px 0}
 nav[data-steps]{gap:6px}
 .muted,svg .muted{color:var(--text-muted);fill:var(--text-muted)}
@@ -39,7 +41,7 @@ select,input[type=number],input[type=text]{font:13px var(--font-sans);color:var(
 
 const KIT_JS = String.raw`
 (function(){
-var W=window,D=document,NS="http://www.w3.org/2000/svg",S={},init={},draws=[],cur=null,queued=false,loops=[],handlers={},pools=new WeakMap(),steps=spec.steps||[],timer=0,bound={},mirrored=[];
+var W=window,D=document,NS="http://www.w3.org/2000/svg",S={locked:false},init={},draws=[],cur=null,queued=false,loops=[],handlers={},pools=new WeakMap(),steps=spec.steps||[],timer=0,bound={},mirrored=[];
 var $=function(s){return typeof s==="string"?D.querySelector(s):s};
 var own=function(o,k){return Object.prototype.hasOwnProperty.call(o,k)};
 function fmt(n,d){return typeof n==="number"?(isFinite(n)?String(+n.toFixed(d==null?2:d)):"–"):String(n)}
@@ -148,15 +150,25 @@ D.addEventListener("DOMContentLoaded",adopt);
 function plain(v){try{return JSON.parse(JSON.stringify(v))}catch(e){return null}}
 W.addEventListener("message",function(e){if(e.source!==parent||!e.data)return;var m=e.data;
  if(m.type==="widget-append"&&typeof m.html==="string"){var r=D.createRange();r.selectNodeContents(D.body);var f=r.createContextualFragment(m.html);D.body.appendChild(f);var N=D.querySelectorAll("nav[data-steps]");if(N.length>1)N.forEach(function(q){if(q._host)q.remove()});adopt();set()}
+ else if(m.type==="widget-lock"){if(m.value!==undefined){restored={v:m.value};restore()}lock()}
+ else if(m.type==="widget-restore-answer"){if(m.value!==undefined&&!S.locked){restored={v:m.value};restore()}}
+ else if(m.type==="widget-answer-request"&&lastAnswer&&!S.locked)parent.postMessage(lastAnswer,"*");
  else if(m.type==="widget-save"){if(busy()){parent.postMessage({type:"widget-busy"},"*");waitIdle()}else save()}
  else if(m.type==="widget-restore"&&m.state){Object.keys(m.state).forEach(function(k){if(own(S,k)&&typeof S[k]===typeof m.state[k])S[k]=m.state[k]});if(steps.length)go(S.stepIndex);set()}});
-var touched=0,held=false,idle=0;
-D.addEventListener("pointerdown",function(){held=true;touched=Date.now()},true);["pointerup","pointercancel"].forEach(function(n){D.addEventListener(n,function(){held=false;touched=Date.now()},true)});
-["input","click","keydown"].forEach(function(n){D.addEventListener(n,function(){touched=Date.now()},true)});
+var touched=0,held=false,idle=0,acted=false;
+D.addEventListener("pointerdown",function(e){held=true;touched=Date.now();if(e.isTrusted)acted=true},true);["pointerup","pointercancel"].forEach(function(n){D.addEventListener(n,function(){held=false;touched=Date.now()},true)});
+["input","click","keydown"].forEach(function(n){D.addEventListener(n,function(e){touched=Date.now();if(e.isTrusted&&e.key!=="Tab")acted=true},true)});
 function busy(){return held||loops.length>0||!!timer||Date.now()-touched<1200}
 function waitIdle(){clearInterval(idle);var until=Date.now()+10000;idle=setInterval(function(){if(busy()&&Date.now()<until)return;clearInterval(idle);save()},100)}
-function save(){var o={};Object.keys(S).forEach(function(k){if(k!=="step"&&mirrored.indexOf(k)<0&&typeof S[k]!=="function"&&typeof S[k]!=="object")o[k]=S[k]});parent.postMessage({type:"widget-state",state:plain(o)},"*")}
-Object.assign(W,{S:S,$:$,fmt:fmt,set:set,state:state,render:render,put:put,arrow:arrow,values:values,layout:layout,tree:tree,every:every,axes:axes,loop:loop,on:on,click:click,drag:drag});
+var lastAnswer,restorer,restored;
+function restore(){if(restorer&&restored){var v=restored.v;restored=null;acted=true;try{restorer(v)}catch(e){}}}
+function onRestoreAnswer(fn){if(typeof fn==="function"){restorer=fn;restore()}}
+function isJson(v,d){if(v===null||typeof v==="string"||typeof v==="boolean")return true;if(typeof v==="number")return isFinite(v);if(d>20||typeof v!=="object")return false;if(Array.isArray(v)){for(var i=0;i<v.length;i++)if(!(i in v)||!isJson(v[i],d+1))return false;return true}var p=Object.getPrototypeOf(v);return(p===Object.prototype||p===null)&&Object.keys(v).every(function(k){return isJson(v[k],d+1)})}
+function clip(t){return t.length>${MAX_WIDGET_ANSWER_SUMMARY}?t.slice(0,${MAX_WIDGET_ANSWER_SUMMARY - 1})+"\u2026":t}
+function answer(v,s){if(S.locked||!acted)return;if(!isJson(v,0)){console.warn("answer() needs plain JSON (no undefined, functions, sparse arrays or non-finite numbers); reporting not ready");v=null}lastAnswer={type:"widget-answer",value:v,summary:v===null||s==null?"":clip(String(s))};parent.postMessage(lastAnswer,"*")}
+function lock(){S.locked=true;D.documentElement.classList.add("locked");D.body.inert=true;set()}
+function save(){var o={};Object.keys(S).forEach(function(k){if(k!=="step"&&k!=="locked"&&mirrored.indexOf(k)<0&&typeof S[k]!=="function"&&typeof S[k]!=="object")o[k]=S[k]});parent.postMessage({type:"widget-state",state:plain(o)},"*")}
+Object.assign(W,{S:S,$:$,fmt:fmt,set:set,state:state,render:render,put:put,arrow:arrow,values:values,layout:layout,tree:tree,every:every,axes:axes,loop:loop,on:on,click:click,drag:drag,answer:answer,onRestoreAnswer:onRestoreAnswer});
 })();
 `;
 

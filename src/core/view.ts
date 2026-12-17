@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, callProse, failedOutputCallIds, LESSON_QUESTION_TOOLS, pluginQuestionResultMatches } from "./native-messages.ts";
+import { activeProblemOf, lastWidgetAnswerOf, modelSolutionForConclude, nativePoseBlocked, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, callProse, failedOutputCallIds, LESSON_QUESTION_TOOLS, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -195,6 +195,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// was summarized away. Everything before it stays visible to the
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
+	const activeProblemId = activeProblemOf(messages)?.toolCallId;
 
 	for (const [mi, m] of messages.entries()) {
 		const role = (m as { role?: string }).role;
@@ -312,6 +313,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
 						part.reveal = modelSolutionForConclude(messages, block.id);
 						part.problemInput = problemInputForConclude(messages, block.id);
+					}
+					// A concluded (or dismissed) problem keeps the widget answer it was left with.
+					if (block.name === PRACTICE_PROBLEM_TOOL && activeProblemId !== block.id) {
+						part.widgetAnswer = lastWidgetAnswerOf(messages, block.id);
 					}
 					rest.push(part);
 				}

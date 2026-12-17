@@ -51,6 +51,7 @@ import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { expandCitationsForModel } from "./citations.ts";
+import type { WidgetAnswer } from "./widget-answer.ts";
 import { randomHex } from "./random-id.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, type PluginQuestionAnnotationRead, type PluginQuestionOccurrence, type PluginQuestionOccurrenceMap, type PluginQuestionSnapshot } from "./plugin-questions.ts";
 
@@ -171,7 +172,7 @@ export const SEND_TO_USER_TOOL = "send_to_user";
  * the question rides inside the call, so the question is always the last
  * thing the response emits (a model that closes its answer after prose can
  * no longer call a tool). */
-export const LESSON_QUESTION_TOOLS = ["quiz", "explain"] as const;
+export const LESSON_QUESTION_TOOLS = ["quiz", "explain", "widget_check"] as const;
 
 /** The learner-facing prose a tool call carries, without changing the native
  * call: `send_to_user`'s message, or a teach question's `lesson`. Also
@@ -403,14 +404,14 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
  *  content label is the single "Your thinking"; `details` keeps the raw
  *  payload for the transcript card. One problem may carry many
  *  submissions. */
-export function newThinkingMessage(problemCallId: string, text: string, images?: readonly ImageContent[]): LhMarkerMessage {
+export function newThinkingMessage(problemCallId: string, text: string, images?: readonly ImageContent[], widgetAnswer?: WidgetAnswer): LhMarkerMessage {
 	return {
 		id: newMessageId(),
 		role: "custom",
 		customType: "practice-thinking",
-		content: `${THINKING_LABEL}:\n${text}`,
+		content: [`${THINKING_LABEL}:`, ...(widgetAnswer ? [`Submitted through the problem's widget: ${widgetAnswer.summary || "(no summary)"}`, `Widget value: ${JSON.stringify(widgetAnswer.value)}`] : []), text].join("\n"),
 		display: true,
-		details: { problemCallId, text, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) },
+		details: { problemCallId, text, ...(widgetAnswer ? { widgetAnswer } : {}), ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) },
 		timestamp: Date.now(),
 	};
 }
@@ -527,6 +528,17 @@ export function practiceProblemForCall(messages: readonly LhMessage[], occurrenc
 	if (call.name === PRACTICE_PROBLEM_TOOL) return { input: call.arguments };
 	const pluginProblem = pluginProblemForCall(messages, occurrence);
 	return pluginProblem ? { input: pluginProblem.input, pluginProblem } : null;
+}
+
+/** The widget answer of the learner's newest submission on a problem, or undefined when none carried one. */
+export function lastWidgetAnswerOf(messages: readonly LhMessage[], problemCallId: string): WidgetAnswer | undefined {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if ((m as { role?: string }).role !== "custom" || (m as LhMarkerMessage).customType !== "practice-thinking") continue;
+		const details = (m as LhMarkerMessage).details as { problemCallId?: string; widgetAnswer?: WidgetAnswer } | undefined;
+		if (details?.problemCallId === problemCallId && details.widgetAnswer) return details.widgetAnswer;
+	}
+	return undefined;
 }
 
 /** The conclusion reveals the solution committed by the newest clean pose
@@ -1077,7 +1089,7 @@ const CUSTOM_CAUSES = new Map<string, NativeInputCause>([
 
 function hasAnswerShape(details: Partial<QuestionAnswerData>): boolean {
 	const fields = typeof details.questionText === "string" && typeof details.dontKnow === "boolean";
-	return ["quiz", "ask", "explain"].includes(details.kind ?? "") && fields && Array.isArray(details.answers) && typeof details.answeredAt === "string";
+	return ["quiz", "ask", "explain", "widget"].includes(details.kind ?? "") && fields && Array.isArray(details.answers) && typeof details.answeredAt === "string";
 }
 
 function questionAnswerCause(message: ToolResultMessage, history: readonly AgentMessage[]): NativeInputCause {

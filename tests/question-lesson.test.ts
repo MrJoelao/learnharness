@@ -6,10 +6,11 @@ import { describe, it } from "node:test";
 import { Value } from "typebox/value";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { callProse, failedOutputCallIds, userFacingTextOf } from "../src/core/native-messages.ts";
-import { explainInputObject, quizInputObject } from "../src/core/question-core.ts";
+import { explainInputObject, quizInputObject, widgetCheckInputObject } from "../src/core/question-core.ts";
 import { projectView } from "../src/core/view.ts";
 import { makeNarrationGuard } from "../src/agent/narration-guard.ts";
-import { teachExplainToolFor, teachQuizToolFor } from "../src/agent/tools.ts";
+import { parseWidgetCheckInput } from "../src/core/tool-parts.ts";
+import { teachExplainToolFor, teachQuizToolFor, widgetCheckToolFor } from "../src/agent/tools.ts";
 
 const LESSON = "## Kruskal\n\nSort the edges by cost and keep each one that joins two separate trees.";
 const quizArgs = {
@@ -18,6 +19,13 @@ const quizArgs = {
 	options: [{ label: "The cheapest", value: "a" }, { label: "The most expensive", value: "b" }],
 	explanation: "Kruskal grows the forest from the cheapest edge up.",
 	correctAnswer: "a",
+};
+const widgetCheckArgs = {
+	type: "check", nodeId: "kruskal", lesson: LESSON,
+	question: "Order the edges Kruskal takes.",
+	widget: { title: "Edges", description: "Drag the edges into the order Kruskal takes them." },
+	answerFormat: "array of edge ids in order",
+	explanation: "Cheapest first.",
 };
 const quizCall = (args: Record<string, unknown> = quizArgs, id = "q1") => ({ type: "toolCall" as const, id, name: "quiz", arguments: args });
 const assistant = (content: unknown[], stopReason = "toolUse", id = "a1") =>
@@ -73,5 +81,23 @@ describe("question lesson", () => {
 		}
 		const res = await teachQuizToolFor(ctx).execute("q1", { ...quizArgs, lesson: undefined } as never);
 		assert.doesNotMatch((res.content[0] as { text: string }).text, /lesson/);
+	});
+
+	it("is carried by widget_check too: schema, parse, prose, view", () => {
+		assert.ok(Value.Check(widgetCheckInputObject, widgetCheckArgs));
+		assert.equal(parseWidgetCheckInput(widgetCheckArgs)?.lesson, LESSON);
+		assert.equal(parseWidgetCheckInput({ ...widgetCheckArgs, lesson: undefined })?.lesson, undefined, "lesson stays optional");
+		const call = { ...quizCall(widgetCheckArgs), name: "widget_check" };
+		assert.equal(callProse(call), LESSON);
+		const parts = projectView([assistant([call])]).flatMap(m => m.parts).filter(p => p.type !== "step-start");
+		assert.deepEqual(parts.map(p => p.type), ["text", "tool-widget_check"]);
+		assert.equal((parts[0] as { text: string }).text, LESSON);
+		assert.deepEqual(viewTexts([assistant([call]), { ...result(true), toolName: "widget_check" } as LhMessage]), []);
+	});
+
+	it("tells the model a rejected widget_check lesson never reached the learner", async () => {
+		const ctx = { chatId: "none", chatStore: { getChat: () => undefined } } as never;
+		const res = await widgetCheckToolFor(ctx).execute("q1", { ...widgetCheckArgs, explanation: "" } as never);
+		assert.match((res.content[0] as { text: string }).text, /has not seen this call's lesson/);
 	});
 });

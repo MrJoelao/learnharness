@@ -40,6 +40,8 @@ const widgetSpecSchema = z.object({
 	steps: z.array(z.object({ title: z.string(), state: z.unknown().optional() })).optional(),
 	controls: z.array(z.string()).optional(),
 	interactions: z.array(z.string()).optional(),
+	/** Set only by `widget_check`: the widget is an exercise answered by interacting with it. What its `answer()` must report. */
+	answerFormat: z.string().trim().min(1).optional(),
 });
 
 export type WidgetSpec = z.infer<typeof widgetSpecSchema>;
@@ -87,7 +89,22 @@ export type WidgetViewRecord = z.infer<typeof widgetViewRecordSchema>;
  * it later). `index` is the message-wide ordinal of messageWidgetFences.
  * Needs WebCrypto (Node, or a browser secure context such as localhost). */
 export async function widgetId(source: { chatId: string; messageTimestamp: number; index: number; specText: string }): Promise<WidgetId> {
-	const input = [source.chatId, source.messageTimestamp, source.index, source.specText.trim()].join("\u0000");
+	return sha256Id([source.chatId, source.messageTimestamp, source.index, source.specText.trim()].join("\u0000"));
+}
+
+/** The identity of the widget a `widget_check` call carries: source-derived
+ * from the call alone (docs/tool-content-recovery.md), so it is the same on
+ * server and client, live and replayed, and a retry never changes it. */
+export function widgetCheckId(source: { chatId: string; toolCallId: string }): Promise<WidgetId> {
+	return sha256Id(["widget_check", source.chatId, source.toolCallId].join("\u0000"));
+}
+
+/** The spec text a `widget_check` call builds from: its widget plus the answer format. */
+export function widgetCheckSpecText(input: { widget: object; answerFormat: string }): string {
+	return JSON.stringify({ ...input.widget, answerFormat: input.answerFormat });
+}
+
+async function sha256Id(input: string): Promise<WidgetId> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
 	const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 	if (!isWidgetId(hex)) throw new Error("SHA-256 produced an unexpected digest");
