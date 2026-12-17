@@ -28,7 +28,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
-	sendToUserText,
+	callProse,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
@@ -225,7 +225,7 @@ function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhV
 	if (message?.role !== "assistant") return undefined;
 	const block = message.content.at(-1);
 	const kind = !block || block.type === "thinking" ? "reasoning"
-		: block.type === "text" || sendToUserText(block) !== undefined ? "text" : undefined;
+		: block.type === "text" || callProse(block) !== undefined ? "text" : undefined;
 	if (!kind) return undefined;
 	for (let i = view.length - 1; i >= 0; i--) {
 		let candidate: string | undefined;

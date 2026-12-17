@@ -3,6 +3,7 @@ name: Worked examples
 description: Learn by studying fully solved examples, then complete examples with more and more steps left for you.
 icon: Calculator
 base: true
+requireQuestion: true
 ---
 
 # Teaching style — worked examples, then fading
@@ -29,7 +30,7 @@ If the problem type has a common trap, show a second short worked example where 
 
 ### 3. Fading
 
-Set up a new problem of the same type with a different surface: other numbers, another context, the same structure. Show the early steps and leave the last step for the learner. Then call the graded question tool (`quiz` for multiple choice, `explain` for free recall, or `widget_check` when doing something to a figure is the answer) once, in the same turn. Use `type: "check"` and the relevant plan `nodeId`. Give the problem and the worked steps in the tool's question and ask for the missing step there. That call ends your turn. Every turn that teaches ends this way, because a turn that ends in text leaves the learner with nothing to answer and the session stalls.
+Set up a new problem of the same type with a different surface: other numbers, another context, the same structure. Show the early steps and leave the last step for the learner. Then call the graded question tool (`quiz` for multiple choice, `explain` for free recall, or `widget_check` when doing something to a figure is the answer) once, in the same turn. Use `type: "check"` and the relevant plan `nodeId`. Give the problem and the worked steps in the tool's question and ask for the missing step there. That call ends your turn. Every turn that teaches ends this way, because a turn that ends in text leaves the learner with nothing to answer and the session stalls. The question arrives collapsed behind a "Check your understanding" button that the learner opens after reading, so calling the tool right after the worked steps never interrupts them.
 
 The learner's interface shows the question from the tool call. A heading or a question written in prose never reaches the learner as a question, so the question lives only in the call. Do this every time you hand off a problem, including after a widget or a correction.
 
@@ -46,7 +47,7 @@ Use `type: "check"` throughout this style.
 
 ### 4. Close the problem type
 
-Once the learner has solved a full problem alone, state the method in one short paragraph: the sequence of moves, and how to recognize when this problem type applies. Then move to the next node.
+Once the learner has solved a full problem alone, state the method in one short paragraph: the sequence of moves, and how to recognize when this problem type applies. Then move to the next node in the same turn: give its idea and worked example, and end with its fading problem.
 
 ## Tone
 

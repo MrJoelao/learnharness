@@ -218,6 +218,12 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 	},
 };
 
+/** A rejected question's lesson never reached the learner: say so, or the
+ *  retry may drop it and the teaching is lost. */
+function withLessonNotice(problems: string[], lesson: string | undefined): string[] {
+	return lesson?.trim() ? [...problems, "The learner has not seen this call's lesson. Repeat it in full in the corrected call."] : problems;
+}
+
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
@@ -234,7 +240,7 @@ export function teachExplainToolFor(
 			const problems = [...explainInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			if (problems.length > 0) return invalidInputResult("explain", problems);
+			if (problems.length > 0) return invalidInputResult("explain", withLessonNotice(problems, input.lesson));
 			return questionResult();
 		},
 	};
@@ -386,7 +392,7 @@ export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStor
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			if (problems.length > 0) return invalidInputResult("quiz", problems);
+			if (problems.length > 0) return invalidInputResult("quiz", withLessonNotice(problems, input.lesson));
 			return questionResult();
 		},
 	};

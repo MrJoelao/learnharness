@@ -35,8 +35,7 @@ import {
 	PRACTICE_PROBLEM_TOOL,
 	questionCallsOf,
 	pluginQuestionResultMatches,
-	SEND_TO_USER_TOOL,
-	sendToUserText,
+	callProse,
 	userFacingTextOf,
 } from "./native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
@@ -331,17 +330,14 @@ export function anchorPointsAtProse(messages: readonly LhMessage[], anchor: Side
 }
 
 /** How many `-t<n>` text parts projectView mints for this message: every
- *  text block (empty ones too), plus delivered send_to_user prose — the
- *  exact numbering rule of view.ts, so anchors agree with the rendering. */
+ *  text block (empty ones too), plus delivered call prose (send_to_user,
+ *  question lessons) — the exact numbering rule of view.ts, so anchors agree
+ *  with the rendering. */
 function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>): number {
-	const failedGeneration = assistant.stopReason === "error" || assistant.stopReason === "aborted";
 	let n = 0;
 	for (const block of assistant.content) {
 		if (block.type === "text") n++;
-		else if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) {
-			if (failedGeneration || failedOutputs.has(block.id)) continue;
-			if (sendToUserText(block) !== undefined) n++;
-		}
+		else if (block.type === "toolCall" && !failedOutputs.has(block.id) && callProse(block) !== undefined) n++;
 	}
 	return n;
 }

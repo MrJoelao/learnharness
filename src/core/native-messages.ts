@@ -78,6 +78,7 @@ export interface LhMarkerMessage {
 	customType:
 		| "graph-context"
 		| "probe-handoff"
+		| "check-continuation"
 		| "subagent-steer"
 		| "subagent-abort"
 		| "plan-block"
@@ -167,20 +168,33 @@ function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
 
 export const SEND_TO_USER_TOOL = "send_to_user";
 
-/** Read the output tool's message without changing the native call. Also
- * accepts partial arguments while streaming; malformed/empty inputs carry
- * no prose. This projection is independent of the currently selected model. */
-export function sendToUserText(block: unknown): string | undefined {
+/** Teach question tools that carry their own lesson: the prose leading into
+ * the question rides inside the call, so the question is always the last
+ * thing the response emits (a model that closes its answer after prose can
+ * no longer call a tool). */
+export const LESSON_QUESTION_TOOLS = ["quiz", "explain"] as const;
+
+/** The learner-facing prose a tool call carries, without changing the native
+ * call: `send_to_user`'s message, or a teach question's `lesson`. Also
+ * accepts partial arguments while streaming; malformed/empty inputs carry no
+ * prose. This projection is independent of the currently selected model. */
+export function callProse(block: unknown): string | undefined {
 	if (!block || typeof block !== "object") return undefined;
 	const call = block as { type?: unknown; name?: unknown; arguments?: unknown };
-	if (call.type !== "toolCall" || call.name !== SEND_TO_USER_TOOL) return undefined;
-	if (!call.arguments || typeof call.arguments !== "object") return undefined;
-	const message = (call.arguments as { message?: unknown }).message;
-	return typeof message === "string" && message.trim() ? message : undefined;
+	if (call.type !== "toolCall" || !call.arguments || typeof call.arguments !== "object") return undefined;
+	const field = call.name === SEND_TO_USER_TOOL ? "message"
+		: (LESSON_QUESTION_TOOLS as readonly unknown[]).includes(call.name) ? "lesson" : undefined;
+	if (!field) return undefined;
+	const text = (call.arguments as Record<string, unknown>)[field];
+	return typeof text === "string" && text.trim() ? text : undefined;
 }
 
-/** Learner-facing prose, in content order. Only the explicit output tool
- * joins ordinary text here — thinking and all other tool inputs stay out.
+function carriesProse(name: string): boolean {
+	return name === SEND_TO_USER_TOOL || (LESSON_QUESTION_TOOLS as readonly string[]).includes(name);
+}
+
+/** Learner-facing prose, in content order. Only prose-carrying calls join
+ * ordinary text here — thinking and all other tool inputs stay out.
  * Shared by coverage/extraction and Markdown; native history stays intact. */
 export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>): string[] {
 	if (typeof content === "string") return content.trim() ? [content] : [];
@@ -189,23 +203,24 @@ export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlyS
 	for (const block of content) {
 		if (!block || typeof block !== "object") continue;
 		if (block.type === "toolCall" && failedOutputCalls?.has(block.id)) continue;
-		const text = block.type === "text" ? block.text : sendToUserText(block);
+		const text = block.type === "text" ? block.text : callProse(block);
 		if (typeof text === "string" && text.trim()) out.push(text);
 	}
 	return out;
 }
 
-/** Failed output calls remain retry context, not delivered teaching.
- * Truncated calls can have valid-looking partial arguments. Failed/aborted
- * generations do not execute their calls at all, so may have no result. */
+/** Failed prose-carrying calls remain retry context, not delivered teaching:
+ * a rejected call never reached the learner. Truncated calls can have
+ * valid-looking partial arguments. Failed/aborted generations do not
+ * execute their calls at all, so may have no result. */
 export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet<string> {
 	const failed = new Set<string>();
 	for (const message of messages) {
-		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
+		if (message.role === "toolResult" && carriesProse(message.toolName) && message.isError) {
 			failed.add(message.toolCallId);
 		} else if (message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")) {
 			for (const block of message.content) {
-				if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) failed.add(block.id);
+				if (block.type === "toolCall" && carriesProse(block.name)) failed.add(block.id);
 			}
 		}
 	}
@@ -292,6 +307,22 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 		content: HANDOFF_TEXT,
 		display: true,
 		details: { chatId },
+		timestamp: Date.now(),
+	};
+}
+
+/** The hidden second request when a lesson ends on plain text without its
+ *  owed check: model-facing scaffolding only. No view case renders it. */
+export const CHECK_CONTINUATION_TEXT = "Continue: pose the graded question this step owes by calling quiz or explain.";
+
+export function newCheckContinuationMessage(): LhMarkerMessage {
+	return {
+		id: newMessageId(),
+		role: "custom",
+		customType: "check-continuation",
+		content: CHECK_CONTINUATION_TEXT,
+		display: false,
+		details: null,
 		timestamp: Date.now(),
 	};
 }
@@ -1040,30 +1071,52 @@ export type RequestCause = "foreground" | "background";
 export type ReconstructedCause = RequestCause | "ambiguous";
 export type NativeInputCause = "learner" | "automatic" | "neutral" | "unrecognizable";
 /** Native causes only: flattened user roles, IDs' prefixes and prose confer no permission. */
+const CUSTOM_CAUSES = new Map<string, NativeInputCause>([
+	["probe-handoff", "automatic"],
+	["subagent-steer", "automatic"],
+	["subagent-abort", "automatic"],
+	["practice-thinking", "learner"],
+	["plugin-problem-submission", "learner"],
+	["practice-next", "learner"],
+	["graph-context", "neutral"],
+	["plan-block", "neutral"],
+	["problem-dismissed", "neutral"],
+	["compaction", "neutral"],
+	["side-question", "neutral"],
+	["side-question-told", "neutral"],
+	["check-continuation", "neutral"],
+]);
+
+function hasAnswerShape(details: Partial<QuestionAnswerData>): boolean {
+	const fields = typeof details.questionText === "string" && typeof details.dontKnow === "boolean";
+	return ["quiz", "ask", "explain", "widget"].includes(details.kind ?? "") && fields && Array.isArray(details.answers) && typeof details.answeredAt === "string";
+}
+
+function questionAnswerCause(message: ToolResultMessage, history: readonly AgentMessage[]): NativeInputCause {
+	if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError) return "neutral";
+	if (message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
+	const details = message.details as Partial<QuestionAnswerData>;
+	if (!hasAnswerShape(details)) return "unrecognizable";
+	const calls = history.flatMap((m) => m.role === "assistant" ? m.content.filter((b) => b.type === "toolCall" && b.id === message.toolCallId) : []);
+	return calls.length === 1 && calls[0]?.type === "toolCall" && calls[0].name === message.toolName ? "learner" : "unrecognizable";
+}
+
+function toolResultCause(message: ToolResultMessage, history: readonly AgentMessage[]): NativeInputCause {
+	if (readPluginQuestionAnswer(message.details)) {
+		return pluginQuestionCallsOf(history as readonly LhMessage[]).some(call => call.annotation.status === "posed" && pluginQuestionResultMatches(message as LhMessage, call.occurrence, call.annotation)) ? "learner" : "unrecognizable";
+	}
+	if (readPluginQuestionCancellation(message.details)) return "neutral";
+	if (message.isError && (message.details as { questionRecovery?: unknown } | null)?.questionRecovery === true) {
+		return questionCallsOf(history as readonly LhMessage[]).some(call => call.status === "malformed" && call.toolCallId === message.toolCallId && call.tool === message.toolName) ? "learner" : "unrecognizable";
+	}
+	return questionAnswerCause(message, history);
+}
+
 export function nativeInputCause(message: AgentMessage, history: readonly AgentMessage[]): NativeInputCause {
+	if (message.role === "toolResult") return toolResultCause(message, history);
+	if (message.role === "custom") return CUSTOM_CAUSES.get(message.customType) ?? "unrecognizable";
 	if (message.role === "user") return "learner";
-	if (message.role === "system" || message.role === "assistant") return "neutral";
-	if (message.role === "custom") {
-		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
-		if (["practice-thinking", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told"].includes(message.customType) ? "neutral" : "unrecognizable";
-	}
-	if (message.role === "toolResult") {
-		const pluginAnswer = readPluginQuestionAnswer(message.details);
-		if (pluginAnswer) {
-			return pluginQuestionCallsOf(history as readonly LhMessage[]).some(call => call.annotation.status === "posed" && pluginQuestionResultMatches(message as LhMessage, call.occurrence, call.annotation)) ? "learner" : "unrecognizable";
-		}
-		if (readPluginQuestionCancellation(message.details)) return "neutral";
-		if (message.isError && (message.details as { questionRecovery?: unknown } | null)?.questionRecovery === true) {
-			return questionCallsOf(history as readonly LhMessage[]).some(call => call.status === "malformed" && call.toolCallId === message.toolCallId && call.tool === message.toolName) ? "learner" : "unrecognizable";
-		}
-		if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError || message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
-		const details = message.details as Partial<QuestionAnswerData>;
-		if (!["quiz", "ask", "explain", "widget"].includes(details.kind ?? "") || typeof details.questionText !== "string" || typeof details.dontKnow !== "boolean" || !Array.isArray(details.answers) || typeof details.answeredAt !== "string") return "unrecognizable";
-		const calls = history.flatMap((m) => m.role === "assistant" ? m.content.filter((b) => b.type === "toolCall" && b.id === message.toolCallId) : []);
-		return calls.length === 1 && calls[0]?.type === "toolCall" && calls[0].name === message.toolName ? "learner" : "unrecognizable";
-	}
-	return "unrecognizable";
+	return message.role === "system" || message.role === "assistant" ? "neutral" : "unrecognizable";
 }
 /** Full persisted native record, including pre-compaction causes. Never guessed foreground. */
 export function reconstructRequestCause(messages: readonly LhMessage[]): ReconstructedCause {
