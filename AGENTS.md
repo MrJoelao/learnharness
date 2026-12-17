@@ -75,7 +75,7 @@ Claude Code, Codex and Antigravity run the same two hooks. After an edit, this c
 | Antigravity | `.agents/hooks.json` | `write_file`, `edit_file`. Errors replace the tool result, which says the edit was applied | `decision: continue` | Cap warning on stderr only. Not tested live |
 
 - Codex ignores project config until the project is trusted, then asks you to approve each hook. Review them with `/hooks`. For `codex exec`, pass `--trust`, plus `--dangerously-bypass-hook-trust` if the hooks were never approved. Editing a hook voids its approval.
-- Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
+- Trust the main checkout, not each worktree: `[projects."/path/to/main/checkout"]` with `trust_level = "trusted"` in `~/.codex/config.toml`. Codex 0.178 then loads the project config in every linked worktree (`git worktree add`, T3 worktrees). Trusting a parent folder does not work. Checked with project config loading, not with a live hook run. Codex hooks did not fire in an untrusted linked worktree; if no hook runs, run `npm run verify` yourself.
 - The Codex and Antigravity hook commands run through POSIX `sh` (Linux, macOS, WSL or Git Bash). Claude Code's hooks call `node` directly.
 - Without `node_modules`, per-file lint is skipped and the Stop hook warns instead of blocking. Run `npm ci`.
 - If verify hits the Stop hook's 280 s limit, the hook warns and names the step that was running, so run that step yourself.
