@@ -77,6 +77,7 @@ Interleaving is the default. Never issue blocks of same-target problems.
 4. **Situation** — a cue class not yet used for this target in this session; the surface, theory-formal or applied-concrete, is the learner's preference and changes nothing structural.
 5. **Commit** — before the learner sees anything, fix the model solution with its moves in order (and hold the target and mode in mind). Committing before posing is what keeps verdicts honest, hints consistent, and the solution from leaking before it exists in full.
 6. **Check** — solve the problem, then try to break it. A problem that can be solved by a route skipping the target teaches that route instead, and is unsound; fix it or discard it. Confirm the solution requires nothing beyond the material. Never pose what you have not solved and shortcut-hunted.
+7. **Widget** — when interacting is the natural way to answer (ordering, traversing a graph or path, building or inserting into a tree, placing points, matching), pass `widget` + `answerFormat` on the problem so the learner answers by manipulating it instead of typing. Its value arrives in their thinking message; grade it as any claimed answer. See the widgets section.
 
 The statement never announces its target. If the situation makes the applicable proposition unmistakable, that is a deliberate low-rung recall demand — intended, not arrived at by accident.
 

@@ -317,8 +317,14 @@ export function messageMarkdown(
 		const submitted = readPluginProblemSubmission(message.details);
 		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
 	} else if (learnerRecord && message.role === "custom" && message.customType === "practice-thinking") {
-		const text = (message.details as { text?: unknown } | null)?.text;
-		if (typeof text === "string" && text.trim()) parts.push(`### Learner (notes on the problem)${anchor}\n\n${quotedMarkdown(text)}`);
+		const details = message.details as { text?: unknown; widgetAnswer?: { value?: unknown; summary?: unknown } } | null;
+		const text = details?.text;
+		const widget = details?.widgetAnswer;
+		const lines = [
+			...(widget && typeof widget.summary === "string" ? [`**Widget answer:** ${widget.summary || "(no summary)"}`, `\`\`\`json\n${JSON.stringify(widget.value)}\n\`\`\``] : []),
+			...(typeof text === "string" && text.trim() ? [quotedMarkdown(text)] : []),
+		];
+		if (lines.length) parts.push(`### Learner (notes on the problem)${anchor}\n\n${lines.join("\n\n")}`);
 	} else if (role === "user") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content)) {
 			parts.push(`### Learner${anchor}\n\n${learnerRecord ? quotedMarkdown(text) : citationsToReadableText(text).trim()}`);

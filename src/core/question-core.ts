@@ -376,6 +376,15 @@ const widgetCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check
 		"(the interaction itself).",
 });
 
+export const widgetInputSchema = Type.Object({
+	title: Type.String(),
+	description: Type.String({ description: "What the widget shows and every element the learner manipulates, precisely enough to build it." }),
+	type: Type.Optional(Type.String()),
+	steps: Type.Optional(Type.Array(Type.Object({ title: Type.String(), state: Type.Optional(Type.Unknown()) }))),
+	controls: Type.Optional(Type.Array(Type.String())),
+	interactions: Type.Optional(Type.Array(Type.String())),
+}, { description: "The widget spec, same shape as a widget-spec fence. It must NOT contain a submit button or reveal the answer." });
+
 export const widgetCheckInputObject = Type.Object({
 	type: widgetCheckType,
 	nodeId: Type.String({
@@ -384,14 +393,7 @@ export const widgetCheckInputObject = Type.Object({
 			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you).",
 	}),
 	question: Type.String({ description: "The task shown above the widget, e.g. \"Put the steps in order\"." }),
-	widget: Type.Object({
-		title: Type.String(),
-		description: Type.String({ description: "What the widget shows and every element the learner manipulates, precisely enough to build it." }),
-		type: Type.Optional(Type.String()),
-		steps: Type.Optional(Type.Array(Type.Object({ title: Type.String(), state: Type.Optional(Type.Unknown()) }))),
-		controls: Type.Optional(Type.Array(Type.String())),
-		interactions: Type.Optional(Type.Array(Type.String())),
-	}, { description: "The widget spec, same shape as a widget-spec fence. It must NOT contain a submit button or reveal the answer." }),
+	widget: widgetInputSchema,
 	answerFormat: Type.String({
 		description: "What value the widget reports as the learner's answer, in one short phrase, e.g. \"array of item ids in the learner's order\".",
 	}),

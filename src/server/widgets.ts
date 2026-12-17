@@ -269,13 +269,16 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record?.status === "building" && preview ? { ...record, preview } : record;
 	}
 
-	/** A widget_check call that passed validation builds its widget; the id
+	/** A widget_check call (or a practice `problem` carrying a widget) that passed validation builds its widget; the id
 	 * comes from the call alone, so a replayed record finds the same one. */
 	function observeCheck(chatId: string, event: AgentEvent): void {
-		if (event.type === "tool_execution_start" && event.toolName === "widget_check") {
+		if (event.type !== "tool_execution_start" && event.type !== "tool_execution_end") return;
+		// `problem` carries an optional widget; without one it builds nothing.
+		if (event.toolName !== "widget_check" && event.toolName !== "problem") return;
+		if (event.type === "tool_execution_start") {
 			const { widget, answerFormat } = (event.args ?? {}) as { widget?: unknown; answerFormat?: unknown };
 			if (typeof widget === "object" && widget !== null && typeof answerFormat === "string") checkInputs.set(event.toolCallId, { widget, answerFormat });
-		} else if (event.type === "tool_execution_end" && event.toolName === "widget_check") {
+		} else {
 			const input = checkInputs.get(event.toolCallId);
 			checkInputs.delete(event.toolCallId);
 			if (!input || event.isError) return;
