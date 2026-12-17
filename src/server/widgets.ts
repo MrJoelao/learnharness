@@ -37,6 +37,7 @@ import {
 	type WidgetPreview,
 	type WidgetViewRecord,
 } from "../core/widgets.ts";
+import { parseProblemWidget, parseWidgetCheckInput } from "../core/tool-parts.ts";
 import type { WidgetBuilderInput, WidgetBuildResult } from "../agent/subagents/widget-builder.ts";
 
 /** Builds running at once across all chats; the rest wait in FIFO order. */
@@ -276,8 +277,9 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		// `problem` carries an optional widget; without one it builds nothing.
 		if (event.toolName !== "widget_check" && event.toolName !== "problem") return;
 		if (event.type === "tool_execution_start") {
-			const { widget, answerFormat } = (event.args ?? {}) as { widget?: unknown; answerFormat?: unknown };
-			if (typeof widget === "object" && widget !== null && typeof answerFormat === "string") checkInputs.set(event.toolCallId, { widget, answerFormat });
+			// The same heal + coercion the tool boundary and the display apply, so the built spec is the one the UI hashes.
+			const parsed = event.toolName === "widget_check" ? parseWidgetCheckInput(event.args) : parseProblemWidget(event.args);
+			if (parsed) checkInputs.set(event.toolCallId, { widget: parsed.widget, answerFormat: parsed.answerFormat });
 		} else {
 			const input = checkInputs.get(event.toolCallId);
 			checkInputs.delete(event.toolCallId);

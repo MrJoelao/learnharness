@@ -146,13 +146,14 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 				<span className="min-w-0 flex-1 truncate">{input.statement}</span>
 			</button>
 		);
-	if (!expanded && !customInput) return bar;
+	// A widget stays mounted while folded (its unsent edits and frame survive), invisible like the teacher dock's.
+	if (!expanded && !customInput && !widget) return bar;
 
 	/* ── the expanded form ── */
 	return (
 		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId}>
 			{!expanded && bar}
-			<div hidden={!expanded}>
+			<div className={expanded ? undefined : "invisible h-0 overflow-hidden"}>
 			{/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
 			    cards' label row — owner round, 2026-10-05) + the statement,
 			    markdown + LaTeX rendered, capped by the measured column

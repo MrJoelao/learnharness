@@ -89,6 +89,13 @@ function quotedMarkdown(text: string): string {
 	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
 }
 
+/** A json code block whose fence is longer than any backtick run in the body. */
+function jsonFence(body: string): string {
+	const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map(run => run.length));
+	const fence = "`".repeat(Math.max(3, longest + 1));
+	return `${fence}json\n${body}\n${fence}`;
+}
+
 function formattedTime(value: string | number | undefined): string {
 	const date = new Date(value ?? NaN);
 	if (!Number.isFinite(date.getTime())) return "time unavailable";
@@ -321,7 +328,7 @@ export function messageMarkdown(
 		const text = details?.text;
 		const widget = details?.widgetAnswer;
 		const lines = [
-			...(widget && typeof widget.summary === "string" ? [`**Widget answer:** ${widget.summary || "(no summary)"}`, `\`\`\`json\n${JSON.stringify(widget.value)}\n\`\`\``] : []),
+			...(widget && typeof widget.summary === "string" ? [`**Widget answer:** ${widget.summary || "(no summary)"}`, jsonFence(JSON.stringify(widget.value))] : []),
 			...(typeof text === "string" && text.trim() ? [quotedMarkdown(text)] : []),
 		];
 		if (lines.length) parts.push(`### Learner (notes on the problem)${anchor}\n\n${lines.join("\n\n")}`);

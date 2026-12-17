@@ -193,6 +193,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// was summarized away. Everything before it stays visible to the
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
+	const activeProblemId = activeProblemOf(messages)?.toolCallId;
 
 	for (const [mi, m] of messages.entries()) {
 		const role = (m as { role?: string }).role;
@@ -306,7 +307,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						part.problemInput = problemInputForConclude(messages, block.id);
 					}
 					// A concluded (or dismissed) problem keeps the widget answer it was left with.
-					if (block.name === PRACTICE_PROBLEM_TOOL && activeProblemOf(messages)?.toolCallId !== block.id) {
+					if (block.name === PRACTICE_PROBLEM_TOOL && activeProblemId !== block.id) {
 						part.widgetAnswer = lastWidgetAnswerOf(messages, block.id);
 					}
 					rest.push(part);

@@ -582,8 +582,14 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 				const submission = sidePluginSubmission(messages, source);
 				if (submission?.thinking.trim()) add(source, `### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 			} else if (marker.customType === "practice-thinking") {
-				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) add(source, `### Learner (notes on the problem)\n\n${text.trim()}`);
+				const details = marker.details as { text?: unknown; widgetAnswer?: { value?: unknown; summary?: unknown } } | null;
+				const text = details?.text;
+				const widget = details?.widgetAnswer;
+				const lines = [
+					...(widget && typeof widget.summary === "string" ? [`The learner submitted through the problem's widget: ${widget.summary.trim() || "(no summary)"}`, `Widget value: ${JSON.stringify(widget.value)}`] : []),
+					...(typeof text === "string" && text.trim() ? [text.trim()] : []),
+				];
+				if (lines.length) add(source, `### Learner (notes on the problem)\n\n${lines.join("\n\n")}`);
 			}
 		}
 	}

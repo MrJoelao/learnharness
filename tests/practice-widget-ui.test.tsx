@@ -172,3 +172,26 @@ test("a concluded problem locks its widget with the last submitted value; an ope
 		assert.equal(open.host.querySelector("iframe"), null);
 	} finally { await open.unmount(); }
 });
+
+test("folding the dock keeps the widget frame mounted", async () => {
+	const host = await mount(() => <Fold />);
+	try {
+		const frame = host.host.querySelector("iframe");
+		assert.ok(frame);
+		await act(async () => byId(host.host, "fold-toggle")!.click());
+		assert.equal(host.host.querySelector("iframe"), frame, "collapsed: same frame, no reload");
+		assert.ok(byId(host.host, "practice-dock-bar"));
+		await act(async () => byId(host.host, "fold-toggle")!.click());
+		assert.equal(host.host.querySelector("iframe"), frame, "expanded again: still the same frame");
+	} finally { await host.unmount(); }
+});
+
+function Fold() {
+	const [expanded, setExpanded] = React.useState(true);
+	return (
+		<>
+			<button type="button" data-testid="fold-toggle" onClick={() => setExpanded((v) => !v)} />
+			<PracticeDock problemCallId={CALL} input={widgetInput} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
+		</>
+	);
+}

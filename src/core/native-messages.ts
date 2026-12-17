@@ -51,7 +51,7 @@ import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { expandCitationsForModel } from "./citations.ts";
-import { widgetValueText, type WidgetAnswer } from "./widget-answer.ts";
+import type { WidgetAnswer } from "./widget-answer.ts";
 import { randomHex } from "./random-id.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, type PluginQuestionAnnotationRead, type PluginQuestionOccurrence, type PluginQuestionOccurrenceMap, type PluginQuestionSnapshot } from "./plugin-questions.ts";
 
@@ -378,7 +378,7 @@ export function newThinkingMessage(problemCallId: string, text: string, images?:
 		id: newMessageId(),
 		role: "custom",
 		customType: "practice-thinking",
-		content: [`${THINKING_LABEL}:`, ...(widgetAnswer ? [`Submitted through the problem's widget: ${widgetAnswer.summary || "(no summary)"}`, `Widget value: ${widgetValueText(widgetAnswer.value)}`] : []), ...(text.trim() ? [text] : [])].join("\n"),
+		content: [`${THINKING_LABEL}:`, ...(widgetAnswer ? [`Submitted through the problem's widget: ${widgetAnswer.summary || "(no summary)"}`, `Widget value: ${JSON.stringify(widgetAnswer.value)}`] : []), ...(text.trim() ? [text] : [])].join("\n"),
 		display: true,
 		details: { problemCallId, text, ...(widgetAnswer ? { widgetAnswer } : {}), ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) },
 		timestamp: Date.now(),

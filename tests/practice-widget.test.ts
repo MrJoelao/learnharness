@@ -72,6 +72,14 @@ describe("problem call contract", () => {
 		assert.match(practiceProblemWidgetProblems(leaking).join(), /modelSolution verbatim/);
 	});
 
+	it("rejects a multiline model solution copied into the spec", () => {
+		const multiline = { ...base, modelSolution: "step one:\n  A, B\nstep two:\n  C, D" };
+		const leaking = { ...multiline, widget: { ...widget, description: "Target is step one:\n  A, B\nstep two:\n  C, D here." }, answerFormat: "x" };
+		assert.match(practiceProblemWidgetProblems(leaking).join(), /modelSolution verbatim/);
+		const spaced = { ...leaking, widget: { ...widget, description: "step one: A, B step two: C, D" } };
+		assert.match(practiceProblemWidgetProblems(spaced).join(), /modelSolution verbatim/);
+	});
+
 	it("the tool refuses an invalid widget without taking the gate", async () => {
 		const ctx: PracticeToolContext = { chatId: "c", chatStore: { getChat: () => ({ messages: [] }) } };
 		const gate = createPracticeGate(ctx);
@@ -116,6 +124,22 @@ describe("the server builds a widget for a problem with one", () => {
 		assert.ok(!JSON.stringify(builds).includes(base.modelSolution));
 		assert.equal(service.get(chatId, await widgetCheckId({ chatId, toolCallId: "p-widget" }))?.status, "ready");
 		assert.equal(service.get(chatId, await widgetCheckId({ chatId, toolCallId: "p-plain" })), null);
+	});
+});
+
+describe("the server builds a numeric-title widget", () => {
+	it("builds from the coerced spec the tool boundary accepts", async () => {
+		const { createWidgetService } = await import("../src/server/widgets.ts");
+		const { chatStore } = await import("../src/store/chats.ts");
+		const chatId = chatStore.createChat("numeric title").id;
+		const titles: string[] = [];
+		const service = createWidgetService({ chatStore, build: async (_chat, built) => { titles.push(built.spec.title); return { ok: true, html: "<!doctype html><p>ok</p>" }; } });
+		const args = { ...withWidget, widget: { ...widget, title: 2024 } };
+		service.observe(chatId, { type: "tool_execution_start", toolCallId: "p-num", toolName: "problem", args } as AgentEvent);
+		service.observe(chatId, { type: "tool_execution_end", toolCallId: "p-num", toolName: "problem", result: {}, isError: false } as AgentEvent);
+		await service.idle();
+		assert.deepEqual(titles, ["2024"]);
+		assert.equal(service.get(chatId, await widgetCheckId({ chatId, toolCallId: "p-num" }))?.status, "ready");
 	});
 });
 
@@ -165,6 +189,25 @@ describe("projection and export carry the widget answer", () => {
 		const part = parts.find((p) => p.type === "data-practice-thinking") as { data: { widgetAnswer?: unknown; text: string } } | undefined;
 		assert.deepEqual(part?.data.widgetAnswer, answer);
 		assert.equal(part?.data.text, "my note");
+	});
+
+	it("the model sees the full widget value, not a clipped one", () => {
+		const value = ["x".repeat(700)];
+		const marker = newThinkingMessage("call_p1", "", undefined, { value, summary: "long" });
+		assert.ok((marker.content as string).includes(JSON.stringify(value)));
+	});
+
+	it("the export fence outgrows backticks inside the value", () => {
+		const md = sessionMarkdown([...pose(withWidget), newThinkingMessage("call_p1", "", undefined, { value: ["a ``` b"], summary: "s" })], { anchors: false, learnerRecord: true });
+		assert.match(md, /````json\n\["a ``` b"\]\n````/);
+	});
+
+	it("side chat carries the widget summary and value", async () => {
+		const { sideChatLessonDocument } = await import("../src/core/side-chat.ts");
+		const text = sideChatLessonDocument([...pose(withWidget), newThinkingMessage("call_p1", "note", undefined, answer)]);
+		assert.match(text, /A, B, D, E, C, F/);
+		assert.match(text, /\["A","B","D","E","C","F"\]/);
+		assert.match(text, /note/);
 	});
 
 	it("older markers without one are unaffected", () => {
