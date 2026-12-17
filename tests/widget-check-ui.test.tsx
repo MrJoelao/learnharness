@@ -178,6 +178,34 @@ test("a widget still being built cannot be sent and says so", async () => {
 	} finally { await unmount(); }
 });
 
+test("a building record's draft preview is shown but cannot be sent until it is checked", async () => {
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = () => new Promise<Response>(() => {});
+	const { host, post, unmount } = await mount(dock(() => {}), (id) => ({ id, specText: "{}", status: "building", attempt: 1, startedAt: "2026-01-01", preview: { html: "<p>draft</p>" } }));
+	try {
+		assert.notEqual(host.querySelector("iframe"), null);
+		await post({ type: "widget-answer", value: ["x"], summary: "x" });
+		assert.equal(button(host, "Send answer").disabled, true);
+		assert.equal(summary(host), "Checking the exercise…");
+	} finally { globalThis.fetch = realFetch; await unmount(); }
+});
+
+test("an answer from the outgoing frame while the replacement loads is not sendable", async () => {
+	const realFetch = globalThis.fetch;
+	let finish: (response: Response) => void = () => {};
+	globalThis.fetch = () => new Promise<Response>((resolve) => { finish = resolve; });
+	const { host, post, unmount } = await mount(dock(() => {}), (id) => ({ id, specText: "{}", status: "building", attempt: 1, startedAt: "2026-01-01", preview: { html: "<p>draft</p>" } }));
+	try {
+		const oldWindow = host.querySelector("iframe")!.contentWindow;
+		finish(Response.json({ id: await widgetCheckId({ chatId: "c1", toolCallId: CALL }), specText: "{}", status: "ready", repairs: 0, builtAt: "2026-01-02", html: "<p>final</p>" }));
+		await tick();
+		assert.notEqual(host.querySelector('[data-testid="widget-iframe-incoming"]'), null, "the checked document is still loading behind the draft");
+		await post({ type: "widget-answer", value: ["stale"], summary: "stale" }, oldWindow);
+		assert.equal(button(host, "Send answer").disabled, true);
+		assert.equal(summary(host), "Interact with the widget to answer");
+	} finally { globalThis.fetch = realFetch; await unmount(); }
+});
+
 test("a widget that failed to build shows the failed state, not a spinner", async () => {
 	const { host, unmount } = await mount(dock(() => {}), (id) => ({ id, specText: "{}", status: "failed", kind: "build", error: "builder crashed", failedAt: "2026-01-01" }));
 	try {

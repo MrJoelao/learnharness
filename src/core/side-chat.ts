@@ -44,6 +44,7 @@ import { randomHex } from "./random-id.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";
 import { answeredOptionLetters } from "./answer-presentation.ts";
+import { widgetValueText } from "./widget-answer.ts";
 import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
@@ -389,7 +390,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	}
 	if (answer.other) lines.push(`The learner wrote their own option: "${answer.other}"`);
 	if (answer.text) lines.push(`The learner answered: "${answer.text}"`);
-	if (answer.widget) lines.push(`The learner submitted: "${answer.widget.summary.trim() || "(no summary)"}"`);
+	if (answer.widget) lines.push(`The learner submitted: "${answer.widget.summary.trim() || "(no summary)"}" (value: ${widgetValueText(answer.widget.value)})`);
 	if (answer.dontKnow) lines.push("The learner answered \"I don't know\".");
 	if ((isQuiz || answer.kind === "widget") && !answer.dontKnow && typeof answer.correct === "boolean") {
 		lines.push(`Verdict: ${answer.correct ? "correct" : "incorrect"}.`);

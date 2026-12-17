@@ -80,6 +80,10 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError, exer
 	const wanted = framesFor(frames, html, themeCss);
 	if (wanted !== frames) setFrames(wanted);
 	const { shown, incoming } = wanted;
+	// While a replacement loads, the shown frame is the outgoing document: its
+	// answers belong to a document the host no longer wants.
+	const replacing = useRef(false);
+	replacing.current = incoming !== null;
 
 	const delivered = useGrowth(shownRef, shown, ready);
 	// `ready` only turns true once, before any frame worth waiting for.
@@ -99,7 +103,7 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError, exer
 			if (source !== shownRef.current?.contentWindow || fromShown(data)) return;
 			setReady(true);
 			setBridge((prev) => reduceFrameBridgeState(prev, data, WIDGET_HEIGHT_BOUNDS));
-			exerciseRef.current?.onMessage(data);
+			if (!replacing.current) exerciseRef.current?.onMessage(data);
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);

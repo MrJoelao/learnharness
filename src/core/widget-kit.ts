@@ -161,7 +161,8 @@ function waitIdle(){clearInterval(idle);var until=Date.now()+10000;idle=setInter
 var lastAnswer,restorer,restored;
 function restore(){if(restorer&&restored){var v=restored.v;restored=null;try{restorer(v)}catch(e){}}}
 function onRestoreAnswer(fn){if(typeof fn==="function"){restorer=fn;restore()}}
-function answer(v,s){if(S.locked)return;v=plain(v);lastAnswer={type:"widget-answer",value:v,summary:v===null||s==null?"":String(s)};parent.postMessage(lastAnswer,"*")}
+function isJson(v,d){if(v===null||typeof v==="string"||typeof v==="boolean")return true;if(typeof v==="number")return isFinite(v);if(d>20||typeof v!=="object")return false;if(Array.isArray(v)){for(var i=0;i<v.length;i++)if(!(i in v)||!isJson(v[i],d+1))return false;return true}var p=Object.getPrototypeOf(v);return(p===Object.prototype||p===null)&&Object.keys(v).every(function(k){return isJson(v[k],d+1)})}
+function answer(v,s){if(S.locked)return;if(!isJson(v,0)){console.warn("answer() needs plain JSON (no undefined, functions, sparse arrays or non-finite numbers); reporting not ready");v=null}lastAnswer={type:"widget-answer",value:v,summary:v===null||s==null?"":String(s)};parent.postMessage(lastAnswer,"*")}
 function lock(){S.locked=true;D.documentElement.classList.add("locked");D.body.inert=true;set()}
 function save(){var o={};Object.keys(S).forEach(function(k){if(k!=="step"&&k!=="locked"&&mirrored.indexOf(k)<0&&typeof S[k]!=="function"&&typeof S[k]!=="object")o[k]=S[k]});parent.postMessage({type:"widget-state",state:plain(o)},"*")}
 Object.assign(W,{S:S,$:$,fmt:fmt,set:set,state:state,render:render,put:put,arrow:arrow,values:values,layout:layout,tree:tree,every:every,axes:axes,loop:loop,on:on,click:click,drag:drag,answer:answer,onRestoreAnswer:onRestoreAnswer});

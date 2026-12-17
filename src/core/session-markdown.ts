@@ -16,6 +16,7 @@
  */
 
 import { citationsToReadableText } from "./citations.ts";
+import { widgetValueText } from "./widget-answer.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
 	failedOutputCallIds,
@@ -188,7 +189,8 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else {
 			const summary = typeof out?.widget?.summary === "string" ? out.widget.summary.trim() : "";
-			const line = `The learner submitted: ${summary || "(no summary)"}`;
+			const value = out?.widget?.value !== undefined ? ` (value: ${widgetValueText(out.widget.value)})` : "";
+			const line = `The learner submitted: ${summary || "(no summary)"}${value}`;
 			body.push(learnerRecord ? { quotedText: line } : line);
 			if (out?.correct === true) body.push("The learner answered correctly.");
 			else if (out?.correct === false) body.push("The learner answered incorrectly.");

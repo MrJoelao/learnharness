@@ -28,7 +28,7 @@
  */
 
 import { Value } from "typebox/value";
-import type { TSchema } from "typebox";
+import { Type, type TSchema } from "typebox";
 import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, widgetCheckInputObject, widgetCheckInputProblems, type WidgetCheckToolInput, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
@@ -121,10 +121,14 @@ export function parseExplainInput(input: unknown): ExplainToolInput | undefined 
 	return cleaned;
 }
 
+/** The call schema minus `correctAnswer`: an Unknown-typed value is never
+ *  encoded text to heal, and it is the one property the heal's shape cannot describe. */
+const widgetCheckHealShape = Type.Omit(widgetCheckInputObject, ["correctAnswer"]);
+
 /** widget_check parse for DISPLAY: the call schema plus the boundary's own
  *  contract, so a call the tool rejected never renders as answerable. */
 export function parseWidgetCheckInput(input: unknown): WidgetCheckToolInput | undefined {
-	const cleaned = boundaryParse<WidgetCheckToolInput>(widgetCheckInputObject, input);
+	const cleaned = boundaryParse<WidgetCheckToolInput>(widgetCheckInputObject, healEncodedArguments(input, widgetCheckHealShape));
 	if (!cleaned || widgetCheckInputProblems(cleaned).length > 0) return undefined;
 	return cleaned;
 }

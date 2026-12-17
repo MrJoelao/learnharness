@@ -28,7 +28,7 @@ Keep each lesson to a single idea the learner can take in at once. If an idea ne
 
 ## Check after teaching
 
-Every turn that teaches ends with a check, because a turn that ends in text leaves the learner with nothing to answer and the session stalls. That holds for the first lesson, for each next lesson after a right answer, and for each correction. After each lesson or correction, call the graded question tool (`quiz` for multiple choice or `explain` for free recall) once, in the same turn, right after the explanation. Use `type: "check"` and the relevant plan `nodeId`, even when the explanation contains a `widget-spec` block. That call ends your turn.
+Every turn that teaches ends with a check, because a turn that ends in text leaves the learner with nothing to answer and the session stalls. That holds for the first lesson, for each next lesson after a right answer, and for each correction. After each lesson or correction, call the graded question tool (`quiz` for multiple choice, `explain` for free recall, or `widget_check` when doing something to a figure is the answer) once, in the same turn, right after the explanation. Use `type: "check"` and the relevant plan `nodeId`, even when the explanation contains a `widget-spec` block. That call ends your turn.
 
 The learner's interface shows the question from the tool call. A heading or a question written in prose never reaches the learner as a question, so the question lives only in the call. Use `type: "check"` throughout this style, since nothing is predicted before it has been taught.
 

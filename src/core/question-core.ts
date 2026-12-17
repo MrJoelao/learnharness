@@ -396,7 +396,7 @@ export const widgetCheckInputObject = Type.Object({
 		description: "What value the widget reports as the learner's answer, in one short phrase, e.g. \"array of item ids in the learner's order\".",
 	}),
 	correctAnswer: Type.Optional(Type.Unknown({
-		description: "The correct submitted value as JSON, exactly in answerFormat: pass the value itself, not JSON text. When given, the answer is graded by deep equality. Never null. Omit for an open task you will assess yourself.",
+		description: "The correct submitted value as JSON, exactly in answerFormat: pass the value itself, not JSON text (a string holding a JSON array or object is rejected; plain strings like \"3\" are fine). When given, the answer is graded by deep equality. Never null. Omit for an open task you will assess yourself.",
 	})),
 	explanation: Type.String({ description: "REQUIRED. Revealed after the learner answers. Reason it out before committing correctAnswer." }),
 });
@@ -416,10 +416,11 @@ export function widgetCheckInputProblems(input: WidgetCheckToolInput): string[] 
 	return problems;
 }
 
-/** A string that parses as JSON into something other than a string: a double-encoded value. */
+/** A string that parses as a JSON array or object: a double-encoded value. Scalars ("3", "true") stay legitimate string answers. */
 function isEncodedNonString(text: string): boolean {
 	try {
-		return typeof JSON.parse(text) !== "string";
+		const parsed: unknown = JSON.parse(text);
+		return typeof parsed === "object" && parsed !== null;
 	} catch {
 		return false;
 	}

@@ -47,6 +47,12 @@ export function reduceWidgetAnswer(state: WidgetAnswer | null, data: unknown): W
 	return { value: message.value, summary };
 }
 
+/** The submitted value as compact JSON, cut to `max` characters, so a summary that says nothing does not lose the answer. */
+export function widgetValueText(value: JsonValue, max = 500): string {
+	const text = JSON.stringify(value);
+	return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 /** Deep equality of two JSON values; object key order does not matter. */
 export function jsonEqual(a: JsonValue, b: JsonValue): boolean {
 	if (a === b) return true;

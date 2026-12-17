@@ -17,6 +17,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 import { widgetCheckToolFor } from "../src/agent/tools.ts";
 import { checkOwed } from "../src/agent/teaching-check.ts";
 import { dismissedAnswer, buildWidgetAnswer, compactAnswerForModel, widgetCheckInputObject, widgetCheckInputProblems, type WidgetCheckToolInput } from "../src/core/question-core.ts";
+import { parseWidgetCheckInput } from "../src/core/tool-parts.ts";
 import { inputAppends, NEXT_QUESTION_NOTE, type TurnInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "../src/core/pending.ts";
@@ -52,12 +53,18 @@ describe("widget_check input", () => {
 
 	it("rejects a null or double-encoded correctAnswer and says to pass the value itself", () => {
 		assert.match(widgetCheckInputProblems({ ...input, correctAnswer: null }).join(), /must not be null/);
-		for (const encoded of ['["split","sort"]', '{"a":1}', "42", "true"]) {
+		for (const encoded of ['["split","sort"]', '{"a":1}', '["a","b"]', '{"x":1}']) {
 			assert.match(widgetCheckInputProblems({ ...input, correctAnswer: encoded }).join(), /not JSON text/, encoded);
 		}
-		assert.deepEqual(widgetCheckInputProblems({ ...input, correctAnswer: "merge" }), []);
+		for (const plain of ["merge", "3", "true", "null", "42"]) assert.deepEqual(widgetCheckInputProblems({ ...input, correctAnswer: plain }), [], plain);
 		assert.deepEqual(widgetCheckInputProblems({ ...input, correctAnswer: ["a", "b"] }), []);
 		assert.match(JSON.stringify(widgetCheckInputObject.properties.correctAnswer), /not JSON text/);
+	});
+
+	it("displays a healed call (encoded type) like the boundary poses it", () => {
+		const healed = parseWidgetCheckInput({ ...input, type: '"check"' });
+		assert.equal(healed?.type, "check");
+		assert.deepEqual(healed?.correctAnswer, input.correctAnswer);
 	});
 
 	it("does not promise the reveal collapse in its own type description", () => {

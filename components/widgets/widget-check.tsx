@@ -148,7 +148,9 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 		locked: false,
 		onMessage: (data) => setReported((current) => ({ doc, answer: reduceWidgetAnswer(current.doc === doc ? current.answer : null, data) })),
 	}), [doc]);
-	const canSend = doc !== null && answer !== null && !compactionRunning;
+	// A building record's draft preview is shown, but only a checked document can be answered.
+	const verifying = card.state.kind === "ready" && card.state.verifying === true;
+	const canSend = doc !== null && answer !== null && !verifying && !compactionRunning;
 	const send = () => {
 		if (!canSend) return;
 		onSubmit(buildWidgetAnswer(input, answer));
@@ -171,7 +173,7 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 			>
 				<div className="flex items-center gap-2 rounded-(--lh-radius-2xl-in6) border border-border lh-field p-1 pl-3">
 					<p aria-live="polite" aria-atomic="true" data-testid="widget-answer-summary" className="min-w-0 flex-1 text-sm wrap-anywhere">
-						{answer ? (
+						{answer && !verifying ? (
 							<>
 								<span className="text-muted-foreground">Your answer: </span>
 								<span className="font-medium">{answer.summary.trim() || "ready to send"}</span>
@@ -194,7 +196,7 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 
 function footerHint(state: WidgetCardState): string {
 	switch (state.kind) {
-		case "ready": return "Interact with the widget to answer";
+		case "ready": return state.verifying ? "Checking the exercise…" : "Interact with the widget to answer";
 		case "building": return "Building the exercise…";
 		case "failed": return "This exercise can’t be answered right now";
 	}

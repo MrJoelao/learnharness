@@ -154,6 +154,22 @@ on("pick", () => set({ n: S.n + 1 }));
 			await settle();
 			assert.deepEqual(await seen(), [{ type: "widget-answer", value: ["x"], summary: "X" }]);
 
+			// Only plain JSON is a reportable answer: anything else means "not ready", never a coerced value.
+			await page.evaluate(() => {
+				const w = window as unknown as { answer: (v: unknown, s: string) => void };
+				w.answer([, , "c"], "sparse");
+				w.answer({ a: undefined }, "undef");
+				w.answer(Number.NaN, "nan");
+				w.answer(() => 1, "fn");
+			});
+			await settle();
+			assert.deepEqual((await seen() as unknown[]).slice(1), [
+				{ type: "widget-answer", value: null, summary: "" },
+				{ type: "widget-answer", value: null, summary: "" },
+				{ type: "widget-answer", value: null, summary: "" },
+				{ type: "widget-answer", value: null, summary: "" },
+			]);
+
 			await page.evaluate(() => window.postMessage({ type: "widget-lock" }, "*"));
 			await settle();
 			const locked = await page.evaluate(() => ({
@@ -164,7 +180,7 @@ on("pick", () => set({ n: S.n + 1 }));
 			assert.deepEqual(locked, { flag: true, pointer: "none", inert: true });
 			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["y"], "Y"));
 			await settle();
-			assert.equal((await seen() as unknown[]).length, 1, "a locked widget reports nothing more");
+			assert.equal((await seen() as unknown[]).length, 5, "a locked widget reports nothing more");
 		} finally {
 			await browser.close();
 		}

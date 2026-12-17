@@ -131,7 +131,7 @@ describe("messageMarkdown", () => {
 		)!;
 		assert.match(md, /^### Widget check · w1$/m);
 		assert.match(md, /Order the steps\./);
-		assert.match(md, /The learner submitted: b then a/);
+		assert.match(md, /The learner submitted: b then a \(value: \["b","a"\]\)/);
 		assert.match(md, /answered incorrectly/);
 		assert.match(md, /a goes first\./);
 		const skipped = messageMarkdown(result("w2", "c2", "widget_check", { kind: "widget", questionText: "Q?", dismissed: true, answers: [], dontKnow: false }), "w2")!;
@@ -147,7 +147,7 @@ describe("messageMarkdown", () => {
 		});
 		const doc = sideChatLessonDocument([call, answer]);
 		assert.match(doc, /Widget question \(answered\)/);
-		assert.match(doc, /The learner submitted: "b then a"/);
+		assert.match(doc, /The learner submitted: "b then a" \(value: \["b","a"\]\)/);
 		assert.match(doc, /Verdict: incorrect\./);
 		assert.match(doc, /a goes first\./);
 	});
