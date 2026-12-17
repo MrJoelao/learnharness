@@ -89,6 +89,7 @@ import { NotesChip, NotesPanel } from "@/components/notes-panel";
 import { NotesController, NotesProvider } from "@/components/notes-state";
 import { useGeneralSettings } from "@/components/settings/general-settings";
 import { useAppearance } from "@/components/settings/appearance";
+import { practiceFoldStep, type PracticeFoldEvent } from "@/components/practice-fold";
 import { useStudyTracker } from "@/components/use-study-tracker";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -687,6 +688,7 @@ export function Chat({
 	activeProblemRef.current = activeProblem;
 
 	const localStream = status === "submitted" || status === "streaming";
+	const practiceSubmissions = useMemo(() => nativeMessages.filter((m) => m.role === "custom" && (m.customType === "practice-thinking" || m.customType === "plugin-problem-submission")).length, [nativeMessages]);
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
@@ -2303,6 +2305,8 @@ export function Chat({
 					compactionRunning={compacting}
 					onSubmitThinking={submitThinking}
 					practiceWidgetAnswer={activeProblem ? lastWidgetAnswerOf(nativeMessages, activeProblem.toolCallId) : undefined}
+					practiceSubmissions={practiceSubmissions}
+					replyRunning={localStream || turnInFlight}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
@@ -2627,7 +2631,7 @@ export function DockOverlay({
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
-	onSubmitThinking, practiceWidgetAnswer,
+	onSubmitThinking, practiceWidgetAnswer, practiceSubmissions = 0, replyRunning = false,
 	requiresReveal,
 	readingThinking,
 	readingThinkingRevision,
@@ -2691,6 +2695,10 @@ export function DockOverlay({
 	onSubmitThinking: (text: string, widgetAnswer?: WidgetAnswer) => void;
 	/** The answer last submitted through the active problem's widget. */
 	practiceWidgetAnswer?: WidgetAnswer;
+	/** How many learner submissions the session holds (practice-fold.ts): a rise while a problem is active is a send. */
+	practiceSubmissions?: number;
+	/** The agent's turn is running; its end may reopen a dock a send folded. */
+	replyRunning?: boolean;
 	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
 	requiresReveal: boolean;
 	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so
@@ -2816,6 +2824,37 @@ export function DockOverlay({
 	requiresRevealRef.current = requiresReveal;
 	const revealedRef = useRef(revealed);
 	revealedRef.current = revealed;
+
+	// Practice fold on send (practice-fold.ts): a held fold is not reopened by
+	// reaching the bottom until the learner releases it.
+	const { foldPracticeOnSend, reopenPracticeAfterReply } = useAppearance().appearance;
+	const foldSettingsRef = useRef({ foldPracticeOnSend, reopenPracticeAfterReply });
+	foldSettingsRef.current = { foldPracticeOnSend, reopenPracticeAfterReply };
+	const foldHeldRef = useRef(false);
+	const applyFold = useCallback((event: PracticeFoldEvent) => {
+		const next = practiceFoldStep(foldHeldRef.current, event, foldSettingsRef.current);
+		foldHeldRef.current = next.held;
+		if (next.expanded !== undefined) setExpanded(next.expanded);
+	}, []);
+	const practiceId = practice?.toolCallId ?? null;
+	const seenSubmissionsRef = useRef(practiceSubmissions);
+	useEffect(() => {
+		const sent = practiceSubmissions > seenSubmissionsRef.current;
+		seenSubmissionsRef.current = practiceSubmissions;
+		if (sent && practiceId) applyFold("sent");
+	}, [practiceSubmissions, practiceId, applyFold]);
+	const seenProblemRef = useRef(practiceId);
+	useEffect(() => {
+		if (seenProblemRef.current === practiceId) return;
+		seenProblemRef.current = practiceId;
+		applyFold("problem-changed");
+	}, [practiceId, applyFold]);
+	const wasRunningRef = useRef(replyRunning);
+	useEffect(() => {
+		const ended = wasRunningRef.current && !replyRunning;
+		wasRunningRef.current = replyRunning;
+		if (ended) applyFold("reply-ended");
+	}, [replyRunning, applyFold]);
 
 	const blockRef = useRef<HTMLDivElement>(null);
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -3102,6 +3141,9 @@ export function DockOverlay({
 				// needs the distance AND stick-to-bottom agreeing the learner
 				// left the bottom.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
+			} else if (foldHeldRef.current) {
+				// A send's held fold: leaving the bottom releases it, so the next return reopens.
+				if (d > COLLAPSE_DIST && !atBottomRef.current) applyFold("released");
 			} else if (d < EXPAND_DIST) {
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
@@ -3112,7 +3154,7 @@ export function DockOverlay({
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+	}, [scrollRef, scrollToBottom, applyFold]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
@@ -3254,7 +3296,7 @@ export function DockOverlay({
 									onLayout={setQuestionLayout}
 								/>
 							) : pluginPractice ? (
-								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
+								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { applyFold("released"); setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
 								<PracticeDock
 									viewReader={practiceViewReader}
@@ -3263,6 +3305,7 @@ export function DockOverlay({
 									restoreAnswer={practiceWidgetAnswer}
 									expanded={expanded}
 									onExpand={() => {
+										applyFold("released");
 										setExpanded(true);
 										void suppressFoldDuringReveal();
 									}}

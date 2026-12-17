@@ -93,6 +93,8 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
 		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
+		foldPracticeOnSend: delta?.foldPracticeOnSend ?? f.foldPracticeOnSend,
+		reopenPracticeAfterReply: delta?.reopenPracticeAfterReply ?? f.reopenPracticeAfterReply,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
 		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
@@ -271,6 +273,8 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			codeLigatures: appearance.codeLigatures ?? factoryAppearance.codeLigatures,
 			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
+			foldPracticeOnSend: appearance.foldPracticeOnSend ?? factoryAppearance.foldPracticeOnSend,
+			reopenPracticeAfterReply: appearance.reopenPracticeAfterReply ?? factoryAppearance.reopenPracticeAfterReply,
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
 			expandByDefault: resolveExpandByDefault(appearance.expandByDefault),
 		},

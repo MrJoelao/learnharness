@@ -274,7 +274,8 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 }
 
 /** appearance: { theme?, proseFontSize?, codeLigatures?, transcriptMaxWidth?,
- *  adaptiveQuestions?, compactSessionList?, expandByDefault? } —
+ *  adaptiveQuestions?, foldPracticeOnSend?, reopenPracticeAfterReply?,
+ *  compactSessionList?, expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check.
  *  The look (colors, fonts, style) lives in the theme; its old keys are
  *  ignored like any other unknown key. */
@@ -317,6 +318,11 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			return { ok: false, error: "adaptiveQuestions must be a boolean" };
 		}
 		settings.adaptiveQuestions = raw.adaptiveQuestions;
+	}
+	for (const key of ["foldPracticeOnSend", "reopenPracticeAfterReply"] as const) {
+		if (raw[key] === undefined) continue;
+		if (typeof raw[key] !== "boolean") return { ok: false, error: `${key} must be a boolean` };
+		settings[key] = raw[key];
 	}
 	if (raw.compactSessionList !== undefined) {
 		if (typeof raw.compactSessionList !== "boolean") {

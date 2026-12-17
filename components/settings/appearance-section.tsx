@@ -582,6 +582,20 @@ export function AppearanceSection({
 					onChange={(on) => write({ adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow label="Close practice problem on send" testid="row-fold-practice-on-send">
+				<Toggle
+					checked={resolved.foldPracticeOnSend}
+					label="Close practice problem on send"
+					onChange={(on) => write({ foldPracticeOnSend: on })}
+				/>
+			</SettingsRow>
+			<SettingsRow label="Reopen practice problem after the reply" testid="row-reopen-practice-after-reply">
+				<Toggle
+					checked={resolved.reopenPracticeAfterReply}
+					label="Reopen practice problem after the reply"
+					onChange={(on) => write({ reopenPracticeAfterReply: on })}
+				/>
+			</SettingsRow>
 		</>
 	);
 }
