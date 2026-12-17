@@ -2599,6 +2599,12 @@ export function probeArrivalExpanded(isAtBottom: boolean): boolean {
  * left the box stuck collapsed (resize round, verified live). Pure for
  * tests.
  */
+/** Whether a dock height is offered to the transcript's spacer: growth always;
+ *  a shrink only in composer mode, or once after a practice send folds the dock. */
+export function acceptsReserveOffer(next: number, reserve: number, ownsDock: boolean, releasing: boolean): boolean {
+	return next > reserve + 0.5 || !ownsDock || releasing;
+}
+
 export function shouldStampGeometryMute(nextH: number, prevH: number, pending: boolean): boolean {
 	return pending && nextH > prevH + 1;
 }
@@ -2831,24 +2837,32 @@ export function DockOverlay({
 	const foldSettingsRef = useRef({ foldPracticeOnSend, reopenPracticeAfterReply });
 	foldSettingsRef.current = { foldPracticeOnSend, reopenPracticeAfterReply };
 	const foldHeldRef = useRef(false);
+	// A send's fold gives the problem's reserve back (the bar's height is
+	// enough) once, so the reply is not read above an empty band.
+	const releaseReserveRef = useRef(false);
 	const applyFold = useCallback((event: PracticeFoldEvent) => {
 		const next = practiceFoldStep(foldHeldRef.current, event, foldSettingsRef.current);
 		foldHeldRef.current = next.held;
 		if (next.expanded !== undefined) setExpanded(next.expanded);
+		return next;
 	}, []);
 	const practiceId = practice?.toolCallId ?? null;
 	const seenSubmissionsRef = useRef(practiceSubmissions);
 	useEffect(() => {
 		const sent = practiceSubmissions > seenSubmissionsRef.current;
 		seenSubmissionsRef.current = practiceSubmissions;
-		if (sent && practiceId) applyFold("sent");
-	}, [practiceSubmissions, practiceId, applyFold]);
+		if (!sent || !practiceId || applyFold("sent").expanded !== false) return;
+		releaseReserveRef.current = true;
+		// Instant: a smooth scroll's midway positions would release the held fold.
+		void scrollToBottom("instant");
+	}, [practiceSubmissions, practiceId, applyFold, scrollToBottom]);
 	const seenProblemRef = useRef(practiceId);
 	useEffect(() => {
 		if (seenProblemRef.current === practiceId) return;
 		seenProblemRef.current = practiceId;
 		applyFold("problem-changed");
 	}, [practiceId, applyFold]);
+	useEffect(() => { if (expanded) releaseReserveRef.current = false; }, [expanded]);
 	const wasRunningRef = useRef(replyRunning);
 	useEffect(() => {
 		const ended = wasRunningRef.current && !replyRunning;
@@ -2986,7 +3000,8 @@ export function DockOverlay({
 	const reserveRef = useRef(0);
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
+		if (!acceptsReserveOffer(next, reserveRef.current, pendingRef.current, releaseReserveRef.current)) return;
+		if (next < reserveRef.current) releaseReserveRef.current = false;
 		// Stamp growth at the source, including child-only field resizes, so
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
 		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();

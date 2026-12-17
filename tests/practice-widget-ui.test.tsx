@@ -37,13 +37,13 @@ const widgetInput = {
 const CALL = "problem-1";
 const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 
-async function mount(node: () => React.ReactNode) {
+async function mount(node: () => React.ReactNode, appearance: { sendWidgetWithThinking?: boolean } = {}) {
 	const host = document.createElement("div"); document.body.append(host);
 	const root = createRoot(host);
 	const id = await widgetCheckId({ chatId: "c1", toolCallId: CALL });
 	const chat = { chatId: "c1", records: new Map<string, WidgetRecord>([[id, { id, specText: "{}", status: "ready", repairs: 0, builtAt: "2026-01-01", html: "<p>sortable</p>" }]]) };
 	await act(async () => root.render(
-		<AppearanceProvider initialAppearance={{}} initialTheme={DEFAULT_THEME}>
+		<AppearanceProvider initialAppearance={appearance} initialTheme={DEFAULT_THEME}>
 			<InteractionLayersProvider>
 				<ChatWidgetsContext.Provider value={chat}>{node()}</ChatWidgetsContext.Provider>
 			</InteractionLayersProvider>
@@ -119,14 +119,55 @@ test("the prepare path carries the widget answer, and the text-only send does no
 	} finally { await unmount(); }
 });
 
-test("text-only send is unchanged: it sends the thinking with no widget answer", async () => {
+const typeThinking = (host: HTMLElement, text: string) => act(async () => {
+	const editor = host.querySelector<HTMLElement>("[data-file-path-input]")!;
+	editor.textContent = text;
+	editor.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+});
+
+test("with sendWidgetWithThinking off, the thinking send carries no widget answer", async () => {
+	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
+	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }) }), { sendWidgetWithThinking: false });
+	try {
+		await post(answerOf(["split"]));
+		await typeThinking(host, "  my reasoning\n");
+		assert.equal(byId(host, "practice-send")!.textContent, "Submit thinking");
+		await act(async () => byId(host, "practice-send")!.click());
+		assert.deepEqual(sent, [{ text: "my reasoning", answer: undefined }]);
+	} finally { await unmount(); }
+});
+
+test("by default the thinking send carries a ready widget answer and says so", async () => {
 	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
 	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }) }));
 	try {
-		await post(answerOf(["split"]));
-		await act(async () => { const editor = host.querySelector<HTMLElement>("[data-file-path-input]")!; editor.textContent = "  my reasoning\n"; editor.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
+		await typeThinking(host, "my reasoning");
+		assert.equal(byId(host, "practice-send")!.textContent, "Submit thinking", "no answer yet");
+		await post(answerOf(["split", "sort"]));
+		assert.equal(byId(host, "practice-send")!.textContent, "Submit thinking + answer");
 		await act(async () => byId(host, "practice-send")!.click());
-		assert.deepEqual(sent, [{ text: "my reasoning", answer: undefined }]);
+		assert.deepEqual(sent, [{ text: "my reasoning", answer: { value: ["split", "sort"], summary: "split → sort" } }]);
+	} finally { await unmount(); }
+});
+
+test("the thinking send does not repeat the answer last sent, and Enter follows the same rule", async () => {
+	const sent: Array<{ text: string; answer?: WidgetAnswer }> = [];
+	const { host, post, unmount } = await mount(dock({ onSubmit: (text, answer) => sent.push({ text, answer }), restoreAnswer: { value: ["split"], summary: "split" } }));
+	try {
+		await post(answerOf(["split"]));
+		await typeThinking(host, "one more thought");
+		assert.equal(byId(host, "practice-send")!.textContent, "Submit thinking");
+		await act(async () => byId(host, "practice-send")!.click());
+		await post(answerOf(["merge"]));
+		await typeThinking(host, "changed my mind");
+		await act(async () => {
+			const editor = host.querySelector<HTMLElement>("[data-file-path-input]")!;
+			editor.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" }));
+		});
+		assert.deepEqual(sent, [
+			{ text: "one more thought", answer: undefined },
+			{ text: "changed my mind", answer: { value: ["merge"], summary: "merge" } },
+		]);
 	} finally { await unmount(); }
 });
 

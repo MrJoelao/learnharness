@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -15,8 +15,9 @@ import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { ChatWidgetsContext } from "@/components/widgets/inline-widget";
 import { CheckWidget, REGISTRATION_GRACE_MS, WidgetAnswerSummary, useCheckCard, useWidgetAnswer } from "@/components/widgets/widget-check";
+import { useAppearance } from "@/components/settings/appearance";
 import { cn } from "@/lib/utils";
-import { parseProblemWidget, type WidgetAnswer } from "@/src/core";
+import { jsonEqual, parseProblemWidget, type WidgetAnswer } from "@/src/core";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -126,11 +127,20 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 		onSubmit(text, widgetAnswer);
 	};
 
+	/* "Submit thinking" carries the widget's answer too (sendWidgetWithThinking):
+	 * only one that is ready and differs from the last answer sent, and only
+	 * when the thinking itself can be sent. */
+	const { sendWidgetWithThinking } = useAppearance().appearance;
+	const [readyAnswer, setReadyAnswer] = useState<WidgetAnswer | null>(null);
+	const attachAnswer = sendWidgetWithThinking && widget && readyAnswer && !(restoreAnswer && jsonEqual(readyAnswer.value, restoreAnswer.value)) ? readyAnswer : undefined;
+	const thinkingSendable = () => Boolean(thinkingRef.current.trim() || hasPendingInput || clipboard.images.length);
+	const submitThinking = () => submit(!customInput && thinkingSendable() ? attachAnswer : undefined);
+
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): dictation
 	 * means the field is often never focused — the window-level Enter
 	 * (typing surfaces and buttons excluded) submits the trace. Mounted
 	 * while the dock is — collapsed bar included (the trace survives). */
-	useEnterSubmits(() => submit(), rootRef);
+	useEnterSubmits(() => submitThinking(), rootRef);
 
 	/* ── the collapsed bar ── */
 	const bar = (
@@ -164,7 +174,7 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 					<ToolContentResponse>{input.statement}</ToolContentResponse>
 				</div>
 				{widget && chat && !customInput && (
-					<PracticeWidget chat={chat} problemCallId={problemCallId} widget={widget} restoreAnswer={restoreAnswer} disabled={compactionRunning || preparing} onSend={submit} />
+					<PracticeWidget chat={chat} problemCallId={problemCallId} widget={widget} restoreAnswer={restoreAnswer} disabled={compactionRunning || preparing} onSend={submit} onReadyAnswer={setReadyAnswer} />
 				)}
 			</div>
 
@@ -202,7 +212,7 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 						// Shift+Enter is the newline, ⌘/Ctrl+Enter the chord too.
 						if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
-							submit();
+							submitThinking();
 						}
 					}}
 					placeholder="Work here, think out loud."
@@ -222,11 +232,11 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
 						type="button"
 						data-testid="practice-send"
 						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
-						onClick={() => submit()}
+						onClick={() => submitThinking()}
 						variant={widget ? "secondary" : "default"}
 						className="ml-auto h-9 rounded-(--lh-radius-2xl-in10) px-3.5 text-sm font-medium"
 					>
-						{customInput ? "Submit" : "Submit thinking"}
+						{customInput ? "Submit" : attachAnswer ? "Submit thinking + answer" : "Submit thinking"}
 					</Button>
 				</div>
 			</div>
@@ -239,16 +249,21 @@ export function PracticeDock({ viewReader, problemCallId, input, restoreAnswer, 
  *  footer shows it, and "Send answer" submits it with whatever thinking is
  *  written. Mounted for as long as the dock, so the learner's state survives
  *  the turns between submissions. */
-function PracticeWidget({ chat, problemCallId, widget, restoreAnswer, disabled, onSend }: {
+function PracticeWidget({ chat, problemCallId, widget, restoreAnswer, disabled, onSend, onReadyAnswer }: {
 	chat: NonNullable<React.ContextType<typeof ChatWidgetsContext>>;
 	problemCallId: string;
 	widget: NonNullable<ReturnType<typeof parseProblemWidget>>;
 	restoreAnswer: WidgetAnswer | undefined;
 	disabled: boolean;
 	onSend: (answer: WidgetAnswer) => void;
+	/** The answer "Send answer" would send right now, or null. */
+	onReadyAnswer: (answer: WidgetAnswer | null) => void;
 }) {
 	const card = useCheckCard(chat, problemCallId, widget, REGISTRATION_GRACE_MS);
 	const { exercise, answer, canSend } = useWidgetAnswer(card, restoreAnswer?.value);
+	const ready = canSend ? answer : null;
+	useEffect(() => { onReadyAnswer(ready); }, [ready, onReadyAnswer]);
+	useEffect(() => () => onReadyAnswer(null), [onReadyAnswer]);
 	return (
 		<div data-testid="practice-widget">
 			<CheckWidget card={card} exercise={exercise} />

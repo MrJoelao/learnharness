@@ -596,6 +596,13 @@ export function AppearanceSection({
 					onChange={(on) => write({ reopenPracticeAfterReply: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow label="Send widget answer with thinking" testid="row-send-widget-with-thinking">
+				<Toggle
+					checked={resolved.sendWidgetWithThinking}
+					label="Send widget answer with thinking"
+					onChange={(on) => write({ sendWidgetWithThinking: on })}
+				/>
+			</SettingsRow>
 		</>
 	);
 }

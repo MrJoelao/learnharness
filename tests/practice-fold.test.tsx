@@ -3,7 +3,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import { StickToBottom } from "use-stick-to-bottom";
-import { DockOverlay } from "../components/chat.tsx";
+import { acceptsReserveOffer, DockOverlay } from "../components/chat.tsx";
 import { practiceFoldStep } from "../components/practice-fold.ts";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME, FACTORY_SETTINGS } from "../src/core/index.ts";
@@ -30,10 +30,12 @@ describe("practiceFoldStep", () => {
 	});
 });
 
-describe("the two practice dock settings", () => {
+describe("the practice dock settings", () => {
 	it("default to fold on, reopen off, and keep what the learner stored", () => {
 		assert.equal(FACTORY_SETTINGS.appearance.foldPracticeOnSend, true);
 		assert.equal(FACTORY_SETTINGS.appearance.reopenPracticeAfterReply, false);
+		assert.equal(FACTORY_SETTINGS.appearance.sendWidgetWithThinking, true);
+		assert.equal(resolveAppearance(sanitizeUserSettings({ version: 1, appearance: { sendWidgetWithThinking: false } })?.appearance).sendWidgetWithThinking, false);
 		const resolved = resolveAppearance(sanitizeUserSettings({ version: 1, appearance: { foldPracticeOnSend: false, reopenPracticeAfterReply: true } })?.appearance);
 		assert.equal(resolved.foldPracticeOnSend, false);
 		assert.equal(resolved.reopenPracticeAfterReply, true);
@@ -42,9 +44,20 @@ describe("the two practice dock settings", () => {
 		assert.deepEqual(parseAppearanceSettingsBody({ foldPracticeOnSend: false, reopenPracticeAfterReply: true }), { ok: true, settings: { foldPracticeOnSend: false, reopenPracticeAfterReply: true } });
 		assert.equal(parseAppearanceSettingsBody({ foldPracticeOnSend: "no" }).ok, false);
 		assert.equal(parseAppearanceSettingsBody({ reopenPracticeAfterReply: 1 }).ok, false);
+		assert.equal(parseAppearanceSettingsBody({ sendWidgetWithThinking: "yes" }).ok, false);
+		assert.deepEqual(parseAppearanceSettingsBody({ sendWidgetWithThinking: false }), { ok: true, settings: { sendWidgetWithThinking: false } });
 		const resolved = resolveAppearance(sanitizeUserSettings({ version: 1, appearance: { foldPracticeOnSend: "no", reopenPracticeAfterReply: 1 } })?.appearance);
 		assert.equal(resolved.foldPracticeOnSend, true);
 		assert.equal(resolved.reopenPracticeAfterReply, false);
+	});
+});
+
+describe("the dock's reserve", () => {
+	it("only grows while a problem owns the dock, except once after a send folds it", () => {
+		assert.equal(acceptsReserveOffer(300, 200, true, false), true);
+		assert.equal(acceptsReserveOffer(60, 300, true, false), false);
+		assert.equal(acceptsReserveOffer(60, 300, true, true), true);
+		assert.equal(acceptsReserveOffer(60, 300, false, false), true);
 	});
 });
 

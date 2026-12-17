@@ -274,7 +274,7 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 }
 
 /** appearance: { theme?, proseFontSize?, codeLigatures?, transcriptMaxWidth?,
- *  adaptiveQuestions?, foldPracticeOnSend?, reopenPracticeAfterReply?,
+ *  adaptiveQuestions?, foldPracticeOnSend?, reopenPracticeAfterReply?, sendWidgetWithThinking?,
  *  compactSessionList?, expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check.
  *  The look (colors, fonts, style) lives in the theme; its old keys are
@@ -319,7 +319,7 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		}
 		settings.adaptiveQuestions = raw.adaptiveQuestions;
 	}
-	for (const key of ["foldPracticeOnSend", "reopenPracticeAfterReply"] as const) {
+	for (const key of ["foldPracticeOnSend", "reopenPracticeAfterReply", "sendWidgetWithThinking"] as const) {
 		if (raw[key] === undefined) continue;
 		if (typeof raw[key] !== "boolean") return { ok: false, error: `${key} must be a boolean` };
 		settings[key] = raw[key];

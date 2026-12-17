@@ -95,6 +95,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		foldPracticeOnSend: delta?.foldPracticeOnSend ?? f.foldPracticeOnSend,
 		reopenPracticeAfterReply: delta?.reopenPracticeAfterReply ?? f.reopenPracticeAfterReply,
+		sendWidgetWithThinking: delta?.sendWidgetWithThinking ?? f.sendWidgetWithThinking,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
 		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
@@ -275,6 +276,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
 			foldPracticeOnSend: appearance.foldPracticeOnSend ?? factoryAppearance.foldPracticeOnSend,
 			reopenPracticeAfterReply: appearance.reopenPracticeAfterReply ?? factoryAppearance.reopenPracticeAfterReply,
+			sendWidgetWithThinking: appearance.sendWidgetWithThinking ?? factoryAppearance.sendWidgetWithThinking,
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
 			expandByDefault: resolveExpandByDefault(appearance.expandByDefault),
 		},
