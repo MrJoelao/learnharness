@@ -52,6 +52,8 @@ export interface WidgetExercise {
 	lockValue?: WidgetAnswer["value"];
 	/** Each message the shown document posts, after the frame has taken its own. */
 	onMessage: (data: unknown) => void;
+	/** A replacement document starts loading (any reason, a theme change included): the shown document's answer is stale. */
+	onReplace?: () => void;
 }
 
 /** The widget's iframe. Inline it sizes to its content within the bounds
@@ -84,6 +86,11 @@ export function WidgetFrame({ title, html, themeCss, fill = false, onError, exer
 	// answers belong to a document the host no longer wants.
 	const replacing = useRef(false);
 	replacing.current = incoming !== null;
+
+	const replacementSerial = incoming?.serial;
+	useEffect(() => {
+		if (replacementSerial !== undefined) exerciseRef.current?.onReplace?.();
+	}, [replacementSerial]);
 
 	const delivered = useGrowth(shownRef, shown, ready);
 	// `ready` only turns true once, before any frame worth waiting for.

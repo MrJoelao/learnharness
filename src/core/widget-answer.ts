@@ -33,16 +33,17 @@ function isJson(value: unknown, depth: number): value is JsonValue {
 
 /**
  * Fold one posted message into the widget's current answer. A `widget-answer`
- * with a null value means "not ready" and clears it; anything invalid (other
- * message types, non-JSON, too large or deep, a bad summary) is ignored.
+ * with a null value means "not ready" and clears it, and so does an invalid one
+ * (non-JSON, too large or deep, a bad summary): the widget shows an answer the
+ * host cannot send, so none is sendable. Other message types are ignored.
  */
 export function reduceWidgetAnswer(state: WidgetAnswer | null, data: unknown): WidgetAnswer | null {
 	if (typeof data !== "object" || data === null) return state;
 	const message = data as { type?: unknown; value?: unknown; summary?: unknown };
 	if (message.type !== "widget-answer") return state;
 	const summary = message.summary ?? "";
-	if (typeof summary !== "string" || summary.length > MAX_WIDGET_ANSWER_SUMMARY) return state;
-	if (!isJsonValue(message.value)) return state;
+	if (typeof summary !== "string" || summary.length > MAX_WIDGET_ANSWER_SUMMARY) return null;
+	if (!isJsonValue(message.value)) return null;
 	if (message.value === null) return null;
 	return { value: message.value, summary };
 }

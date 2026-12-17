@@ -19,10 +19,16 @@ import { buildWidgetAnswer, type QuestionAnswerData, type WidgetCheckToolInput }
 import { widgetCheckId, type WidgetRecord } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
+const themeChange = { color: "", listeners: new Set<() => void>() };
 Object.assign(globalThis, {
-	window: Object.assign(dom.window, { matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) }),
+	window: Object.assign(dom.window, {
+		matchMedia: () => ({
+			addEventListener: (_: string, listener: () => void) => themeChange.listeners.add(listener),
+			removeEventListener: (_: string, listener: () => void) => themeChange.listeners.delete(listener),
+		}),
+	}),
 	document: dom.document, HTMLElement: dom.window.HTMLElement, MutationObserver: dom.window.MutationObserver,
-	getComputedStyle: () => ({ getPropertyValue: () => "" }),
+	getComputedStyle: () => ({ getPropertyValue: () => themeChange.color }),
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
@@ -107,6 +113,22 @@ test("invalid messages and messages from another window never become the answer"
 		assert.equal(button(host, "Send answer").disabled, true);
 		assert.equal(summary(host), "Interact with the widget to answer");
 	} finally { await unmount(); }
+});
+
+test("a theme change rebuilds the frame: the old answer stops being sendable until the new frame answers", async () => {
+	const { host, post, unmount } = await mount(dock(() => {}));
+	try {
+		await post({ type: "widget-answer", value: ["split", "sort"], summary: "split → sort" });
+		assert.equal(button(host, "Send answer").disabled, false);
+		themeChange.color = "#123456";
+		await act(async () => { for (const listener of themeChange.listeners) listener(); });
+		await tick();
+		assert.ok(host.querySelector('[data-testid="widget-iframe-incoming"]'));
+		assert.equal(button(host, "Send answer").disabled, true);
+		assert.equal(summary(host), "Interact with the widget to answer");
+		await post({ type: "widget-answer", value: ["split", "sort"], summary: "split → sort" });
+		assert.equal(button(host, "Send answer").disabled, true);
+	} finally { themeChange.color = ""; await unmount(); }
 });
 
 test("Send emits the graded widget answer; Skip emits the dismissal request", async () => {

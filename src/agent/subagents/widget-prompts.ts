@@ -8,6 +8,8 @@
  * the runtime.
  */
 
+import { MAX_WIDGET_ANSWER_SUMMARY } from "../../core/widget-answer.ts";
+
 const CONTRACT = `Markup the runtime wires for you
 - <label>Speed <input type="range" name="v" min="1" max="9" step="1" value="4" data-unit="m/s"></label>
   S.v is always its number and the value is shown next to it. Checkbox, select and number inputs work the same way.
@@ -46,7 +48,7 @@ Globals
 /** Added to the builder's request when the spec has an answerFormat (a widget_check exercise). */
 export const answerModeSection = (answerFormat: string) => `Answer mode: this widget is an exercise. The learner's answer is what they leave in it.
 - Report it by calling answer(value, summary) in every render, with value a JSON value in exactly this format: ${answerFormat}
-  and summary a short human-readable string of it (for an order, "C → A → B"). Call answer(null) while the learner has not yet
+  and summary a short human-readable string of it (for an order, "C → A → B"), at most ${MAX_WIDGET_ANSWER_SUMMARY} characters. Call answer(null) while the learner has not yet
   made an answer that is ready to submit. Start in the state the spec gives, so the first answer() is already correct about it.
 - Do NOT draw a submit, check or done button: the host provides it. Do NOT show or hint whether the answer is right, and do
   not mark anything correct or wrong: the learner is graded after submitting.

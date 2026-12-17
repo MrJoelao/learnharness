@@ -147,6 +147,7 @@ function WidgetCheckForm({ chat, toolCallId, input, onSubmit, onSkip, compaction
 	const exercise = useMemo<WidgetExercise>(() => ({
 		locked: false,
 		onMessage: (data) => setReported((current) => ({ doc, answer: reduceWidgetAnswer(current.doc === doc ? current.answer : null, data) })),
+		onReplace: () => setReported((current) => ({ doc: current.doc, answer: null })),
 	}), [doc]);
 	// A building record's draft preview is shown, but only a checked document can be answered.
 	const verifying = card.state.kind === "ready" && card.state.verifying === true;

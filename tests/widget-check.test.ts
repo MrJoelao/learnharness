@@ -93,11 +93,14 @@ describe("widget-answer validator", () => {
 		assert.equal(reduceWidgetAnswer(answer, post(null)), null);
 	});
 
-	it("ignores other messages and invalid answers, keeping the current one", () => {
+	it("ignores other messages, keeping the current answer", () => {
 		const current = { value: 1, summary: "one" };
-		const ignored = [
-			{ type: "demo-resize", height: 3 },
-			"x",
+		for (const message of [{ type: "demo-resize", height: 3 }, "x"]) assert.deepEqual(reduceWidgetAnswer(current, message), current);
+	});
+
+	it("treats an invalid answer as not ready, never the previous one", () => {
+		const current = { value: 1, summary: "one" };
+		const invalid = [
 			post(undefined),
 			post(() => 1),
 			post(Number.NaN),
@@ -108,7 +111,7 @@ describe("widget-answer validator", () => {
 			post(1, "s".repeat(301)),
 			post(1, 5),
 		];
-		for (const message of ignored) assert.deepEqual(reduceWidgetAnswer(current, message), current);
+		for (const message of invalid) assert.equal(reduceWidgetAnswer(current, message), null);
 	});
 
 	it("accepts the limits themselves", () => {

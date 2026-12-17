@@ -170,6 +170,12 @@ on("pick", () => set({ n: S.n + 1 }));
 				{ type: "widget-answer", value: null, summary: "" },
 			]);
 
+			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["y"], "y".repeat(500)));
+			await settle();
+			const long = (await seen() as { summary: string }[]).at(-1)!.summary;
+			assert.equal(long.length, 300);
+			assert.ok(long.endsWith("\u2026"));
+
 			await page.evaluate(() => window.postMessage({ type: "widget-lock" }, "*"));
 			await settle();
 			const locked = await page.evaluate(() => ({
@@ -180,7 +186,7 @@ on("pick", () => set({ n: S.n + 1 }));
 			assert.deepEqual(locked, { flag: true, pointer: "none", inert: true });
 			await page.evaluate(() => (window as unknown as { answer: (v: unknown, s: string) => void }).answer(["y"], "Y"));
 			await settle();
-			assert.equal((await seen() as unknown[]).length, 5, "a locked widget reports nothing more");
+			assert.equal((await seen() as unknown[]).length, 6, "a locked widget reports nothing more");
 		} finally {
 			await browser.close();
 		}
