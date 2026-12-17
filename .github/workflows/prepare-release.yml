@@ -192,7 +192,10 @@ jobs:
     needs: prepare
     permissions:
       contents: read
-    uses: $/.github/workflows/ci.yml
+      # ci.yml requests id-token: write for its Qlty coverage upload (skipped in called runs);
+      # a called workflow cannot be granted more than its caller job allows.
+      id-token: write
+    uses:$/.github/workflows/ci.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       # The release commit merges this SHA, so the ratchet measures only what the release adds.

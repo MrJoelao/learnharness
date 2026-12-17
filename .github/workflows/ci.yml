@@ -20,6 +20,8 @@ on:
 
 permissions:
   contents: read
+  # Qlty coverage upload authenticates with OIDC.
+  id-token: write
 
 # In a called run the github context is the caller's, so key the group on the
 # SHA input and never cancel: a called run must not cancel or be cancelled by
@@ -95,9 +97,31 @@ jobs:
           else
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
-      - run: npm run verify -- --full --stream
+      # Tests run in the next step, with coverage, instead of inside verify.
+      - run: npm run verify -- --full --stream --skip=tests
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
+      # Same as verify's full tests step (npm test), plus Node's built-in coverage written as lcov.
+      # Runs even when an earlier verify step failed, as it did inside verify.
+      - name: Tests with coverage
+        if: ${{ !cancelled() }}
+        run: >-
+          npm test --
+          --experimental-test-coverage
+          --enable-source-maps
+          '--test-coverage-exclude=tests/**'
+          '--test-coverage-exclude=core-plugins/**'
+          '--test-coverage-exclude=dist/**'
+          '--test-coverage-exclude=.next/**'
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination=lcov.info
+      # Skipped for fork pull requests (no OIDC token) and called runs (the github context is the caller's commit).
+      - uses: qltysh/qlty-action/coverage@v2
+        if: ${{ !inputs.ref && github.event.pull_request.head.repo.fork != true }}
+        with:
+          oidc: true
+          files: lcov.info
+          strip-prefix: ${{ github.workspace }}
 
   windows-scripts:
     name: Verify scripts on Windows
