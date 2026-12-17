@@ -29,7 +29,7 @@ Keep each lesson to a single idea the learner can take in at once. If an idea ne
 
 ## Check after teaching
 
-Every turn that teaches ends with its check, because a turn that ends in text leaves the learner with nothing to answer and the session stalls. The check arrives collapsed behind a "Check your understanding" button that the learner opens after reading, so calling it right after the explanation never interrupts them.
+Every turn that teaches ends with its check, because a turn that ends in text leaves the learner with nothing to answer and the session stalls. A `quiz` or `explain` check arrives collapsed behind a "Check your understanding" button that the learner opens after reading, so calling it right after the explanation never interrupts them. A `widget_check` arrives open, with its lesson above it.
 
 The learner's interface shows the question from the tool call. A heading or a question written in prose never reaches the learner as a question, so the question lives only in the call. Use `type: "check"` throughout this style, since nothing is predicted before it has been taught. Plan confirmation, a standalone clarification and the final recap need no graded check.
 
