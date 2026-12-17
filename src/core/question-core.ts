@@ -259,7 +259,9 @@ const lessonField = Type.Optional(Type.String({
 	description:
 		"The teaching this question follows or sets up, as markdown: the full explanation, examples and widgets you " +
 		"would otherwise write as a message before the call. The learner sees it as your message, right above the " +
-		"question. Put the turn's teaching here instead of in ordinary text before the call. Omit it only when the " +
+		"question. Put the turn's teaching here instead of in ordinary text before the call. Work its examples on a " +
+			"different case from the question's, never on the question's own case: a lesson that solves it gives the " +
+			"answer away. Omit it only when the " +
 		"turn has nothing to say before the question.",
 }));
 
