@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { findChrome, isolatedEnv } from "../../scripts/isolated-env.mjs";
+import { type Profile, seedProfile } from "../../scripts/ui/profiles.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const READY_TIMEOUT_MS = 240_000;
@@ -50,7 +51,7 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 	});
 }
 
-const WARM_UP_ROUTES = ["/chat/new", "/activities"];
+const WARM_UP_ROUTES = ["/chat/new", "/", "/activities"];
 const WARM_UP_TIMEOUT_MS = 180_000;
 
 // `next dev` compiles client chunks and API routes on first request; load each route once so tests run warm.
@@ -104,13 +105,14 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 	}
 }
 
-export async function startContext(): Promise<E2EContext> {
+export async function startContext(profile: Profile = "empty"): Promise<E2EContext> {
 	const chromePath = findChrome();
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-e2e-"));
 	const dataDir = path.join(tmp, "data");
 	const authFile = path.join(tmp, "auth.json");
 	fs.mkdirSync(dataDir);
 	fs.writeFileSync(authFile, "{}");
+	await seedProfile(profile, dataDir);
 
 	const nextEnvPath = path.join(ROOT, "next-env.d.ts");
 	const nextEnvSnapshot = fs.existsSync(nextEnvPath) ? fs.readFileSync(nextEnvPath, "utf8") : null;
@@ -358,4 +360,19 @@ export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
 			}
 		},
 	};
+}
+
+const SETTINGS_ENTRY = '[data-testid="settings-entry"]';
+
+/** Open settings from the sidebar entry and wait for the dialog. The entry is server-rendered before hydration, so retry the click. */
+export async function openSettingsFromSidebar(page: Page, timeout: number) {
+	await settle(page, timeout);
+	for (let attempt = 0; attempt < 5; attempt++) {
+		// The Next dev indicator badge sits over the bottom-left entry, so a pointer click lands on it; focus + Enter does not.
+		await page.$eval(SETTINGS_ENTRY, (el) => (el as HTMLElement).focus());
+		await page.keyboard.press("Enter");
+		const dialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
+		if (dialog) return dialog;
+	}
+	throw new Error("settings dialog did not open from settings-entry");
 }
