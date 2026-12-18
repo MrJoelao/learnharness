@@ -121,8 +121,8 @@ function launchTurn(ctx: TurnCtx, run: TurnRun): Response | Promise<boolean> {
 	}
 }
 
-/** The turn did not start: the caller awaits the automatic follow-up's
- * admission itself, so the claim releases in the continuation after it. */
+/** A launch failure before or during admission; `ownedTurn`'s finally
+ * releases an unhanded claim. */
 function startFailure(ctx: TurnCtx, err: unknown): Response {
 	console.error(`[chat ${ctx.chatId}] turn failed to start:`, err);
 	if (ctx.preparation && ctx.inputSaved) {
