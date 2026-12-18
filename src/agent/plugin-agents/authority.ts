@@ -35,7 +35,8 @@ export function createAuthority(state: ServiceState) {
 		if (d.model.provider !== ANTIGRAVITY_PROVIDER) return nativePending(s) ? "Native external input cannot change providers" : undefined;
 		const pending = s.record.pending[0];
 		const messages = canonicalHistory(s.record.messages);
-		if (s.record.status !== "waiting" || s.record.error !== undefined || s.record.pending.length !== 1 || !pending || messages.at(-1)?.role !== "assistant"
+		const unawaited = s.record.status !== "waiting" || s.record.error !== undefined || s.record.pending.length !== 1;
+		if (unawaited || !pending || messages.at(-1)?.role !== "assistant"
 			|| !verifyAcpExternalInputOccurrence(messages, inputToolNames(d), pending)) return unresolved;
 		const tool = d.tools?.find(tool => tool.kind === "input" && tool.name === pending.toolName);
 		try { if (tool && Value.Check(tool.parameters, pending.input)) return; }

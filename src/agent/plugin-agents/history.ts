@@ -54,7 +54,8 @@ export function nativeRunInputStart(messages: readonly AgentMessage[]): number {
 	if (start < canonical.length && pose?.role === "assistant" && pose.stopReason === "toolUse") {
 		const calls = pose.content.filter(block => block.type === "toolCall");
 		const results = canonical.slice(start) as ToolResultMessage[];
-		if (calls.length === results.length && calls.every(call => !call.argumentsError && results.filter(result => result.toolCallId === call.id && result.toolName === call.name).length === 1) && new Set(calls.map(call => call.id)).size === calls.length) return start;
+		const uniqueCalls = new Set(calls.map(call => call.id)).size === calls.length;
+		if (calls.length === results.length && uniqueCalls && calls.every(call => !call.argumentsError && results.filter(result => result.toolCallId === call.id && result.toolName === call.name).length === 1)) return start;
 	}
 	throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 }

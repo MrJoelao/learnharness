@@ -26,7 +26,10 @@ function prompt(input: readonly AgentMessage[], history: AcpContentBlock[], { op
 	const cargo = buildAcpPromptBlocks(input);
 	if (!opts.sidePromptContext) return [...history, ...cargo];
 	const { after } = opts.sidePromptContext;
-	if (!chatId || !opts.resumeOwner || !opts.invalidateResume || tools.length || opts.pendingExternalInput || opts.beforeExternalInputMutation || input.length !== 1 || input[0]?.role !== "user" || !hasAcpPromptContent(cargo)) throw new Error("Antigravity side context requires one new side-thread question and an exact native owner");
+	const missingOwner = !chatId || !opts.resumeOwner || !opts.invalidateResume;
+	const sideInputInvalid = tools.length || opts.pendingExternalInput || opts.beforeExternalInputMutation;
+	const notSideQuestion = sideInputInvalid || input.length !== 1 || input[0]?.role !== "user" || !hasAcpPromptContent(cargo);
+	if (missingOwner || notSideQuestion) throw new Error("Antigravity side context requires one new side-thread question and an exact native owner");
 	return [...history, ...(legacySideBefore ? [{ type: "text" as const, text: legacySideBefore }] : []), ...cargo, ...(after ? [{ type: "text" as const, text: after }] : [])];
 }
 
@@ -120,9 +123,11 @@ export function buildFreshPrompt(context: PromptContext): AcpContentBlock[] {
 	if (opts.pendingExternalInput) {
 		const answer = currentInput[0];
 		const owner = withoutFailedAssistants(history).at(-1);
-		if (owner?.role !== "assistant" || opts.preparedExternalInput === undefined || !opts.beforeExternalInputMutation || !sameExternalInput(finalExternalCall(history, externalNames), opts.pendingExternalInput) || currentInput.length !== 1 || answer?.role !== "toolResult" || !sameExternalInput(answer, opts.pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error("Antigravity external input authority is no longer current");
+		const preparedExternalInput = opts.preparedExternalInput;
+		const ownerStale = owner?.role !== "assistant" || preparedExternalInput === undefined || !opts.beforeExternalInputMutation || !sameExternalInput(finalExternalCall(history, externalNames), opts.pendingExternalInput);
+		if (ownerStale || currentInput.length !== 1 || answer?.role !== "toolResult" || !sameExternalInput(answer, opts.pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error("Antigravity external input authority is no longer current");
 		const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
-		preparedInput = { message: owner, contentIndex, arguments: opts.preparedExternalInput };
+		preparedInput = { message: owner, contentIndex, arguments: preparedExternalInput };
 	}
 	const cargo = handoffBlocks(handoff, history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
 	if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");

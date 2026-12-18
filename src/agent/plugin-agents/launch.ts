@@ -210,7 +210,8 @@ export function createLauncher(state: ServiceState, authority: Authority, ops: S
 		s.run = run; // Reserve the writer before engine resolution or any other await.
 		adjustActivePluginAgentRuns(1);
 		const active = () => {
-			if (state.disposed || s.run !== run || run.cancelled || run.controller.signal.aborted || s.poisoned || definitions.get(d.id) !== d) {
+			const retired = state.disposed || s.run !== run || run.cancelled || run.controller.signal.aborted;
+			if (retired || s.poisoned || definitions.get(d.id) !== d) {
 				throw new Error("Plugin agent run cancelled or unavailable");
 			}
 		};

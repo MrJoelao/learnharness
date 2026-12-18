@@ -120,9 +120,10 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
  *  Only credentials are app-private denials: learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
-	return ENV_FILE.test(path.basename(file)) ||
+	const inHomeOrConfigured = ENV_FILE.test(path.basename(file)) ||
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
-		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
+		credentialFiles(authFile).some((p) => isWithin(file, p));
+	return inHomeOrConfigured ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
 		isPluginCredential(file, PATHS.data);
 }
@@ -172,9 +173,9 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	const files = credentialFiles(AUTH_FILE).map(protectedRealPath);
 	const credentialDir = protectedRealPath(path.dirname(AUTH_FILE));
 	const dataDir = protectedRealPath(PATHS.data);
-	return (absolute) => isSensitivePath(absolute, home) || isPluginCredential(absolute, dataDir) ||
-		homeRoots.some((p) => isWithin(absolute, p, true)) ||
-		files.some((p) => isWithin(absolute, p)) || isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
+	const inRoots = (absolute: string) => homeRoots.some((p) => isWithin(absolute, p, true)) || files.some((p) => isWithin(absolute, p));
+	return (absolute) => isSensitivePath(absolute, home) || isPluginCredential(absolute, dataDir) || inRoots(absolute) ||
+		isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
 }
 
 function checkedSourcePath(absolute: string, denied: (absolute: string) => boolean): string {

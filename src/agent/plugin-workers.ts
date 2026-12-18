@@ -64,7 +64,8 @@ function acceptedOptions(value: PluginWorkerStartOptions): PluginWorkerStartOpti
 	if (value.timeoutMs !== undefined && (!Number.isSafeInteger(value.timeoutMs) || value.timeoutMs < 1)) throw new Error("Invalid worker timeoutMs");
 	if (value.purpose !== "user" && value.purpose !== "background") throw new Error("Invalid worker purpose");
 	const model = value.model;
-	if (!model || typeof model.provider !== "string" || !model.provider.trim() || typeof model.id !== "string" || !model.id.trim()) throw new Error("Explicit worker model required");
+	const missingProvider = !model || typeof model.provider !== "string" || !model.provider.trim();
+	if (missingProvider || typeof model.id !== "string" || !model.id.trim()) throw new Error("Explicit worker model required");
 	if (model.thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(model.thinkingLevel)) throw new Error("Invalid worker thinkingLevel");
 	const options: PluginInferenceOptions = JSON.parse(JSON.stringify(validatePluginInferenceOptions(value.options)));
 	return { requestId: value.requestId, input: json(value.input), prompt: value.prompt, model: { provider: model.provider, id: model.id, ...(model.thinkingLevel === undefined ? {} : { thinkingLevel: model.thinkingLevel }) }, purpose: value.purpose, ...(value.maxTurns === undefined ? {} : { maxTurns: value.maxTurns }),
@@ -162,7 +163,8 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 	const timeoutError: PluginTaskError = { code: "timeout", message: "Worker task timed out" };
 	const execute = async (t: Task, d: PluginWorkerDefinition) => {
 		const active = () => {
-			if (disposed || t.closed || t.poisoned || t.controller.signal.aborted || t.record.status !== "running") throw t.poisoned ?? new Error("Task is no longer running");
+			const stopped = disposed || t.closed || t.controller.signal.aborted;
+			if (stopped || t.poisoned || t.record.status !== "running") throw t.poisoned ?? new Error("Task is no longer running");
 			if (expired(t)) { finish(t, "failed", timeoutError); throw new Error(timeoutError.message); }
 		};
 		try {

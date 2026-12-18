@@ -107,7 +107,8 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   this.originalScope ??= { ...scope };
  }
  beforeDispatch(scope: AdmissionScope): void {
-  if (this.userAborted || this.denied || this.committed || !this.scope || JSON.stringify(scope) !== JSON.stringify(this.scope) || !this.options.scopeCurrent(scope)) throw new Error("Subscription admission cancelled");
+  const closed = this.userAborted || this.denied || this.committed;
+  if (closed || !this.scope || JSON.stringify(scope) !== JSON.stringify(this.scope) || !this.options.scopeCurrent(scope)) throw new Error("Subscription admission cancelled");
   if (!this.stagedCommitted && (this.options.staged?.length ?? 0) > 0) {
    this.options.commitStaged?.(); // synchronous durable prefix, before visibility and fetch
    this.stagedCommitted = true;
@@ -144,8 +145,12 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   const retainedIds = new Set(messages.map(idOf).filter((id): id is string => !!id));
   this.options.restoreAutomatic(this.automatic, retainedIds);
   this.resolveFirst(false); // queue deferral is installed before initial fire cargo returns
-  this.held = this.held.filter((e) => (e.type === "turn_start") || ((e.type === "message_start" || e.type === "message_end") && e.message.role !== "assistant" && !this.automatic.has(idOf(e.message) ?? "")));
-  const retry = this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed && !!this.scope && this.options.scopeCurrent(this.scope);
+  this.held = this.held.filter((e) => {
+   const messageEvent = e.type === "message_start" || e.type === "message_end";
+   return (e.type === "turn_start") || (messageEvent && e.message.role !== "assistant" && !this.automatic.has(idOf(e.message) ?? ""));
+  });
+  const retriable = this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed;
+  const retry = retriable && !!this.scope && this.options.scopeCurrent(this.scope);
   if (retry) {
    this.resumed = true; this.options.purpose.background = false;
    this.seen = retainedIds;
