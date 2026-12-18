@@ -1,13 +1,8 @@
 #!/usr/bin/env node
 // Single source of the isolated-instance environment, shared by
-// tests/e2e/harness.ts, .claude/skills/run/scripts/instance.sh and check.mjs.
-//
-//   node scripts/isolated-env.mjs --data-dir D --auth-file F
-//
-// prints only the isolation variables as shell-safe `export KEY='value'` lines.
+// tests/e2e/harness.ts, scripts/ui/instance.mjs and check.mjs.
 
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
 
 export const CHROME_CANDIDATES = [
 	"/usr/bin/google-chrome",
@@ -64,35 +59,3 @@ export function findChrome() {
 	}
 	return found;
 }
-
-/** @param {string} value */
-function shellQuote(value) {
-	return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function main() {
-	const usage = "usage: isolated-env.mjs --data-dir DIR --auth-file FILE";
-	const args = process.argv.slice(2);
-	/** @type {Record<string, string>} */
-	const flags = {};
-	for (let i = 0; i < args.length; i += 2) {
-		const flag = args[i];
-		const value = args[i + 1];
-		if ((flag !== "--data-dir" && flag !== "--auth-file") || value === undefined) {
-			console.error(usage);
-			process.exit(2);
-		}
-		flags[flag] = value;
-	}
-	const dataDir = flags["--data-dir"];
-	const authFile = flags["--auth-file"];
-	if (!dataDir || !authFile) {
-		console.error(usage);
-		process.exit(2);
-	}
-	for (const [key, value] of Object.entries(isolationVars({ dataDir, authFile }))) {
-		console.log(`export ${key}=${shellQuote(value)}`);
-	}
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) main();

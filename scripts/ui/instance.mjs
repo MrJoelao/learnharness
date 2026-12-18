@@ -1,0 +1,298 @@
+// Lifecycle of an isolated LearnHarness dev instance (scratch dir, lock, process tree, next-env.d.ts).
+// Used by scripts/ui/cli.mjs; the environment comes from scripts/isolated-env.mjs.
+
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { isolatedEnv } from "../isolated-env.mjs";
+import { seedProfile } from "./profiles.mjs";
+import { seedSampleModes } from "./sample-modes.mjs";
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const RESERVED_PORTS = [3000, 3001, 3002, 3003, 3004];
+export const FIRST_PORT = 3105;
+export const SCRATCH_PREFIX = "lh-run.";
+const LOCK_NAME = "lh-ui-instance.json";
+const STOP_GRACE_MS = 10_000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * @typedef {{ pid: number, scratch: string, port: number | null }} LockRecord
+ * @typedef {{ port: number, url: string, scratch: string, pid: number }} Instance
+ */
+
+// ---- ports -----------------------------------------------------------------
+
+/** @param {number} port @param {string} host @returns {Promise<boolean>} */
+function connects(port, host) {
+	return new Promise((resolve) => {
+		const socket = net.connect({ port, host });
+		socket.setTimeout(1000);
+		socket.once("connect", () => (socket.destroy(), resolve(true)));
+		socket.once("error", () => resolve(false));
+		socket.once("timeout", () => (socket.destroy(), resolve(false)));
+	});
+}
+
+/**
+ * `next dev -H localhost` may bind only ::1, so probe both stacks.
+ * @param {number} port
+ * @returns {Promise<boolean>}
+ */
+export async function isPortBusy(port) {
+	return (await connects(port, "127.0.0.1")) || (await connects(port, "::1"));
+}
+
+/**
+ * First usable port at or after `start`, skipping reserved and busy ones.
+ * @param {{ start?: number, isBusy?: (port: number) => Promise<boolean>, reserved?: number[] }} [options]
+ * @returns {Promise<number>}
+ */
+export async function pickFreePort({ start = FIRST_PORT, isBusy = isPortBusy, reserved = RESERVED_PORTS } = {}) {
+	for (let port = start; port <= 65535; port++) {
+		if (!reserved.includes(port) && !(await isBusy(port))) return port;
+	}
+	throw new Error(`no free port from ${start}`);
+}
+
+/**
+ * Validate an explicit `--port`; throws a clear message when unusable.
+ * @param {number} port
+ * @param {{ isBusy?: (port: number) => Promise<boolean>, reserved?: number[] }} [options]
+ */
+export async function assertPortUsable(port, { isBusy = isPortBusy, reserved = RESERVED_PORTS } = {}) {
+	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`invalid port ${port}`);
+	if (reserved.includes(port)) throw new Error(`port ${port} is reserved (3000-3004 belong to standing instances)`);
+	if (await isBusy(port)) throw new Error(`port ${port} is already in use`);
+}
+
+// ---- one instance per checkout (lock file in the git dir) --------------------
+
+/** @param {number} pid */
+export function isPidAlive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return /** @type {NodeJS.ErrnoException} */ (error).code === "EPERM";
+	}
+}
+
+export function lockPath(root = ROOT) {
+	const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, encoding: "utf8" }).trim();
+	return path.join(gitDir, LOCK_NAME);
+}
+
+/** @param {string} file @returns {LockRecord | null} */
+export function readLock(file) {
+	try {
+		return JSON.parse(fs.readFileSync(file, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Take the per-checkout lock. A lock whose holder is dead is stale and replaced.
+ * @param {string} file
+ * @param {LockRecord} record
+ * @param {(pid: number) => boolean} [alive]
+ */
+export function acquireLock(file, record, alive = isPidAlive) {
+	const held = readLock(file);
+	if (held && alive(held.pid)) {
+		const where = held.port ? ` on port ${held.port}` : "";
+		throw new Error(
+			`an isolated instance is already running in this checkout (pid ${held.pid}${where}, ${held.scratch}); stop it first`,
+		);
+	}
+	fs.rmSync(file, { force: true });
+	fs.writeFileSync(file, JSON.stringify(record), { flag: "wx" });
+}
+
+/** @param {string} file @param {LockRecord} record */
+export function updateLock(file, record) {
+	fs.writeFileSync(file, JSON.stringify(record));
+}
+
+/** Release only a lock that still belongs to `scratch`. */
+export function releaseLock(file, scratch) {
+	if (readLock(file)?.scratch === scratch) fs.rmSync(file, { force: true });
+}
+
+// ---- next-env.d.ts ------------------------------------------------------------
+
+/**
+ * `next dev` rewrites next-env.d.ts. Restore the snapshot only when the file still
+ * holds what Next wrote during our run (or we never recorded it): never clobber a
+ * concurrent session's change.
+ * @param {{ snapshot: string | null, written: string | null, current: string | null }} state
+ */
+export function shouldRestoreNextEnv({ snapshot, written, current }) {
+	if (snapshot === null || current === null || current === snapshot) return false;
+	return written === null || current === written;
+}
+
+/** @param {string} file @returns {string | null} */
+function readOrNull(file) {
+	try {
+		return fs.readFileSync(file, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+// ---- process tree ---------------------------------------------------------------
+
+/** @param {number} pid @param {NodeJS.Signals | 0} signal */
+function signalGroup(pid, signal) {
+	try {
+		process.kill(-pid, signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** TERM the whole group (npm -> next -> workers), KILL after the grace period. @param {number} pid */
+export async function stopGroup(pid) {
+	if (!signalGroup(pid, "SIGTERM")) return;
+	const deadline = Date.now() + STOP_GRACE_MS;
+	while (Date.now() < deadline && signalGroup(pid, 0)) await sleep(250);
+	signalGroup(pid, "SIGKILL");
+}
+
+// ---- start / stop -----------------------------------------------------------------
+
+/**
+ * Create the scratch dir, seed it, spawn `npm run dev` in its own process group and
+ * wait until `GET /` answers. On any failure everything is cleaned up.
+ * @param {{ profile?: import("./profiles.mjs").Profile, port?: number, sampleModes?: boolean, readyTimeoutMs?: number }} [options]
+ * @returns {Promise<Instance>}
+ */
+export async function startInstance({ profile = "empty", port, sampleModes = false, readyTimeoutMs = 240_000 } = {}) {
+	const lock = lockPath();
+	if (port === undefined) port = await pickFreePort();
+	else await assertPortUsable(port);
+
+	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH_PREFIX));
+	try {
+		acquireLock(lock, { pid: process.pid, scratch, port });
+	} catch (error) {
+		fs.rmSync(scratch, { recursive: true, force: true });
+		throw error;
+	}
+	try {
+		return await boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs });
+	} catch (error) {
+		await stopInstance(scratch);
+		throw error;
+	}
+}
+
+async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs }) {
+	const dataDir = path.join(scratch, "data");
+	const authFile = path.join(scratch, "auth.json");
+	fs.mkdirSync(dataDir);
+	fs.mkdirSync(path.join(scratch, "shots"));
+	fs.writeFileSync(authFile, "{}", { mode: 0o600 });
+	const nextEnv = path.join(ROOT, "next-env.d.ts");
+	const snapshot = readOrNull(nextEnv);
+	if (snapshot !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.orig"), snapshot);
+
+	await seedProfile(profile, dataDir);
+	if (sampleModes) seedSampleModes(ROOT, dataDir);
+
+	const logPath = path.join(scratch, "server.log");
+	const log = fs.openSync(logPath, "a");
+	// Loopback only: `npm run dev` passes -H localhost. detached = own process group, so stop reaches every worker.
+	const child = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
+		cwd: ROOT,
+		env: isolatedEnv({ dataDir, authFile }),
+		detached: true,
+		stdio: ["ignore", log, log],
+	});
+	fs.closeSync(log);
+	const pid = /** @type {number} */ (child.pid);
+	fs.writeFileSync(path.join(scratch, "server.pid"), String(pid));
+	updateLock(lock, { pid, scratch, port });
+	let exited = false;
+	child.once("exit", () => {
+		exited = true;
+	});
+	child.unref();
+
+	const url = `http://localhost:${port}`;
+	await waitReady(url, () => exited, logPath, readyTimeoutMs);
+	if (snapshot !== null) {
+		const written = readOrNull(nextEnv);
+		if (written !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.ran"), written);
+	}
+	return { port, url, scratch, pid };
+}
+
+/**
+ * Poll `GET /` (never the persistent SSE stream /api/events) until it answers ok.
+ * @param {string} url
+ * @param {() => boolean} hasExited
+ * @param {string} logPath
+ * @param {number} timeoutMs
+ */
+async function waitReady(url, hasExited, logPath, timeoutMs) {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		if (hasExited()) throw new Error(`server exited before ready; tail of ${logPath}:\n${logTail(logPath)}`);
+		if (Date.now() > deadline) throw new Error(`not ready after ${timeoutMs / 1000}s; see ${logPath}`);
+		try {
+			const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(60_000) });
+			await res.body?.cancel();
+			if (res.ok) return;
+		} catch {
+			/* non ancora in ascolto */
+		}
+		await sleep(1000);
+	}
+}
+
+/** @param {string} file */
+export function logTail(file, lines = 30) {
+	return (readOrNull(file) ?? "").split("\n").slice(-lines).join("\n");
+}
+
+/** Resolve and validate that `scratch` is one of ours: a direct child of the tmp dir named lh-run.*. */
+export function resolveScratch(scratch) {
+	let resolved;
+	try {
+		resolved = fs.realpathSync(scratch);
+	} catch {
+		throw new Error(`no such scratch dir ${scratch}`);
+	}
+	const owned =
+		path.basename(resolved).startsWith(SCRATCH_PREFIX) && path.dirname(resolved) === fs.realpathSync(os.tmpdir());
+	if (!owned) throw new Error(`refusing to touch ${scratch}`);
+	return resolved;
+}
+
+/**
+ * Stop the owned instance only: kill its process group, restore next-env.d.ts, drop lock and scratch.
+ * Works from files in `scratch`, so it also serves the detached `stop` command.
+ * @param {string} scratch
+ */
+export async function stopInstance(scratch) {
+	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
+	if (pid > 0) await stopGroup(pid);
+	const nextEnv = path.join(ROOT, "next-env.d.ts");
+	const snapshot = readOrNull(path.join(scratch, "next-env.d.ts.orig"));
+	const state = {
+		snapshot,
+		written: readOrNull(path.join(scratch, "next-env.d.ts.ran")),
+		current: readOrNull(nextEnv),
+	};
+	if (snapshot !== null && shouldRestoreNextEnv(state)) fs.writeFileSync(nextEnv, snapshot);
+	releaseLock(lockPath(), scratch);
+	fs.rmSync(scratch, { recursive: true, force: true });
+}
