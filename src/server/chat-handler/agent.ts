@@ -239,4 +239,7 @@ export function constructTurnAgent(ctx: TurnCtx, run: TurnRun): void {
 	// Inline widgets (plan D3/D6): teacher and practice turns only — the
 	// prober has no widgets, so its fences stay plain code.
 	if (teaching || ctx.record.kind === "practice") agent.subscribe((event) => ctx.deps.widgets.observe(ctx.chatId, event));
+	// A test-injected agent gets no usage collector (tests assert the
+	// transcript, not the money channel); when it's ours, usage flows through
+	// the factory's subscription (wired above via onUsage).
 }

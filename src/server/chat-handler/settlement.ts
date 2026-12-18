@@ -82,6 +82,8 @@ function appendUsage(ctx: TurnCtx, run: TurnRun, stamped: readonly LhMessage[]):
 		id: run.turnUsageId,
 		messageId: response.id,
 		at: new Date().toISOString(),
+		// Provider-qualified stamp (model slots wave): matches the price table's
+		// provider:id keys.
 		model: `${ctx.conversationEngine.model.provider}:${ctx.conversationEngine.model.id}`,
 		steps: run.steps,
 	});

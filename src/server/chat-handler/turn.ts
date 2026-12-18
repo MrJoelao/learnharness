@@ -1,4 +1,3 @@
-import type { AgentBuildOptions } from "../../agent/teacher-agent.ts";
 import { providerEventNote } from "../../agent/provider-events.ts";
 import { ChatInputError } from "../../core/input-events.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
@@ -6,7 +5,9 @@ import { applyParkedDismissal } from "../dismissal-park.ts";
 import { registerLiveAgent, unregisterLiveAgent } from "../jobs.ts";
 import { collectToolCallIds } from "../pi/call-ids.ts";
 import { runPiTurn } from "../pi/ui-stream.ts";
-import { getPluginAgentContributions } from "../plugins.ts";
+import { refreshConnectionCatalog } from "../model-catalog.ts";
+import { reconcilePluginQuestionCompatibility } from "../plugin-questions.ts";
+import { getPluginAgentContributions, getPluginHost } from "../plugins.ts";
 import { stores } from "../stores.ts";
 import { registerTurn, rememberTurnFailure } from "../turn-runs.ts";
 import {
@@ -21,23 +22,31 @@ import {
 } from "./admission.ts";
 import { constructTurnAgent } from "./agent.ts";
 import { compactionGate } from "./compaction.ts";
-import { liveAgent, releaseOwnership, unknownChat, type TurnCtx, type TurnRun } from "./context.ts";
-import { openTurn, type TurnParams } from "./gates.ts";
+import { inputErrorResponse, isPluginSubmission, liveAgent, releaseOwnership, unknownChat, type TurnCtx, type TurnRun } from "./context.ts";
+import {
+	buildEngines,
+	needsCatalogRefresh,
+	newTurnCtx,
+	openingGate,
+	pluginUnavailable,
+	providerRefusal,
+	resolveModel,
+	retryRefusal,
+	startImagePreparation,
+	submissionResolvers,
+	type SubmissionResolvers,
+	type TurnParams,
+} from "./gates.ts";
 import { contextUpdates } from "./side-context.ts";
 import { settlementHooks } from "./settlement.ts";
-
-async function loadPluginContributions(): Promise<AgentBuildOptions["pluginContributions"]> {
-	try { return await getPluginAgentContributions(); }
-	catch (error) {
-		// Plugin startup failures must not make the native lesson unusable.
-		console.error("[plugins] Agent contributions unavailable:", error);
-		return undefined;
-	}
-}
 
 /** Final admission seam: no await from here until the save-only write or
  * beginTurn/write-ahead below. */
 function finalAdmission(ctx: TurnCtx): Response | undefined {
+	// Compaction appends its marker: re-read the record before admitting.
+	const compactedRecord = stores.chatStore.getChat(ctx.chatId);
+	if (!compactedRecord) return unknownChat();
+	ctx.record = compactedRecord;
 	if (!submissionIsCurrent(ctx)) return staleSubmission();
 	return recheckRetry(ctx);
 }
@@ -47,7 +56,7 @@ function finalAdmission(ctx: TurnCtx): Response | undefined {
  * is just the FIRST subscriber (a view). A client disconnect can no
  * longer abort the turn; the remote kill is the abort channel, and
  * late views reattach via GET /api/chats/[id]/stream. */
-async function startTurn(ctx: TurnCtx, run: TurnRun): Promise<Response> {
+function launchTurn(ctx: TurnCtx, run: TurnRun): Response | Promise<boolean> {
 	const { chatId, input } = ctx;
 	const agent = liveAgent(run);
 	try {
@@ -105,18 +114,24 @@ async function startTurn(ctx: TurnCtx, run: TurnRun): Promise<Response> {
 		// grading and the canonical save, then closes before teacher output. The
 		// turn itself is a server-side process (ruling 2026-09-25) — it never
 		// needed this connection, only a view did.
-		if (run.stagedAutomatic && requestCycle && !(await requestCycle.admission)) return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+		if (run.stagedAutomatic && requestCycle) return requestCycle.admission;
 		return Response.json({ ok: true });
 	} catch (err) {
-		console.error(`[chat ${chatId}] turn failed to start:`, err);
-		if (ctx.preparation && ctx.inputSaved) {
-			// The answer and outcome are already durable. Report the later
-			// teacher failure through the existing retained stream notice.
-			rememberTurnFailure(chatId, "Failed to start the turn");
-			return Response.json({ ok: true });
-		}
-		return Response.json({ error: "Failed to start the turn" }, { status: 500 });
+		return startFailure(ctx, err);
 	}
+}
+
+/** The turn did not start: the caller awaits the automatic follow-up's
+ * admission itself, so the claim releases in the continuation after it. */
+function startFailure(ctx: TurnCtx, err: unknown): Response {
+	console.error(`[chat ${ctx.chatId}] turn failed to start:`, err);
+	if (ctx.preparation && ctx.inputSaved) {
+		// The answer and outcome are already durable. Report the later
+		// teacher failure through the existing retained stream notice.
+		rememberTurnFailure(ctx.chatId, "Failed to start the turn");
+		return Response.json({ ok: true });
+	}
+	return Response.json({ error: "Failed to start the turn" }, { status: 500 });
 }
 
 /** A failure anywhere in the owned region, before the turn was handed off. */
@@ -160,8 +175,10 @@ function admitRun(ctx: TurnCtx, appends: LhMessage[]): Response | TurnRun {
 	return writeAhead(ctx, appends);
 }
 
-/** The entire owned region includes grading, persistence and construction. */
-async function ownedTurn(ctx: TurnCtx): Promise<Response> {
+/** The entire owned region includes grading, persistence and construction.
+ * Its finally is the one terminal: claim and restore write admission release
+ * in the same continuation that produced the response. */
+async function ownedTurn(ctx: TurnCtx, releaseWrite: () => void): Promise<Response> {
 	try {
 		let appends: LhMessage[];
 		const plan = planInput(ctx);
@@ -176,25 +193,71 @@ async function ownedTurn(ctx: TurnCtx): Promise<Response> {
 		const run = admitRun(ctx, appends);
 		if (run instanceof Response) return run;
 		constructTurnAgent(ctx, run);
-		return await startTurn(ctx, run);
+		const launched = launchTurn(ctx, run);
+		if (launched instanceof Response) return launched;
+		try {
+			return await launched
+				? Response.json({ ok: true })
+				: Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+		} catch (err) { return startFailure(ctx, err); }
 	} catch (err) {
 		return ownedFailure(ctx, err);
 	} finally {
-		releaseUnhandedClaim(ctx);
+		try { releaseUnhandedClaim(ctx); }
+		finally { releaseWrite(); }
 	}
 }
 
 /** The turn composition: gates, compaction, final admission, then the owned
- * region (write-ahead persistence → agent → background turn). */
-export async function runChatTurn(params: TurnParams): Promise<Response> {
-	const ctx = await openTurn(params);
-	if (ctx instanceof Response) return ctx;
-	await compactionGate(ctx);
-	if (!ctx.buildAgent) ctx.pluginContributions = await loadPluginContributions();
-	const compactedRecord = stores.chatStore.getChat(ctx.chatId);
-	if (!compactedRecord) return unknownChat();
-	ctx.record = compactedRecord;
-	const stale = finalAdmission(ctx);
-	if (stale) return stale;
-	return ownedTurn(ctx);
+ * region (write-ahead persistence → agent → background turn). Every await
+ * sits here, directly on the promise the original awaited, so scheduling
+ * matches the pre-split handler; the write admission is released in the
+ * continuation that decides the response (here, or in ownedTurn). */
+export async function runChatTurn(params: TurnParams, releaseWrite: () => void): Promise<Response> {
+	const { chatId, buildAgent } = params;
+	let input = params.input;
+	let owned = false;
+	try {
+		await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
+		const opening = openingGate(chatId, input);
+		if (opening instanceof Response) return opening;
+		let resolvers: SubmissionResolvers = {};
+		if (isPluginSubmission(input)) {
+			let host: Awaited<ReturnType<typeof getPluginHost>>;
+			try { host = await getPluginHost(); }
+			catch { return pluginUnavailable(input); }
+			resolvers = submissionResolvers(input, host);
+		}
+		const retry = retryRefusal(opening.record, input);
+		if (retry) return retry;
+		const gate = resolveModel(chatId, opening.record);
+		if (gate instanceof Response) return gate;
+		const { provider } = gate.conversation;
+		if (needsCatalogRefresh(provider)) await refreshConnectionCatalog(provider);
+		const refusal = providerRefusal(chatId, input, opening.freshSubmission, provider);
+		if (refusal) return refusal;
+		const engines = buildEngines(opening.record, input, gate.conversation);
+		if (engines instanceof Response) return engines;
+		const images = startImagePreparation(input, engines.conversationEngine);
+		if (images) {
+			try { await images.pending; }
+			catch (err) { return inputErrorResponse(err); }
+			input = images.prepared();
+		}
+		const ctx = newTurnCtx(params, input, { ...opening, resolvers, gate, engines });
+		await compactionGate(ctx);
+		if (!buildAgent) {
+			try { ctx.pluginContributions = await getPluginAgentContributions(); }
+			catch (error) {
+				// Plugin startup failures must not make the native lesson unusable.
+				console.error("[plugins] Agent contributions unavailable:", error);
+			}
+		}
+		const stale = finalAdmission(ctx);
+		if (stale) return stale;
+		owned = true;
+		return ownedTurn(ctx, releaseWrite);
+	} finally {
+		if (!owned) releaseWrite();
+	}
 }

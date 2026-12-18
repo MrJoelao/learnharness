@@ -178,7 +178,7 @@ export async function handleChatRequest(
  * agent turn as a background object. Also the wake pipeline's entry
  * (TurnInput's steer kind appends the marker under the same claim).
  */
-export async function handleChatInput(
+export function handleChatInput(
 	chatId: string,
 	input: TurnInput,
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
@@ -186,11 +186,9 @@ export async function handleChatInput(
 ): Promise<Response> {
 	const releaseWrite = tryEnterAdmittedWrite();
 	if (!releaseWrite) {
-		return Response.json({ error: "Restore in progress" }, { status: 409 });
+		return Promise.resolve(Response.json({ error: "Restore in progress" }, { status: 409 }));
 	}
-	try {
-		return await runChatTurn({ chatId, input, buildAgent, sideContext, deps: { jobRunner, widgets, extraction } });
-	} finally {
-		releaseWrite();
-	}
+	// runChatTurn releases the write admission in the continuation that
+	// decides the response (no wrapper await delays it).
+	return runChatTurn({ chatId, input, buildAgent, sideContext, deps: { jobRunner, widgets, extraction } }, releaseWrite);
 }
