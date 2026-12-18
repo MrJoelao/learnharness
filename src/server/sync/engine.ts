@@ -42,7 +42,7 @@ import {
 	computeCommunityPluginRevision,
 	recordTrustedCommunityPlugin,
 	trustedPluginsPathFor,
-} from "../plugin-host.ts";
+} from "../plugin-host/index.ts";
 import { reloadPluginsAfterRestore } from "../plugins.ts";
 import { hasActiveWork } from "./active-work.ts";
 import { getSyncProvider, type SyncRemoteProvider } from "./provider.ts";

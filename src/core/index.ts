@@ -19,6 +19,7 @@ export * from "./contracts.ts";
 export * from "./plugin-entry-points.ts";
 export * from "./notes.ts";
 export * from "./widgets.ts";
+export * from "./widget-answer.ts";
 export { composedFragment, widgetGrowth } from "./widget-kit.ts";
 export * from "./widget-fences.ts";
 export { embedLearnerImage } from "./learner-image-svg.ts";

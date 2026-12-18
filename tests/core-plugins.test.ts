@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
-import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
+import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host/index.ts";
 import type { PluginBackendContext } from "../src/core/plugins.ts";
 
 function fixture(t: TestContext) {

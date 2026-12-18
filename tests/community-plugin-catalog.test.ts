@@ -11,7 +11,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
 import { createCommunityPluginCatalog } from "../src/server/community-plugin-catalog.ts";
 import { communityReadmeReferences } from "../src/server/community-readme-references.ts";
-import { computeCommunityPluginRevision, createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor, type PluginHostDependencies } from "../src/server/plugin-host.ts";
+import { computeCommunityPluginRevision, createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor, type PluginHostDependencies } from "../src/server/plugin-host/index.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
 import { verifyCommunityPluginPackage } from "../src/server/community-plugin-package.ts";
@@ -1024,7 +1024,7 @@ function interruptedPublication(f: Awaited<ReturnType<typeof readyToStage>>, bou
 		import fs from 'node:fs';
 		import path from 'node:path';
 		import { syncBuiltinESMExports } from 'node:module';
-		import { createPluginHost } from './src/server/plugin-host.ts';
+		import { createPluginHost } from './src/server/plugin-host/index.ts';
 		import { verifyCommunityPluginPackage } from './src/server/community-plugin-package.ts';
 		const [directory, dist, state, rawPin, rawZip, boundary, via] = process.argv.slice(1);
 		const id = 'fixture-plugin', pin = JSON.parse(rawPin);
@@ -1087,7 +1087,7 @@ function interruptedInstall(f: Pick<Awaited<ReturnType<typeof readyToInstall>>, 
 		import fs from 'node:fs';
 		import path from 'node:path';
 		import { syncBuiltinESMExports } from 'node:module';
-		import { createPluginHost } from './src/server/plugin-host.ts';
+		import { createPluginHost } from './src/server/plugin-host/index.ts';
 		import { verifyCommunityPluginPackage } from './src/server/community-plugin-package.ts';
 		const [directory, root, state, rawPin, rawZip, boundary] = process.argv.slice(1);
 		const id = 'fixture-plugin', pin = JSON.parse(rawPin);
@@ -1339,7 +1339,7 @@ function interruptRollbackSettlement(f: Awaited<ReturnType<typeof readyToStage>>
 		import fs from 'node:fs';
 		import path from 'node:path';
 		import { syncBuiltinESMExports } from 'node:module';
-		import { createPluginHost } from './src/server/plugin-host.ts';
+		import { createPluginHost } from './src/server/plugin-host/index.ts';
 		const [directory, stage, pending, boundary] = process.argv.slice(1);
 		const unlink = fs.unlinkSync, rename = fs.renameSync, rm = fs.rmSync;
 		let parked = stage;

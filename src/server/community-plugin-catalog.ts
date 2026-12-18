@@ -1,13 +1,13 @@
 import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, COMMUNITY_ZIP_LIMIT, communityReadmeAsset, communityRepositoryFile, communityReleaseAsset, compareCommunityVersions, compatibleCommunityRelease, isCommunityReadmeImagePath, parseCommunityFeed, parseCommunityReadme, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
 import { PLUGIN_API_VERSION, PLUGIN_ID_PATTERN } from "../core/plugins.ts";
-import { PluginHostError } from "./plugin-host.ts";
+import { PluginHostError } from "./plugin-host/index.ts";
 import { CommunityPackageChecksumError, verifyCommunityPluginPackage } from "./community-plugin-package.ts";
 import { communityReadmeImageMime } from "./community-readme-image.ts";
 import { communityReadmeReferences } from "./community-readme-references.ts";
 import { catalogUpdateId } from "./community-plugin-updates.ts";
 import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
 
-type Host = ReturnType<typeof import("./plugin-host.ts").createPluginHost>;
+type Host = ReturnType<typeof import("./plugin-host/index.ts").createPluginHost>;
 const noStore = { "Cache-Control": "no-store" };
 const redirectCodes = new Set([301, 302, 303, 307, 308]);
 const cdnHosts = new Set(["release-assets.githubusercontent.com", "objects.githubusercontent.com"]);

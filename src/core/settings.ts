@@ -463,6 +463,16 @@ export interface AppearanceSettings {
 	/** Native questions adapt the bottom region's width/layout while
 	 *  expanded (wide content; question/answers side by side). Default true. */
 	adaptiveQuestions?: boolean;
+	/** Practice: sending on an active problem folds its dock to the bar so the
+	 *  reply can be read. Default true. */
+	foldPracticeOnSend?: boolean;
+	/** Practice: a dock folded by a send opens again when the agent's reply
+	 *  ends. Default false (the learner opens it: scroll back to the bottom, or the bar). */
+	reopenPracticeAfterReply?: boolean;
+	/** Practice: the send carries the problem widget's answer by default when
+	 *  it is ready and differs from the last one sent; the "YOUR THINKING"
+	 *  label switches it per answer. Default true. */
+	sendWidgetWithThinking?: boolean;
 	/** Single-line monospace rows in the session sidebar. Default false. */
 	compactSessionList?: boolean;
 	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
@@ -772,6 +782,9 @@ export interface FactorySettings {
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
 		adaptiveQuestions: boolean;
+		foldPracticeOnSend: boolean;
+		reopenPracticeAfterReply: boolean;
+		sendWidgetWithThinking: boolean;
 		compactSessionList: boolean;
 		expandByDefault: Record<DisclosureKind, boolean>;
 	};
@@ -793,6 +806,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		codeLigatures: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
+		foldPracticeOnSend: true,
+		reopenPracticeAfterReply: false,
+		sendWidgetWithThinking: true,
 		compactSessionList: false,
 		expandByDefault: Object.fromEntries(
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
@@ -1049,6 +1065,12 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
 	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
 	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
+	const foldPracticeOnSend = boolOrDrop(raw.foldPracticeOnSend);
+	if (foldPracticeOnSend !== undefined) out.foldPracticeOnSend = foldPracticeOnSend;
+	const reopenPracticeAfterReply = boolOrDrop(raw.reopenPracticeAfterReply);
+	if (reopenPracticeAfterReply !== undefined) out.reopenPracticeAfterReply = reopenPracticeAfterReply;
+	const sendWidgetWithThinking = boolOrDrop(raw.sendWidgetWithThinking);
+	if (sendWidgetWithThinking !== undefined) out.sendWidgetWithThinking = sendWidgetWithThinking;
 	const compactSessionList = boolOrDrop(raw.compactSessionList);
 	if (compactSessionList !== undefined) out.compactSessionList = compactSessionList;
 	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {

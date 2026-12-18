@@ -62,27 +62,35 @@ function findMatchingTests(changedFiles) {
 			continue;
 		}
 
-		const baseName = path.basename(file).replace(/\.(ts|tsx|js|mjs|jsx|json)$/, "");
-		if (!baseName || baseName === "index" || baseName === "page" || baseName === "layout") {
-			continue;
-		}
-
-		// Direct matching by filename conventions (e.g., sidebar.test.ts, sidebar-*.test.ts, *-sidebar.test.ts)
-		for (const testFile of allTests) {
-			const testBase = path.basename(testFile);
-			if (
-				testBase === `${baseName}.test.ts` ||
-				testBase === `${baseName}.test.tsx` ||
-				testBase.startsWith(`${baseName}-`) ||
-				testBase.startsWith(`${baseName}.`) ||
-				testBase.includes(`-${baseName}.test.`)
-			) {
-				matched.add(testFile);
-			}
+		const stem = path.basename(file).replace(/\.(ts|tsx|js|mjs|jsx|json)$/, "");
+		// A folder module (dir/index.ts plus siblings, e.g. src/server/plugin-host/) is tested under the folder's name.
+		// Layer barrels (src/core/index.ts, src/server/index.ts) are not folder modules.
+		const dir = path.dirname(file);
+		const folderModule = path.dirname(dir) !== "src" && fs.existsSync(path.join(ROOT, dir, "index.ts"));
+		const names = [stem, folderModule ? path.basename(dir) : ""];
+		for (const baseName of names) {
+			if (!baseName || baseName === "index" || baseName === "page" || baseName === "layout") continue;
+			matchByName(baseName, allTests, matched);
 		}
 	}
 
 	return Array.from(matched).sort();
+}
+
+function matchByName(baseName, allTests, matched) {
+	// Direct matching by filename conventions (e.g., sidebar.test.ts, sidebar-*.test.ts, *-sidebar.test.ts)
+	for (const testFile of allTests) {
+		const testBase = path.basename(testFile);
+		if (
+			testBase === `${baseName}.test.ts` ||
+			testBase === `${baseName}.test.tsx` ||
+			testBase.startsWith(`${baseName}-`) ||
+			testBase.startsWith(`${baseName}.`) ||
+			testBase.includes(`-${baseName}.test.`)
+		) {
+			matched.add(testFile);
+		}
+	}
 }
 
 const base = resolveBase(ROOT, { tool: "test:changed" });

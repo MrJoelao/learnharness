@@ -28,7 +28,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
-	sendToUserText,
+	callProse,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
@@ -225,7 +225,7 @@ function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhV
 	if (message?.role !== "assistant") return undefined;
 	const block = message.content.at(-1);
 	const kind = !block || block.type === "thinking" ? "reasoning"
-		: block.type === "text" || sendToUserText(block) !== undefined ? "text" : undefined;
+		: block.type === "text" || callProse(block) !== undefined ? "text" : undefined;
 	if (!kind) return undefined;
 	for (let i = view.length - 1; i >= 0; i--) {
 		let candidate: string | undefined;
@@ -998,7 +998,7 @@ export class SessionModel {
 			// The practice submissions (2026-10-04): the marker lands
 			// optimistically — the card renders from its details the
 			// moment the button fires.
-			optimistic.push({ ...newThinkingMessage(input.problemCallId, input.text, input.images), id: localId() });
+			optimistic.push({ ...newThinkingMessage(input.problemCallId, input.text, input.images, input.widgetAnswer), id: localId() });
 		} else if (input.type === "next") {
 			// The move-on signal (owner round 16): the NEXT PROBLEM line
 			// renders the instant the chip/Enter fires.
