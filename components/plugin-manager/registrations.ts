@@ -1,0 +1,164 @@
+import type {
+	PluginAction, PluginFrontendContext, PluginRegisteredSidePanel, PluginSettingsRegistration, PluginTopBarMountContext, PluginView,
+} from "@/src/core";
+import { preparePluginShortcut, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor } from "../../src/core/index.ts";
+import type { RegisteredSidePanelSource, RegisteredTopBarItem } from "../plugin-manager.ts";
+import { bindPluginContentScope } from "../plugin-content-scope.ts";
+import type { SubmissionInterceptorRegistration } from "../plugin-submission-runner.ts";
+import type { Lifecycle } from "./lifecycle.ts";
+import type { ActivationOwner } from "./owner.ts";
+import { validateSettingsSchema } from "./settings-schema.ts";
+import { isValidSidePanel, validatePlacement, validateRegistration, validateTopBarItem } from "./validation.ts";
+
+type TopBarPage = Parameters<RegisteredTopBarItem["mount"]>[1];
+
+const noop = () => {};
+
+export function registerEntry<T extends PluginView | PluginAction>(owner: ActivationOwner, life: Lifecycle, map: Map<string, T>, item: T, callback: "mount" | "run") {
+	if (!owner.current(life)) return noop;
+	validateRegistration(item, callback);
+	if (map.has(item.id)) throw new Error(`Duplicate plugin registration: ${item.id}`);
+	if (callback === "run" && (item as PluginAction).shortcut !== undefined) life.shortcuts.set(item.id, preparePluginShortcut((item as PluginAction).shortcut));
+	map.set(item.id, item); owner.publish();
+	let registered = true;
+	return () => {
+		if (!registered) return;
+		registered = false;
+		if (map.get(item.id) === item) { map.delete(item.id); if (callback === "run") life.shortcuts.delete(item.id); owner.publish(); }
+	};
+}
+
+function sidePanelMounter(owner: ActivationOwner, life: Lifecycle, mount: PluginRegisteredSidePanel["mount"], current: () => boolean): RegisteredSidePanelSource["mount"] {
+	return (container, readContext, onError) => {
+		if (!current()) return noop;
+		const off = owner.mount(life.id, (child, signal) => {
+			if (!current() || signal.aborted) return;
+			const context = readContext(signal);
+			if (!context) throw new Error("Side panel view is no longer available");
+			return mount(child, context);
+		}, container, onError);
+		return off;
+	};
+}
+
+export function registerSidePanel(owner: ActivationOwner, life: Lifecycle, panel: PluginRegisteredSidePanel): ReturnType<PluginFrontendContext["registerSidePanel"]> {
+	const inert = { dispose() {} };
+	if (!owner.current(life)) return { open: () => inert, dispose() {} };
+	if (!isValidSidePanel(panel)) throw new Error("Invalid side panel registration: requires a route-safe ID, nonblank title and mount function");
+	const { id, title } = panel;
+	if (life.sidePanels.has(id)) throw new Error(`Duplicate side panel registration: ${id}`);
+	const mount = panel.mount.bind(panel);
+	const controller = new AbortController();
+	const abort = () => controller.abort();
+	life.controller.signal.addEventListener("abort", abort, { once: true });
+	const current = () => owner.current(life) && !controller.signal.aborted && life.sidePanels.get(id) === source;
+	const source: RegisteredSidePanelSource = Object.freeze({ pluginId: life.id, id, title, signal: controller.signal, mount: sidePanelMounter(owner, life, mount, current) });
+	life.sidePanels.set(id, source); owner.publish();
+	return {
+		open: target => {
+			if (!current()) return inert;
+			if (!owner.host.openRegisteredSidePanel) throw new Error("Registered side panel host is unavailable");
+			return owner.host.openRegisteredSidePanel(source, target);
+		},
+		dispose: () => {
+			if (!current()) return;
+			life.sidePanels.delete(id); controller.abort();
+			life.controller.signal.removeEventListener("abort", abort);
+			owner.host.pruneSidePanelIntents?.((pluginId, panelId) => pluginId !== life.id || panelId !== id);
+			owner.publish();
+		},
+	};
+}
+
+export function placeAction(owner: ActivationOwner, life: Lifecycle, placement: Parameters<PluginFrontendContext["placeAction"]>[0]) {
+	if (!owner.current(life)) return noop;
+	validatePlacement(placement, life.actions);
+	if (life.placements.has(placement.id)) throw new Error(`Duplicate plugin placement: ${placement.id}`);
+	const owned = Object.freeze({ ...placement, ...(placement.location === "top-bar" ? {
+		...(placement.sessions ? { sessions: [...placement.sessions] } : {}), ...(placement.views ? { views: [...placement.views] } : {}),
+	} : {}) });
+	life.placements.set(owned.id, owned); owner.publish();
+	return () => { if (life.placements.get(owned.id) === owned) { life.placements.delete(owned.id); owner.publish(); } };
+}
+
+function topBarMounter(owner: ActivationOwner, life: Lifecycle, mount: (container: HTMLElement, context: PluginTopBarMountContext) => ReturnType<PluginView["mount"]>, mounts: Set<() => void>, current: () => boolean): RegisteredTopBarItem["mount"] {
+	return (container, page: TopBarPage, readContext, onError) => {
+		if (!current() || page.signal.aborted) return noop;
+		const off = owner.mount(life.id, (child, signal) => {
+			if (!current() || signal.aborted || page.signal.aborted) return;
+			const unbind = bindPluginContentScope(child, signal);
+			signal.addEventListener("abort", unbind, { once: true });
+			return mount(child, Object.freeze({ signal, surfaceTarget: page.target,
+				readContext: () => !signal.aborted && !page.signal.aborted && current() ? readContext() : undefined }));
+		}, container, onError);
+		const release = () => { mounts.delete(release); page.signal.removeEventListener("abort", release); off(); };
+		mounts.add(release);
+		page.signal.addEventListener("abort", release, { once: true });
+		return release;
+	};
+}
+
+export function registerTopBarItem(owner: ActivationOwner, life: Lifecycle, item: Parameters<PluginFrontendContext["registerTopBarItem"]>[0]) {
+	if (!owner.current(life)) return noop;
+	validateTopBarItem(item);
+	const { id, label, width } = item;
+	if (life.topBarItems.has(id)) throw new Error(`Duplicate top-bar item: ${id}`);
+	const mount = item.mount.bind(item);
+	const mounts = new Set<() => void>();
+	const current = () => owner.current(life) && life.topBarItems.get(id) === source;
+	const source: RegisteredTopBarItem = Object.freeze({ pluginId: life.id, key: `${life.id}/${id}`, label, width,
+		sessions: Object.freeze([...(item.sessions ?? [])]), views: Object.freeze([...(item.views ?? [])]),
+		mount: topBarMounter(owner, life, mount, mounts, current),
+	});
+	life.topBarItems.set(id, source); owner.publish();
+	return () => {
+		if (life.topBarItems.get(id) !== source) return;
+		life.topBarItems.delete(id);
+		for (const off of [...mounts]) off();
+		owner.publish();
+	};
+}
+
+export function registerSubmissionInterceptor(owner: ActivationOwner, life: Lifecycle, pluginName: string, definition: PluginSubmissionInterceptor) {
+	if (!owner.current(life)) return noop;
+	const validated = preparePluginSubmissionInterceptor(definition);
+	const interceptor = Object.freeze({ ...validated, intercept: definition.intercept.bind(definition), ...(definition.hasPendingInput ? { hasPendingInput: definition.hasPendingInput.bind(definition) } : {}) });
+	if (life.submissionInterceptors.has(interceptor.id)) throw new Error(`Duplicate submission interceptor: ${interceptor.id}`);
+	const controller = new AbortController();
+	const abort = () => controller.abort();
+	life.controller.signal.addEventListener("abort", abort, { once: true });
+	const registration: SubmissionInterceptorRegistration = Object.freeze({ pluginId: life.id, pluginName, interceptor, signal: controller.signal,
+		isCurrent: () => owner.current(life) && life.submissionInterceptors.get(interceptor.id) === registration,
+		report: (error: unknown) => owner.report(life, error),
+	});
+	life.submissionInterceptors.set(interceptor.id, registration); owner.publish();
+	return () => {
+		if (life.submissionInterceptors.get(interceptor.id) !== registration) return;
+		life.submissionInterceptors.delete(interceptor.id); controller.abort();
+		life.controller.signal.removeEventListener("abort", abort); owner.publish();
+	};
+}
+
+export function registerSettings(owner: ActivationOwner, life: Lifecycle, settings: PluginSettingsRegistration): (() => void) | { update(next: Partial<import("@/src/core").PluginSettingsSchema>): void; dispose(): void } {
+	if (!owner.current(life)) return typeof settings === "function" ? noop : { update() {}, dispose() {} };
+	if (typeof settings !== "function") validateSettingsSchema(settings);
+	if (life.settings) throw new Error("Plugin settings are already registered");
+	let owned = settings;
+	life.settings = owned; owner.publish();
+	let registered = true;
+	const dispose = () => {
+		if (!registered) return;
+		registered = false;
+		if (life.settings === owned) { life.settings = undefined; owner.publish(); }
+	};
+	if (typeof settings === "function") return dispose;
+	return {
+		update: (next: Partial<import("@/src/core").PluginSettingsSchema>) => {
+			if (!registered || !owner.current(life) || life.settings !== owned) return;
+			const schema = { ...owned, ...next };
+			validateSettingsSchema(schema);
+			owned = schema; life.settings = schema; owner.publish();
+		},
+		dispose,
+	};
+}

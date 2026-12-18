@@ -176,4 +176,14 @@ describe("disableAndUninstall", () => {
 		assert.deepEqual(mutating().map(r => r.method), ["PUT"]);
 		assert.deepEqual(manager.getSnapshot().catalogOperation, { id: "fixture", phase: "error", message: "Could not uninstall Fixture: sleep exploded." });
 	});
+
+	it("dispatches the DELETE for an already disabled plugin before a dispose that follows immediately", async () => {
+		const { manager, requests } = await setup(false);
+		const before = requests.length;
+		const uninstall = manager.disableAndUninstall(manager.getSnapshot().plugins[0]!.info);
+		const sentBeforeDispose = requests.slice(before).map(r => r.method);
+		void manager.dispose();
+		await uninstall;
+		assert.deepEqual(sentBeforeDispose, ["DELETE"]);
+	});
 });
