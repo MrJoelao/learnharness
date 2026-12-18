@@ -1169,13 +1169,15 @@ readonly __brand: "WidgetId";
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
 One inline widget's build state. Times are ISO strings. `retries` counts
-the learner's Retry builds (absent = 0).
+the learner's Retry builds (absent = 0). `baseId` is the earlier widget a
+`from_previous` spec builds from (set when that widget was ready).
 
 ```ts
 export type WidgetRecord = {
     id: WidgetId;
     specText: string;
     retries?: number;
+    baseId?: WidgetId;
 } & ({
     status: "building";
     attempt: number;
@@ -1200,6 +1202,7 @@ export type WidgetRecord = {
 - [id](#widgetrecord-id)
 - [specText](#widgetrecord-spectext)
 - [retries](#widgetrecord-retries)
+- [baseId](#widgetrecord-baseid)
 - [status](#widgetrecord-status) — 3 signatures/variants
 - [attempt](#widgetrecord-attempt)
 - [startedAt](#widgetrecord-startedat)
@@ -1226,6 +1229,12 @@ specText: string;
 
 ```ts
 retries?: number;
+```
+
+### WidgetRecord baseId
+
+```ts
+baseId?: WidgetId;
 ```
 
 ### WidgetRecord status

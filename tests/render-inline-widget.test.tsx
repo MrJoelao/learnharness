@@ -477,6 +477,7 @@ describe("client and server widget ids", () => {
 		const stored: string[] = [];
 		const service = createWidgetService({
 			chatStore: {
+				getChat: () => null,
 				getWidget: () => null,
 				putWidget: (_chatId, widget) => stored.push(widget.id) > 0,
 				listWidgets: () => [],

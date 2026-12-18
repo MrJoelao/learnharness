@@ -271,6 +271,85 @@ describe("widget endpoints", () => {
 	});
 });
 
+describe("from_previous widgets", () => {
+	const FIRST = JSON.stringify({ title: "First", description: "The first one." });
+	const NEXT = JSON.stringify({ title: "Next", description: "The next one.", from_previous: true });
+	const EARLIER = TIMESTAMP - 1000;
+
+	/** Persist an earlier assistant message holding `spec`, and its widget record. */
+	async function earlierWidget(chatId: string, status: "ready" | "building" | "failed") {
+		const message = { ...assistant(fenced(FIRST)), timestamp: EARLIER, id: "earlier" };
+		chatStore.saveMessages(chatId, [message]);
+		const id = await widgetIdOf({ chatId, messageTimestamp: EARLIER, index: 0, specText: FIRST });
+		const base = { id, specText: FIRST };
+		chatStore.putWidget(chatId, status === "ready" ? { ...base, status, html: "<p>first</p>", builtAt: "t", repairs: 0 }
+			: status === "building" ? { ...base, status, attempt: 1, startedAt: "t" }
+			: { ...base, status, error: "x", kind: "build", failedAt: "t" });
+		return id;
+	}
+
+	it("builds from the ready widget earlier in the same message", async () => {
+		const chatId = newChat();
+		service.observe(chatId, end(`${fenced(FIRST)}\n${fenced(NEXT)}`));
+		await service.idle();
+		assert.equal(builds.length, 2);
+		assert.equal(builds[0]?.input.base, undefined);
+		assert.equal(builds[1]?.input.base?.spec.title, "First");
+		assert.equal(builds[1]?.input.base?.html, "<!doctype html><p>ok</p>");
+		const record = chatStore.getWidget(chatId, await idOf(chatId, NEXT, 1));
+		assert.equal(record?.baseId, await idOf(chatId, FIRST, 0));
+	});
+
+	it("builds from the last widget of an earlier message", async () => {
+		const chatId = newChat();
+		const baseId = await earlierWidget(chatId, "ready");
+		service.observe(chatId, end(fenced(NEXT)));
+		await service.idle();
+		assert.equal(builds[0]?.input.base?.spec.title, "First");
+		assert.equal(builds[0]?.input.base?.html, "<p>first</p>");
+		assert.equal(builds[0]?.input.spec.title, "Next");
+		assert.equal(chatStore.getWidget(chatId, await idOf(chatId, NEXT))?.baseId, baseId);
+	});
+
+	it("builds from scratch when the earlier widget is building or failed", async () => {
+		for (const status of ["building", "failed"] as const) {
+			const chatId = newChat();
+			await earlierWidget(chatId, status);
+			builds = [];
+			service.observe(chatId, end(fenced(NEXT)));
+			await service.idle();
+			assert.equal(builds[0]?.input.base, undefined, status);
+			assert.equal(chatStore.getWidget(chatId, await idOf(chatId, NEXT))?.baseId, undefined, status);
+		}
+	});
+
+	it("builds from scratch when it is the first widget of the chat", async () => {
+		const chatId = newChat();
+		service.observe(chatId, end(fenced(NEXT)));
+		await service.idle();
+		assert.equal(builds[0]?.input.base, undefined);
+	});
+
+	it("retry reuses the stored base; repair never passes one", async () => {
+		const chatId = newChat();
+		await earlierWidget(chatId, "ready");
+		outcome = async () => ({ ok: false, error: "first try" });
+		service.observe(chatId, end(fenced(NEXT)));
+		await service.idle();
+		const id = await idOf(chatId, NEXT);
+		outcome = async () => ({ ok: true, html: "<p>v2</p>" });
+		builds = [];
+		assert.equal((await routes.retry(post(), ctx(chatId, id))).status, 200);
+		await service.idle();
+		assert.equal(builds[0]?.input.base?.spec.title, "First");
+		builds = [];
+		assert.equal((await routes.repair(post({ error: "boom" }), ctx(chatId, id))).status, 200);
+		await service.idle();
+		assert.equal(builds[0]?.input.repair?.error, "boom");
+		assert.equal(builds[0]?.input.base, undefined);
+	});
+});
+
 describe("widget previews", () => {
 	it("exposes a preview during verification, withdraws it, and persists the final revision", async () => {
 		const entered = Promise.withResolvers<(html: string | null) => void>();

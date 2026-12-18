@@ -40,6 +40,7 @@ const widgetSpecSchema = z.object({
 	steps: z.array(z.object({ title: z.string(), state: z.unknown().optional() })).optional(),
 	controls: z.array(z.string()).optional(),
 	interactions: z.array(z.string()).optional(),
+	from_previous: z.boolean().optional(),
 });
 
 export type WidgetSpec = z.infer<typeof widgetSpecSchema>;
@@ -68,6 +69,7 @@ const widgetIdentity = {
 	id: z.custom<WidgetId>(value => typeof value === "string" && isWidgetId(value)),
 	specText: z.string(),
 	retries: z.number().optional(),
+	baseId: z.custom<WidgetId>(value => typeof value === "string" && isWidgetId(value)).optional(),
 };
 
 const widgetPreviewSchema = z.object({ html: z.string(), builtAt: z.string() });

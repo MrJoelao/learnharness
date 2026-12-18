@@ -71,8 +71,9 @@ export interface ChatRecord {
 export type WidgetId = string & { readonly __brand: "WidgetId" };
 
 /** One inline widget's build state. Times are ISO strings. `retries` counts
- * the learner's Retry builds (absent = 0). */
-export type WidgetRecord = { id: WidgetId; specText: string; retries?: number } & (
+ * the learner's Retry builds (absent = 0). `baseId` is the earlier widget a
+ * `from_previous` spec builds from (set when that widget was ready). */
+export type WidgetRecord = { id: WidgetId; specText: string; retries?: number; baseId?: WidgetId } & (
 	| { status: "building"; attempt: number; startedAt: string }
 	| { status: "ready"; html: string; builtAt: string; repairs: number }
 	| { status: "failed"; error: string; kind: "invalid_spec" | "build" | "runtime"; failedAt: string }

@@ -33,6 +33,7 @@ import {
 	utf8Bytes,
 	widgetId,
 	type WidgetPreview,
+	type WidgetSpec,
 	type WidgetViewRecord,
 } from "../core/widgets.ts";
 import type { WidgetBuilderInput, WidgetBuildResult } from "../agent/subagents/widget-builder.ts";
@@ -49,7 +50,7 @@ export const MAX_QUEUED_BUILDS = 20;
 export const BUILD_TIMEOUT_MS = 5 * 60_000;
 
 export interface WidgetServiceDeps {
-	chatStore: Pick<ChatStore, "getWidget" | "putWidget" | "listWidgets">;
+	chatStore: Pick<ChatStore, "getChat" | "getWidget" | "putWidget" | "listWidgets">;
 	build: (chatId: string, input: WidgetBuilderInput, abortSignal: AbortSignal, onPreview: (html: string | null) => void) => Promise<WidgetBuildResult>;
 	/** Test seam; production uses BUILD_TIMEOUT_MS. */
 	buildTimeoutMs?: number;
@@ -78,7 +79,7 @@ export interface WidgetService {
 }
 
 /** The fields every state of one widget keeps. */
-type WidgetIdentity = Pick<WidgetRecord, "id" | "specText" | "retries">;
+type WidgetIdentity = Pick<WidgetRecord, "id" | "specText" | "retries" | "baseId">;
 
 interface BuildJob {
 	chatId: string;
@@ -88,7 +89,7 @@ interface BuildJob {
 
 const now = () => new Date().toISOString();
 
-const identity = ({ id, specText, retries }: WidgetIdentity): WidgetIdentity => ({ id, specText, ...(retries ? { retries } : {}) });
+const identity = ({ id, specText, retries, baseId }: WidgetIdentity): WidgetIdentity => ({ id, specText, ...(retries ? { retries } : {}), ...(baseId ? { baseId } : {}) });
 
 export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	const { chatStore } = deps;
@@ -150,6 +151,14 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		}
 	}
 
+	/** The earlier widget a from_previous build starts from, while it is ready. */
+	function readyBase(chatId: string, baseId: WidgetId | undefined): { spec: WidgetSpec; html: string } | null {
+		const record = baseId ? chatStore.getWidget(chatId, baseId) : null;
+		if (record?.status !== "ready") return null;
+		const parsed = parseWidgetSpec(record.specText);
+		return parsed.ok ? { spec: parsed.spec, html: record.html } : null;
+	}
+
 	async function runBuild({ chatId, widget, repair }: BuildJob): Promise<void> {
 		await slot();
 		const onPreview = (html: string | null) => {
@@ -164,9 +173,11 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		let result: WidgetBuildResult;
 		try {
 			const parsed = parseWidgetSpec(widget.specText);
+			const base = repair ? null : readyBase(chatId, widget.baseId);
 			result = parsed.ok
 				? await buildWithTimeout(chatId, {
 					spec: parsed.spec,
+					...(base ? { base } : {}),
 					...(repair ? { repair: { previousHtml: repair.previousHtml, error: repair.error } } : {}),
 				}, onPreview)
 				: { ok: false, error: parsed.error };
@@ -201,7 +212,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record;
 	}
 
-	function admit(chatId: string, id: WidgetId, specText: string, index: number): void {
+	function admit(chatId: string, id: WidgetId, specText: string, index: number, baseId?: WidgetId): void {
 		if (inFlight.has(id) || chatStore.getWidget(chatId, id)) return;
 		if (index >= MAX_WIDGETS_PER_MESSAGE) {
 			fail(chatId, { id, specText }, "invalid_spec", "too many widgets in one reply");
@@ -212,7 +223,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			fail(chatId, { id, specText }, "invalid_spec", parsed.error);
 			return;
 		}
-		start(chatId, { id, specText }, 1);
+		start(chatId, { id, specText, ...(baseId ? { baseId } : {}) }, 1);
 	}
 
 	async function scan(chatId: string, message: { timestamp: number; content: unknown }): Promise<void> {
@@ -225,8 +236,29 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			if (handled.has(fenceKey)) continue;
 			handled.add(fenceKey);
 			const id = await widgetId({ chatId, messageTimestamp: message.timestamp, index: fence.index, specText: fence.specText });
-			admit(chatId, id, fence.specText, fence.index);
+			admit(chatId, id, fence.specText, fence.index, await previousReadyId(chatId, message, fence));
 		}
+	}
+
+	/** For a from_previous fence: the id of the widget fence just before it in
+	 * the chat (same message, else the stored earlier messages), if ready now. */
+	async function previousReadyId(chatId: string, message: { timestamp: number; content: unknown }, fence: { index: number; specText: string }): Promise<WidgetId | undefined> {
+		const parsed = parseWidgetSpec(fence.specText);
+		if (!parsed.ok || !parsed.spec.from_previous) return undefined;
+		const sources: Array<{ timestamp: number; content: unknown }> = [];
+		for (const stored of chatStore.getChat(chatId)?.messages ?? []) {
+			if (stored.role === "assistant" && stored.timestamp === message.timestamp) break;
+			if (stored.role === "assistant") sources.push({ timestamp: stored.timestamp, content: stored.content });
+		}
+		sources.push(message);
+		for (const source of sources.reverse()) {
+			const earlier = messageWidgetFences(source.content).filter((f) => f.closed && (source !== message || f.index < fence.index));
+			const last = earlier.at(-1);
+			if (!last) continue;
+			const id = await widgetId({ chatId, messageTimestamp: source.timestamp, index: last.index, specText: last.specText });
+			return chatStore.getWidget(chatId, id)?.status === "ready" ? id : undefined;
+		}
+		return undefined;
 	}
 
 	/** Re-scan only when a fence could have closed: a delta with a backtick,

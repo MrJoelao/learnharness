@@ -10,6 +10,7 @@ A widget is a fenced block in your message prose with the info string exactly `w
 - `steps`: `[{ "title", "state" }]` — `title` is a few words at most; each `state` a full snapshot with concrete data to draw or highlight, never a diff. No prose in the spec: all explanation goes in your reply around the block, which may refer to steps by number ("at step 3 …").
 - `controls`: strings such as `prev`, `next`, `play_pause`, `reset`, `slider`.
 - `interactions`: strings such as `hover_tooltip`, `click_node`, `drag`.
+- `from_previous`: true when this widget is the same kind as the previous one in the chat (for example the next exercise of a series with new data), so it is built by editing that one. The spec must still be complete on its own.
 
 Never put HTML, CSS or JavaScript in it.
 
