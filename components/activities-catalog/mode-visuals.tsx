@@ -37,10 +37,10 @@ export function getModeIcon(iconName?: string) {
 	return (iconName !== undefined && MODE_ICONS.get(iconName)) || LayoutGridIcon;
 }
 
-const DIFFICULTY_LEVELS: Record<string, number> = { advanced: 3, intermediate: 2 };
+const DIFFICULTY_LEVELS = new Map([["advanced", 3], ["intermediate", 2]]);
 
 export function DifficultyDots({ difficulty }: { difficulty?: string }) {
-	const level = (difficulty !== undefined && DIFFICULTY_LEVELS[difficulty]) || 1;
+	const level = (difficulty !== undefined && DIFFICULTY_LEVELS.get(difficulty)) || 1;
 	return (
 		<span className="inline-flex items-center gap-0.5" aria-hidden="true">
 			{[1, 2, 3].map(dot => (

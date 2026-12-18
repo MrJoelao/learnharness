@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { ArrowRightIcon, BookOpenIcon, Loader2Icon } from "lucide-react";
 
-/** Clickable, keyboard-activatable card frame; clicks that land on a nested button are ignored. */
+/** Clickable, keyboard-activatable card frame; clicks and keys that land on a nested button are left to it. */
 export function CardShell({
 	onOpen,
 	stateClassName,
@@ -31,7 +31,7 @@ export function CardShell({
 				onOpen();
 			}}
 			onKeyDown={(e) => {
-				if (e.key === "Enter" || e.key === " ") {
+				if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 					e.preventDefault();
 					onOpen();
 				}
