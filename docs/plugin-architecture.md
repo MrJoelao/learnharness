@@ -34,7 +34,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Workspace metadata and plugin state | `src/server/workspaces.ts`, `src/store/workspaces.ts`, `src/store/plugin-workspace-state.ts` |
 | Plugin page sidebar entries | `src/core/plugin-pages.ts`, `src/server/plugin-pages.ts`, `src/store/plugin-pages.ts`, `components/plugin-pages-client.ts`, `plugin-page-row.tsx` |
 | Data/model adapters | `src/server/plugin-learning.ts`, `plugin-inference.ts` |
-| Persistent conversations/tasks | `src/agent/plugin-agents.ts`, `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts` |
+| Persistent conversations/tasks | `src/agent/plugin-agents.ts` (parts in `src/agent/plugin-agents/`), `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts` |
 | Background result delivery/activity | `src/server/plugin-background-tools.ts`, `plugin-worker-activity.ts` and existing host jobs/steers |
 | Agent tool contributions | Native agent composition plus `src/agent/plugin-question-tools.ts`, `plugin-problem-tools.ts` |
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
