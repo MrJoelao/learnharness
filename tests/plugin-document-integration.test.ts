@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { it, type TestContext } from "node:test";
 import { PluginFrontendManager } from "../components/plugin-manager.ts";
 import type { PluginFrontendContext } from "../src/core/plugins.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 import { createPluginDocumentRoute, createPluginTransport } from "../src/server/plugin-transport.ts";
 import { createPluginDocumentConverter } from "../src/server/plugin-documents.ts";
 import { convertPdf } from "../src/agent/subagents/pdf-ops.ts";

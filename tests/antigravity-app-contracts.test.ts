@@ -9,7 +9,7 @@ import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import type { PluginAgentSnapshot } from "../src/core/plugin-agents.ts";
-import type { PluginHostDependencies } from "../src/server/plugin-host.ts";
+import type { PluginHostDependencies } from "../src/server/plugin-host/index.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-app-contracts-"));
 process.env.LH_DATA_DIR = scratch;
@@ -25,7 +25,7 @@ const { createPluginAgentRecordStore } = await import("../src/store/plugin-agent
 const { createPluginTaskRecordStore } = await import("../src/store/plugin-task-records.ts");
 const { streamSideAnswer } = await import("../src/agent/side-chat.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
-const { createPluginHost } = await import("../src/server/plugin-host.ts");
+const { createPluginHost } = await import("../src/server/plugin-host/index.ts");
 const { ensureCompacted, kickCompaction } = await import("../src/server/compaction.ts");
 const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot, verifyAcpResumePrefix } = await import("../src/agent/antigravity/acp-agent.ts");

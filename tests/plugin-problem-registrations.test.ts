@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { Type } from "typebox";
 import type { PluginBackendContext } from "../src/core/plugins.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 import { pluginProblemTools } from "../src/agent/plugin-problem-tools.ts";
 import { problemTool, concludeTool } from "../src/agent/tools/practice.ts";
 import { activeProblemOf, type LhMessage } from "../src/core/native-messages.ts";

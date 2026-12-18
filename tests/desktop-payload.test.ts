@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 import { createPluginSmokeFixture } from "../scripts/smoke-plugin-runtime.mjs";
 import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixture.ts";
 
