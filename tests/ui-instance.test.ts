@@ -69,7 +69,8 @@ test("resolveScratch refuses dirs that are not lh-run.* children of the tmp dir"
 	}
 });
 
-test("seedProfile: empty is a no-op, demo fails clearly until implemented", async () => {
+test("seedProfile: empty is a no-op and demo seeds data", async () => {
 	await seedProfile("empty", tmp);
-	await assert.rejects(seedProfile("demo", tmp), /not implemented yet/);
+	await seedProfile("demo", tmp);
+	assert.ok(fs.existsSync(path.join(tmp, "chats")));
 });
