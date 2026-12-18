@@ -53,7 +53,8 @@ function historyEntry(message: AgentMessage, prepared?: PreparedInput): object |
 function omitInlineImage(_key: string, value: unknown): unknown {
 	// Tool arguments can contain native image blocks too. Do not copy their
 	// bytes (or trust their MIME label) into the historical context.
-	if (value !== null && typeof value === "object" && "type" in value && value.type === "image" && "data" in value && typeof value.data === "string") return IMAGE_OMITTED;
+	const isImageBlock = value !== null && typeof value === "object" && "type" in value && value.type === "image";
+	if (isImageBlock && "data" in value && typeof value.data === "string") return IMAGE_OMITTED;
 	return value;
 }
 
@@ -203,7 +204,7 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 	const summaryMarker = active && (cut > 0 || (cut === 0 && !history.includes(active))) ? active : null;
 	const messages = history.slice(Math.max(0, cut)).filter(message =>
 		message.role !== "system" &&
-		(message.role !== "assistant" || (message.stopReason !== "aborted" && message.stopReason !== "error")) &&
+		(message.role !== "assistant" || !["aborted", "error"].includes(message.stopReason)) &&
 		(!summaryMarker || message.role !== "custom" || message.customType !== "compaction"));
 
 	// Every host uses the same priority: exact pending call/validated batch

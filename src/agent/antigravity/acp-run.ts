@@ -82,18 +82,17 @@ export function isLearnHarnessPermissionRequest(params: Record<string, unknown>,
 }
 
 function validResumeResponse(value: unknown, sessionId: string): value is Record<string, unknown> {
-	if (!isRecord(value)) return false;
 	// ACP resume succeeds with a result object, optional session config and
 	// metadata. The ID is implicit; if supplied it must agree with the request.
-	for (const [key, entry] of Object.entries(value)) {
+	const validField = (key: string, entry: unknown): boolean => {
 		switch (key) {
-			case "sessionId": if (entry !== sessionId) return false; break;
-			case "configOptions": if (!Array.isArray(entry) || !entry.every(isRecord)) return false; break;
-			case "models": case "modes": case "_meta": if (!isRecord(entry)) return false; break;
+			case "sessionId": return entry === sessionId;
+			case "configOptions": return Array.isArray(entry) && entry.every(isRecord);
+			case "models": case "modes": case "_meta": return isRecord(entry);
 			default: return false;
 		}
-	}
-	return true;
+	};
+	return isRecord(value) && Object.entries(value).every(([key, entry]) => validField(key, entry));
 }
 
 const drain = (queue: AgentMessage[], mode: "all" | "one-at-a-time") => queue.splice(0, mode === "all" ? queue.length : 1);
@@ -290,7 +289,9 @@ export class AcpRun {
 	}
 
 	private readonly scheduleSteer = () => {
-		if (!this.latest || !this.steering.length || this.steeringTask || this.inTool || this.appStopped || this.terminal || this.signal.aborted) return;
+		const busy = this.steeringTask || this.inTool || this.appStopped;
+		const blocked = busy || this.terminal || this.signal.aborted;
+		if (!this.latest || !this.steering.length || blocked) return;
 		this.steeringTask = this.serialize(async () => {
 			if (this.appStopped || this.terminal || this.signal.aborted || this.inTool) return;
 			if (this.current) {
@@ -423,7 +424,9 @@ export class AcpRun {
 
 	private handlePermissionRequest(params: Record<string, unknown>, tools: AgentState["tools"]) {
 		if (this.dispatched && params.sessionId === this.live?.sessionId) this.actionDiagnostics?.observe(params.toolCall);
-		return !!this.live && this.dispatched && !this.terminal && !this.uncertain && !this.appStopped && !this.signal.aborted && params.sessionId === this.live.sessionId && isLearnHarnessPermissionRequest(params, tools);
+		const turnOpen = !this.terminal && !this.uncertain && !this.appStopped && !this.signal.aborted;
+		const ready = this.dispatched && turnOpen && params.sessionId === this.live?.sessionId;
+		return !!this.live && ready && isLearnHarnessPermissionRequest(params, tools);
 	}
 
 	private handleSessionUpdate(update: AcpSessionUpdate, sessionId?: string) {
@@ -448,8 +451,8 @@ export class AcpRun {
 		if (this.appStopped && update.sessionUpdate === "tool_call") this.lateWork = true;
 		const text = readChunkText(update);
 		if (text === undefined) return;
-		if (this.appStopped) { this.lateWork = true; return; }
-		if (this.signal.aborted) return;
+		if (this.appStopped) this.lateWork = true;
+		if (this.appStopped || this.signal.aborted) return;
 		const accept = () => {
 			void this.serialize(() => this.applyChunk(update, text)).catch(() => {});
 		};
@@ -534,7 +537,8 @@ export class AcpRun {
 					else this.lateWork = true; // No unproven external-input resume.
 				}
 				if (annotatedNames.includes(toolCall.name)) {
-					if (proof && resultDigest && result.terminate === true && sameExternalInput(message, proof.occurrence) && sameExternalInput(finalExternalCall(canonicalMessages(this.state.messages).slice(0, -1), annotatedNames), proof.occurrence) && hash(message) === resultDigest) this.annotatedAck = { proof, resultDigest };
+					const provenAck = proof && resultDigest && result.terminate === true && sameExternalInput(message, proof.occurrence);
+					if (provenAck && sameExternalInput(finalExternalCall(canonicalMessages(this.state.messages).slice(0, -1), annotatedNames), proof.occurrence) && hash(message) === resultDigest) this.annotatedAck = { proof, resultDigest };
 					else this.lateWork = true; // Never omit a lookalike or unproven ACK.
 				}
 				return true;
@@ -574,7 +578,9 @@ export class AcpRun {
 		const canonical = canonicalMessages(this.state.messages);
 		const handoff = this.opts.historyHandoff;
 		const { chatId } = this.opts;
-		if (handoff && (!chatId || !this.opts.invalidateResume || !Number.isSafeInteger(handoff.inputStart) || handoff.inputStart < 0 || handoff.inputStart > canonical.length)) throw new Error("Antigravity history handoff requires a durable owner and exact input boundary");
+		const durableOwnerMissing = !chatId || !this.opts.invalidateResume;
+		const inputBoundaryInvalid = handoff && (!Number.isSafeInteger(handoff.inputStart) || handoff.inputStart < 0 || handoff.inputStart > canonical.length);
+		if (handoff && (durableOwnerMissing || inputBoundaryInvalid)) throw new Error("Antigravity history handoff requires a durable owner and exact input boundary");
 		return { config, annotatedNames, promptContext: { canonical, tools, externalNames, opts: this.opts, chatId, handoff } };
 	}
 
@@ -707,7 +713,11 @@ export class AcpRun {
 			const requireSynchronizedEnd = () => {
 				if (!chatId) return;
 				if (this.signal.aborted) { this.uncertain = true; throw new Error("Request was aborted"); }
-				if (!successfulNativeEnd || !closeAcknowledged || this.uncertain || this.lateWork || this.updateError || live?.invalidated || liveChatSessions.get(chatId) !== live || (this.appStopped && result?.stopReason !== "cancelled" && result?.stopReason !== "end_turn")) {
+				const unacknowledged = !successfulNativeEnd || !closeAcknowledged;
+				const failedWork = this.uncertain || this.lateWork || this.updateError;
+				const unsynchronized = unacknowledged || failedWork || live?.invalidated;
+				const stoppedOutOfTurn = this.appStopped && result?.stopReason !== "cancelled" && result?.stopReason !== "end_turn";
+				if (unsynchronized || liveChatSessions.get(chatId) !== live || stoppedOutOfTurn) {
 					this.uncertain = true;
 					throw new Error(UNSYNCHRONIZED_END);
 				}
@@ -718,7 +728,10 @@ export class AcpRun {
 			if (reason === "stop") requireSynchronizedEnd();
 			const silentReply = reason === "stop" && this.opts.requireVisibleReply && !this.toolStarts && ![...this.state.messages.slice(this.initialCount), this.current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
 			if (silentReply) reason = "error";
-			if (silentReply || this.current || !this.state.messages.slice(this.initialCount).some(message => message.role === "assistant") || (!this.appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
+			const noAssistantOutput = !this.state.messages.slice(this.initialCount).some(message => message.role === "assistant");
+			const failedReason = !this.appStopped && (reason === "error" || reason === "aborted" || reason === "length");
+			const silentOrEmpty = silentReply || this.current || noAssistantOutput;
+			if (silentOrEmpty || failedReason || (chatId && reason === "aborted")) {
 				await this.finishTurn(await this.flushAssistant(reason, terminalError(reason, silentReply), result?.usage));
 			} else {
 				const assistant = this.state.messages.slice(this.initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");

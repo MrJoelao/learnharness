@@ -124,22 +124,17 @@ function itemsToText(items: unknown[]): string {
 	return out;
 }
 
+const MATH_RANGES: readonly (readonly [number, number])[] = [
+	[0x2200, 0x22ff], [0x2100, 0x214f], [0x2190, 0x21ff], [0x27c0, 0x27ef],
+	[0x2980, 0x29ff], [0x2a00, 0x2aff], [0x0370, 0x03ff], [0x1d400, 0x1d7ff],
+];
+
 /** Math-flavored char fraction — the skill's heuristic, verbatim ranges. */
 function mathDensity(text: string): number {
 	let mathChars = 0;
 	for (const c of text) {
 		const code = c.codePointAt(0)!;
-		if (
-			(code >= 0x2200 && code <= 0x22ff) || // Mathematical Operators
-			(code >= 0x2100 && code <= 0x214f) || // Letterlike Symbols
-			(code >= 0x2190 && code <= 0x21ff) || // Arrows
-			(code >= 0x27c0 && code <= 0x27ef) || // Misc Mathematical Symbols-A
-			(code >= 0x2980 && code <= 0x29ff) || // Misc Mathematical Symbols-B
-			(code >= 0x2a00 && code <= 0x2aff) || // Supplemental Mathematical Operators
-			(code >= 0x0370 && code <= 0x03ff) || // Greek
-			(code >= 0x1d400 && code <= 0x1d7ff) || // Mathematical Alphanumeric Symbols
-			"∫∑∏√∂∇∞≈≠≤≥±×÷∈∉⊂⊃∪∩∧∨¬∀∃∅".includes(c)
-		) {
+		if (MATH_RANGES.some(([lo, hi]) => code >= lo && code <= hi) || "∫∑∏√∂∇∞≈≠≤≥±×÷∈∉⊂⊃∪∩∧∨¬∀∃∅".includes(c)) {
 			mathChars++;
 		}
 	}

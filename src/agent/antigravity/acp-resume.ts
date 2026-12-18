@@ -219,7 +219,8 @@ function finalAnnotatedQuestion(prefix: readonly AgentMessage[]): PluginQuestion
 	return snapshot;
 }
 export function isEmptyExternalAck(message: AgentMessage | undefined, pending: AcpPendingExternalInput): boolean {
-	return message?.role === "toolResult" && sameExternalInput(message, pending) && !message.isError && message.content.length === 0 && message.details === null;
+	const ack = message?.role === "toolResult" && sameExternalInput(message, pending);
+	return ack && !message.isError && message.content.length === 0 && message.details === null;
 }
 
 export function commitLiveAcpSession(chatId: string, messages: readonly AgentMessage[], pendingExternalInput?: AcpPendingExternalInput): AntigravityResumeReference | undefined {
@@ -286,14 +287,16 @@ export function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[],
 	let annotated: PluginQuestionSnapshot | undefined;
 	try { annotated = finalAnnotatedQuestion(prefix); } catch { return null; }
 	if (annotated) {
-		if (pendingQuestion || pendingExternalInput || declaresExternalCall || results.length !== 1 || !validAnnotatedResult(results[0] as LhMessage, annotated)) return null;
+		const unexpectedDelivery = pendingQuestion || pendingExternalInput || declaresExternalCall;
+		if (unexpectedDelivery || results.length !== 1 || !validAnnotatedResult(results[0] as LhMessage, annotated)) return null;
 		// A saved answer/cancellation can be followed by real user input or
 		// admitted host delivery markers; never forward the old synthetic ACK.
 		return hasAcpPromptContent(buildAcpPromptBlocks(delta)) ? delta : null;
 	}
 	if (pendingExternalInput || declaresExternalCall) {
 		const answer = results[0];
-		if (!pendingExternalInput || pendingQuestion || !sameExternalInput(finalExternalCall(prefix, externalNames), pendingExternalInput) || delta.length !== 1 || !answer || !sameExternalInput(answer, pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) return null;
+		const externalStale = !pendingExternalInput || pendingQuestion || !sameExternalInput(finalExternalCall(prefix, externalNames), pendingExternalInput);
+		if (externalStale || delta.length !== 1 || !answer || !sameExternalInput(answer, pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) return null;
 		return delta;
 	}
 	// A question's acknowledged MCP call was already delivered to AGY; only
@@ -301,7 +304,8 @@ export function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[],
 	if (pendingQuestion) {
 		const pending = danglingQuestionOf(withoutFailedAssistants(prefix) as LhMessage[]);
 		if (!pending || pending.toolCallId !== pendingQuestion.toolCallId || pending.tool !== pendingQuestion.tool) return null;
-		if (results.length !== 1 || !results.some(message => message.toolCallId === pending.toolCallId && message.toolName === pending.tool && !message.isError && message.details != null)) return null;
+		const answered = results.some(message => message.toolCallId === pending.toolCallId && message.toolName === pending.tool && !message.isError && message.details != null);
+		if (results.length !== 1 || !answered) return null;
 	} else if (results.length || (last?.role === "assistant" && last.stopReason === "toolUse" && last.content.some(block => block.type === "toolCall"))) return null;
 	return hasAcpPromptContent(buildAcpPromptBlocks(delta)) ? delta : null;
 }
