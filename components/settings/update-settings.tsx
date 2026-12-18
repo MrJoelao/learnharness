@@ -48,13 +48,13 @@ export function useUpdateState() {
 	return { state, failed };
 }
 
-const FIXED_UPDATE_TEXT: Partial<Record<string, string>> = {
-	checking: "Checking for updates…",
-	"up-to-date": "No newer version was found at the last check.",
-	error: UPDATE_ERROR,
-};
+const FIXED_UPDATE_TEXT = new Map<string, string>([
+	["checking", "Checking for updates…"],
+	["up-to-date", "No newer version was found at the last check."],
+	["error", UPDATE_ERROR],
+]);
 export function updateStatusText(state: UpdateState | null): string | null {
-	const fixed = FIXED_UPDATE_TEXT[state?.status ?? ""];
+	const fixed = FIXED_UPDATE_TEXT.get(state?.status ?? "");
 	if (fixed) return fixed;
 	switch (state?.status) {
 		case "downloading": return state.version ? `Downloading version ${state.version}…` : "Downloading an update…";

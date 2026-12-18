@@ -102,8 +102,7 @@ export async function chatGPTLease(scope: AdmissionScope, background: boolean): 
  if (!chatGPTScopeCurrent(scope)) throw new Error("ChatGPT catalog authority changed");
  const value = await chatGPTRequest<LeaseValue>("lease", { background, expectedAccountId: scope.accountId, expectedAuthorityRevision: scope.authorityRevision, selectedModelId: scope.selectedModelId });
  const stale = !validStamp(value) || !chatGPTScopeCurrent(scope) || value.epoch !== scope.epoch;
- const badToken = typeof value.accessToken !== "string" || !value.accessToken || value.accessToken.startsWith("sk-");
- if (stale || value.authorityRevision !== scope.authorityRevision || value.accountId !== scope.accountId || badToken) throw new Error("ChatGPT lease is stale");
+ if (stale || value.authorityRevision !== scope.authorityRevision || value.accountId !== scope.accountId || typeof value.accessToken !== "string" || !value.accessToken || value.accessToken.startsWith("sk-")) throw new Error("ChatGPT lease is stale");
  return value;
 }
 /** Safe status confirmation can establish consent-only denial, never parse error text. */

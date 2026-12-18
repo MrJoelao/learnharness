@@ -25,7 +25,10 @@ export function parseFileAccessSettings(raw: unknown): FileAccessSettingsResult 
 	const error = fileAccessError(value);
 	if (error) return { ok: false, error };
 	const folders: string[] = [];
-	for (const entry of (value.folders ?? []) as string[]) {
+	for (const entry of (value.folders ?? []) as unknown[]) {
+		if (typeof entry !== "string" || !isFileAccessFolder(entry.trim())) {
+			return { ok: false, error: "fileAccess.folders entries must be absolute paths (or start with ~/), without NUL characters" };
+		}
 		const folder = entry.trim();
 		if (!folders.includes(folder)) folders.push(folder);
 	}
@@ -36,9 +39,5 @@ function fileAccessError(value: Record<string, unknown>): string | undefined {
 	if (Object.keys(value).some((key) => key !== "restricted" && key !== "folders")) return "fileAccess contains unsupported fields";
 	if (value.restricted !== undefined && typeof value.restricted !== "boolean") return "fileAccess.restricted must be a boolean";
 	if (value.folders !== undefined && !Array.isArray(value.folders)) return "fileAccess.folders must be an array";
-	const folders = (value.folders ?? []) as unknown[];
-	if (folders.some((entry) => typeof entry !== "string" || !isFileAccessFolder(entry.trim()))) {
-		return "fileAccess.folders entries must be absolute paths (or start with ~/), without NUL characters";
-	}
 	return undefined;
 }

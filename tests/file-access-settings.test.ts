@@ -147,3 +147,11 @@ describe("settings HTTP and safe repair", () => {
 		assert.equal(resolveSourcePath(path.join(b, "notes.md")), path.join(b, "notes.md"));
 	});
 });
+
+describe("sparse folder arrays are rejected, not crashed on", () => {
+	it("returns a validation error for a hole in fileAccess.folders", async () => {
+		const { parseFileAccessSettings } = await import("../src/core/file-access.ts");
+		const result = parseFileAccessSettings({ restricted: true, folders: Array(1) });
+		assert.deepEqual(result, { ok: false, error: "fileAccess.folders entries must be absolute paths (or start with ~/), without NUL characters" });
+	});
+});

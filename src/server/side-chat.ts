@@ -222,8 +222,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				const citation = citations[0]?.citation;
 				const source = citation && record.messages.find((message) => message.id === citation.messageId && message.role === "assistant");
 				const matchesCitation = !!citation && citation.chatId === chatId && citation.text.trim() === input.quotes[index];
-				const anchored = !!source && sideSegmentId(record.messages, source.id) === target.anchor.messageId;
-				if (citations.length !== 1 || citations[0]!.source !== link || !matchesCitation || !anchored) {
+				if (citations.length !== 1 || citations[0]!.source !== link || !matchesCitation || !source || sideSegmentId(record.messages, source.id) !== target.anchor.messageId) {
 					return Response.json({ error: "The quoted source is not in this teaching segment" }, { status: 400 });
 				}
 			}
