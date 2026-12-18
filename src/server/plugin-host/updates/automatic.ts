@@ -62,7 +62,7 @@ function candidateFor(env: UpdateEnv, gate: AbortSignal, state: State, id: strin
 }
 
 function collectCandidates(env: UpdateEnv, gate: AbortSignal): Promise<Candidate[]> {
-	const { ctx, clock, automatic, stateFile, updates, updatesInFlight, failedReceiptWrites } = env;
+	const { ctx, clock, automatic, stateFile } = env;
 	return env.enqueue(async () => {
 		if (gate.aborted || ctx.disposed || !ctx.communityEnabled) return [];
 		// Reserve the cadence slot before I/O so even a storage error

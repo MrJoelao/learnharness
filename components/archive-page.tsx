@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useSafeRouter } from "@/components/use-safe-router";
 import type { ChatDirectoryItem, ChatFolder } from "@/src/core";
@@ -62,7 +62,10 @@ export function ArchivePage({
 	const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
-	const view = deriveArchiveView({ archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView });
+	const view = useMemo(
+		() => deriveArchiveView({ archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView }),
+		[archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView],
+	);
 	const { destination, selectedFolder, filteredChats, sortedArchivedFolders, sortedChildFolders, visibleFolderChats } = view;
 	const { isArchiveEmpty, isSearchEmpty, isFilterEmpty, showList } = archiveEmptiness({
 		loading,

@@ -115,7 +115,7 @@ function createBatches(rt) {
       else followTask(b, c, t);
     }
   }
-  return { finishBatch, watch, reconcile };
+  return { watch, reconcile };
 }
 
 module.exports = { createBatches, finishBatch };
