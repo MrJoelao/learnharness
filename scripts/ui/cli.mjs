@@ -69,7 +69,7 @@ async function boot(args, trap) {
 	try {
 		return await startInstance({ ...parseStartOptions(args), signal: trap.signal });
 	} catch (error) {
-		fail(trap.signal.aborted ? "interrupted during startup; cleaned up" : error.message, trap.signal.aborted ? trap.code : 1);
+		fail(trap.signal.aborted ? `interrupted during startup; ${error?.cleanupFailed ? "cleanup failed" : "cleaned up"}` : error.message, trap.signal.aborted ? trap.code : 1);
 	}
 }
 

@@ -117,19 +117,15 @@ try {
 			if (s.status() >= 400) record(r.badResponses, `${s.status()} ${s.url()}`, s.url());
 		});
 		const origin = new URL(opts.url).origin;
-		await page.setRequestInterception(true);
-		page.on("request", (q) => {
-			if (q.isNavigationRequest() && q.frame() === page.mainFrame() && new URL(q.url()).origin !== origin) {
-				r.pageErrors.push(`check: blocked navigation to ${q.url()} (leaves ${origin})`);
-				q.abort("blockedbyclient");
-			} else {
-				q.continue();
-			}
+		const leftOrigin = () => new URL(page.url()).origin !== origin;
+		page.on("framenavigated", (f) => {
+			if (f === page.mainFrame() && new URL(f.url()).origin !== origin) r.pageErrors.push(`check: navigated to ${f.url()} (leaves ${origin})`);
 		});
 		try {
 			const res = await page.goto(resolveRoute(route, opts.url).href, { waitUntil: "networkidle2", timeout: 120_000 });
 			r.status = res?.status() ?? null;
 			if (steps) await steps(page, route);
+			if (leftOrigin()) r.pageErrors.push(`check: ended on ${page.url()} (leaves ${origin})`);
 		} catch (e) {
 			r.pageErrors.push(`check: ${e?.message ?? e}`);
 		}

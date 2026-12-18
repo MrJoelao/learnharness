@@ -195,6 +195,7 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 			await stopInstance(scratch);
 		} catch (cleanupError) {
 			console.error(`cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : cleanupError}`);
+			if (error instanceof Object) Object.assign(error, { cleanupFailed: true });
 		}
 		throw error;
 	}
@@ -313,7 +314,7 @@ export function assertOwnedScratch(scratch, lock) {
  */
 export async function stopInstance(scratch) {
 	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
-	if (pid > 0 && isPidAlive(pid)) await stopGroup(pid);
+	if (pid > 0) await stopGroup(pid);
 	const nextEnv = path.join(ROOT, "next-env.d.ts");
 	const snapshot = readOrNull(path.join(scratch, "next-env.d.ts.orig"));
 	const state = {
