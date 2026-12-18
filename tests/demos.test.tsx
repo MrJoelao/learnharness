@@ -503,6 +503,40 @@ describe("widget builder (fake model + fake headless)", () => {
 		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
 	});
 
+	it("starts from an earlier widget: one edit request, no race", async () => {
+		const baseSpec = { title: "Old", description: "Old plot." };
+		const base = { spec: baseSpec, html: composeWidgetDocument(WIDGET, baseSpec) };
+		const engine = widgetEngine([fauxAssistantMessage(edit("sin(x + p)", "cos(x + p)"))]);
+		const result = await runWidgetBuilder({ spec: SPEC, base }, { engine, headless: fakeHeadless() });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET.replace("sin(x + p)", "cos(x + p)")), notes: "from previous" });
+		assert.equal(engine.prompts.length, 1);
+		assert.match(engine.prompts[0]!, /Old plot/);
+		assert.match(engine.prompts[0]!, /Plot sin\(x\)/);
+		assert.match(engine.prompts[0]!, /sin\(x \+ p\)/);
+	});
+
+	it("writes from scratch when the edits do not match, or the edited widget fails", async () => {
+		const base = { spec: { title: "Old", description: "Old plot." }, html: composed(WIDGET) };
+		const scratch = fauxAssistantMessage(WIDGET);
+		for (const [first, headless] of [
+			[fauxAssistantMessage(edit("not in the widget", "x")), fakeHeadless()],
+			[fauxAssistantMessage(edit("render(() => {})", "foo()")), fakeHeadless({ brokenWhenIncludes: "foo()" })],
+		] as const) {
+			const engine = widgetEngine([first, scratch]);
+			const result = await runWidgetBuilder({ spec: SPEC, base }, { engine, headless });
+			assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+			assert.equal(engine.prompts.length, 2);
+		}
+	});
+
+	it("ignores a base from before the kit", async () => {
+		const engine = widgetEngine([fauxAssistantMessage(WIDGET)]);
+		const base = { spec: SPEC, html: "<!doctype html><p>old</p>" };
+		const result = await runWidgetBuilder({ spec: SPEC, base }, { engine, headless: fakeHeadless() });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.doesNotMatch(engine.prompts[0]!, /Previous widget/);
+	});
+
 	it("fails honestly without a browser, and when the model writes no widget", async () => {
 		const offline = await runWidgetBuilder({ spec: SPEC }, { engine: widgetEngine([]), headless: noChromeHeadless() });
 		assert.equal(offline.ok, false);

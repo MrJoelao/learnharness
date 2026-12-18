@@ -127,3 +127,7 @@ ${fault}
 Reply only with the smallest edits that fix it, each as
 ${EDIT_FORMAT}
 or with the complete corrected widget if most of it has to change.`;
+
+export const basePrompt = () => `This earlier widget of the same lesson is the starting point for the new spec. Reply only with the smallest edits that turn it into a widget for the new spec, each as
+${EDIT_FORMAT}
+or with the complete widget if most of it has to change.`;

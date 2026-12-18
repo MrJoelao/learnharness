@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { EXERCISE } from "./widget-exercise.ts";
-import { BUILDER_PROMPT, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
+import { BUILDER_PROMPT, basePrompt, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
 import { ask, race, type Asked, type RequestOptions } from "./widget-request.ts";
 import { applyWidgetEdits, composedFragment, composeWidgetDocument, runnablePrefix, widgetFragment } from "../../core/widget-kit.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
@@ -43,6 +43,8 @@ export interface WidgetBuilderInput {
 	spec: WidgetSpec;
 	/** Repair mode: the HTML that failed at runtime and its error. */
 	repair?: { previousHtml: string; error: string };
+	/** An earlier ready widget of the same chat to start from: the builder edits it for the new spec. */
+	base?: { spec: WidgetSpec; html: string };
 }
 
 export type WidgetBuildResult = { ok: true; html: string; notes?: string } | { ok: false; error: string };
@@ -230,6 +232,29 @@ async function writeUntilDelivered(build: Build, request: string, previous: stri
 	return { ok: false, error: `the widget still fails verification after ${MAX_WRITES} attempts: ${error}` };
 }
 
+/** One attempt to edit an earlier widget into the new one; null when it did
+ *  not come out, so the caller writes from scratch. */
+async function fromBase(build: Build, base: { spec: WidgetSpec; html: string }, fragment: string): Promise<WidgetBuildResult | null> {
+	const { opts } = build;
+	opts.onActivity?.("editing the previous widget");
+	const prompt = [
+		"Previous widget spec:", JSON.stringify(base.spec, null, 1), "", "Previous widget:", fragment, "",
+		"New widget spec:", JSON.stringify(build.spec, null, 1), "", basePrompt(),
+	].join("\n");
+	try {
+		const written = await write(build, { messages: [], prompt }, fragment);
+		if (written.fragment) {
+			const delivered = await deliver(build, written.fragment, written.spoken);
+			if (delivered.ok) return { ...delivered, notes: delivered.notes ? `from previous, ${delivered.notes}` : "from previous" };
+		}
+	} catch {
+		opts.abortSignal?.throwIfAborted();
+		opts.onPreview?.(null);
+	}
+	opts.onActivity?.("previous widget did not fit: writing from scratch");
+	return null;
+}
+
 export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBuilderOptions = {}): Promise<WidgetBuildResult> {
 	const headless = opts.headless ?? getHeadless();
 	const reason = headless.unavailableReason();
@@ -239,6 +264,11 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 	const previous = input.repair ? composedFragment(input.repair.previousHtml) : null;
 	const build: Build = { spec: input.spec, headless, opts, compose: (fragment) => composeWidgetDocument(fragment, input.spec) };
 	try {
+		const start = !input.repair && input.base ? composedFragment(input.base.html) : null;
+		if (start !== null && input.base) {
+			const edited = await fromBase(build, input.base, start);
+			if (edited) return edited;
+		}
 		return await writeUntilDelivered(build, firstRequest(input, previous), previous);
 	} catch (err) {
 		opts.onPreview?.(null);
