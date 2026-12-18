@@ -61,9 +61,10 @@ function readAppearance(dataDir) {
 			// including files with a valid background but an invalid other ink.
 			// Format 1 (no `format`) and 2 are readable; anything else renders Default.
 			const format = custom?.format === undefined ? 1 : custom.format;
-			if ((format === 1 || format === 2) && typeof custom?.name === "string" && custom.name.trim() && /[a-z0-9]/i.test(custom.name.normalize("NFD")) &&
-				(custom.mode === "dark" || custom.mode === "light") && custom.colors && !Array.isArray(custom.colors) &&
-				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && (HEX.test(custom.colors[key]) || (key === "border" && format === 2 && custom.colors[key] === "auto")))) {
+			const validName = typeof custom?.name === "string" && custom.name.trim() && /[a-z0-9]/i.test(custom.name.normalize("NFD"));
+			const validColors = custom?.colors && !Array.isArray(custom.colors) &&
+				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && (HEX.test(custom.colors[key]) || (key === "border" && format === 2 && custom.colors[key] === "auto")));
+			if ((format === 1 || format === 2) && validName && (custom.mode === "dark" || custom.mode === "light") && validColors) {
 				theme = { mode: custom.mode, background: custom.colors.background };
 			}
 		} catch { /* missing/invalid selected file = Default */ }

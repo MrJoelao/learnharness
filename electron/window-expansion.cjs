@@ -3,7 +3,8 @@
 // CSS pixels, so the desktop owns conversion to native bounds and the cap.
 function expansionWidth(currentWidth, minimumCssWidth, zoomFactor, workAreaWidth, sidebarThreshold, contentWidth = currentWidth) {
 	if (minimumCssWidth === undefined) return Math.max(currentWidth, sidebarThreshold);
-	if (typeof minimumCssWidth !== "number" || !Number.isFinite(minimumCssWidth) || minimumCssWidth <= 0 || !Number.isFinite(zoomFactor) || zoomFactor <= 0 || !Number.isFinite(workAreaWidth) || workAreaWidth <= 0) return currentWidth;
+	if (typeof minimumCssWidth !== "number" || !Number.isFinite(minimumCssWidth) || minimumCssWidth <= 0) return currentWidth;
+	if (!Number.isFinite(zoomFactor) || zoomFactor <= 0 || !Number.isFinite(workAreaWidth) || workAreaWidth <= 0) return currentWidth;
 	// A BrowserWindow's outer bounds can include native frame insets; the
 	// renderer requested a viewport, not an outer window. Keep the measured
 	// inset in native DIP before clamping to the actual display work area.
