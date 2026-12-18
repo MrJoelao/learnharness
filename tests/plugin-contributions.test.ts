@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { Type } from "typebox";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 import type { PluginBackendContext, PluginInference, PluginLearningData, PluginToolContext } from "../src/core/plugins.ts";
 import type { PluginAgentService } from "../src/core/plugin-agents.ts";
 import type { PluginWorkerService } from "../src/core/plugin-workers.ts";

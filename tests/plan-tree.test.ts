@@ -328,6 +328,12 @@ describe("derivePlanStatuses (the map tracks position, not completion)", () => {
 	type QuizPart = { type: string; state: string; input: unknown; output?: unknown };
 	const msg = (...parts: QuizPart[]) => ({ parts });
 
+	it("a widget_check call positions the map like quiz and explain", () => {
+		const st = derivePlanStatuses(tree, [msg({ type: "tool-quiz", state: "output-available", input: { nodeId: "a" } }, { type: "tool-widget_check", state: "input-available", input: { nodeId: "b" } })]);
+		assert.equal(st.current, "b");
+		assert.deepEqual([...st.visited], ["a"]);
+	});
+
 	it("empty transcript → no current, nothing visited (no fallback current)", () => {
 		const st = derivePlanStatuses(tree, []);
 		assert.equal(st.current, null);

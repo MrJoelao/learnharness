@@ -44,8 +44,9 @@ export const sendToUserTool: AgentTool<typeof sendToUserInput> = {
 		"**Never rely on ordinary response text to communicate with the learner. Thinking is not delivery.**\n\n" +
 		"Put the complete message in `message`. Markdown and LaTeX are supported. " +
 		"Do not duplicate it in ordinary response text.\n\n" +
-		"Question content still belongs in the appropriate question tool; send any accompanying teaching or " +
-		"commentary through this tool before calling that tool.\n\n" +
+		"Question content still belongs in the appropriate question tool. Teaching that leads into a graded " +
+		"question (`quiz`, `explain` or `widget_check`) goes in that call's `lesson` field; other accompanying commentary goes " +
+		"through this tool before calling the question tool.\n\n" +
 		"This tool does not pause or end your turn. Continue with other tools when needed. " +
 		"After delivering your final message, end the turn without additional ordinary response text.",
 	parameters: sendToUserInput,

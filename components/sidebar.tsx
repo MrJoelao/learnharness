@@ -1,30 +1,26 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { MenuShell } from "@/components/menu-shell";
+import { useSidebarArchive, type SidebarItem } from "@/components/use-sidebar-archive";
+import { SidebarArchiveNavigation } from "@/components/sidebar-archive-navigation";
+import { SidebarContextMenus } from "@/components/sidebar-context-menus";
+import { SidebarFooter } from "@/components/sidebar-footer";
+import { useSidebarMenus } from "@/components/use-sidebar-menus";
+import { useSidebarSearch } from "@/components/use-sidebar-search";
 import { useSafeRouter } from "@/components/use-safe-router";
 import type { ThemeMode, ChatDeleteMode } from "@/src/core";
 import {
 	DumbbellIcon,
 	FolderPlusIcon,
-	GraduationCapIcon,
-	ArchiveIcon,
 	PanelLeftCloseIcon,
 	PanelLeftOpenIcon,
-	PlusIcon,
 	SearchIcon,
-	SettingsIcon,
 	XIcon,
-	FolderIcon,
-	FolderOpenIcon,
-	MoreVerticalIcon,
 	MessageSquareDotIcon,
-	LayoutGridIcon,
 } from "lucide-react";
-import { ActivitySection, useActivity } from "@/components/activity-dock";
-import { CoverageMenuBlock } from "@/components/extraction-coverage";
+import { useActivity } from "@/components/activity-dock";
 import { LhMark } from "@/components/lh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -35,26 +31,18 @@ import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { fuzzyScore } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
-	chatFolderIsEmpty,
 	type ChatListItem,
 	type ChatDirectoryItem,
 	type WorkspaceDirectoryEntry,
 	type PluginPageDirectoryEntry,
-	type DirectoryEntry,
 	type ChatFolder,
 	type ChatOrganization,
 	type ChatOrganizationAction,
 	type OrganizationActionV2 as OrganizationAction,
 	type OrganizationV2,
 	type SiblingEntry,
-	type ItemKey,
-	chatKey,
-	workspaceKey,
-	pluginPageKey,
-	folderIsEmptyV2 as folderIsEmpty,
 } from "@/src/core";
 import { DeleteSessionDialog, DeleteWorkspaceDialog, DeletePluginPageDialog } from "@/components/delete-session-dialog";
 import {
@@ -62,15 +50,13 @@ import {
 	DeleteFolderDialog,
 	OrganizationFeedbackToast,
 	computeUndoAction,
-	getSiblingMoveAction,
 	type MoveTargetItem,
 	type OrganizationFeedback,
 } from "@/components/chat-organization-interactions";
-import { ChatFolderTree, ArchiveView, getChatFolderChain, getFolderChatCount, getAncestorFolderIds, folderPaddingLeft } from "@/components/chat-folder-tree";
+import { ChatFolderTree, getChatFolderChain, getAncestorFolderIds } from "@/components/chat-folder-tree";
 import { kbdEventForAction, bindingForAction, formatBinding } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
-import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider } from "@/components/interaction-layers";
 
@@ -582,12 +568,6 @@ export function RenameRow({
 	);
 }
 
-/** The three-way kind filter (practice sessions, owner 2026-10-04):
- *  Teaching / All / Practice — a client-side filter over the same
- *  snapshot, persisted in localStorage, defaulting to All. */
-export type SessionKindFilter = "teach" | "all" | "practice";
-const KIND_FILTER_KEY = "lh:session-kind-filter";
-
 function useSafePathname() {
 	try {
 		const p = usePathname();
@@ -618,9 +598,6 @@ function pluginPagePath(page: Pick<PluginPageDirectoryEntry, "pluginId" | "viewI
 	return `/plugins/${encodeURIComponent(page.pluginId)}/${encodeURIComponent(page.viewId)}`;
 }
 
-/** Everything the sidebar list shows: chats, workspaces and plugin pages. */
-type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
-
 export function SessionsSidebar({
 	initialArchivedFolders,
 	initialArchivedChats,
@@ -646,186 +623,7 @@ export function SessionsSidebar({
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 
-	const isArchiveRoute = pathname === "/archive";
-	const isChatRoute = Boolean(pathname?.startsWith("/chat/"));
-	const activePluginId = useMemo(() => {
-		if (!pathname?.startsWith("/plugins/")) return null;
-		const segment = pathname.slice("/plugins/".length).split("/")[0];
-		if (!segment) return null;
-		try { return decodeURIComponent(segment); } catch { return segment; }
-	}, [pathname]);
-	const currentChatId = isChatRoute ? pathname.replace("/chat/", "").split("/")[0] : null;
-
-	const currentArchivedChat = useMemo(() => {
-		if (!currentChatId) return null;
-		return archivedChats.find((c) => c.id === currentChatId) ?? null;
-	}, [currentChatId, archivedChats]);
-
-	const isCurrentChatArchived = Boolean(currentArchivedChat);
-
-	// Segregate active folders and chats so archived items are excluded from Sessions active tree
-	const activeFolders = useMemo(() => folders.filter((f) => !f.archivedAt), [folders]);
-	const activeChats = useMemo(() => (chats ?? []).filter((c) => !c.archivedAt), [chats]);
-
-	const isCurrentChatActive = useMemo(() => {
-		if (!currentChatId) return false;
-		if (activeChats.some((c) => c.id === currentChatId)) return true;
-		if (chats !== null && !isCurrentChatArchived) return true;
-		return false;
-	}, [currentChatId, activeChats, chats, isCurrentChatArchived]);
-
-	const isArchiveMode = isArchiveRoute || (isChatRoute && isCurrentChatArchived && !isCurrentChatActive);
-
-	const urlFolderParam = useMemo(() => {
-		if (searchParams) return searchParams.get("folder");
-		if (typeof window !== "undefined" && window.location?.search !== undefined) {
-			return new URLSearchParams(window.location.search).get("folder");
-		}
-		return null;
-	}, [searchParams]);
-
-	const urlViewParam = useMemo(() => {
-		if (searchParams) return searchParams.get("view");
-		if (typeof window !== "undefined" && window.location?.search !== undefined) {
-			return new URLSearchParams(window.location.search).get("view");
-		}
-		return null;
-	}, [searchParams]);
-
-	const urlFromParam = useMemo(() => {
-		if (searchParams) return searchParams.get("from");
-		if (typeof window !== "undefined" && window.location?.search !== undefined) {
-			return new URLSearchParams(window.location.search).get("from");
-		}
-		return null;
-	}, [searchParams]);
-
-	const { selectedArchiveFolderId, isUnorganizedArchivedActive, isAllArchivedActive } = useMemo(() => {
-		if (!isArchiveMode) {
-			return {
-				selectedArchiveFolderId: null,
-				isUnorganizedArchivedActive: false,
-				isAllArchivedActive: false,
-			};
-		}
-
-		if (isArchiveRoute) {
-			if (urlFolderParam) {
-				return {
-					selectedArchiveFolderId: urlFolderParam,
-					isUnorganizedArchivedActive: false,
-					isAllArchivedActive: false,
-				};
-			}
-			if (urlViewParam === "unorganized") {
-				return {
-					selectedArchiveFolderId: null,
-					isUnorganizedArchivedActive: true,
-					isAllArchivedActive: false,
-				};
-			}
-			return {
-				selectedArchiveFolderId: null,
-				isUnorganizedArchivedActive: false,
-				isAllArchivedActive: true,
-			};
-		}
-
-		// isChatRoute && isCurrentChatArchived:
-		const hasUrlContext = urlFromParam === "archive" || urlFolderParam !== null || urlViewParam !== null;
-
-		if (hasUrlContext) {
-			if (urlFolderParam) {
-				return {
-					selectedArchiveFolderId: urlFolderParam,
-					isUnorganizedArchivedActive: false,
-					isAllArchivedActive: false,
-				};
-			}
-			if (urlViewParam === "unorganized") {
-				return {
-					selectedArchiveFolderId: null,
-					isUnorganizedArchivedActive: true,
-					isAllArchivedActive: false,
-				};
-			}
-			return {
-				selectedArchiveFolderId: null,
-				isUnorganizedArchivedActive: false,
-				isAllArchivedActive: true,
-			};
-		}
-
-		// Direct archived-chat URL without context: derive selection from persisted placement:
-		// - select the original archived folder if it exists in archived navigation,
-		// - Unorganized if folderId === null,
-		// - All Archived if the original folder remains active/not represented in Archive tree.
-		if (currentArchivedChat) {
-			if (currentArchivedChat.folderId === null) {
-				return {
-					selectedArchiveFolderId: null,
-					isUnorganizedArchivedActive: true,
-					isAllArchivedActive: false,
-				};
-			}
-			const folderInArchive = archivedFolders.some((f) => f.id === currentArchivedChat.folderId);
-			if (folderInArchive) {
-				return {
-					selectedArchiveFolderId: currentArchivedChat.folderId,
-					isUnorganizedArchivedActive: false,
-					isAllArchivedActive: false,
-				};
-			}
-			return {
-				selectedArchiveFolderId: null,
-				isUnorganizedArchivedActive: false,
-				isAllArchivedActive: true,
-			};
-		}
-
-		return {
-			selectedArchiveFolderId: null,
-			isUnorganizedArchivedActive: false,
-			isAllArchivedActive: true,
-		};
-	}, [
-		isArchiveMode,
-		isArchiveRoute,
-		urlFolderParam,
-		urlViewParam,
-		urlFromParam,
-		currentArchivedChat,
-		archivedFolders,
-	]);
-
-	const unorganizedArchivedChatsCount = useMemo(() => {
-		return archivedChats.filter((c) => !c.folderId).length;
-	}, [archivedChats]);
-
-	const archivedFolderIdSet = useMemo(() => new Set(archivedFolders.map((f) => f.id)), [archivedFolders]);
-
-	const archivedRootFolders = useMemo(() => {
-		return archivedFolders.filter((f) => f.parentId === null || !archivedFolderIdSet.has(f.parentId));
-	}, [archivedFolders, archivedFolderIdSet]);
-
-	// Ancestors to auto-expand for selected folder and selected chat's folder context
-	const archivedAncestorsToExpand = useMemo(() => {
-		const toExpand = new Set<string>();
-		if (selectedArchiveFolderId) {
-			for (const id of getAncestorFolderIds(selectedArchiveFolderId, archivedFolders)) {
-				toExpand.add(id);
-			}
-		}
-		if (isCurrentChatArchived && currentArchivedChat?.folderId) {
-			const chatFolderInArchived = archivedFolders.some((f) => f.id === currentArchivedChat.folderId);
-			if (chatFolderInArchived) {
-				for (const id of getAncestorFolderIds(currentArchivedChat.folderId, archivedFolders)) {
-					toExpand.add(id);
-				}
-			}
-		}
-		return toExpand;
-	}, [selectedArchiveFolderId, isCurrentChatArchived, currentArchivedChat, archivedFolders]);
+	const { activePluginId, activeFolders, activeChats, isArchiveMode, selectedArchiveFolderId, isUnorganizedArchivedActive, isAllArchivedActive, unorganizedArchivedChatsCount, archivedRootFolders, archivedAncestorsToExpand } = useSidebarArchive(pathname, searchParams, folders, chats, archivedFolders, archivedChats);
 
 	const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => {
 		const base = initialExpandedFolderIds
@@ -868,17 +666,7 @@ export function SessionsSidebar({
 
 	const [unorganizedExpanded, setUnorganizedExpanded] = useState(true);
 	const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-	const [query, setQuery] = useState("");
-	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
-
-	useEffect(() => {
-		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
-		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
-	}, []);
-	const setFilter = useCallback((f: SessionKindFilter) => {
-		setKindFilter(f);
-		window.localStorage.setItem(KIND_FILTER_KEY, f);
-	}, []);
+	const { query, setQuery, kindFilter, setFilter, shown } = useSidebarSearch(activeChats);
 	const router = useSafeRouter();
 	const { open: openSettings } = useSettingsDialog();
 
@@ -942,22 +730,6 @@ export function SessionsSidebar({
 			});
 		}
 	}, [pathname, chats, folders, activePluginId]);
-
-	/* FUZZY: subsequence match ranked by fuzzyScore over ACTIVE chats & workspaces */
-	const shown = useMemo(() => {
-		const q = query.trim();
-		let list = activeChats;
-		if (list && kindFilter !== "all") {
-			list = list.filter((c) => c.kind === "workspace" || c.kind === "plugin-page" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
-		}
-		if (!list) return list ?? null;
-		if (!q) return list;
-		return list
-			.map((c) => ({ c, score: fuzzyScore(q, c.title) }))
-			.filter((r): r is { c: SidebarItem; score: number } => r.score !== null)
-			.sort((a, b) => b.score - a.score)
-			.map((r) => r.c);
-	}, [activeChats, query, kindFilter]);
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -1148,13 +920,6 @@ export function SessionsSidebar({
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
-	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
-	const ctxAnchorRef = useRef<HTMLElement | null>(null);
-	const [ctxWorkspaceId, setCtxWorkspaceId] = useState<string | null>(null);
-	const ctxWorkspaceAnchorRef = useRef<HTMLElement | null>(null);
-	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
-	const ctxFolderAnchorRef = useRef<HTMLElement | null>(null);
-
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<Pick<ChatListItem, "id" | "title"> | null>(null);
@@ -1163,10 +928,6 @@ export function SessionsSidebar({
 	const [deletingFolder, setDeletingFolder] = useState<ChatFolder | null>(null);
 	const [movingTarget, setMovingTarget] = useState<MoveTargetItem | null>(null);
 	const [feedback, setFeedback] = useState<OrganizationFeedback | null>(null);
-
-	const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
-	const newMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
-	/* Focus handled by MenuShell; firstItem?.focus() */
 
 	// Auto-dismiss feedback toast
 	useEffect(() => {
@@ -1177,71 +938,7 @@ export function SessionsSidebar({
 		return () => clearTimeout(timer);
 	}, [feedback]);
 
-	const closeContextMenus = useCallback(() => {
-		setCtxChatId(null);
-		setCtxWorkspaceId(null);
-		setCtxFolderId(null);
-		setIsNewMenuOpen(false);
-	}, []);
-
-	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatDirectoryItem) => {
-		e.preventDefault();
-		closeContextMenus();
-		ctxAnchorRef.current = e.currentTarget;
-		setCtxChatId(chat.id);
-	};
-
-	const openWorkspaceContext = (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry | PluginPageDirectoryEntry) => {
-		e.preventDefault();
-		closeContextMenus();
-		ctxWorkspaceAnchorRef.current = e.currentTarget;
-		setCtxWorkspaceId(workspace.id);
-	};
-
-	const ctxWorkspaceTarget = ctxWorkspaceId !== null
-		? chats?.find((c): c is WorkspaceDirectoryEntry | PluginPageDirectoryEntry => c.id === ctxWorkspaceId && (c.kind === "workspace" || c.kind === "plugin-page"))
-		: undefined;
-
-	const openFolderContext = (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => {
-		e.preventDefault();
-		closeContextMenus();
-		ctxFolderAnchorRef.current = e.currentTarget;
-		setCtxFolderId(folder.id);
-	};
-
-	const isAnyMenuOpen =
-		ctxChatId !== null ||
-		ctxWorkspaceId !== null ||
-		ctxFolderId !== null ||
-		isNewMenuOpen;
-
-	useEffect(() => {
-		if (!isAnyMenuOpen) return;
-		const onPointerDown = (e: PointerEvent) => {
-			const target = e.target as Node;
-			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
-			if (ctxAnchorRef.current?.contains(target)) return;
-			if (ctxWorkspaceAnchorRef.current?.contains(target)) return;
-			if (ctxFolderAnchorRef.current?.contains(target)) return;
-			if (newMenuAnchorRef.current?.contains(target)) return;
-			closeContextMenus();
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				e.stopPropagation();
-				if (isNewMenuOpen) {
-					newMenuAnchorRef.current?.focus();
-				}
-				closeContextMenus();
-			}
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", onPointerDown);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [isAnyMenuOpen, isNewMenuOpen, closeContextMenus]);
+	const { contextMenus, newSessionMenu, openContext, openWorkspaceContext, openFolderContext } = useSidebarMenus();
 
 	const executeAction = useCallback(
 		async (
@@ -1295,37 +992,6 @@ export function SessionsSidebar({
 			}
 		},
 		[refresh],
-	);
-
-	const renderMoveButtons = (
-		kind: Parameters<typeof getSiblingMoveAction>[0],
-		id: string,
-		testIdPrefix: string,
-		canMoveUp: boolean,
-		canMoveDown: boolean,
-	) => (
-		<>
-			{([["up", canMoveUp, "Move up"], ["down", canMoveDown, "Move down"]] as const).map(
-				([direction, enabled, label]) =>
-					enabled && (
-						<button
-							key={direction}
-							type="button"
-							data-testid={`${testIdPrefix}-move-${direction}`}
-							onClick={() => {
-								if (organization && chats) {
-									const action = getSiblingMoveAction(kind, id, direction, organization, chats);
-									if (action) void executeAction(action, { organization, chats });
-								}
-								closeContextMenus();
-							}}
-							className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-						>
-							{label}
-						</button>
-					),
-			)}
-		</>
 	);
 
 	const handleDestinationMove = useCallback(
@@ -1448,89 +1114,6 @@ export function SessionsSidebar({
 		if (!open) return;
 		void refresh();
 	}, [open, pathname, refresh]);
-
-	const renderArchivedFolderSidebar = (folder: ChatFolder, depth: number): ReactNode => {
-		const open = expandedFolderIds.has(folder.id);
-		const isSelected = selectedArchiveFolderId === folder.id;
-		const count = getFolderChatCount(folder.id, archivedFolders, archivedChats);
-		const childFolders = archivedFolders.filter((f) => f.parentId === folder.id);
-		const hasChildFolders = childFolders.length > 0;
-		const selectFolder = () => {
-			router.push(`/archive?folder=${folder.id}`);
-			window.dispatchEvent(
-				new CustomEvent("lh:archive-select-folder", { detail: { folderId: folder.id } }),
-			);
-			if (hasChildFolders) toggleFolder(folder.id);
-		};
-
-		return (
-			<div key={folder.id} data-testid={`sidebar-archive-folder-${folder.id}`} className="relative">
-				<div
-					role="button"
-					tabIndex={0}
-					aria-label={`Folder ${folder.name}`}
-					aria-expanded={hasChildFolders ? open : undefined}
-					className={cn(
-						"group flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 transition-colors hover:bg-accent/60 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-						isSelected ? "bg-accent text-foreground font-semibold" : "text-muted-foreground hover:text-foreground",
-					)}
-					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
-					onClick={(e) => {
-						if (e.detail > 1) return;
-						selectFolder();
-					}}
-					onKeyDown={(e) => {
-						if (e.target !== e.currentTarget) return;
-						if (e.key === "Enter" || e.key === " ") {
-							e.preventDefault();
-							selectFolder();
-						} else if (e.key === "ArrowRight" && hasChildFolders && !open) {
-							e.preventDefault();
-							toggleFolder(folder.id);
-						} else if (e.key === "ArrowLeft" && hasChildFolders && open) {
-							e.preventDefault();
-							toggleFolder(folder.id);
-						}
-					}}
-					onContextMenu={(e) => openFolderContext(e, folder)}
-				>
-					<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
-						{open ? <FolderOpenIcon className="size-3.5" /> : <FolderIcon className="size-3.5" />}
-					</span>
-
-					<span className="min-w-0 flex-1 truncate font-prose text-sm text-foreground/90 font-medium leading-snug">
-						{folder.name}
-					</span>
-
-					<span
-						aria-label={`${count} ${count === 1 ? "item" : "items"}`}
-						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded-(--lh-radius-md-in2) bg-muted/30 shrink-0 select-none"
-					>
-						{count}
-					</span>
-
-					<button
-						type="button"
-						data-testid={`sidebar-archive-folder-options-${folder.id}`}
-						aria-label={`Options for archived folder ${folder.name}`}
-						onClick={(e) => {
-							e.stopPropagation();
-							openFolderContext(e, folder);
-						}}
-						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
-					>
-						<MoreVerticalIcon className="size-3" />
-					</button>
-				</div>
-
-				{open && childFolders.length > 0 && (
-					<div className="flex flex-col">
-						{childFolders.map((child) => renderArchivedFolderSidebar(child, depth + 1))}
-					</div>
-				)}
-			</div>
-		);
-	};
 
 	return (
 		<aside
@@ -1699,67 +1282,24 @@ export function SessionsSidebar({
 
 				<div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain p-2">
 					{isArchiveMode ? (
-						<div className="flex flex-col gap-1">
-							{/* Archive Destinations: All Archived, Unorganized */}
-							<div className="space-y-0.5">
-								<Link
-									href="/archive"
-									data-testid="sidebar-archive-all"
-									className={cn(
-										"group flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-accent/60 cursor-pointer select-none",
-										isAllArchivedActive
-											? "bg-accent text-foreground font-semibold"
-											: "text-muted-foreground hover:text-foreground",
-									)}
-								>
-									<ArchiveIcon className="size-3.5 shrink-0" />
-									<span className="min-w-0 flex-1 truncate">All Archived</span>
-									<span
-										aria-label={`${archivedChats.length} ${archivedChats.length === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-(--lh-radius-md-in2) bg-muted/30"
-									>
-										{archivedChats.length}
-									</span>
-								</Link>
-
-								<Link
-									href="/archive?view=unorganized"
-									data-testid="sidebar-archive-unorganized"
-									className={cn(
-										"group flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-accent/60 cursor-pointer select-none",
-										isUnorganizedArchivedActive
-											? "bg-accent text-foreground font-semibold"
-											: "text-muted-foreground hover:text-foreground",
-									)}
-								>
-									<FolderIcon className="size-3.5 shrink-0" />
-									<span className="min-w-0 flex-1 truncate">Unorganized</span>
-									<span
-										aria-label={`${unorganizedArchivedChatsCount} ${unorganizedArchivedChatsCount === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-(--lh-radius-md-in2) bg-muted/30"
-									>
-										{unorganizedArchivedChatsCount}
-									</span>
-								</Link>
-							</div>
-
-							{/* Hierarchical genuinely archived folders */}
-							{archivedFolders.length > 0 && (
-								<div className="pt-2">
-									<div className="px-2.5 pb-1 flex items-center justify-between">
-										<span className="text-xs font-semibold text-muted-foreground/60">
-											Archived folders
-										</span>
-										<span className="text-xs text-muted-foreground/60 tabular-nums">
-											({archivedFolders.length})
-										</span>
-									</div>
-									<div data-testid="sidebar-archived-folders" className="space-y-0.5">
-										{archivedRootFolders.map((f) => renderArchivedFolderSidebar(f, 0))}
-									</div>
-								</div>
-							)}
-						</div>
+						<SidebarArchiveNavigation
+							archivedFolders={archivedFolders}
+							archivedChats={archivedChats}
+							archivedRootFolders={archivedRootFolders}
+							expandedFolderIds={expandedFolderIds}
+							selectedArchiveFolderId={selectedArchiveFolderId}
+							isAllArchivedActive={isAllArchivedActive}
+							isUnorganizedArchivedActive={isUnorganizedArchivedActive}
+							unorganizedArchivedChatsCount={unorganizedArchivedChatsCount}
+							onSelectFolder={(folderId) => {
+								router.push(`/archive?folder=${folderId}`);
+								window.dispatchEvent(
+									new CustomEvent("lh:archive-select-folder", { detail: { folderId } }),
+								);
+							}}
+							toggleFolder={toggleFolder}
+							openFolderContext={openFolderContext}
+						/>
 					) : chats === null ? (
 						<div className="px-2 py-4 text-xs text-muted-foreground">Loading…</div>
 					) : (
@@ -1848,512 +1388,39 @@ export function SessionsSidebar({
 					onDismiss={() => setFeedback(null)}
 				/>
 
-				{/* Native session entry points share the plugin placement grid. */}
-				<PluginSidebarActions>
-				{/* Simple borderless New session row with popover menu */}
-				<div className="relative px-2 py-0.5">
-					<Hint label="New session" action="new-session" side="right">
-						<button
-							ref={newMenuAnchorRef}
-							type="button"
-							data-testid="new-menu-trigger"
-							aria-haspopup="true"
-							aria-expanded={isNewMenuOpen}
-							onClick={() => setIsNewMenuOpen((v) => !v)}
-							onKeyDown={(e) => {
-								if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-									e.preventDefault();
-									setIsNewMenuOpen(true);
-								}
-							}}
-							className={cn(
-								"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-								isNewMenuOpen && "bg-accent text-foreground",
-							)}
-						>
-							<PlusIcon className="size-3 shrink-0" />
-							<span>New session</span>
-						</button>
-					</Hint>
-
-					{isNewMenuOpen && (
-						<MenuShell
-							anchorRef={newMenuAnchorRef}
-							testid="new-unified-menu"
-							data-testid="new-unified-menu"
-							preferredSide="up"
-							align="left"
-							menuClass="flex w-64 flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-2xl overflow-hidden"
-							onClose={(reason) => {
-								setIsNewMenuOpen(false);
-								if (reason === "escape") newMenuAnchorRef.current?.focus();
-								return "closed";
-							}}
-						>
-							{/* Session Mode Options */}
-							<div className="p-1.5 flex flex-col gap-1">
-								<button
-									type="button"
-									data-testid="new-session"
-									onClick={() => {
-										setIsNewMenuOpen(false);
-										void newSession();
-									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
-								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
-										<GraduationCapIcon className="size-3.5 text-foreground/80" />
-									</div>
-									<div className="flex flex-col min-w-0">
-										<span className="font-medium text-foreground text-xs leading-none">New Teaching Session</span>
-										<span className="text-xs text-muted-foreground/80 mt-1">Guided curriculum with interactive tutor</span>
-									</div>
-								</button>
-
-								<button
-									type="button"
-									data-testid="new-session-practice"
-									onClick={() => {
-										setIsNewMenuOpen(false);
-										router.push("/chat/new?mode=practice");
-									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
-								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
-										<DumbbellIcon className="size-3.5 text-foreground/80" />
-									</div>
-									<div className="flex flex-col min-w-0">
-										<span className="font-medium text-foreground text-xs leading-none">New Practice Session</span>
-										<span className="text-xs text-muted-foreground/80 mt-1">Review questions and active recall</span>
-									</div>
-								</button>
-							</div>
-						</MenuShell>
-					)}
-				</div>
-
-				{activitiesEnabled && (
-					<div className="px-2 py-0.5">
-						<Hint label="Activities" action="toggle-activities" side="right">
-							<Link
-								href="/activities"
-								data-testid="activities-nav-button"
-								aria-label="Activities"
-								className={cn(
-									"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-									pathname?.startsWith("/activities") && "bg-accent text-foreground font-semibold",
-								)}
-							>
-								<LayoutGridIcon className="size-3" />
-								<span>Activities</span>
-							</Link>
-						</Hint>
-					</div>
-				)}
-				</PluginSidebarActions>
-
-				{/* Divider above Archive / Settings */}
-				<div className="mx-2 my-1 border-t border-border" />
-
-				{/* Archive navigation entry button */}
-				<div className="px-2 py-0.5">
-					<Hint label="Archive" action="toggle-archive" side="right">
-						<button
-							type="button"
-							data-testid="archive-nav-button"
-							aria-label="Browse archive"
-							onClick={() => router.push("/archive")}
-							className={cn(
-								"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-								(pathname === "/archive" || isArchiveMode) && "bg-accent text-foreground font-semibold",
-							)}
-						>
-							<ArchiveIcon className="size-3" />
-							<span>Archive</span>
-						</button>
-					</Hint>
-				</div>
-
-				{hasActiveJobs && <ActivitySection />}
-
-				<div className="px-2 pb-2 pt-0.5">
-					<Hint label="Settings" action="open-settings" side="right">
-						<button
-							type="button"
-							onClick={() => openSettings()}
-							data-testid="settings-entry"
-							className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
-						>
-							<SettingsIcon className="size-3" />
-							<span>Settings</span>
-						</button>
-					</Hint>
-				</div>
+				<SidebarFooter
+					newSessionMenu={newSessionMenu}
+					activitiesEnabled={activitiesEnabled}
+					hasActiveJobs={hasActiveJobs}
+					pathname={pathname}
+					isArchiveMode={isArchiveMode}
+					onNewSession={newSession}
+					onStartPractice={() => router.push("/chat/new?mode=practice")}
+					onOpenArchive={() => router.push("/archive")}
+					openSettings={openSettings}
+				/>
 			</div>
 
-			{/* Active Session Context Menu */}
-			{ctxChatId !== null && (
-				<MenuShell
-					anchorRef={ctxAnchorRef}
-					testid="session-context-menu"
-					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
-				>
-					<button
-						type="button"
-						data-testid="ctx-rename"
-						onClick={() => {
-							setRenamingId(ctxChatId);
-							closeContextMenus();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Rename
-					</button>
-					<button
-						type="button"
-						data-testid="ctx-move"
-						onClick={() => {
-							const target = chats?.find((c) => c.id === ctxChatId);
-							if (target) {
-								setMovingTarget({
-									kind: "chat",
-									id: target.id,
-									title: target.title,
-									parentId: target.folderId,
-								});
-							}
-							closeContextMenus();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Move to…
-					</button>
-					{(() => {
-						const targetChat = chats?.find((c) => c.id === ctxChatId);
-						if (!targetChat) return null;
-						const siblings = chats?.filter((c) => c.folderId === targetChat.folderId) ?? [];
-						const idx = siblings.findIndex((c) => c.id === ctxChatId);
-						const canMoveUp = idx > 0;
-						const canMoveDown = idx >= 0 && idx < siblings.length - 1;
-						return renderMoveButtons("chat", ctxChatId, "ctx", canMoveUp, canMoveDown);
-					})()}
-					<button
-						type="button"
-						data-testid="ctx-archive"
-						onClick={() => {
-							const chatId = ctxChatId;
-							closeContextMenus();
-							if (organization && chats) {
-								void executeAction({ action: "archive", kind: "chat", id: chatId }, { organization, chats });
-							}
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Archive
-					</button>
-					<button
-						type="button"
-						data-testid="ctx-export-md"
-						onClick={() => {
-							const chatId = ctxChatId;
-							closeContextMenus();
-							const a = document.createElement("a");
-							a.href = `/api/chats/${chatId}/markdown`;
-							a.download = "";
-							document.body.appendChild(a);
-							a.click();
-							a.remove();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Export as Markdown…
-					</button>
-					<button
-						type="button"
-						data-testid="ctx-delete"
-						onClick={() => {
-							const target = chats?.find((c) => c.id === ctxChatId);
-							if (target) setDeleting(target);
-							closeContextMenus();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
-					>
-						Delete…
-					</button>
-					{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
-						<>
-							<div className="my-0.5 border-t border-border" aria-hidden="true" />
-							<CoverageMenuBlock chatId={ctxChatId} />
-						</>
-					)}
-				</MenuShell>
-			)}
-
-			{/* Active Workspace Context Menu */}
-			{ctxWorkspaceId !== null && (
-				<MenuShell
-					anchorRef={ctxWorkspaceAnchorRef}
-					testid={ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page-context-menu" : "workspace-context-menu"}
-					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
-				>
-					<button
-						type="button"
-						data-testid="ctx-open"
-						onClick={() => {
-							const id = ctxWorkspaceId;
-							closeContextMenus();
-							router.push(ctxWorkspaceTarget?.kind === "plugin-page" ? pluginPagePath(ctxWorkspaceTarget) : `/workspaces/${id}`);
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Open
-					</button>
-					<button
-						type="button"
-						data-testid="ctx-rename"
-						onClick={() => {
-							setRenamingId(ctxWorkspaceId);
-							closeContextMenus();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Rename
-					</button>
-					<button
-						type="button"
-						data-testid="ctx-move"
-						onClick={() => {
-							const target = chats?.find((c) => c.id === ctxWorkspaceId);
-							if (target) {
-								setMovingTarget({
-									kind: target.kind === "plugin-page" ? "plugin-page" : "workspace",
-									id: target.id,
-									title: target.title,
-									parentId: target.folderId,
-								});
-							}
-							closeContextMenus();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Move to…
-					</button>
-					{(() => {
-						const target = chats?.find((c) => c.id === ctxWorkspaceId);
-						if (!target) return null;
-						const siblings = chats?.filter((c) => c.folderId === target.folderId) ?? [];
-						const idx = siblings.findIndex((c) => c.id === ctxWorkspaceId);
-						const canMoveUp = idx > 0;
-						const canMoveDown = idx >= 0 && idx < siblings.length - 1;
-						return renderMoveButtons(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "ctx", canMoveUp, canMoveDown);
-					})()}
-					<button
-						type="button"
-						data-testid="ctx-archive"
-						onClick={() => {
-							const wsId = ctxWorkspaceId;
-							closeContextMenus();
-							if (organization && chats) {
-								void executeAction({ action: "archive", kind: ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", id: wsId }, { organization, chats });
-							}
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-					>
-						Archive
-					</button>
-					<button
-						type="button"
-						data-testid="ctx-delete"
-						onClick={() => {
-							const target = chats?.find((c) => c.id === ctxWorkspaceId);
-							if (target && target.kind === "workspace") setDeletingWorkspace(target);
-							else if (target && target.kind === "plugin-page") setDeletingPluginPage(target);
-							closeContextMenus();
-						}}
-						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
-					>
-						Delete…
-					</button>
-				</MenuShell>
-			)}
-
-			{/* Folder Context Menu (Active or Archived) */}
-			{ctxFolderId !== null && (
-				<MenuShell
-					anchorRef={ctxFolderAnchorRef}
-					testid="folder-context-menu"
-					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
-				>
-					{(() => {
-						const targetFolder =
-							folders.find((f) => f.id === ctxFolderId) ??
-							archivedFolders.find((f) => f.id === ctxFolderId);
-						const isFolderArchived = Boolean(targetFolder?.archivedAt) || isArchiveMode;
-
-						if (isFolderArchived) {
-							return (
-								<>
-									<button
-										type="button"
-										data-testid="ctx-restore-folder"
-										onClick={() => {
-											const fId = ctxFolderId;
-											closeContextMenus();
-											void executeAction(
-												{ action: "restore", kind: "folder", id: fId },
-												organization && chats ? { organization, chats } : undefined,
-											);
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-									>
-										Restore folder
-									</button>
-									<button
-										type="button"
-										data-testid="ctx-restore-to-folder"
-										onClick={() => {
-											if (targetFolder) {
-												setMovingTarget({
-													kind: "folder",
-													id: targetFolder.id,
-													title: targetFolder.name,
-													parentId: null,
-													isRestore: true,
-												});
-											}
-											closeContextMenus();
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-									>
-										Restore to…
-									</button>
-									<button
-										type="button"
-										data-testid="ctx-delete-folder"
-										onClick={() => {
-											if (targetFolder) setDeletingFolder(targetFolder);
-											closeContextMenus();
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
-									>
-										Delete folder…
-									</button>
-								</>
-							);
-						}
-
-						return (
-							<>
-								<button
-									type="button"
-									data-testid="ctx-folder-new-subfolder"
-									onClick={() => {
-										const fId = ctxFolderId;
-										closeContextMenus();
-										void createFolder("New folder", fId);
-									}}
-									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-								>
-									New subfolder…
-								</button>
-								<button
-									type="button"
-									data-testid="ctx-folder-rename"
-									onClick={() => {
-										setRenamingFolderId(ctxFolderId);
-										closeContextMenus();
-									}}
-									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-								>
-									Rename
-								</button>
-								<button
-									type="button"
-									data-testid="ctx-folder-move"
-									onClick={() => {
-										const target = folders.find((f) => f.id === ctxFolderId);
-										if (target) {
-											setMovingTarget({
-												kind: "folder",
-												id: target.id,
-												title: target.name,
-												parentId: target.parentId,
-											});
-										}
-										closeContextMenus();
-									}}
-									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-								>
-									Move to…
-								</button>
-								{(() => {
-									const target = folders.find((f) => f.id === ctxFolderId);
-									if (!target) return null;
-									const siblings = folders.filter((f) => f.parentId === target.parentId);
-									const idx = siblings.findIndex((f) => f.id === ctxFolderId);
-									const canMoveUp = idx > 0;
-									const canMoveDown = idx >= 0 && idx < siblings.length - 1;
-									return renderMoveButtons("folder", ctxFolderId, "ctx-folder", canMoveUp, canMoveDown);
-								})()}
-								<button
-									type="button"
-									data-testid="ctx-folder-archive"
-									onClick={() => {
-										const fId = ctxFolderId;
-										closeContextMenus();
-										if (organization && chats) {
-											void executeAction({ action: "archive", kind: "folder", id: fId }, { organization, chats });
-										}
-									}}
-									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-								>
-									Archive folder
-								</button>
-								{(() => {
-									let isFolderEmpty = false;
-									if (organization) {
-										if (organization.version === 2) {
-											const itemKeys = new Set<ItemKey>(
-												chats?.map((c) =>
-													c.kind === "workspace" ? workspaceKey(c.id) : c.kind === "plugin-page" ? pluginPageKey(c.id) : chatKey(c.id),
-												) ?? [],
-											);
-											isFolderEmpty = folderIsEmpty(organization, ctxFolderId, itemKeys);
-										} else {
-											const chatIds = new Set(chats?.map((c) => c.id) ?? []);
-											isFolderEmpty = chatFolderIsEmpty(organization, ctxFolderId, chatIds);
-										}
-									}
-									return (
-										<button
-											type="button"
-											data-testid="ctx-folder-delete"
-											disabled={!isFolderEmpty}
-											title={!isFolderEmpty ? "Only empty folders can be removed. Move their entries out first." : undefined}
-											onClick={() => {
-												const target = folders.find((f) => f.id === ctxFolderId);
-												if (target && isFolderEmpty) setDeletingFolder(target);
-												closeContextMenus();
-											}}
-											className={cn(
-												"flex items-center rounded-md px-2.5 py-1.5 text-left transition-colors",
-												!isFolderEmpty
-													? "opacity-40 cursor-not-allowed text-muted-foreground"
-													: "text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer",
-											)}
-										>
-											Delete folder…
-										</button>
-									);
-								})()}
-							</>
-						);
-					})()}
-				</MenuShell>
-			)}
+			<SidebarContextMenus
+				menus={contextMenus}
+				chats={chats}
+				folders={folders}
+				archivedFolders={archivedFolders}
+				organization={organization}
+				isArchiveMode={isArchiveMode}
+				executeAction={executeAction}
+				createFolder={createFolder}
+				onOpenWorkspace={(id, target) => {
+					router.push(target?.kind === "plugin-page" ? pluginPagePath(target) : `/workspaces/${id}`);
+				}}
+				setRenamingId={setRenamingId}
+				setRenamingFolderId={setRenamingFolderId}
+				setMovingTarget={setMovingTarget}
+				setDeleting={setDeleting}
+				setDeletingWorkspace={setDeletingWorkspace}
+				setDeletingPluginPage={setDeletingPluginPage}
+				setDeletingFolder={setDeletingFolder}
+			/>
 
 			{/* Move Destination Dialog */}
 			<MoveDestinationDialog

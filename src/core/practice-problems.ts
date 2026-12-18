@@ -1,5 +1,7 @@
 /** The native common practice pose fields, shared unchanged by plugin poses. */
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
+import { widgetInputSchema } from "./question-core.ts";
+import { parseWidgetSpec, widgetCheckSpecText } from "./widgets.ts";
 
 export const practiceProblemInputSchema = Type.Object({
 	statement: Type.String({
@@ -23,3 +25,43 @@ export const practiceProblemInputSchema = Type.Object({
 		description: "REQUIRED — the full solution, moves in order, committed BEFORE the learner sees the problem. This IS the reveal — conclude shows it verbatim; never re-author it.",
 	}),
 });
+
+/** The native `problem` call: the common fields plus an optional widget the learner answers by interacting with.
+ *  Plugin poses keep the common schema (no widget). */
+export const nativeProblemInputSchema = Type.Object({
+	...practiceProblemInputSchema.properties,
+	widget: Type.Optional(widgetInputSchema),
+	answerFormat: Type.Optional(Type.String({
+		description: "Required with widget: what value the widget reports as the learner's answer, in one short phrase, e.g. \"array of node ids in visit order\".",
+	})),
+});
+
+export type NativeProblemInput = Static<typeof nativeProblemInputSchema>;
+
+/** Shortest modelSolution that the verbatim-leak guard checks (shorter ones match by accident). */
+const MIN_LEAK_CHECK_LENGTH = 8;
+
+const normalizeSpace = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** Every decoded string value of a parsed spec, at any depth. */
+function specStrings(value: unknown): string[] {
+	if (typeof value === "string") return [value];
+	if (typeof value !== "object" || value === null) return [];
+	return Object.values(value).flatMap(specStrings);
+}
+
+/** The widget authoring contract of a `problem` call, enforced at the call boundary. */
+export function practiceProblemWidgetProblems(input: Pick<NativeProblemInput, "widget" | "answerFormat" | "modelSolution">): string[] {
+	const { widget, answerFormat } = input;
+	if (widget === undefined && answerFormat === undefined) return [];
+	if (widget === undefined) return ["answerFormat requires a widget; pass both or neither."];
+	if (answerFormat === undefined || answerFormat.trim().length === 0) return ["widget requires a non-empty answerFormat; pass both or neither."];
+	const specText = widgetCheckSpecText({ widget, answerFormat });
+	const spec = parseWidgetSpec(specText);
+	if (!spec.ok) return [spec.error];
+	const solution = normalizeSpace(input.modelSolution);
+	if (solution.length >= MIN_LEAK_CHECK_LENGTH && [...specStrings(spec.spec), JSON.stringify(spec.spec)].some((text) => normalizeSpace(text).includes(solution))) {
+		return ["the widget spec contains the modelSolution verbatim; the widget must not reveal or hint the solution."];
+	}
+	return [];
+}

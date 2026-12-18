@@ -1043,6 +1043,7 @@ export interface TeachingStyleRef {
     id: string;
     name: string;
     body?: string;
+    requireQuestion?: boolean;
 }
 ```
 
@@ -1051,6 +1052,7 @@ export interface TeachingStyleRef {
 - [id](#teachingstyleref-id)
 - [name](#teachingstyleref-name)
 - [body](#teachingstyleref-body)
+- [requireQuestion](#teachingstyleref-requirequestion)
 
 ### TeachingStyleRef id
 
@@ -1070,6 +1072,14 @@ Present only for user-style snapshots.
 
 ```ts
 body?: string;
+```
+
+### TeachingStyleRef requireQuestion
+
+Present only for user-style snapshots: the teaching-turn question rule.
+
+```ts
+requireQuestion?: boolean;
 ```
 
 ## TurnUsage

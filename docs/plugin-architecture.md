@@ -26,7 +26,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Boundary | Main implementation |
 | --- | --- |
 | Public browser-safe contracts | `src/core/plugins.ts`, `plugin-modes.ts`, `plugin-ui.ts`, `plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`, `plugin-problems.ts`, `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts` |
-| Server composition and runtime | `src/server/plugins.ts`, `plugin-host.ts` |
+| Server composition and runtime | `src/server/plugins.ts`, `plugin-host/` |
 | Native external backend loading | `scripts/plugin-loader.cjs` |
 | Browser module loading | `public/plugin-loader.js`, `components/plugin-manager.ts`, `plugins.tsx` |
 | Core selection/build staging | `core-plugins.json`, `scripts/build-core-plugins.mjs` |

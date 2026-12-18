@@ -8,6 +8,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
+import type { WidgetAnswer } from "../widget-answer.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 
@@ -87,6 +88,8 @@ export interface TeachingStyleRef {
 	name: string;
 	/** Present only for user-style snapshots. */
 	body?: string;
+	/** Present only for user-style snapshots: the teaching-turn question rule. */
+	requireQuestion?: boolean;
 }
 
 export interface SessionReference {
@@ -420,5 +423,8 @@ export interface ArtifactPartProps {
 		 *  the modelSolution committed at POSE time, folded onto the part by
 		 *  projectView — the reveal is never re-authored. */
 		reveal?: unknown;
+		/** The view-seam join for a concluded problem card: the widget answer
+		 *  the learner last submitted on it, which the card shows locked. */
+		widgetAnswer?: WidgetAnswer;
 	};
 }

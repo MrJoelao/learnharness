@@ -35,11 +35,12 @@ name: Guided lesson
 description: One line shown on the card.
 icon: BookOpen
 base: true
+requireQuestion: true
 ---
 <optional body>
 ```
 
-`icon` is one of `BookOpen`, `Brain`, `Calculator`, `Code`, `FlaskConical`, `GraduationCap`, `Lightbulb`, `Network`, `Puzzle`, `Target`. With `base: true` the style body starts with the effective `system-prompt.md` (its override still applies). The body is then the `style.md` body followed by the style's fragments in filename order. The parser is [`src/core/teaching-styles.ts`](../../core/teaching-styles.ts); built-in discovery is [`src/agent/teaching-styles.ts`](../teaching-styles.ts).
+`icon` is one of `BookOpen`, `Brain`, `Calculator`, `Code`, `FlaskConical`, `GraduationCap`, `Lightbulb`, `Network`, `Puzzle`, `Target`. With `base: true` the style body starts with the effective `system-prompt.md` (its override still applies). `requireQuestion: true` makes the server ask the teacher to continue once when a turn ends without a graded question (optional; default false). The body is then the `style.md` body followed by the style's fragments in filename order. The parser is [`src/core/teaching-styles.ts`](../../core/teaching-styles.ts); built-in discovery is [`src/agent/teaching-styles.ts`](../teaching-styles.ts).
 
 User styles are single `style.md`-format files under the data directory's `styles/` folder, created from the style cards. A session stores a copy of its style when it is created, so editing or deleting a user style only affects new sessions. Built-in styles are resolved from source on every turn.
 
@@ -80,7 +81,7 @@ The available segment list always comes from current source discovery. An overri
 
 ## Phases and tool contracts
 
-- Teaching sessions start with the prober. A successful `probe_done` call **and matching result** select the teacher on later turns; a bare/refused call does not. The teacher plans and teaches with its own tool registry. The displayed plan → teach boundary is the first tagged `quiz`/`explain` call, not simply `plan_init`. The probe does not depend on the style.
+- Teaching sessions start with the prober. A successful `probe_done` call **and matching result** select the teacher on later turns; a bare/refused call does not. The teacher plans and teaches with its own tool registry. The displayed plan → teach boundary is the first tagged `quiz`/`explain`/`widget_check` call, not simply `plan_init`. The probe does not depend on the style.
 - Practice sessions use the practice prompt from turn one. `problem` commits a solution before posing; `conclude` reveals it. The doctrine requires a pause after conclusion until the learner explicitly moves on. This is a conversational agent, not the retired problem-set generation/grading pipeline.
 - Prompt instructions are not a substitute for structural validation. For example, `plan_init` can rewrite the map, and the conclude pause is doctrine rather than a terminating execute result. Read the actual registry and schemas before describing a behavior as enforced.
 
@@ -90,6 +91,6 @@ See [architecture](../../../docs/architecture.md#teaching-and-practice) for runt
 
 - Put teaching pedagogy in a style, not in `teacher/`. Add to `teacher/` only what must hold under every style.
 - Put agent-specific doctrine in that agent's directory. Use `shared/` only for guidance appropriate to every agent that composes it; check practice's explicit allowlist.
-- Match tool names and input fields to the actual schemas in `src/agent/tools.ts` and `src/agent/tools/`. Agents share history, not identical toolsets: prober `probe`/`recall` and teacher `quiz`/`explain` deliberately differ. Do not imply a tool is available merely because another phase uses it.
+- Match tool names and input fields to the actual schemas in `src/agent/tools.ts` and `src/agent/tools/`. Agents share history, not identical toolsets: prober `probe`/`recall` and teacher `quiz`/`explain`/`widget_check` deliberately differ. Do not imply a tool is available merely because another phase uses it.
 - Keep always-in-context text concise. Avoid duplicating the base, other fragments, tool schemas or runtime reference documentation.
 - Verify composition/override behavior against `tests/prompt-overrides.test.ts` and the agent-flow tests when changing loader behavior. Prompt assets must remain included in standalone packaging (`scripts/build-server.mjs`).

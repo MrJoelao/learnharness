@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import { nativeProblemInputSchema, practiceProblemWidgetProblems } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -73,7 +73,7 @@ export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
 
-export const problemInputObject = practiceProblemInputSchema;
+export const problemInputObject = nativeProblemInputSchema;
 
 export type ProblemInput = Static<typeof problemInputObject>;
 
@@ -88,7 +88,9 @@ export function problemTool(
 			"Pose one practice problem. Ends the turn — the learner works in the thinking field; their thinking " +
 			"traces and answer commits arrive back as labeled messages. The modelSolution rides this call's " +
 			"arguments and stays hidden from the learner until you conclude (conclude shows it verbatim — the " +
-			"reveal needs no new field). Only one problem may be active — conclude it before posing the next.",
+			"reveal needs no new field). Optional widget + answerFormat (both or neither): the learner answers by " +
+			"interacting with a widget the host builds from them; its value arrives in their thinking message. " +
+			"Only one problem may be active — conclude it before posing the next.",
 		parameters: problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
@@ -117,6 +119,8 @@ export function problemTool(
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
+			const widgetProblems = practiceProblemWidgetProblems(input);
+			if (widgetProblems.length) return invalidInputResult("problem", widgetProblems);
 			return admitPracticeProblem(gate, input, graphNodes) ?? problemResult();
 		},
 	};

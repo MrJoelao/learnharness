@@ -13,7 +13,7 @@ import {
 } from "../src/core/workspaces.ts";
 import { createWorkspaceStore } from "../src/store/workspaces.ts";
 import { createPluginWorkspaceStateStore } from "../src/store/plugin-workspace-state.ts";
-import { createPluginHost, isPluginHostError } from "../src/server/plugin-host.ts";
+import { createPluginHost, isPluginHostError } from "../src/server/plugin-host/index.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { createWorkspaceService } from "../src/server/workspaces.ts";
 import { createDirectoryService } from "../src/server/directory.ts";

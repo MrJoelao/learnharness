@@ -15,7 +15,7 @@ import { isBlockedPluginSourceHost, normalizeAndValidatePluginSourceUrl, type Pl
 import { settingsStore } from "../store/settings.ts";
 import { readStoreSourceMetadata, STORE_SOURCE_FILE } from "./community-plugin-files.ts";
 import { resolveNpmCommand, withoutServerSettings } from "./npm-command.ts";
-import { isPluginHostError } from "./plugin-host.ts";
+import { isPluginHostError } from "./plugin-host/index.ts";
 import { getPluginHost, pluginDirectory } from "./plugins.ts";
 
 const execFileAsync = promisify(execFile);

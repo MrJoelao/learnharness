@@ -1,7 +1,7 @@
 import { readBoundedFormData, FormBodyLimitError } from "../../lib/bounded-form-data.ts";
 import { convertPdf } from "../agent/subagents/pdf-ops.ts";
 import { joinPages } from "../agent/subagents/pdf-markdown.ts";
-import { PluginHostError } from "./plugin-host.ts";
+import { PluginHostError } from "./plugin-host/index.ts";
 
 export const MAX_DOCUMENT_BODY_BYTES = 26 * 1024 * 1024;
 export const MAX_DOCUMENT_FILE_BYTES = 25 * 1024 * 1024;
