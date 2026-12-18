@@ -120,6 +120,8 @@ export interface TurnRun {
 	persistBaseCount: number;
 	readonly steps: CallUsage[];
 	readonly turnUsageId: string;
+	/** Provider-qualified model stamp for the usage log, captured before the agent is built. */
+	readonly usageModel: string;
 	pendingSideBudgetError: Error | undefined;
 	nativeInputs: NativeConfirmedInputs | undefined;
 	stamped: readonly LhMessage[];

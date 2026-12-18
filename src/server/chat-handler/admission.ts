@@ -29,7 +29,7 @@ import {
 	type TurnCtx,
 	type TurnRun,
 } from "./context.ts";
-import { fitsSideContext, sideBudgetError } from "./side-context.ts";
+import { fitsSideContext, sideBudgetError } from "./agent.ts";
 
 // FINAL ADMISSION: every function here is synchronous on purpose. Once the
 // image/preflight/compaction awaits are over, no await may intervene between
@@ -236,6 +236,7 @@ export function writeAhead(ctx: TurnCtx, appends: LhMessage[]): Response | TurnR
 	return {
 		appends, merged, agentMessages, stagedAutomatic, persistBaseCount,
 		steps: [], turnUsageId: crypto.randomUUID(),
+		usageModel: `${ctx.conversationEngine.model.provider}:${ctx.conversationEngine.model.id}`,
 		pendingSideBudgetError: undefined, nativeInputs: undefined, stamped: [], agent: undefined,
 	};
 }

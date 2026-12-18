@@ -7,20 +7,37 @@ import {
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../../agent/teacher-agent.ts";
+import { verifyAcpResumePrefix } from "../../agent/antigravity/acp-agent.ts";
 import { connectionScopeCurrent, isSubscriptionProvider } from "../../agent/subscription-connections.ts";
 import { SubscriptionRequestCycle } from "../../agent/subscription-request-cycle.ts";
 import { checkOwed } from "../../agent/teaching-check.ts";
+import { COMPACTION_RESERVE_TOKENS } from "../../core/compaction.ts";
+import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
+import { CLAUDE_CODE_PROVIDER } from "../../core/contracts/claude-code.ts";
+import type { TurnInput } from "../../core/input-events.ts";
+import {
+	asAgentMessages,
+	hasProbeDone,
+	hasUnresolvedQuestion,
+	isNeutralTailMarker,
+	pluginQuestionResultMatches,
+	pendingPluginQuestionOf,
+	questionCallsOf,
+	type LhMessage,
+} from "../../core/native-messages.ts";
+import { QUESTION_TOOLS } from "../../core/pending.ts";
+import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
 import { graphToolsEnabled } from "../../core/settings-resolution.ts";
-import { asAgentMessages, hasProbeDone, type LhMessage } from "../../core/native-messages.ts";
+import { sideConversationEntries } from "../../core/side-chat.ts";
+import { projectedContextTokens } from "../compaction.ts";
 import { deliverJobResult, noteSteersDurable, restoreUncommittedAutomatic } from "../jobs.ts";
 import { NativeConfirmedInputs } from "../pi/native-confirmed-inputs.ts";
 import { searchAvailable } from "../search.ts";
 import { materialPathFor } from "../session-documents.ts";
+import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideContextWindow } from "../side-context-budget.ts";
 import { stores } from "../stores.ts";
 import { teachingStyleBodyForRecord, teachingStyleRequiresQuestion } from "../teaching-styles.ts";
 import { liveAgent, type TurnCtx, type TurnRun } from "./context.ts";
-import { nativeAnswerBatch } from "./answer-batch.ts";
-import { contextUpdates, validateContext } from "./side-context.ts";
 
 function collectUsage(run: TurnRun, usage: Usage): void {
 	run.steps.push({
@@ -242,4 +259,167 @@ export function constructTurnAgent(ctx: TurnCtx, run: TurnRun): void {
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
 	// the factory's subscription (wired above via onUsage).
+}
+
+type ToolResultMessage = Extract<LhMessage, { role: "toolResult" }>;
+type AssistantMessage = Extract<LhMessage, { role: "assistant" }>;
+type ToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
+type QuestionAnnotation = ReturnType<typeof readPluginQuestionMessageAnnotation>;
+
+/** The occurrence a final learner result answers, when the submitted result
+ * really is that question's. */
+function answeredOccurrence(messages: readonly LhMessage[], input: TurnInput, submitted: ToolResultMessage): PluginQuestionOccurrence | undefined {
+	if (input.type === "answer") {
+		const pending = questionCallsOf(messages).find(call => call.status === "answerable");
+		if (pending?.toolCallId !== submitted.toolCallId || pending.tool !== submitted.toolName) return undefined;
+		return { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool };
+	}
+	if (input.type !== "plugin-question-answer") return undefined;
+	const target = pendingPluginQuestionOf(messages)?.occurrence;
+	if (!target || !submitted.lhQuestionOccurrence || !samePluginQuestionOccurrence(target, submitted.lhQuestionOccurrence)) return undefined;
+	return target;
+}
+
+/** Legacy results have no occurrence annotation; bind them by call id. */
+function legacyResultMatches(result: LhMessage, call: ToolCall, annotation: QuestionAnnotation): boolean {
+	return result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name &&
+		!result.lhQuestionOccurrence && (result.isError || (annotation.status === "absent" && (!(QUESTION_TOOLS as readonly string[]).includes(call.name) || result.details != null)));
+}
+
+function occurrenceOf(owner: AssistantMessage, contentIndex: number, call: ToolCall): PluginQuestionOccurrence {
+	return { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name };
+}
+
+/** The one saved result of a sibling call in the batch, if it has exactly one. */
+function siblingResult(owner: AssistantMessage, batch: { tail: readonly LhMessage[]; adjacent: readonly LhMessage[] }, contentIndex: number, call: ToolCall): LhMessage | undefined {
+	const { tail, adjacent } = batch;
+	const occurrence = occurrenceOf(owner, contentIndex, call);
+	const annotation = readPluginQuestionMessageAnnotation(owner, contentIndex);
+	const bound = annotation.status === "posed" || annotation.status === "unreadable";
+	const results = bound ? tail.filter(result => pluginQuestionResultMatches(result, occurrence, annotation))
+		: adjacent.filter(result => legacyResultMatches(result, call, annotation));
+	if (results.length !== 1) return undefined;
+	if (!bound && owner.content.some((other, index) => index !== contentIndex && other.type === "toolCall" && other.id === call.id && other.name === call.name)) return undefined;
+	return results[0];
+}
+
+/** A final learner result can wake a whole tool batch, not just its call.
+ * Supply exact source occurrences and already-saved results to ACP; the new
+ * result stays in current input, outside the bounded historical handoff. */
+export function nativeAnswerBatch(messages: readonly LhMessage[], input: TurnInput, appends: readonly LhMessage[]) {
+	const submitted = appends[0];
+	if (appends.length !== 1 || submitted?.role !== "toolResult") return;
+	const target = answeredOccurrence(messages, input, submitted);
+	if (!target) return;
+	const ownerAt = messages.findIndex(message => message.id === target.messageId);
+	const owner = messages[ownerAt];
+	if (owner?.role !== "assistant") return;
+
+	const tail = messages.slice(ownerAt + 1);
+	// Legacy results have no occurrence annotation. Bind them only within
+	// the adjacent batch, modulo the same neutral markers as continuation.
+	const end = tail.findIndex(message => message.role !== "toolResult" && !isNeutralTailMarker(message));
+	const adjacent = end < 0 ? tail : tail.slice(0, end);
+	const calls: PluginQuestionOccurrence[] = [];
+	const resultMessageIds: string[] = [];
+	for (const [contentIndex, call] of owner.content.entries()) {
+		if (call.type !== "toolCall") continue;
+		const occurrence = occurrenceOf(owner, contentIndex, call);
+		if (samePluginQuestionOccurrence(occurrence, target)) {
+			calls.push(occurrence);
+			continue;
+		}
+		const result = siblingResult(owner, { tail, adjacent }, contentIndex, call);
+		if (!result) continue;
+		calls.push(occurrence);
+		resultMessageIds.push(result.id);
+	}
+	return { calls, resultMessageIds };
+}
+
+function nativeBudget(ctx: TurnCtx, messages: readonly LhMessage[]) {
+	const live = messages.filter(message => (message as { role: string }).role !== "system");
+	const reference = ctx.record.antigravityResume;
+	const modelId = ctx.conversationEngine.model.id;
+	// A retained ref is only a hint. In particular, the native budget's
+	// delta estimator does not count intervening other-provider responses.
+	if (ctx.nativePromptAdmitted || !reference || live.slice(reference.messageCount).some(message => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted"))
+		return nativeSideBudget(live, modelId, 0, ctx.nativePromptAdmitted);
+	const proved = verifyAcpResumePrefix({ owner: ctx.chatId, reference, messages: live.slice(0, reference.messageCount), modelId, thinkingLevel: ctx.conversationEngine.level ?? "off" });
+	return nativeSideBudget(live, modelId, proved ? reference.messageCount : 0, false);
+}
+
+export function fitsSideContext(ctx: TurnCtx, messages: readonly LhMessage[]): boolean {
+	if (ctx.nativeConversation) return nativeBudget(ctx, messages) === "fits";
+	const live = messages.filter((message) => (message as { role: string }).role !== "system");
+	// Hard admission is not the compaction trigger. CLI capacity comes from
+	// this request's latest matching session report, never catalog placeholders.
+	// Re-resolve at every gate: new responses/compaction can invalidate it.
+	// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
+	// history in the metadata-only view so omission cannot revive a report
+	// invalidated by a genuine provider failure. New live responses win.
+	const saved = (ctx.conversation.provider === CLAUDE_CODE_PROVIDER || ctx.conversation.provider === ANTIGRAVITY_PROVIDER) ? stores.chatStore.getChat(ctx.chatId)?.messages ?? [] : [];
+	const savedIds = new Set(saved.map((message) => message.id));
+	const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
+	const window = sideContextWindow(reportHistory, ctx.conversationEngine.model, ctx.contextWindow, ctx.input.type === "retry");
+	const budget = window === undefined ? ctx.thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, ctx.conversationEngine.model.maxTokens));
+	return projectedContextTokens(live, ctx.systemPromptTokens, ctx.estimateModel) <= budget;
+}
+
+export function sideBudgetError(ctx: TurnCtx): Error {
+	return new Error(ctx.nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
+}
+
+type ContextMessages = Parameters<NonNullable<AgentBuildOptions["validateContext"]>>[0];
+
+/** This is the SDK's ACTUAL request, after both prepared references
+ * and already-drained steering have joined it. A pre-queue estimate
+ * cannot authorize this combined payload. */
+export function validateContext(ctx: TurnCtx, run: TurnRun, messages: ContextMessages): void {
+	const { dispatch } = ctx;
+	dispatch.prepared = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => dispatch.tentative.has(id)));
+	if (run.pendingSideBudgetError || (dispatch.prepared.size > 0 && !fitsSideContext(ctx, messages as readonly LhMessage[]))) {
+		run.pendingSideBudgetError = sideBudgetError(ctx);
+		const rejected = new Set([...dispatch.tentative].filter((id) => !dispatch.admitted.has(id)));
+		// Only unadmitted reference entries are withdrawn from transient
+		// loop state. No saved prefix, learner steer or completed tool is removed.
+		const agent = liveAgent(run);
+		agent.state.messages = agent.state.messages.filter((message) => !rejected.has((message as LhMessage).id));
+		dispatch.requestCycle?.rejectLocalRequest(rejected);
+		throw run.pendingSideBudgetError;
+	}
+	// Native ACP confirms actual prompt dispatch separately. The
+	// ordinary BYOK paths have no subscription admission gate.
+	if (!dispatch.requestCycle && !ctx.nativeConversation) dispatch.admit();
+}
+
+/** Only unsaved null-detail SDK acknowledgements are placeholders;
+ * real graded answers and legacy saved null results still resolve. */
+function liveMessages(messages: Parameters<NonNullable<AgentBuildOptions["contextUpdates"]>>[0], saved: ReadonlySet<string>): LhMessage[] {
+	return messages.filter((message) => message.role !== "toolResult" || message.isError || message.details !== null ||
+		saved.has((message as LhMessage).id) || !(QUESTION_TOOLS as readonly string[]).includes(message.toolName)) as LhMessage[];
+}
+
+export function contextUpdates(ctx: TurnCtx, run: TurnRun, messages: Parameters<NonNullable<AgentBuildOptions["contextUpdates"]>>[0]) {
+	run.pendingSideBudgetError = undefined;
+	const current = stores.chatStore.getChat(ctx.chatId);
+	if (!current) return [];
+	const saved = new Set(current.messages.map((message) => message.id));
+	const live = liveMessages(messages, saved);
+	if (hasUnresolvedQuestion(live)) return [];
+	// Include the loop's already-injected entries, but don't fold saved
+	// suffixes twice. Full disk history keeps the pre-compaction ledger.
+	const pending = live.filter((message) => message.role === "custom" && message.customType === "side-question" && !saved.has(message.id));
+	const history = [...current.messages, ...pending];
+	const updates = sideConversationEntries({ messages: history, sideChats: ctx.sideContext.snapshot(ctx.chatId) });
+	// No genuine matching native report yet: defer optional exchanges,
+	// without blocking the learner's own native task or inventing a
+	// catalogue capacity/host compaction target.
+	if (updates.length && ctx.nativeConversation && nativeBudget(ctx, [...live, ...updates]) === "unknown") return [];
+	if (updates.length && !fitsSideContext(ctx, [...live, ...updates])) {
+		run.pendingSideBudgetError = sideBudgetError(ctx);
+		return []; // no delivery watermark for exchanges the model cannot receive
+	}
+	for (const update of updates) ctx.dispatch.tentative.add(update.id);
+	return asAgentMessages(updates);
 }

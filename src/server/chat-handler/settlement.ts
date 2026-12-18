@@ -11,7 +11,7 @@ import { runPiTurn } from "../pi/ui-stream.ts";
 import { stores } from "../stores.ts";
 import { rememberTurnFailure } from "../turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "../turn-service.ts";
-import { kickSettledCompaction } from "./compaction.ts";
+import { kickSettledCompaction } from "./gates.ts";
 import { liveAgent, releaseOwnership, type TurnCtx, type TurnRun } from "./context.ts";
 
 type SettlementHooks = Pick<Parameters<typeof runPiTurn>[0], "onError" | "onSettleError" | "onSettleFailure" | "onFinish">;
@@ -84,7 +84,7 @@ function appendUsage(ctx: TurnCtx, run: TurnRun, stamped: readonly LhMessage[]):
 		at: new Date().toISOString(),
 		// Provider-qualified stamp (model slots wave): matches the price table's
 		// provider:id keys.
-		model: `${ctx.conversationEngine.model.provider}:${ctx.conversationEngine.model.id}`,
+		model: run.usageModel,
 		steps: run.steps,
 	});
 }

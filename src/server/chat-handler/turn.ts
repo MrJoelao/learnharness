@@ -20,11 +20,11 @@ import {
 	submissionIsCurrent,
 	writeAhead,
 } from "./admission.ts";
-import { constructTurnAgent } from "./agent.ts";
-import { compactionGate } from "./compaction.ts";
+import { constructTurnAgent, contextUpdates } from "./agent.ts";
 import { inputErrorResponse, isPluginSubmission, liveAgent, releaseOwnership, unknownChat, type TurnCtx, type TurnRun } from "./context.ts";
 import {
 	buildEngines,
+	compactionGate,
 	needsCatalogRefresh,
 	newTurnCtx,
 	openingGate,
@@ -37,7 +37,6 @@ import {
 	type SubmissionResolvers,
 	type TurnParams,
 } from "./gates.ts";
-import { contextUpdates } from "./side-context.ts";
 import { settlementHooks } from "./settlement.ts";
 
 /** Final admission seam: no await from here until the save-only write or
@@ -238,12 +237,10 @@ export async function runChatTurn(params: TurnParams, releaseWrite: () => void):
 		if (refusal) return refusal;
 		const engines = buildEngines(opening.record, input, gate.conversation);
 		if (engines instanceof Response) return engines;
-		const images = startImagePreparation(input, engines.conversationEngine);
-		if (images) {
-			try { await images.pending; }
-			catch (err) { return inputErrorResponse(err); }
-			input = images.prepared();
-		}
+		try {
+			const images = startImagePreparation(input, engines.conversationEngine);
+			if (images) input = images.merge(await images.pending);
+		} catch (err) { return inputErrorResponse(err); }
 		const ctx = newTurnCtx(params, input, { ...opening, resolvers, gate, engines });
 		await compactionGate(ctx);
 		if (!buildAgent) {
