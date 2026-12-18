@@ -193,10 +193,15 @@ export function assertPluginQuestionInputAllowed(messages: readonly LhMessage[],
 	}
 }
 
+const isNonEmptyText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const isContentIndex = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 function parsePluginQuestionOccurrence(value: unknown): PluginQuestionOccurrence {
-	if (!value || typeof value !== "object") throw new ChatInputError("Plugin question input requires an exact occurrence");
+	const invalid = () => new ChatInputError("Plugin question input requires an exact occurrence");
+	if (!value || typeof value !== "object") throw invalid();
 	const o = value as Record<string, unknown>;
-	if (typeof o.messageId !== "string" || !o.messageId || typeof o.toolCallId !== "string" || !o.toolCallId || typeof o.toolName !== "string" || !o.toolName || typeof o.contentIndex !== "number" || !Number.isSafeInteger(o.contentIndex) || o.contentIndex < 0) throw new ChatInputError("Plugin question input requires an exact occurrence");
+	if (!isNonEmptyText(o.messageId) || !isNonEmptyText(o.toolCallId) || !isNonEmptyText(o.toolName)) throw invalid();
+	if (!isContentIndex(o.contentIndex)) throw invalid();
 	return { messageId: o.messageId, contentIndex: o.contentIndex, toolCallId: o.toolCallId, toolName: o.toolName };
 }
 
@@ -266,8 +271,7 @@ export function parseChatInput(input: unknown): ChatInput {
 		case "retry":
 			return { type: "retry" };
 		case "retry-question":
-			if (typeof i.messageId !== "string" || !i.messageId || typeof i.toolCallId !== "string" || !i.toolCallId ||
-				typeof i.contentIndex !== "number" || !Number.isSafeInteger(i.contentIndex) || i.contentIndex < 0) {
+			if (!isNonEmptyText(i.messageId) || !isNonEmptyText(i.toolCallId) || !isContentIndex(i.contentIndex)) {
 				throw new ChatInputError("retry-question input requires an exact question occurrence");
 			}
 			return { type: "retry-question", messageId: i.messageId, contentIndex: i.contentIndex, toolCallId: i.toolCallId };
@@ -403,7 +407,10 @@ export function assertNativeSubmissionTarget(messages: readonly LhMessage[], inp
 		const active = activeProblemOccurrenceOf(messages);
 		if (active?.toolCallId === input.problemCallId) occurrence = active;
 	}
-	if (!occurrence || occurrence.messageId !== input.occurrence.messageId || occurrence.contentIndex !== input.occurrence.contentIndex || occurrence.toolCallId !== input.occurrence.toolCallId || occurrence.toolName !== input.occurrence.toolName) {
+	const target = input.occurrence;
+	const sameSlot = occurrence?.messageId === target.messageId && occurrence?.contentIndex === target.contentIndex;
+	const sameCall = occurrence?.toolCallId === target.toolCallId && occurrence?.toolName === target.toolName;
+	if (!sameSlot || !sameCall) {
 		throw new ChatInputError("Submission target is no longer active. Refresh the session.");
 	}
 }

@@ -44,7 +44,9 @@ function record(value: unknown): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 export function isCommunityRepositoryPath(path: unknown): path is string {
-	return typeof path === "string" && path.length <= 1024 && !/\\/.test(path) && ![...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) && !path.split("/").some(segment => !segment || segment === "." || segment === "..");
+	if (typeof path !== "string" || path.length > 1024 || /\\/.test(path)) return false;
+	const hasControl = [...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+	return !hasControl && !path.split("/").some(segment => !segment || segment === "." || segment === "..");
 }
 function parseReadmeSource(value: unknown): CommunityReadmeSource {
 	const { commit, path } = record(value);
@@ -60,13 +62,20 @@ export function parseCommunityFeed(data: unknown, reservedIds: readonly string[]
 	const ids = new Set(reservedIds);
 	const plugins = feed.plugins.map((value: unknown): CommunityListing => {
 		const { id, name, author, description, repository, releases, downloadCount } = record(value);
-		if (!like(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/) || id.length > 80 || ids.has(id) || !text(name, 128) || !text(author, 128) || !text(description, 512) || !like(repository, REPOSITORY_PATTERN) || !Array.isArray(releases) || releases.length > 24) throw new Error("Invalid community catalog listing");
+		const idOk = like(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/) && id.length <= 80 && !ids.has(id);
+		const textOk = text(name, 128) && text(author, 128) && text(description, 512);
+		const repositoryOk = like(repository, REPOSITORY_PATTERN) && Array.isArray(releases) && releases.length <= 24;
+		if (!idOk || !textOk || !repositoryOk) throw new Error("Invalid community catalog listing");
 		ids.add(id);
 		const versions = new Set<string>();
 		const downloads = typeof downloadCount === "number" && Number.isSafeInteger(downloadCount) && downloadCount >= 0 ? { downloadCount } : {};
 		return { id, name, author, description, repository, ...downloads, releases: releases.map((entry: unknown): CommunityRelease => {
 			const { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, readme, icon: rawIcon } = record(entry);
-			if (!like(version, versionPattern) || versions.has(version) || typeof apiVersion !== "number" || !Number.isSafeInteger(apiVersion) || apiVersion < 1 || !like(minAppVersion, versionPattern) || !published(publishedAt) || (tag !== version && tag !== `v${version}`) || !like(asset, /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.zip$/) || !like(sha256, SHA256_PATTERN)) throw new Error("Invalid community release metadata");
+			const versionShape = like(version, versionPattern) && !versions.has(version);
+			const apiOk = typeof apiVersion === "number" && Number.isSafeInteger(apiVersion) && apiVersion >= 1;
+			const versionOk = versionShape && apiOk && like(minAppVersion, versionPattern) && published(publishedAt);
+			const assetOk = like(asset, /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.zip$/) && like(sha256, SHA256_PATTERN);
+			if (!versionOk || !assetOk || (tag !== version && tag !== `v${version}`)) throw new Error("Invalid community release metadata");
 			versions.add(version);
 			const icon = normalizePluginIcon(rawIcon);
 			return { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, ...(readme === undefined ? {} : { readme: parseReadmeSource(readme) }), ...(icon === undefined ? {} : { icon }) };
@@ -97,7 +106,8 @@ export function communityReadmeImagePath(repository: string, readme: CommunityRe
 	if (!source || source.length > 2048 || source.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(source)) return;
 	try {
 		const url = new URL(source, communityReadmeBase(repository, readme));
-		if (url.protocol !== "https:" || url.port || url.username || url.password || url.search || url.hash) return;
+		const hasExtras = url.port || url.username || url.password || url.search || url.hash;
+		if (url.protocol !== "https:" || hasExtras) return;
 		const prefix = url.hostname === "github.com" ? `/${repository}/blob/${readme.commit}/` : url.hostname === "raw.githubusercontent.com" ? `/${repository}/${readme.commit}/` : null;
 		if (!prefix || !url.pathname.startsWith(prefix)) return;
 		const parts = url.pathname.slice(prefix.length).split("/").map(decodeURIComponent);

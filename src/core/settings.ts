@@ -193,7 +193,9 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
+	if (!error) return false;
+	if (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL)) return true;
+	return error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE;
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -312,7 +314,8 @@ export function normalizeBaseUrl(raw: string): string {
 		return "";
 	}
 	if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-	if (url.username || url.password || url.search || url.hash || value.includes("?") || value.includes("#")) return "";
+	const hasCredentialsOrQuery = url.username || url.password || url.search || url.hash;
+	if (hasCredentialsOrQuery || value.includes("?") || value.includes("#")) return "";
 	return url.toString().replace(/\/+$/, "");
 }
 
@@ -506,13 +509,9 @@ export const TRANSCRIPT_WIDTH_STEP_REM = 2;
 
 /** A valid stored transcript width: an even integer rem inside the bounds. */
 export function isTranscriptMaxWidth(value: unknown): value is number {
-	return (
-		typeof value === "number" &&
-		Number.isInteger(value) &&
-		value >= TRANSCRIPT_WIDTH_MIN_REM &&
-		value <= TRANSCRIPT_WIDTH_MAX_REM &&
-		(value - TRANSCRIPT_WIDTH_MIN_REM) % TRANSCRIPT_WIDTH_STEP_REM === 0
-	);
+	if (typeof value !== "number") return false;
+	const inBounds = value >= TRANSCRIPT_WIDTH_MIN_REM && value <= TRANSCRIPT_WIDTH_MAX_REM;
+	return Number.isInteger(value) && inBounds && (value - TRANSCRIPT_WIDTH_MIN_REM) % TRANSCRIPT_WIDTH_STEP_REM === 0;
 }
 
 /** Knowledge-graph settings — a strict dependency ladder (owner decision
@@ -621,11 +620,8 @@ const GITHUB_SHORTHAND_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?\/[A-Za-
 function isPrivateOrReservedIpv4(octets: readonly [number, number, number, number]): boolean {
 	if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return true;
 	const [a, b] = octets;
-	if (a === 0 || a === 10 || a === 127) return true;
-	if (a === 169 && b === 254) return true;
-	if (a === 192 && b === 168) return true;
-	if (a === 172 && b >= 16 && b <= 31) return true;
-	return false;
+	const reserved = [a === 0 || a === 10 || a === 127, a === 169 && b === 254, a === 192 && b === 168, a === 172 && b >= 16 && b <= 31];
+	return reserved.some((hit) => hit);
 }
 
 function parseIpv4Octets(host: string): [number, number, number, number] | null {
@@ -881,17 +877,9 @@ function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const r = raw as Record<string, unknown>;
 	const out: RoleModelOverride = {};
-	if (
-		typeof r.model === "object" &&
-		r.model !== null &&
-		!Array.isArray(r.model) &&
-		typeof (r.model as Record<string, unknown>).provider === "string" &&
-		typeof (r.model as Record<string, unknown>).id === "string"
-	) {
-		out.model = {
-			provider: (r.model as { provider: string }).provider,
-			id: (r.model as { id: string }).id,
-		};
+	const model = typeof r.model === "object" && r.model !== null && !Array.isArray(r.model) ? r.model as Record<string, unknown> : {};
+	if (typeof model.provider === "string" && typeof model.id === "string") {
+		out.model = { provider: model.provider, id: model.id };
 	}
 	if (typeof r.thinkingLevel === "string" && THINKING_LEVELS.includes(r.thinkingLevel as ThinkingLevel)) {
 		out.thinkingLevel = r.thinkingLevel as ThinkingLevel;

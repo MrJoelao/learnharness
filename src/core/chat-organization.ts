@@ -137,55 +137,34 @@ export function parseChatOrganization(raw: unknown): ChatOrganization {
 			`Could not read chat organization. Its data is invalid or newer than this app.${reason ? ` (${reason})` : ""}`,
 		);
 	};
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail("not an object");
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw fail("not an object");
 	const r = raw as Partial<ChatOrganization>;
-	if (
-		r.version !== 1 ||
-		!Array.isArray(r.folders) ||
-		!r.placements ||
-		typeof r.placements !== "object" ||
-		Array.isArray(r.placements)
-	) {
-		return fail("invalid version or structure");
-	}
+	if (r.version !== 1 || !Array.isArray(r.folders)) throw fail("invalid version or structure");
+	if (!r.placements || typeof r.placements !== "object" || Array.isArray(r.placements)) throw fail("invalid version or structure");
 
 	const ids = new Set<string>();
 	for (const f of r.folders) {
-		if (
-			!f ||
-			typeof f.id !== "string" ||
-			!f.id ||
-			ids.has(f.id) ||
-			typeof f.name !== "string" ||
-			!f.name.trim() ||
-			(f.parentId !== null && typeof f.parentId !== "string") ||
-			typeof f.createdAt !== "string" ||
-			(f.updatedAt !== undefined && typeof f.updatedAt !== "string") ||
-			(f.archivedAt !== undefined && f.archivedAt !== null && typeof f.archivedAt !== "string") ||
-			(f.order !== undefined && typeof f.order !== "number")
-		) {
-			return fail("invalid folder entry");
-		}
+		if (!f || typeof f.id !== "string" || !f.id || ids.has(f.id)) throw fail("invalid folder entry");
+		if (typeof f.name !== "string" || !f.name.trim()) throw fail("invalid folder entry");
+		if (f.parentId !== null && typeof f.parentId !== "string") throw fail("invalid folder entry");
+		const timestampsOk = (f.updatedAt === undefined || typeof f.updatedAt === "string") &&
+			(f.archivedAt === undefined || f.archivedAt === null || typeof f.archivedAt === "string");
+		if (typeof f.createdAt !== "string" || !timestampsOk) throw fail("invalid folder entry");
+		if (f.order !== undefined && typeof f.order !== "number") throw fail("invalid folder entry");
 		ids.add(f.id);
 	}
 
 	const state = r as ChatOrganization;
 	for (const f of state.folders) {
-		if (f.parentId !== null && !ids.has(f.parentId)) return fail(`missing parent folder ${f.parentId}`);
-		if (!canMoveChatFolder(state, f.id, f.parentId)) return fail(`folder cycle detected on ${f.id}`);
+		if (f.parentId !== null && !ids.has(f.parentId)) throw fail(`missing parent folder ${f.parentId}`);
+		if (!canMoveChatFolder(state, f.id, f.parentId)) throw fail(`folder cycle detected on ${f.id}`);
 	}
 
 	for (const [id, p] of Object.entries(state.placements)) {
-		if (
-			!id ||
-			!p ||
-			typeof p !== "object" ||
-			(p.folderId !== null && (typeof p.folderId !== "string" || !p.folderId)) ||
-			(p.archivedAt !== undefined && p.archivedAt !== null && typeof p.archivedAt !== "string") ||
-			(p.order !== undefined && typeof p.order !== "number")
-		) {
-			return fail("invalid placement");
-		}
+		if (!id || !p || typeof p !== "object") throw fail("invalid placement");
+		const folderOk = p.folderId === null || (typeof p.folderId === "string" && !!p.folderId);
+		const archivedOk = p.archivedAt === undefined || p.archivedAt === null || typeof p.archivedAt === "string";
+		if (!folderOk || !archivedOk || (p.order !== undefined && typeof p.order !== "number")) throw fail("invalid placement");
 	}
 
 	return state;
