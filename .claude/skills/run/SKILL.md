@@ -7,7 +7,7 @@ description: Launch LearnHarness in an isolated dev instance and verify a change
 
 Tests prove contracts; they do not prove the screen works. After a UI change, start a scratch instance, drive the actual interaction headlessly, read the screenshots, then stop and clean up.
 
-Paths below are relative to the repo root. The instance lifecycle lives in `scripts/ui/` (`cli.mjs`); the browser driver is `.claude/skills/run/scripts/check.mjs`.
+Paths below are relative to the repo root. The instance lifecycle lives in `scripts/ui/` (`cli.mjs`); the browser driver is `scripts/ui/check.mjs` (`npm run ui:check`).
 
 ## Rules
 
@@ -46,7 +46,7 @@ Keep `SCRATCH`; you need it to stop. On failure it prints the tail of `server.lo
 
 `--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Activities or plugin-view work. It never copies a real profile or auth file. The `dev:test-ui` npm script is gone; this flag replaces it.
 
-Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `check.mjs` exits 1 on `/activities`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
+Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `ui:check` exits 1 on `/activities`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
 
 The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TELEMETRY_DISABLED`, plus ambient secrets filtered out) is defined once in `isolatedEnv()` in `scripts/isolated-env.mjs`, shared with `tests/e2e/harness.ts` and `scripts/ui/instance.mjs`.
 
@@ -66,11 +66,13 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 
 ## Drive and inspect
 
-Use `check.mjs` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
+`npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For `agent-browser` (local devDependency, `node_modules/.bin/agent-browser`), run `npm run ui:browser:setup` to get the `AGENT_BROWSER_EXECUTABLE_PATH` to export, and always pass your own `--session NAME`.
+
+Use `ui:check` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 
 ```sh
-node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" / /activities
-node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" --steps steps.mjs /
+npm run ui:check -- --url "$URL" --out "$SCRATCH/shots" / /activities
+npm run ui:check -- --url "$URL" --out "$SCRATCH/shots" --steps steps.mjs /
 ```
 
 For each route it loads the page, waits for network idle, runs the optional steps module, takes a full-page screenshot and prints a JSON report: `status`, `finalUrl`, `consoleErrors`, `pageErrors`, `failedRequests`, `badResponses` (HTTP 400 and up), `inAppErrors` and `ignored`. It exits 1 if anything outside `ignored` was recorded. Known noise on a keyless instance is ignored by default: `/favicon.ico` 404 and `/api/stt/token` 503 (no Deepgram key). Add more with `--ignore REGEX`.
@@ -90,7 +92,7 @@ export default async (page, route) => {
 
 What to check:
 
-- Open every screenshot and look at it. `check.mjs` also scans the page body for "Plugin Error" and reports each hit in `inAppErrors`, naming the plugin, mode and test id. Other in-app error text is not scanned, so the screenshot still matters.
+- Open every screenshot and look at it. `ui:check` also scans the page body for "Plugin Error" and reports each hit in `inAppErrors`, naming the plugin, mode and test id. Other in-app error text is not scanned, so the screenshot still matters.
 - `finalUrl`: some routes redirect. `/settings` redirects to `/chat/new`; Settings is a dialog opened from the sidebar or `mod+,`.
 - Wait for the end state (text present, spinner gone), not just for an element to exist, or you screenshot a loading or half-faded frame.
 - The Next dev badge ("Compiling...") can sit over the bottom-left sidebar on first visits; reload or wait if it hides what you need.

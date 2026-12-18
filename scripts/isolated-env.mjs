@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Single source of the isolated-instance environment, shared by
-// tests/e2e/harness.ts, scripts/ui/instance.mjs and check.mjs.
+// tests/e2e/harness.ts, scripts/ui/instance.mjs and scripts/ui/check.mjs.
 
 import fs from "node:fs";
 

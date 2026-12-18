@@ -6,7 +6,7 @@
 //   node scripts/ui/cli.mjs stop SCRATCH                                              # stops that instance only
 
 import { PROFILES } from "./profiles.mjs";
-import { logTail, resolveScratch, startInstance, stopInstance } from "./instance.mjs";
+import { isPidAlive, logTail, resolveScratch, startInstance, stopInstance } from "./instance.mjs";
 
 const USAGE = [
 	"usage: cli.mjs dev|start [--profile empty|demo] [--port N] [--sample-modes]",
@@ -48,6 +48,7 @@ async function dev(args) {
 	const shutdown = async (code) => {
 		if (stopping) return;
 		stopping = true;
+		clearInterval(watch);
 		await stopInstance(instance.scratch);
 		process.exit(code);
 	};
@@ -56,13 +57,9 @@ async function dev(args) {
 	process.on("SIGHUP", () => shutdown(129));
 	// Il server puo' morire da solo: segnala e pulisci invece di restare appesi.
 	const watch = setInterval(() => {
-		try {
-			process.kill(instance.pid, 0);
-		} catch {
-			console.error(`error: dev server exited; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
-			clearInterval(watch);
-			shutdown(1);
-		}
+		if (isPidAlive(instance.pid)) return;
+		console.error(`error: dev server exited; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
+		shutdown(1);
 	}, 2000);
 }
 

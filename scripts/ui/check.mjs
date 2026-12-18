@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 // Headless check of a running LearnHarness instance.
 //
-//   node .claude/skills/run/scripts/check.mjs --url http://localhost:3105 \
-//     --out "$SCRATCH/shots" [--steps steps.mjs] [--width 1440 --height 900] / /settings
+//   npm run ui:check -- --url http://localhost:3105 \
+//     [--out DIR] [--steps steps.mjs] [--width 1440 --height 900] [--allow-unregistered] / /settings
+//
+// --url must be loopback and the port of the QA instance recorded by the lifecycle lock
+// (scripts/ui/instance.mjs); --allow-unregistered skips only the lock check.
+// --out defaults to artifacts/ui/<timestamp>-<shortid>/ (git-ignored).
 //
 // For each route: load it, wait for network idle, run the optional steps
 // module (`export default async (page, route) => {}`), screenshot to --out,
@@ -17,7 +21,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
-import { findChrome } from "../../../../scripts/isolated-env.mjs";
+import { randomBytes } from "node:crypto";
+import { findChrome } from "../isolated-env.mjs";
+import { ROOT } from "./instance.mjs";
+import { assertAllowedTarget } from "./target-guard.mjs";
 
 // Expected on a scratch instance with no keys: no favicon route, and dictation
 // token minting answers 503 without DEEPGRAM_API_KEY.
@@ -30,7 +37,7 @@ const IN_APP_ERROR_TEXT = "Plugin Error";
 // plugin (data-plugin-id / data-mode-id) and test id, so the report says which plugin shows it.
 function findInAppErrors(text) {
 	const hits = [];
-	const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+	const walker = globalThis.document.createTreeWalker(globalThis.document.body, globalThis.NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 		const parent = node.parentElement;
 		if (!parent || parent.closest("script, style, noscript, template") || !node.nodeValue.includes(text)) continue;
@@ -50,7 +57,7 @@ function describeInAppError(hit, route) {
 }
 
 function parseArgs(argv) {
-	const opts = { url: null, out: null, steps: null, ignore: [...KNOWN_NOISE], width: 1440, height: 900, routes: [] };
+	const opts = { url: null, out: null, steps: null, ignore: [...KNOWN_NOISE], width: 1440, height: 900, routes: [], allowUnregistered: false };
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i];
 		if (a === "--url") opts.url = argv[++i];
@@ -58,11 +65,13 @@ function parseArgs(argv) {
 		else if (a === "--steps") opts.steps = argv[++i];
 		else if (a === "--ignore") opts.ignore.push(new RegExp(argv[++i]));
 		else if (a === "--width") opts.width = Number(argv[++i]);
+		else if (a === "--allow-unregistered") opts.allowUnregistered = true;
 		else if (a === "--height") opts.height = Number(argv[++i]);
 		else if (a.startsWith("--")) throw new Error(`unknown flag ${a}`);
 		else opts.routes.push(a);
 	}
-	if (!opts.url || !opts.out) throw new Error("--url and --out are required");
+	if (!opts.url) throw new Error("--url is required");
+	opts.out ??= path.join(ROOT, "artifacts", "ui", `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`);
 	if (opts.routes.length === 0) opts.routes.push("/");
 	return opts;
 }
@@ -70,9 +79,10 @@ function parseArgs(argv) {
 const opts = parseArgs(process.argv.slice(2));
 let executablePath;
 try {
+	assertAllowedTarget(opts.url, { allowUnregistered: opts.allowUnregistered });
 	executablePath = findChrome();
 } catch (e) {
-	console.error(e.message);
+	console.error(`error: ${e.message}`);
 	process.exit(2);
 }
 fs.mkdirSync(opts.out, { recursive: true });
@@ -81,7 +91,8 @@ const steps = opts.steps ? (await import(pathToFileURL(path.resolve(opts.steps))
 const browser = await puppeteer.launch({
 	executablePath,
 	headless: true,
-	args: ["--no-first-run", "--no-default-browser-check"],
+	// Same as tests/e2e/harness.ts: unprivileged-userns-restricted Linux hosts cannot sandbox Chrome.
+	args: ["--no-first-run", "--no-default-browser-check", ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
 });
 const report = [];
 let failed = false;
@@ -130,5 +141,6 @@ try {
 } finally {
 	await browser.close();
 }
+console.error(`screenshots: ${opts.out}`);
 console.log(JSON.stringify(report, null, 2));
 process.exit(failed ? 1 : 0);
