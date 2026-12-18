@@ -291,12 +291,11 @@ export function resolveScratch(scratch) {
 }
 
 /**
- * `stop` may only touch the instance this checkout's lock records, and only while its pid is alive.
+ * `stop` may only touch the instance this checkout's lock records. A dead recorded pid is fine: stopInstance then only cleans up.
  * @param {string} scratch resolved scratch path
  * @param {LockRecord | null} lock
- * @param {(pid: number) => boolean} [alive]
  */
-export function assertOwnedScratch(scratch, lock, alive = isPidAlive) {
+export function assertOwnedScratch(scratch, lock) {
 	const real = (/** @type {string} */ p) => {
 		try {
 			return fs.realpathSync(p);
@@ -305,7 +304,6 @@ export function assertOwnedScratch(scratch, lock, alive = isPidAlive) {
 		}
 	};
 	if (!lock || real(lock.scratch) !== scratch) throw new Error(`refusing to stop ${scratch}: it is not the instance recorded in this checkout's lock`);
-	if (!alive(lock.pid)) throw new Error(`refusing to stop ${scratch}: recorded pid ${lock.pid} is not alive (stale lock)`);
 }
 
 /**
@@ -315,7 +313,7 @@ export function assertOwnedScratch(scratch, lock, alive = isPidAlive) {
  */
 export async function stopInstance(scratch) {
 	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
-	if (pid > 0) await stopGroup(pid);
+	if (pid > 0 && isPidAlive(pid)) await stopGroup(pid);
 	const nextEnv = path.join(ROOT, "next-env.d.ts");
 	const snapshot = readOrNull(path.join(scratch, "next-env.d.ts.orig"));
 	const state = {

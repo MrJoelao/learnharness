@@ -44,14 +44,14 @@ Both profiles use a scratch directory, an empty auth file and no provider keys. 
    - `npm run test:e2e` only after stopping any dev server of this checkout (Next allows one `next dev` per checkout). It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/`. It is not part of `verify`.
    - `npm run verify`: the definition of done for the code change.
 
-`ui:check` does not take a `--steps` file from inside the repo: keep step modules in the scratch directory or `$OUT`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.
+Keep `--steps` modules in the scratch directory or `$OUT`, not in the repo, so they are never committed. Routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.
 
 ## Safety rules
 
 - Loopback only (`localhost`, `127.0.0.1`, `[::1]`). `target-guard.mjs` refuses other hosts and any port other than the instance recorded in the lock.
 - Never use a personal Chrome profile, cookies or logins, and never auto-connect to a running browser. Use a fresh browser session.
 - Ports 3000–3004 are reserved for the user's standing instances. The helper starts at 3105.
-- Never kill processes you did not start. Do not `pkill next` and do not kill by port. Stop with Ctrl-C or `node scripts/ui/cli.mjs stop SCRATCH`.
+- Never kill processes you did not start. Do not `pkill next` and do not kill by port. Stop with Ctrl-C or `node scripts/ui/cli.mjs stop SCRATCH`; `stop` refuses a scratch that this checkout's lock does not record, and cleans up one whose server already died.
 - Plugin code has no hot reload: restart after plugin edits.
 - Wait on ready conditions (a visible element, a text, an end state), not fixed sleeps.
 - `/api/events` is a persistent SSE stream. A browser that waits for zero open connections never sees the page go idle; wait for a ready element instead.

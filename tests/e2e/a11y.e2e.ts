@@ -29,6 +29,7 @@ type AxeResult = {
 describe("a11y report (axe-core, report-only)", { timeout: 600_000 }, () => {
 	let ctx: E2EContext;
 	const scans: Scan[] = [];
+	const failed: Array<{ route: string; state: string; error: string }> = [];
 	const settle = (page: Page) => harnessSettle(page, UI_TIMEOUT);
 
 	before(async () => {
@@ -40,6 +41,15 @@ describe("a11y report (axe-core, report-only)", { timeout: 600_000 }, () => {
 	});
 
 	async function scan(page: Page, route: string, state: string): Promise<void> {
+		try {
+			await runScan(page, route, state);
+		} catch (error) {
+			failed.push({ route, state, error: String(error) });
+			throw error;
+		}
+	}
+
+	async function runScan(page: Page, route: string, state: string): Promise<void> {
 		if (!(await page.evaluate(() => "axe" in window))) await page.addScriptTag({ path: AXE_PATH });
 		const result = (await page.evaluate(() => (window as unknown as { axe: { run: () => Promise<unknown> } }).axe.run())) as AxeResult;
 		scans.push({
@@ -103,17 +113,18 @@ describe("a11y report (axe-core, report-only)", { timeout: 600_000 }, () => {
 	});
 
 	it("writes a valid report", () => {
-		assert.equal(scans.length, 3, "an axe scan did not run");
 		const totals: Record<Impact, number> = { critical: 0, serious: 0, moderate: 0, minor: 0, unknown: 0 };
 		for (const s of scans) for (const v of s.violations) totals[v.impact]++;
 		const dir = path.join(ROOT, "artifacts", "ui", "a11y", RUN_ID);
 		fs.mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "report.json");
-		fs.writeFileSync(file, JSON.stringify({ runId: RUN_ID, scans, totalsByImpact: totals }, null, 2));
-		const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { scans: Scan[] };
+		fs.writeFileSync(file, JSON.stringify({ runId: RUN_ID, scans, failed, totalsByImpact: totals }, null, 2));
+		const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { scans: Scan[]; failed: unknown[] };
 		assert.equal(parsed.scans.length, scans.length);
 		console.log(`[a11y] report: ${file}`);
 		for (const s of scans) console.log(`[a11y] ${s.route} (${s.state}): ${s.violations.length} violations, ${s.incompleteCount} incomplete, ${s.passesCount} passes`);
 		console.log(`[a11y] totals by impact: ${IMPACTS.map((i) => `${i}=${totals[i]}`).join(" ")}`);
+		assert.equal(failed.length, 0, `scans errored: ${failed.map((f) => `${f.route} (${f.state})`).join(", ")}`);
+		assert.equal(scans.length, 3, "an axe scan did not run");
 	});
 });

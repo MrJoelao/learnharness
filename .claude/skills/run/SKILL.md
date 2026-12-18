@@ -36,7 +36,7 @@ node scripts/ui/cli.mjs start --sample-modes  # + four example study modes
 node scripts/ui/cli.mjs start --port 3110     # fixed port
 ```
 
-It creates `SCRATCH` (`${TMPDIR:-/tmp}/lh-run.XXXXXX`, outside the repo) with `data/`, `auth.json` (`{}`), `server.log`, `server.pid` and `shots/`, launches `npm run dev -- --port N` in its own process group with `LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS=1`, refuses a second instance in the same checkout (lock in the git dir; a dead holder is replaced), polls `GET /` until it answers (first start takes about 20 s, `READY_TIMEOUT` defaults to 240 s), then prints:
+It creates `SCRATCH` (`${TMPDIR:-/tmp}/lh-run.XXXXXX`, outside the repo) with `data/`, `auth.json` (`{}`), `server.log`, `server.pid` and `shots/`, launches `npm run dev -- --port N` in its own process group with `LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS=1`, refuses a second instance in the same checkout (lock in the git dir; a dead holder is replaced), polls `GET /` until it answers (first start takes about 20 s, gives up after 240 s), then prints:
 
 ```
 PORT=3105
@@ -68,7 +68,7 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 
 ## Drive and inspect
 
-`npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For `agent-browser` (local devDependency, `node_modules/.bin/agent-browser`), run `npm run ui:browser:setup` to get the `AGENT_BROWSER_EXECUTABLE_PATH` to export, and always pass your own `--session NAME`.
+`npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For `agent-browser` (local devDependency, `node_modules/.bin/agent-browser`), run `npm run ui:browser:setup` to get the `AGENT_BROWSER_EXECUTABLE_PATH` to export (when it downloads a browser it also prints the `CHROME_PATH` line for `ui:check`, `ui:doctor` and `test:e2e`), and always pass your own `--session NAME`.
 
 Use `ui:check` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 

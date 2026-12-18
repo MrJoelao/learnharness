@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -13,6 +14,7 @@ import {
 	releaseLock,
 	resolveScratch,
 	shouldRestoreNextEnv,
+	stopInstance,
 } from "../scripts/ui/instance.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ui-instance-test-"));
@@ -76,10 +78,17 @@ test("seedProfile: empty is a no-op and demo seeds data", async () => {
 	assert.ok(fs.existsSync(path.join(tmp, "chats")));
 });
 
-test("assertOwnedScratch needs the lock's scratch and a live pid", () => {
+test("assertOwnedScratch needs the lock's scratch, whether or not its pid is alive", () => {
 	const lock = { pid: 9, scratch: "/x/lh-run.a", port: 3105 };
-	assertOwnedScratch("/x/lh-run.a", lock, () => true);
-	assert.throws(() => assertOwnedScratch("/x/lh-run.b", lock, () => true), /not the instance recorded/);
-	assert.throws(() => assertOwnedScratch("/x/lh-run.a", null, () => true), /not the instance recorded/);
-	assert.throws(() => assertOwnedScratch("/x/lh-run.a", lock, () => false), /not alive/);
+	assertOwnedScratch("/x/lh-run.a", lock);
+	assert.throws(() => assertOwnedScratch("/x/lh-run.b", lock), /not the instance recorded/);
+	assert.throws(() => assertOwnedScratch("/x/lh-run.a", null), /not the instance recorded/);
+});
+
+test("stopInstance cleans up a scratch whose server pid is dead, without signalling", async () => {
+	const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+	const scratch = fs.mkdtempSync(path.join(tmp, "lh-run."));
+	fs.writeFileSync(path.join(scratch, "server.pid"), String(dead));
+	await stopInstance(scratch);
+	assert.equal(fs.existsSync(scratch), false);
 });

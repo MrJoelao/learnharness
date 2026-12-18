@@ -10,6 +10,7 @@ import { type Profile, seedProfile } from "../../scripts/ui/profiles.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const READY_TIMEOUT_MS = 240_000;
+const CAPTURE_TIMEOUT_MS = 10_000;
 
 function freePort(): Promise<number> {
 	return new Promise((resolve, reject) => {
@@ -268,13 +269,6 @@ export async function captureEvidence(watch: PageWatch, testName: string, error:
 			}
 		};
 		await step(async () => {
-			await page.screenshot({ path: path.join(dir, "screenshot.png"), fullPage: true });
-		});
-		await step(async () => {
-			const snapshot = await page.accessibility.snapshot({ interestingOnly: false });
-			fs.writeFileSync(path.join(dir, "a11y-snapshot.json"), JSON.stringify(snapshot, null, 2));
-		});
-		await step(async () => {
 			const viewport = page.viewport();
 			fs.writeFileSync(
 				path.join(dir, "evidence.json"),
@@ -284,6 +278,16 @@ export async function captureEvidence(watch: PageWatch, testName: string, error:
 					2,
 				),
 			);
+		});
+		// A hung page must not turn the original failure into a suite timeout.
+		const capture = (what: string, fn: () => Promise<void>) =>
+			step(() => Promise.race([fn(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} timed out after ${CAPTURE_TIMEOUT_MS}ms`)), CAPTURE_TIMEOUT_MS).unref())]));
+		await capture("screenshot", async () => {
+			await page.screenshot({ path: path.join(dir, "screenshot.png"), fullPage: true });
+		});
+		await capture("a11y snapshot", async () => {
+			const snapshot = await page.accessibility.snapshot({ interestingOnly: false });
+			fs.writeFileSync(path.join(dir, "a11y-snapshot.json"), JSON.stringify(snapshot, null, 2));
 		});
 		return dir;
 	} catch {
