@@ -6,6 +6,7 @@ import test, { after } from "node:test";
 import { seedProfile } from "../scripts/ui/profiles.mjs";
 import {
 	acquireLock,
+	assertOwnedScratch,
 	assertPortUsable,
 	pickFreePort,
 	readLock,
@@ -73,4 +74,12 @@ test("seedProfile: empty is a no-op and demo seeds data", async () => {
 	await seedProfile("empty", tmp);
 	await seedProfile("demo", tmp);
 	assert.ok(fs.existsSync(path.join(tmp, "chats")));
+});
+
+test("assertOwnedScratch needs the lock's scratch and a live pid", () => {
+	const lock = { pid: 9, scratch: "/x/lh-run.a", port: 3105 };
+	assertOwnedScratch("/x/lh-run.a", lock, () => true);
+	assert.throws(() => assertOwnedScratch("/x/lh-run.b", lock, () => true), /not the instance recorded/);
+	assert.throws(() => assertOwnedScratch("/x/lh-run.a", null, () => true), /not the instance recorded/);
+	assert.throws(() => assertOwnedScratch("/x/lh-run.a", lock, () => false), /not alive/);
 });

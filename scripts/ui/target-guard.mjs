@@ -39,3 +39,15 @@ export function assertAllowedTarget(raw, { allowUnregistered = false } = {}) {
 	if (!allowUnregistered) assertQaInstance(url, readLock(lockPath()));
 	return url;
 }
+
+/**
+ * Resolve a route against the approved base and require the same origin
+ * (absolute and protocol-relative routes would otherwise escape it).
+ * @param {string} route @param {string | URL} base @returns {URL}
+ */
+export function resolveRoute(route, base) {
+	const baseUrl = new URL(base);
+	const url = new URL(route, baseUrl);
+	if (url.origin !== baseUrl.origin) throw new Error(`route "${route}" leaves the approved origin ${baseUrl.origin}`);
+	return url;
+}

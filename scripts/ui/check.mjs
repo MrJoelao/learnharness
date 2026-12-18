@@ -24,7 +24,7 @@ import puppeteer from "puppeteer-core";
 import { randomBytes } from "node:crypto";
 import { findChrome } from "../isolated-env.mjs";
 import { ROOT } from "./instance.mjs";
-import { assertAllowedTarget } from "./target-guard.mjs";
+import { assertAllowedTarget, resolveRoute } from "./target-guard.mjs";
 
 // Expected on a scratch instance with no keys: no favicon route, and dictation
 // token minting answers 503 without DEEPGRAM_API_KEY.
@@ -80,6 +80,7 @@ const opts = parseArgs(process.argv.slice(2));
 let executablePath;
 try {
 	assertAllowedTarget(opts.url, { allowUnregistered: opts.allowUnregistered });
+	for (const route of opts.routes) resolveRoute(route, opts.url);
 	executablePath = findChrome();
 } catch (e) {
 	console.error(`error: ${e.message}`);
@@ -115,8 +116,18 @@ try {
 		page.on("response", (s) => {
 			if (s.status() >= 400) record(r.badResponses, `${s.status()} ${s.url()}`, s.url());
 		});
+		const origin = new URL(opts.url).origin;
+		await page.setRequestInterception(true);
+		page.on("request", (q) => {
+			if (q.isNavigationRequest() && q.frame() === page.mainFrame() && new URL(q.url()).origin !== origin) {
+				r.pageErrors.push(`check: blocked navigation to ${q.url()} (leaves ${origin})`);
+				q.abort("blockedbyclient");
+			} else {
+				q.continue();
+			}
+		});
 		try {
-			const res = await page.goto(new URL(route, opts.url).href, { waitUntil: "networkidle2", timeout: 120_000 });
+			const res = await page.goto(resolveRoute(route, opts.url).href, { waitUntil: "networkidle2", timeout: 120_000 });
 			r.status = res?.status() ?? null;
 			if (steps) await steps(page, route);
 		} catch (e) {

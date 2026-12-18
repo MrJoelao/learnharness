@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertLoopbackUrl, assertQaInstance } from "../scripts/ui/target-guard.mjs";
+import { assertLoopbackUrl, assertQaInstance, resolveRoute } from "../scripts/ui/target-guard.mjs";
 
 test("assertLoopbackUrl accepts loopback hosts only", () => {
 	for (const ok of ["http://localhost:3105/", "http://127.0.0.1:3105", "http://[::1]:3105/x"]) {
@@ -18,4 +18,11 @@ test("assertQaInstance requires a live lock on the same port", () => {
 	assert.throws(() => assertQaInstance(url, null, () => true), /no running QA instance/);
 	assert.throws(() => assertQaInstance(url, lock, () => false), /no running QA instance/);
 	assert.throws(() => assertQaInstance(new URL("http://localhost:3000"), lock, () => true), /not the QA instance/);
+});
+
+test("resolveRoute keeps routes on the approved origin", () => {
+	assert.equal(resolveRoute("/settings?x=1", "http://localhost:3105").href, "http://localhost:3105/settings?x=1");
+	for (const bad of ["//127.0.0.1:3000/x", "http://example.com", "http://localhost:3000/"]) {
+		assert.throws(() => resolveRoute(bad, "http://localhost:3105"), /leaves the approved origin/);
+	}
 });

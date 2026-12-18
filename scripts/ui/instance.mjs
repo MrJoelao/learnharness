@@ -171,10 +171,12 @@ export async function stopGroup(pid) {
 /**
  * Create the scratch dir, seed it, spawn `npm run dev` in its own process group and
  * wait until `GET /` answers. On any failure everything is cleaned up.
- * @param {{ profile?: import("./profiles.mjs").Profile, port?: number, sampleModes?: boolean, readyTimeoutMs?: number }} [options]
+ * `signal` aborts the boot (then the same cleanup as a failed boot runs and the abort reason is thrown).
+ * @param {{ profile?: import("./profiles.mjs").Profile, port?: number, sampleModes?: boolean, readyTimeoutMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<Instance>}
  */
-export async function startInstance({ profile = "empty", port, sampleModes = false, readyTimeoutMs = 240_000 } = {}) {
+export async function startInstance({ profile = "empty", port, sampleModes = false, readyTimeoutMs = 240_000, signal } = {}) {
+	signal?.throwIfAborted();
 	const lock = lockPath();
 	if (port === undefined) port = await pickFreePort();
 	else await assertPortUsable(port);
@@ -187,14 +189,18 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 		throw error;
 	}
 	try {
-		return await boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs });
+		return await boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs, signal });
 	} catch (error) {
-		await stopInstance(scratch);
+		try {
+			await stopInstance(scratch);
+		} catch (cleanupError) {
+			console.error(`cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : cleanupError}`);
+		}
 		throw error;
 	}
 }
 
-async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs }) {
+async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs, signal }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	fs.mkdirSync(dataDir);
@@ -206,6 +212,7 @@ async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs 
 
 	await seedProfile(profile, dataDir);
 	if (sampleModes) seedSampleModes(ROOT, dataDir);
+	signal?.throwIfAborted();
 
 	const logPath = path.join(scratch, "server.log");
 	const log = fs.openSync(logPath, "a");
@@ -227,7 +234,7 @@ async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs 
 	child.unref();
 
 	const url = `http://localhost:${port}`;
-	await waitReady(url, () => exited, logPath, readyTimeoutMs);
+	await waitReady(url, () => exited, logPath, readyTimeoutMs, signal);
 	if (snapshot !== null) {
 		const written = readOrNull(nextEnv);
 		if (written !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.ran"), written);
@@ -241,18 +248,24 @@ async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs 
  * @param {() => boolean} hasExited
  * @param {string} logPath
  * @param {number} timeoutMs
+ * @param {AbortSignal} [signal]
  */
-async function waitReady(url, hasExited, logPath, timeoutMs) {
+async function waitReady(url, hasExited, logPath, timeoutMs, signal) {
 	const deadline = Date.now() + timeoutMs;
+	const timeout = (/** @type {number} */ ms) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 	for (;;) {
+		signal?.throwIfAborted();
 		if (hasExited()) throw new Error(`server exited before ready; tail of ${logPath}:\n${logTail(logPath)}`);
 		if (Date.now() > deadline) throw new Error(`not ready after ${timeoutMs / 1000}s; see ${logPath}`);
 		try {
-			const res = await fetch(`${url}/`, { signal: AbortSignal.timeout(60_000) });
+			const res = await fetch(`${url}/`, { signal: timeout(60_000) });
 			await res.body?.cancel();
-			if (res.ok) return;
-		} catch {
-			/* non ancora in ascolto */
+			if (res.ok) {
+				if (hasExited()) throw new Error(`our server exited but something else answers on ${url}; tail of ${logPath}:\n${logTail(logPath)}`);
+				return;
+			}
+		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.message.startsWith("our server exited"))) throw error;
 		}
 		await sleep(1000);
 	}
@@ -275,6 +288,24 @@ export function resolveScratch(scratch) {
 		path.basename(resolved).startsWith(SCRATCH_PREFIX) && path.dirname(resolved) === fs.realpathSync(os.tmpdir());
 	if (!owned) throw new Error(`refusing to touch ${scratch}`);
 	return resolved;
+}
+
+/**
+ * `stop` may only touch the instance this checkout's lock records, and only while its pid is alive.
+ * @param {string} scratch resolved scratch path
+ * @param {LockRecord | null} lock
+ * @param {(pid: number) => boolean} [alive]
+ */
+export function assertOwnedScratch(scratch, lock, alive = isPidAlive) {
+	const real = (/** @type {string} */ p) => {
+		try {
+			return fs.realpathSync(p);
+		} catch {
+			return p;
+		}
+	};
+	if (!lock || real(lock.scratch) !== scratch) throw new Error(`refusing to stop ${scratch}: it is not the instance recorded in this checkout's lock`);
+	if (!alive(lock.pid)) throw new Error(`refusing to stop ${scratch}: recorded pid ${lock.pid} is not alive (stale lock)`);
 }
 
 /**
