@@ -282,8 +282,9 @@ function answeredOccurrence(messages: readonly LhMessage[], input: TurnInput, su
 
 /** Legacy results have no occurrence annotation; bind them by call id. */
 function legacyResultMatches(result: LhMessage, call: ToolCall, annotation: QuestionAnnotation): boolean {
-	return result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name &&
-		!result.lhQuestionOccurrence && (result.isError || (annotation.status === "absent" && (!(QUESTION_TOOLS as readonly string[]).includes(call.name) || result.details != null)));
+	if (result.role !== "toolResult" || result.toolCallId !== call.id || result.toolName !== call.name || result.lhQuestionOccurrence) return false;
+	if (result.isError) return true;
+	return annotation.status === "absent" && (!(QUESTION_TOOLS as readonly string[]).includes(call.name) || result.details != null);
 }
 
 function occurrenceOf(owner: AssistantMessage, contentIndex: number, call: ToolCall): PluginQuestionOccurrence {
@@ -299,7 +300,8 @@ function siblingResult(owner: AssistantMessage, batch: { tail: readonly LhMessag
 	const results = bound ? tail.filter(result => pluginQuestionResultMatches(result, occurrence, annotation))
 		: adjacent.filter(result => legacyResultMatches(result, call, annotation));
 	if (results.length !== 1) return undefined;
-	if (!bound && owner.content.some((other, index) => index !== contentIndex && other.type === "toolCall" && other.id === call.id && other.name === call.name)) return undefined;
+	const sameCallElsewhere = owner.content.some((other, index) => index !== contentIndex && other.type === "toolCall" && other.id === call.id && other.name === call.name);
+	if (!bound && sameCallElsewhere) return undefined;
 	return results[0];
 }
 
@@ -396,8 +398,11 @@ export function validateContext(ctx: TurnCtx, run: TurnRun, messages: ContextMes
 /** Only unsaved null-detail SDK acknowledgements are placeholders;
  * real graded answers and legacy saved null results still resolve. */
 function liveMessages(messages: Parameters<NonNullable<AgentBuildOptions["contextUpdates"]>>[0], saved: ReadonlySet<string>): LhMessage[] {
-	return messages.filter((message) => message.role !== "toolResult" || message.isError || message.details !== null ||
-		saved.has((message as LhMessage).id) || !(QUESTION_TOOLS as readonly string[]).includes(message.toolName)) as LhMessage[];
+	return messages.filter((message) => {
+		const placeholder = message.role === "toolResult" && !message.isError && message.details === null
+			&& !saved.has((message as LhMessage).id) && (QUESTION_TOOLS as readonly string[]).includes(message.toolName);
+		return !placeholder;
+	}) as LhMessage[];
 }
 
 export function contextUpdates(ctx: TurnCtx, run: TurnRun, messages: Parameters<NonNullable<AgentBuildOptions["contextUpdates"]>>[0]) {

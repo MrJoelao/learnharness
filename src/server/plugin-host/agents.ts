@@ -67,10 +67,11 @@ export function createAgentOps(ctx: PluginHostContext, host: {
 					for (const tool of created as AnyAgentTool[]) {
 						if (!tool || typeof tool.name !== "string" || !nativeToolName.test(tool.name)) throw new Error("Invalid native plugin tool name (letter/underscore first, letters/digits/_/-, max 64 characters)");
 						if (names.has(tool.name) || packageNames.has(tool.name)) throw new Error(`Plugin tool name collision: ${tool.name}`);
-						if (typeof tool.execute !== "function" || typeof tool.label !== "string" || typeof tool.description !== "string" ||
-							(tool.prepareArguments !== undefined && typeof tool.prepareArguments !== "function") ||
-							(tool.executionMode !== undefined && tool.executionMode !== "parallel" && tool.executionMode !== "sequential") ||
-							(tool.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never")) throw new Error(`Invalid native plugin tool definition: ${tool.name}`);
+						const badShape = typeof tool.execute !== "function" || typeof tool.label !== "string" || typeof tool.description !== "string";
+						const badPrepare = tool.prepareArguments !== undefined && typeof tool.prepareArguments !== "function";
+						const badExecutionMode = tool.executionMode !== undefined && tool.executionMode !== "parallel" && tool.executionMode !== "sequential";
+						const badReplay = tool.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never";
+						if (badShape || badPrepare || badExecutionMode || badReplay) throw new Error(`Invalid native plugin tool definition: ${tool.name}`);
 						try {
 							validatePluginSchema(tool.parameters);
 							if (tool.outputSchema !== undefined) validatePluginSchema(tool.outputSchema);

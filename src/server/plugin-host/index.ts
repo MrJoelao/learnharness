@@ -56,7 +56,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const result = serial.then(fn); serial = result.catch(() => {}); return result;
 	};
 	const get = (id: string) => { const pkg = packages.get(id); if (!pkg) throw new PluginHostError(404, `Unknown plugin: ${id}`); return pkg; };
-	const live = (pkg: Package, activation: Activation) => !ctx.disposed && (pkg.info.origin === "core" || ctx.communityEnabled) && pkg.activation === activation && !activation.controller.signal.aborted;
+	const live = (pkg: Package, activation: Activation) => {
+		const originEnabled = pkg.info.origin === "core" || ctx.communityEnabled;
+		return !ctx.disposed && originEnabled && pkg.activation === activation && !activation.controller.signal.aborted;
+	};
 	const ctx: PluginHostContext = {
 		deps, directory, coreData, packages, initialized: false, assertOpen, live,
 		disposed: false, communityEnabled: false, communityGeneration: new AbortController(),

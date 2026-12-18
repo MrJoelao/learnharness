@@ -170,12 +170,15 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 			const children = fs.readdirSync(/* turbopackIgnore: true */ stage);
 			const ids = children.filter(child => child !== "old-dist");
 			const [id] = ids;
-			if (ids.length !== 1 || !id || id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || coreIds.has(id) || !Object.hasOwn(catalog, id)) continue;
+			const validId = !!id && id.length <= 80 && PLUGIN_ID_PATTERN.test(id);
+			if (ids.length !== 1 || !validId || coreIds.has(id) || !Object.hasOwn(catalog, id)) continue;
 			const slot = path.join(stage, id), backup = path.join(stage, "old-dist"), root = path.join(directory, id);
 			if (!stat(root)?.isDirectory()) continue;
 			const incoming = path.join(slot, "dist");
 			const names = stat(slot)?.isDirectory() ? fs.readdirSync(/* turbopackIgnore: true */ slot) : undefined;
-			const safeSlot = !!names && (names.length === 0 || (names.length === 1 && names[0] === "dist" && stat(incoming)?.isDirectory() === true));
+			const emptySlot = names?.length === 0;
+			const distOnlySlot = names?.length === 1 && names[0] === "dist" && stat(incoming)?.isDirectory() === true;
+			const safeSlot = emptySlot || distOnlySlot;
 			const backupTree = stat(backup)?.isDirectory() ? catalogTreeDigest(backup) : undefined;
 			if (!children.includes("old-dist") && !safeSlot) continue; // An unrelated scratch directory or other staging flow.
 			const choice = { stage, stageIdentity: identity, backup, backupTree, incoming, live: path.join(root, "dist"), incomingPresent: !!names?.length, safeSlot };
@@ -243,15 +246,16 @@ export function retireCatalogRecovery(recovery: CatalogRecovery, tree: string, v
 	const { stage, incoming, live, backup, backupTree, candidateTree } = recovery;
 	const slot = path.dirname(incoming);
 	const changed = () => new Error("Catalog recovery evidence changed");
-	if (!stat(stage)?.isDirectory() || !stat(slot)?.isDirectory() || !stat(path.dirname(live))?.isDirectory() ||
-		catalogTreeDigest(live) !== tree || catalogTreeDigest(backup) !== backupTree) throw changed();
+	const layoutPresent = stat(stage)?.isDirectory() && stat(slot)?.isDirectory() && stat(path.dirname(live))?.isDirectory();
+	if (!layoutPresent || catalogTreeDigest(live) !== tree || catalogTreeDigest(backup) !== backupTree) throw changed();
 	if (recovery.outcome === "rolled-back") {
 		// The live build and old-dist both equal saved state. Do not remove
 		// an altered or replaced stage, including any unexpected siblings.
 		const children = fs.readdirSync(/* turbopackIgnore: true */ stage);
 		const slotChildren = fs.readdirSync(/* turbopackIgnore: true */ slot);
-		if (backupTree !== tree || !candidateTree || children.length !== 2 || !children.includes(path.basename(slot)) || !children.includes("old-dist") ||
-			slotChildren.length !== 1 || slotChildren[0] !== "dist" || catalogTreeDigest(incoming) !== candidateTree) throw changed();
+		const stageWellFormed = children.length === 2 && children.includes(path.basename(slot)) && children.includes("old-dist");
+		const slotWellFormed = slotChildren.length === 1 && slotChildren[0] === "dist";
+		if (backupTree !== tree || !candidateTree || !stageWellFormed || !slotWellFormed || catalogTreeDigest(incoming) !== candidateTree) throw changed();
 		// Move the entire stage out of the <id> recovery layout first. A
 		// process exit during recursive removal must not leave a recognized
 		// candidate without its old-dist witness.
