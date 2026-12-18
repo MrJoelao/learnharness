@@ -32,6 +32,7 @@ import path from "node:path";
 import { PATHS, PROMPTS_OVERRIDE_DIR } from "../../config.ts";
 import { FRAGMENT_RE, isValidSegmentPath, type PromptAgent, type PromptSegmentInfo } from "../core/prompt-segments.ts";
 import type { SessionReference } from "../core/contracts/chat.ts";
+import { parseTutorVoice, type TutorVoice } from "../core/tutor-voice.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 
@@ -169,6 +170,21 @@ export function readPersonalInstructions(): string | null {
 	try {
 		const text = fs.readFileSync(personalInstructionsPath(), "utf-8").trim();
 		return text || null;
+	} catch {
+		return null;
+	}
+}
+
+export function tutorVoicePath(): string {
+	return path.join(/* turbopackIgnore: true */ PROMPTS_OVERRIDE_DIR, "tutor-voice.json");
+}
+
+/** The learner's saved tutor voice (PROMPTS_OVERRIDE_DIR/tutor-voice.json);
+ *  null when the file is missing, unreadable or fails the schema. Read fresh
+ *  on every call. */
+export function readTutorVoice(): TutorVoice | null {
+	try {
+		return parseTutorVoice(JSON.parse(fs.readFileSync(tutorVoicePath(), "utf-8")));
 	} catch {
 		return null;
 	}

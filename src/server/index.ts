@@ -41,7 +41,9 @@ export {
 	promptOverrides,
 	readPersonalInstructionsFile,
 	writePersonalInstructionsFile,
+	writeTutorVoiceFile,
 } from "../store/prompt-overrides.ts";
+export { previewTutorVoice, readSavedTutorVoice } from "./tutor-voice.ts";
 export { themeStore } from "../store/themes.ts";
 export { patchTheme, removeTheme } from "./theme-edit.ts";
 export { teachingStyleStore } from "../store/teaching-styles.ts";

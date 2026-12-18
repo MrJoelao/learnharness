@@ -31,6 +31,8 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { pendingQuestionOf, needsContinuation } = await import("../src/core/native-messages.ts");
 const { projectView } = await import("../src/core/view.ts");
+const { tutorVoicePath } = await import("../src/agent/prompt-segments.ts");
+const { DEFAULT_TUTOR_VOICE, tutorVoicePrompt } = await import("../src/core/tutor-voice.ts");
 const { writePersonalInstructionsFile } = await import("../src/store/prompt-overrides.ts");
 const { teachingStyleStore } = await import("../src/store/teaching-styles.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
@@ -136,6 +138,14 @@ describe("systemPromptFor", () => {
 		writePersonalInstructionsFile("Always use diagrams.");
 		const withPersonal = systemPromptFor({}, {});
 		assert.equal(withPersonal, `${base}\n\n---\n\nAlways use diagrams.`);
+
+		fs.mkdirSync(path.dirname(tutorVoicePath()), { recursive: true });
+		fs.writeFileSync(tutorVoicePath(), JSON.stringify(DEFAULT_TUTOR_VOICE));
+		try {
+			assert.equal(systemPromptFor({}, {}), `${base}\n\n---\n\n${tutorVoicePrompt(DEFAULT_TUTOR_VOICE)}\n\n---\n\nAlways use diagrams.`);
+		} finally {
+			fs.rmSync(tutorVoicePath(), { force: true });
+		}
 	});
 });
 

@@ -34,7 +34,8 @@ import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
-import { readPersonalInstructions, readPromptOverride } from "./prompt-segments.ts";
+import { readPersonalInstructions, readPromptOverride, readTutorVoice } from "./prompt-segments.ts";
+import { tutorVoicePrompt } from "../core/tutor-voice.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 const SIDE_BASE = path.join(PROMPTS_DIR, "side-chat", "00-base.md");
@@ -59,6 +60,8 @@ export function composeSideChatInstructions(switches: Record<string, boolean> = 
 		segments.push(override ?? readSource(path.join(PROMPTS_DIR, ...key.split("/"))));
 	}
 	segments.push(readSource(SIDE_STYLE));
+	const voice = readTutorVoice();
+	segments.push(voice ? tutorVoicePrompt(voice) : "");
 	segments.push(readPersonalInstructions() ?? "");
 	return segments
 		.map((s) => s.trim())
