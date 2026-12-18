@@ -52,6 +52,9 @@ export function endsInQuestionRecovery(record: readonly LhMessage[]): boolean {
  *  later result must match both call id and tool name, must not be an
  *  error, and must not explicitly refuse with details.ok:false. Older
  *  clean acknowledgments without ok:true still count. No history changes. */
+function isLiveProbeResult(m: ToolResultRecord, calls: ReadonlySet<string>): boolean {
+	return calls.has(m.toolCallId) && !m.isError && (m.details as { ok?: unknown } | null | undefined)?.ok !== false;
+}
 export function probeDoneResultIds(messages: readonly LhMessage[]): Set<string> {
 	const calls = new Set<string>();
 	const results = new Set<string>();
@@ -61,11 +64,7 @@ export function probeDoneResultIds(messages: readonly LhMessage[]): Set<string> 
 			for (const block of m.content) {
 				if (block.type === "toolCall" && block.name === "probe_done") calls.add(block.id);
 			}
-		} else if (
-			m.role === "toolResult" && m.toolName === "probe_done" &&
-			calls.has(m.toolCallId) && !m.isError &&
-			(m.details as { ok?: unknown } | null | undefined)?.ok !== false
-		) {
+		} else if (m.role === "toolResult" && m.toolName === "probe_done" && isLiveProbeResult(m, calls)) {
 			results.add(m.id);
 		}
 	}
@@ -110,11 +109,10 @@ export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
  * "Problem posed" result later). Without this fold a reload after a
  * pose would wake a phantom continuation turn. */
 function acksPosedProblem(messages: readonly LhMessage[], owner: AssistantRecord, results: readonly ToolResultRecord[]): boolean {
-	return results.some(
-		(m) => !m.isError && ((m.toolName === PRACTICE_PROBLEM_TOOL && m.details == null) ||
-			owner.content.some((call, contentIndex) => call.type === "toolCall" && call.id === m.toolCallId && call.name === m.toolName &&
-				!!pluginProblemForCall(messages, { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name }))),
-	);
+	const isPoseAck = (m: ToolResultRecord) => m.toolName === PRACTICE_PROBLEM_TOOL && m.details == null;
+	const ownsPluginProblem = (m: ToolResultRecord) => owner.content.some((call, contentIndex) => call.type === "toolCall" && call.id === m.toolCallId && call.name === m.toolName &&
+		!!pluginProblemForCall(messages, { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name }));
+	return results.some((m) => !m.isError && (isPoseAck(m) || ownsPluginProblem(m)));
 }
 
 /** At least one call, and every call has its result (a plugin question only

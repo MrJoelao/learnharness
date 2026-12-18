@@ -75,14 +75,8 @@ export interface GraphFilterKnownIds {
 const isNotesSource = (id: string): boolean => id.startsWith("src_");
 
 export function isGraphFilterActive(filter: GraphFilter): boolean {
-	return (
-		filter.folders.length > 0 ||
-		filter.chats.length > 0 ||
-		filter.topics.length > 0 ||
-		filter.sourceKinds.length > 0 ||
-		filter.nodeKinds.length > 0 ||
-		filter.since !== null
-	);
+	const lists = [filter.folders, filter.chats, filter.topics, filter.sourceKinds, filter.nodeKinds];
+	return lists.some((list) => list.length > 0) || filter.since !== null;
 }
 
 function strings(raw: unknown, allowed?: ReadonlySet<string>): string[] {

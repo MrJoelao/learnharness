@@ -32,8 +32,9 @@ export function sameAntigravityResume(a: AntigravityResumeReference | undefined,
 export function validAntigravityResume(value: unknown, messageCount: number): value is AntigravityResumeReference {
 	if (!value || typeof value !== "object") return false;
 	const ref = value as Partial<AntigravityResumeReference>;
-	return typeof ref.sessionId === "string" && ref.sessionId.length > 0 && ref.sessionId.length <= 1024 &&
-		!/[\u0000-\u001f\u007f]/.test(ref.sessionId) &&
-		typeof ref.messageCount === "number" && Number.isSafeInteger(ref.messageCount) && ref.messageCount > 0 && ref.messageCount <= messageCount &&
-		typeof ref.fingerprint === "string" && /^(?:v[34]:[a-f0-9]{64}:[a-f0-9]{64}:)?[a-f0-9]{64}$/.test(ref.fingerprint);
+	const sessionOk = typeof ref.sessionId === "string" && ref.sessionId.length > 0 && ref.sessionId.length <= 1024 &&
+		!/[\u0000-\u001f\u007f]/.test(ref.sessionId);
+	const countOk = typeof ref.messageCount === "number" && Number.isSafeInteger(ref.messageCount) && ref.messageCount > 0 && ref.messageCount <= messageCount;
+	const fingerprintOk = typeof ref.fingerprint === "string" && /^(?:v[34]:[a-f0-9]{64}:[a-f0-9]{64}:)?[a-f0-9]{64}$/.test(ref.fingerprint);
+	return sessionOk && countOk && fingerprintOk;
 }

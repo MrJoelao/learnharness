@@ -47,8 +47,9 @@ let settings = Object.entries(Settings.Get());
 let epoch = {};
 function validationEpoch(): object {
 	const nextFormats = Format.Entries(), nextSettings = Object.entries(Settings.Get());
-	if (formats.length !== nextFormats.length || formats.some(([key, value], i) => key !== nextFormats[i]![0] || value !== nextFormats[i]![1]) ||
-		settings.length !== nextSettings.length || settings.some(([key, value], i) => key !== nextSettings[i]![0] || value !== nextSettings[i]![1])) {
+	const formatsChanged = formats.length !== nextFormats.length || formats.some(([key, value], i) => key !== nextFormats[i]![0] || value !== nextFormats[i]![1]);
+	const settingsChanged = settings.length !== nextSettings.length || settings.some(([key, value], i) => key !== nextSettings[i]![0] || value !== nextSettings[i]![1]);
+	if (formatsChanged || settingsChanged) {
 		formats = nextFormats; settings = nextSettings; epoch = {};
 	}
 	return epoch;

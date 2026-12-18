@@ -138,9 +138,9 @@ export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuesti
  * Real answers have details; errors/aborts remain resolving results. A saved
  * null result is not reinterpreted by this client-only compatibility seam. */
 function isLiveQuestionPlaceholder(message: LhMessage): boolean {
-	return message.role === "toolResult" && message.id.startsWith("c_") &&
-		!message.isError && message.details === null &&
-		(QUESTION_TOOLS as readonly string[]).includes(message.toolName);
+	if (message.role !== "toolResult") return false;
+	const transient = message.id.startsWith("c_") && !message.isError && message.details === null;
+	return transient && (QUESTION_TOOLS as readonly string[]).includes(message.toolName);
 }
 
 export interface QuestionCall extends Omit<PendingQuestion, "key"> {

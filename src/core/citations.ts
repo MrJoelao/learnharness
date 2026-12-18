@@ -76,7 +76,8 @@ export function parseCitationHref(href: string): TutorCitation | null {
 	} catch {
 		return null;
 	}
-	if (url.protocol !== SCHEME || url.host !== "v1" || url.username || url.password || url.port || url.hash) return null;
+	const hasExtras = url.username || url.password || url.port || url.hash;
+	if (url.protocol !== SCHEME || url.host !== "v1" || hasExtras) return null;
 	const parts = url.pathname.split("/").slice(1);
 	if (parts.length !== 2) return null;
 	let chatId: string;
