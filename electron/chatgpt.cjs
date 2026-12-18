@@ -39,15 +39,19 @@ const nonempty = (v) => typeof v === "string" && v.length > 0 && !/[\x00-\x20\x7
 const planScopes = (tokens) => !!tokens?.accessToken && SCOPES.every((scope) => tokens.scopes.includes(scope));
 /** Reject the entire credential record when its schema is invalid. */
 function validateState(state) {
-	if (!state || state.version !== 1 || !nonempty(state.hostId) || !Array.isArray(state.registrations) || !(state.activeId === null || nonempty(state.activeId))) throw fail("storage");
+	if (!state || state.version !== 1 || !nonempty(state.hostId)) throw fail("storage");
+	if (!Array.isArray(state.registrations) || !(state.activeId === null || nonempty(state.activeId))) throw fail("storage");
 	if (Object.hasOwn(state, "allowBackgroundUse") && typeof state.allowBackgroundUse !== "boolean") throw fail("storage");
 	const ids = new Set(); const clients = new Set();
 	for (const r of state.registrations) {
-		if (!r || !nonempty(r.id) || ids.has(r.id) || !nonempty(r.clientId) || r.clientId === "dynamic_agent_client" || clients.has(r.clientId) || r.issuer !== ISSUER || !nonempty(r.subject) || (Object.hasOwn(r, "background") && typeof r.background !== "boolean") || (r.email !== undefined && typeof r.email !== "string") || (Object.hasOwn(r, "reconnectRequired") && r.reconnectRequired !== true)) throw fail("storage");
+		if (!r || !nonempty(r.id) || ids.has(r.id) || !nonempty(r.clientId) || r.clientId === "dynamic_agent_client" || clients.has(r.clientId)) throw fail("storage");
+		if (r.issuer !== ISSUER || !nonempty(r.subject) || (Object.hasOwn(r, "background") && typeof r.background !== "boolean")) throw fail("storage");
+		if ((r.email !== undefined && typeof r.email !== "string") || (Object.hasOwn(r, "reconnectRequired") && r.reconnectRequired !== true)) throw fail("storage");
 		ids.add(r.id); clients.add(r.clientId);
 		if (r.tokens !== undefined) {
 			const t = r.tokens;
-			if (!t || !nonempty(t.idToken) || !Array.isArray(t.scopes) || t.scopes.some((s) => !nonempty(s)) || !Number.isFinite(t.expiresAt) || t.expiresAt < 0 || (t.accessToken !== undefined && (!nonempty(t.accessToken) || t.accessToken.startsWith("sk-"))) || (t.refreshToken !== undefined && !nonempty(t.refreshToken))) throw fail("storage");
+			if (!t || !nonempty(t.idToken) || !Array.isArray(t.scopes) || t.scopes.some((s) => !nonempty(s)) || !Number.isFinite(t.expiresAt) || t.expiresAt < 0) throw fail("storage");
+			if ((t.accessToken !== undefined && (!nonempty(t.accessToken) || t.accessToken.startsWith("sk-"))) || (t.refreshToken !== undefined && !nonempty(t.refreshToken))) throw fail("storage");
 		}
 	}
 	if (state.activeId !== null && !ids.has(state.activeId)) throw fail("storage");
@@ -62,7 +66,8 @@ function fileStore(file) {
 				// Same rule as subscription-store.cjs: refuse a non-regular file, or
 				// (outside Windows) one readable by others or owned by another user.
 				const stat = await fs.lstat(file);
-				if (!stat.isFile() || (process.platform !== "win32" && ((stat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && stat.uid !== process.getuid())))) throw fail("storage");
+				const ownedByOthers = process.platform !== "win32" && ((stat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && stat.uid !== process.getuid()));
+				if (!stat.isFile() || ownedByOthers) throw fail("storage");
 				return validateState(JSON.parse(await fs.readFile(file, "utf8")));
 			} catch (err) {
 				if (err.code === "ENOENT") return null;
@@ -99,7 +104,8 @@ function fileStore(file) {
 function allowedAuthEndpoint(value) {
 	try {
 		const url = new URL(value);
-		return url.origin === ISSUER && !url.username && !url.password && !url.search && !url.hash;
+		const bare = !url.username && !url.password && !url.search && !url.hash;
+		return url.origin === ISSUER && bare;
 	} catch { return false; }
 }
 
@@ -199,12 +205,13 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				// boundary; inactive groups prefer a usable registration, then a
 				// remembered one. No credential/client records are merged or deleted.
 				const r = members.find((r) => r.id === state.activeId) ?? members.find((r) => !r.reconnectRequired && planScopes(r.tokens)) ?? members[0];
+				const usable = !r.reconnectRequired && planScopes(r.tokens);
 				return {
 					id: r.id,
 					email: r.email || "ChatGPT account",
 					registration: r.clientId,
-					connected: !storageDenied && !closed && !paused && !suspended && !r.reconnectRequired && planScopes(r.tokens),
-					planEnabled: !storageDenied && !r.reconnectRequired && planScopes(r.tokens),
+					connected: !storageDenied && !closed && !paused && !suspended && usable,
+					planEnabled: !storageDenied && usable,
 					// Recovery is authorization-only, not a response to storage failure
 					// or temporary transport suspension. Never infer it from error copy.
 					canSignInAgain: !storageDenied && !closed && !paused && (r.reconnectRequired === true || !planScopes(r.tokens)),
@@ -257,7 +264,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			return { idToken: body.id_token ?? previous?.idToken, scopes: scopes ?? [], expiresAt: 0,
 				...(nonempty(body.refresh_token) ? { refreshToken: body.refresh_token } : previous?.refreshToken ? { refreshToken: previous.refreshToken } : {}) };
 		}
-		if (typeof body.access_token !== "string" || !body.access_token || body.access_token.startsWith("sk-") || body.token_type?.toLowerCase() !== "bearer" || !Number.isFinite(body.expires_in) || body.expires_in <= 0) throw fail("identity");
+		if (typeof body.access_token !== "string" || !body.access_token || body.access_token.startsWith("sk-")) throw fail("identity");
+		if (body.token_type?.toLowerCase() !== "bearer" || !Number.isFinite(body.expires_in) || body.expires_in <= 0) throw fail("identity");
 		const refreshToken = body.refresh_token ?? previous?.refreshToken;
 		if (!nonempty(refreshToken)) throw fail("identity");
 		return { accessToken: body.access_token, refreshToken, idToken: body.id_token ?? previous?.idToken, scopes, expiresAt: Date.now() + body.expires_in * 1000 };
@@ -427,7 +435,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		});
 	}
 	async function lease(background, expected) {
-		if (typeof background !== "boolean" || !expected || !nonempty(expected.expectedAccountId) || !Number.isSafeInteger(expected.expectedAuthorityRevision) || !nonempty(expected.selectedModelId)) throw fail("catalog");
+		if (typeof background !== "boolean" || !expected || !nonempty(expected.expectedAccountId)) throw fail("catalog");
+		if (!Number.isSafeInteger(expected.expectedAuthorityRevision) || !nonempty(expected.selectedModelId)) throw fail("catalog");
 		return credential(background, expected);
 	}
 	const modelValue = () => ({ ...stamp(), status: snapshot(), accountId: active()?.id ?? null, models: catalog });

@@ -38,9 +38,10 @@ function rewriteEntry(text, oldPath, newPath) {
 }
 
 function sameEntry(a, b) {
-	return b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mode === b.mode &&
-		a.uid === b.uid && a.gid === b.gid && a.nlink === b.nlink && a.size === b.size &&
+	const sameIdentity = a.dev === b.dev && a.ino === b.ino && a.mode === b.mode;
+	const sameMetadata = a.uid === b.uid && a.gid === b.gid && a.nlink === b.nlink && a.size === b.size &&
 		a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+	return b.isFile() && sameIdentity && sameMetadata;
 }
 
 function readEntry(file, before) {
