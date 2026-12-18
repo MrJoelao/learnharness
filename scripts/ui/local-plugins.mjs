@@ -28,7 +28,8 @@ export function inspectBundle(input) {
 		if (error instanceof BundleError) throw error;
 		throw new BundleError(`no such plugin directory ${input}`);
 	}
-	const dist = fs.existsSync(path.join(resolved, "manifest.json")) ? resolved : path.join(resolved, "dist");
+	const nested = path.join(resolved, "dist");
+	const dist = fs.existsSync(path.join(nested, "manifest.json")) || !fs.existsSync(path.join(resolved, "manifest.json")) ? nested : resolved;
 	const manifestFile = path.join(dist, "manifest.json");
 	if (!fs.existsSync(dist) || !fs.existsSync(manifestFile)) throw new BundleError(`${input}: missing dist/manifest.json`);
 	if (fs.lstatSync(dist).isSymbolicLink()) throw new BundleError(`${dist} is a symlink`);

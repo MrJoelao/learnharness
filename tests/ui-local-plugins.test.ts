@@ -29,6 +29,12 @@ test("accepts a plugin root or its dist dir and reads the id from the manifest",
 	assert.deepEqual(inspectBundle(path.join(root, "dist")), { id: "my-plugin", dist: path.join(root, "dist") });
 });
 
+test("a source root with its own manifest.json still resolves to dist/", () => {
+	const root = makeBundle("my-plugin");
+	fs.copyFileSync(path.join(root, "dist", "manifest.json"), path.join(root, "manifest.json"));
+	assert.deepEqual(inspectBundle(root), { id: "my-plugin", dist: path.join(root, "dist") });
+});
+
 test("rejects a missing dist/manifest.json and a missing directory", () => {
 	const empty = path.join(tmp, "empty");
 	fs.mkdirSync(empty);
