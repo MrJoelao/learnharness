@@ -27,7 +27,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
-import { handleChatInput, handleChatRequest } from "../src/server/chat-handler.ts";
+import { handleChatInput, handleChatRequest, widgets } from "../src/server/chat-handler.ts";
 import { effectiveSettings } from "../src/server/stores.ts";
 import { isTurnRunning } from "../src/server/turn-liveness.ts";
 import { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unregisterLiveAgent } from "../src/server/jobs.ts";
@@ -913,6 +913,27 @@ describe("canonical persistence failures", () => {
 			assert.equal(automaticPosts, 0, "the record notice must block replacement even without a stream attachment");
 			assert.equal(missedView.getState().error?.message, "The reply could not be saved.");
 		} finally { chatStore.saveMessages = save; }
+	});
+
+	it("tells the widget service about only the first agent_start of a turn", async () => {
+		const { engine } = scriptedTeacher(() => [() => fauxAssistantMessage([fauxText("Synthetic response")])]);
+		const chat = chatStore.createChat("Test: one widget reset per turn", "practice");
+		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		createdChats.push(chat.id);
+		const observe = widgets.observe;
+		const starts: string[] = [];
+		widgets.observe = (chatId, event) => { if (event.type === "agent_start") starts.push(chatId); observe(chatId, event); };
+		try {
+			await drainTurn(post(chat.id, { type: "text", text: "go" }), opts => {
+				const agent = createTeacherAgent(undefined, { engine, messages: opts.messages, onUsage: opts.onUsage });
+				const subscribe = agent.subscribe.bind(agent);
+				agent.subscribe = listener => subscribe((event, signal) => { void listener(event, signal); if (event.type === "agent_start") void listener(event, signal); });
+				return agent;
+			});
+			assert.deepEqual(starts, [chat.id]);
+		} finally {
+			widgets.observe = observe;
+		}
 	});
 
 	it("does not redeliver a persisted learner steer after usage bookkeeping fails", async () => {

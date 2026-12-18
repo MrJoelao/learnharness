@@ -233,19 +233,25 @@ export function runnablePrefix(fragment: string): string | null {
 	return end < 0 ? null : fragment.slice(0, end + "</script>".length);
 }
 
-const EDIT_BLOCK = /<{7} FIND\r?\n([\s\S]*?)\r?\n={7}\r?\n([\s\S]*?)\r?\n?>{7} END/g;
+const EDIT_BLOCK = /^<{7} FIND\r?\n([\s\S]*?)\r?\n={7}\r?\n(?:([\s\S]*?)\r?\n)?>{7} END[ \t]*(?:\r?\n|$)/;
+const EDIT_OPENER = /^<{7} FIND\r?$/m;
 
-/** Apply FIND/replace blocks. Null when a block is incomplete or does not
- *  match exactly once, so a bad edit is never half applied. */
+/** Apply FIND/replace blocks. Markers count only as whole lines. Null when a
+ *  block is incomplete, trailing text follows the last block, or a block does
+ *  not match exactly once, so a bad edit is never half applied. */
 export function applyWidgetEdits(fragment: string, reply: string): string | null {
 	let next = fragment;
 	let count = 0;
-	if ((reply.match(/<{7} FIND/g)?.length ?? 0) !== reply.matchAll(EDIT_BLOCK).toArray().length) return null;
-	for (const [, find = "", replacement = ""] of reply.matchAll(EDIT_BLOCK)) {
+	let rest = reply;
+	for (let open = rest.search(EDIT_OPENER); open >= 0; open = rest.search(EDIT_OPENER)) {
+		const block = EDIT_BLOCK.exec(rest.slice(open));
+		if (!block) return null;
+		const [whole, find = "", replacement = ""] = block;
 		const at = next.indexOf(find);
 		if (!find.trim() || at < 0 || next.indexOf(find, at + 1) >= 0) return null;
 		next = next.slice(0, at) + replacement + next.slice(at + find.length);
 		count++;
+		rest = rest.slice(open + whole.length);
 	}
-	return count > 0 ? next : null;
+	return count > 0 && !rest.trim() ? next : null;
 }

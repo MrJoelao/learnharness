@@ -543,6 +543,12 @@ describe("widget builder (fake model + fake headless)", () => {
 		assert.equal(applyWidgetEdits("a b", edit("a", "x")), "x b");
 		assert.equal(applyWidgetEdits("a b", `${edit("a", "x")}\n<<<<<<< FIND\nb\n=======\ny`), null);
 		assert.equal(applyWidgetEdits("a b", `${edit("a", "x")}\n<<<<<<< FIND\nb`), null);
+		assert.equal(applyWidgetEdits("a b", `${edit("a", "x")}\n<<<<<<< FIN`), null);
+	});
+
+	it("applyWidgetEdits ignores marker text that is not on its own line", () => {
+		const code = 'const m = "<<<<<<< FIND";';
+		assert.equal(applyWidgetEdits(`${code} y`, edit(code, `${code} const n = ">>>>>>> END";`)), `${code} const n = ">>>>>>> END"; y`);
 	});
 
 	it("does not ship a valid edit followed by a truncated one: from_previous falls back to scratch", async () => {

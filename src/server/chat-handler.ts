@@ -986,7 +986,15 @@ export async function handleChatInput(
 
 	// Inline widgets (plan D3/D6): teacher and practice turns only — the
 	// prober has no widgets, so its fences stay plain code.
-	if (teaching || record.kind === "practice") constructed.subscribe((event) => widgets.observe(chatId, event));
+	// A foreground resume re-emits agent_start inside one turn: only the first resets the widget base memory.
+	let turnStarted = false;
+	if (teaching || record.kind === "practice") constructed.subscribe((event) => {
+		if (event.type === "agent_start") {
+			if (turnStarted) return;
+			turnStarted = true;
+		}
+		widgets.observe(chatId, event);
+	});
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
