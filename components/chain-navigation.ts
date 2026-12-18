@@ -61,7 +61,9 @@ export function useChainNavigation(rootRef: RefObject<HTMLDivElement | null>, se
 			}
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(event.key)) return;
+			if (event.defaultPrevented || event.isComposing) return;
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(event.key)) return;
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
 			const target = event.target instanceof Element ? event.target : null;
 			if (target && !root?.contains(target) && target !== document.body && target !== document.documentElement) return;

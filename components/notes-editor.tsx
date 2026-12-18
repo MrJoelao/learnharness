@@ -457,8 +457,8 @@ const notesDecorations = StateField.define<{ focused: boolean; decos: Decoration
 	// Long notes parse in the background; a table renders once the parse reaches it.
 	update: (value, tr) => {
 		const focused = tr.effects.reduce((on, e) => (e.is(setFocused) ? e.value : on), value.focused);
-		const stale =
-			focused !== value.focused || tr.docChanged || tr.selection || syntaxTree(tr.state) !== syntaxTree(tr.startState) || tr.effects.some((e) => e.is(chartDrawn));
+		const moved = focused !== value.focused || tr.docChanged || !!tr.selection;
+		const stale = moved || syntaxTree(tr.state) !== syntaxTree(tr.startState) || tr.effects.some((e) => e.is(chartDrawn));
 		return stale ? { focused, decos: buildDecorations(tr.state, focused) } : value;
 	},
 	provide: (field) => [EditorView.decorations.from(field, (v) => v.decos), EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing))],

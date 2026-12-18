@@ -164,7 +164,8 @@ export function AnchoredPopover({
 	const focused = useRef(false);
 	useLayoutEffect(() => {
 		const element = root.current;
-		if (focus === "none" || focused.current || !placement || !element || !controller.isElementEligible(element)) return;
+		if (focus === "none" || focused.current) return;
+		if (!placement || !element || !controller.isElementEligible(element)) return;
 		focused.current = true;
 		if (element.contains(element.ownerDocument.activeElement)) return;
 		for (const selector of [initialFocusSelector, EDITABLE, CONTROL]) {

@@ -52,7 +52,8 @@ function ReadmeImage({ src, alt = "", width, title }: { src?: string; alt?: stri
 	return <img src={src} alt={alt} title={title} width={Number.isInteger(width) && width > 0 && width <= 4096 ? width : undefined} loading="lazy" decoding="async" className="inline-block max-w-full h-auto" onError={() => setFailed(true)} />;
 }
 function resolveLink(value: string, baseHref?: string): string | undefined {
-	if (!value.startsWith("https://") && (!baseHref || value.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(value) || /\\/.test(value))) return;
+	const relative = !baseHref || value.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(value);
+	if (!value.startsWith("https://") && (relative || /\\/.test(value))) return;
 	try {
 		const url = new URL(value, baseHref);
 		if (url.protocol === "https:" && !url.username && !url.password) return url.href;

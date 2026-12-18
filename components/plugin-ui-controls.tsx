@@ -58,7 +58,8 @@ export function validateSelect(props: PluginSelectProps) {
 }
 export function validateSlider(props: PluginSliderProps) {
 	control(props); bounds(props.min, props.max, props.step);
-	requireValue(Number.isFinite(props.min) && Number.isFinite(props.max) && Number.isFinite(props.value) && props.value >= props.min && props.value <= props.max, "Slider value must be within finite min/max bounds.");
+	const finite = Number.isFinite(props.min) && Number.isFinite(props.max) && Number.isFinite(props.value);
+	requireValue(finite && props.value >= props.min && props.value <= props.max, "Slider value must be within finite min/max bounds.");
 	const steps = (props.value - props.min) / (props.step ?? 1);
 	requireValue(Math.abs(steps - Math.round(steps)) <= 1e-7, "Slider value must align with step.");
 	optionalText(props.display, "display"); optionalBool(props.showLabel, "showLabel");
@@ -166,7 +167,8 @@ export function PluginDisclosure({ label, expanded, disabled, onChange, content,
 function useChoiceWalk(selector: string, onMove?: (button: HTMLButtonElement) => void) {
 	const controller = useOptionalInteractionLayers();
 	return (event: KeyboardEvent<HTMLElement>) => {
-		if (event.defaultPrevented || composingQuestionKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (event.defaultPrevented || composingQuestionKey(event)) return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		if (!(onMove ? ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"] : ["ArrowUp", "ArrowDown"]).includes(event.key)) return;
 		const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)].filter(button => isInteractionScopeEligible(button, controller));
 		const index = buttons.indexOf(event.target as HTMLButtonElement);
@@ -219,7 +221,9 @@ export function PluginConfidencePicker(props: PluginConfidencePickerProps & { re
 	const controller = useOptionalInteractionLayers();
 	const change = (value: number) => request(props.onChange, value as PluginConfidenceValue, props.report);
 	return <ConfidenceControl {...props} onChange={change} onKeyDown={event => {
-		if (event.defaultPrevented || composingQuestionKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !isInteractionScopeEligible(event.currentTarget, controller)) return;
+		if (event.defaultPrevented || composingQuestionKey(event)) return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
 		const index = CONFIDENCE_STOPS.indexOf(props.value);
 		let next: number;
 		switch (event.key) {

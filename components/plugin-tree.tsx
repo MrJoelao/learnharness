@@ -80,8 +80,10 @@ export function PluginTree({ label, rows, header, columns = [], signal, onError,
 		highlight(active.current);
 	});
 	const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		if (signal.aborted || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
-			!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(event.key) || !isInteractionScopeEligible(root.current, controller)) return;
+		if (signal.aborted || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+		if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(event.key)) return;
+		if (!isInteractionScopeEligible(root.current, controller)) return;
 		const target = event.target instanceof Element ? event.target : null;
 		if (!target || target.closest("[data-plugin-tree]") !== root.current) return;
 		const row = ownRow(target);

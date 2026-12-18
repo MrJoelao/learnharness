@@ -84,7 +84,8 @@ export function ChatSessionComposer({
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput || !!clipboard?.images.length);
+	const hasContent = draft.trim().length > 0 || dictationActive || pendingInput || !!clipboard?.images.length;
+	const canSend = sendAllowed && hasContent;
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
