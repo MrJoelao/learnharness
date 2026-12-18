@@ -35,8 +35,7 @@ import {
 	PRACTICE_PROBLEM_TOOL,
 	questionCallsOf,
 	pluginQuestionResultMatches,
-	SEND_TO_USER_TOOL,
-	sendToUserText,
+	callProse,
 	userFacingTextOf,
 } from "./native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
@@ -44,6 +43,7 @@ import { randomHex } from "./random-id.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";
 import { answeredOptionLetters } from "./answer-presentation.ts";
+import { widgetValueText } from "./widget-answer.ts";
 import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
@@ -330,17 +330,14 @@ export function anchorPointsAtProse(messages: readonly LhMessage[], anchor: Side
 }
 
 /** How many `-t<n>` text parts projectView mints for this message: every
- *  text block (empty ones too), plus delivered send_to_user prose — the
- *  exact numbering rule of view.ts, so anchors agree with the rendering. */
+ *  text block (empty ones too), plus delivered call prose (send_to_user,
+ *  question lessons) — the exact numbering rule of view.ts, so anchors agree
+ *  with the rendering. */
 function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>): number {
-	const failedGeneration = assistant.stopReason === "error" || assistant.stopReason === "aborted";
 	let n = 0;
 	for (const block of assistant.content) {
 		if (block.type === "text") n++;
-		else if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) {
-			if (failedGeneration || failedOutputs.has(block.id)) continue;
-			if (sendToUserText(block) !== undefined) n++;
-		}
+		else if (block.type === "toolCall" && !failedOutputs.has(block.id) && callProse(block) !== undefined) n++;
 	}
 	return n;
 }
@@ -352,6 +349,7 @@ function quizHeading(answer: QuestionAnswerData, tool: string): string {
 	if (tool === "recall") return "Recall question";
 	if (tool === "explain") return "Explain question";
 	if (tool === "ask_user_question") return "Question to the learner";
+	if (tool === "widget_check") return "Widget question";
 	return answer.questionType === "predict" ? "Prediction question" : "Check question";
 }
 
@@ -388,8 +386,9 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	}
 	if (answer.other) lines.push(`The learner wrote their own option: "${answer.other}"`);
 	if (answer.text) lines.push(`The learner answered: "${answer.text}"`);
+	if (answer.widget) lines.push(`The learner submitted: "${answer.widget.summary.trim() || "(no summary)"}" (value: ${widgetValueText(answer.widget.value)})`);
 	if (answer.dontKnow) lines.push("The learner answered \"I don't know\".");
-	if (isQuiz && !answer.dontKnow && typeof answer.correct === "boolean") {
+	if ((isQuiz || answer.kind === "widget") && !answer.dontKnow && typeof answer.correct === "boolean") {
 		lines.push(`Verdict: ${answer.correct ? "correct" : "incorrect"}.`);
 	}
 	if (typeof answer.confidence === "number") lines.push(`The learner's stated confidence: ${answer.confidence}%.`);
@@ -579,8 +578,14 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 				const submission = sidePluginSubmission(messages, source);
 				if (submission?.thinking.trim()) add(source, `### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 			} else if (marker.customType === "practice-thinking") {
-				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) add(source, `### Learner (notes on the problem)\n\n${text.trim()}`);
+				const details = marker.details as { text?: unknown; widgetAnswer?: { value?: unknown; summary?: unknown } } | null;
+				const text = details?.text;
+				const widget = details?.widgetAnswer;
+				const lines = [
+					...(widget && typeof widget.summary === "string" ? [`The learner submitted through the problem's widget: ${widget.summary.trim() || "(no summary)"}`, `Widget value: ${JSON.stringify(widget.value)}`] : []),
+					...(typeof text === "string" && text.trim() ? [text.trim()] : []),
+				];
+				if (lines.length) add(source, `### Learner (notes on the problem)\n\n${lines.join("\n\n")}`);
 			}
 		}
 	}

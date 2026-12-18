@@ -511,7 +511,7 @@ describe("teaching-style frontmatter parser", () => {
 	const ok = "---\nname: X\ndescription: Does: things\nicon: Brain\n---\n\nBody text\n";
 
 	it("parses metadata, splits at the first colon, defaults base to false, trims the body", () => {
-		assert.deepEqual(parseTeachingStyleFile(ok), { name: "X", description: "Does: things", icon: "Brain", base: false, body: "Body text" });
+		assert.deepEqual(parseTeachingStyleFile(ok), { name: "X", description: "Does: things", icon: "Brain", base: false, requireQuestion: false, body: "Body text" });
 		assert.equal(parseTeachingStyleFile(ok.replace("icon: Brain", "icon: Brain\nbase: true")).base, true);
 		assert.equal(parseTeachingStyleFile(ok.replace("Body text\n", "")).body, "");
 		assert.equal(parseTeachingStyleFile(ok.replace(/\n/g, "\r\n")).name, "X", "CRLF tolerated");
@@ -524,6 +524,7 @@ describe("teaching-style frontmatter parser", () => {
 		["bad icon", ok.replace("icon: Brain", "icon: Rocket")],
 		["missing icon", ok.replace("icon: Brain\n", "")],
 		["bad base", ok.replace("icon: Brain", "icon: Brain\nbase: yes")],
+		["bad requireQuestion", ok.replace("icon: Brain", "icon: Brain\nrequireQuestion: yes")],
 		["unknown key", ok.replace("icon: Brain", "icon: Brain\ncolor: red")],
 		["duplicate key", ok.replace("icon: Brain", "icon: Brain\nname: Y")],
 		["no colon", ok.replace("icon: Brain", "icon: Brain\njunk")],

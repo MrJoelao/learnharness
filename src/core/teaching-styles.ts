@@ -6,6 +6,7 @@
  *   description: <text>
  *   icon: <one of TEACHING_STYLE_ICONS>
  *   base: true            (optional; "true" or "false")
+ *   requireQuestion: true (optional; "true" or "false")
  *   ---
  *   <optional markdown body>
  *
@@ -36,6 +37,8 @@ export interface TeachingStyleMeta {
 	name: string;
 	description: string;
 	icon: TeachingStyleIcon;
+	/** True: every teaching turn must end with a graded question. */
+	requireQuestion: boolean;
 }
 
 /** A style with its composed prompt body. */
@@ -50,6 +53,8 @@ export interface TeachingStyleFile {
 	icon: TeachingStyleIcon;
 	/** True: the shared base (system-prompt.md) composes before the body. */
 	base: boolean;
+	/** True: every teaching turn must end with a graded question. */
+	requireQuestion: boolean;
 	body: string;
 }
 
@@ -81,7 +86,7 @@ function isStyleIcon(value: string): value is TeachingStyleIcon {
 	return (TEACHING_STYLE_ICONS as readonly string[]).includes(value);
 }
 
-const KEYS = new Set(["name", "description", "icon", "base"]);
+const KEYS = new Set(["name", "description", "icon", "base", "requireQuestion"]);
 
 /** Parse a style file. Throws TeachingStyleParseError on any grammar violation. */
 export function parseTeachingStyleFile(text: string): TeachingStyleFile {
@@ -112,11 +117,16 @@ export function parseTeachingStyleFile(text: string): TeachingStyleFile {
 	if (baseValue !== undefined && baseValue !== "true" && baseValue !== "false") {
 		throw new TeachingStyleParseError(`base must be true or false, got: ${baseValue}`);
 	}
+	const requireQuestionValue = fields.get("requireQuestion");
+	if (requireQuestionValue !== undefined && requireQuestionValue !== "true" && requireQuestionValue !== "false") {
+		throw new TeachingStyleParseError(`requireQuestion must be true or false, got: ${requireQuestionValue}`);
+	}
 	return {
 		name,
 		description,
 		icon,
 		base: baseValue === "true",
+		requireQuestion: requireQuestionValue === "true",
 		body: lines.slice(close + 1).join("\n").trim(),
 	};
 }
@@ -129,6 +139,7 @@ export function formatTeachingStyleFile(file: TeachingStyleFile): string {
 		`description: ${file.description.trim()}`,
 		`icon: ${file.icon}`,
 		`base: ${file.base ? "true" : "false"}`,
+		`requireQuestion: ${file.requireQuestion ? "true" : "false"}`,
 		"---",
 	].join("\n");
 	const body = file.body.trim();
@@ -139,60 +150,60 @@ export type TeachingStyleValidationResult =
 	| { ok: true; file: TeachingStyleFile }
 	| { ok: false; error: string };
 
+function firstError(errors: (string | undefined)[]): string | undefined {
+	return errors.find(error => error !== undefined);
+}
+
+function textError(value: unknown, field: "name" | "description", max: number): string | undefined {
+	if (typeof value !== "string") return `${field} must be a non-empty string`;
+	const text = value.trim();
+	if (!text || text.length > max) return `${field} must contain 1 to ${max} characters`;
+	return /[\r\n]/.test(text) ? `${field} must be a single line` : undefined;
+}
+
+function booleanError(value: unknown, field: "base" | "requireQuestion"): string | undefined {
+	return value === undefined || typeof value === "boolean" ? undefined : `${field} must be a boolean`;
+}
+
+function bodyError(value: unknown): string | undefined {
+	if (typeof value !== "string") return "body must be a string";
+	return utf8ByteLength(value.trim()) > STYLE_BODY_MAX_BYTES ? `body must not exceed ${STYLE_BODY_MAX_BYTES} bytes` : undefined;
+}
+
+function readIcon(value: unknown): TeachingStyleIcon | undefined {
+	return typeof value === "string" && isStyleIcon(value) ? value : undefined;
+}
+
 /** Validate a style payload from POST /api/styles or PUT /api/styles/[id]. */
 export function validateTeachingStyleInput(raw: unknown): TeachingStyleValidationResult {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		return { ok: false, error: "body must be a JSON object" };
 	}
 	const record = raw as Record<string, unknown>;
-	if (typeof record.name !== "string") {
-		return { ok: false, error: "name must be a non-empty string" };
+	const icon = readIcon(record.icon);
+	const iconMessage = `icon must be one of ${TEACHING_STYLE_ICONS.join(", ")}`;
+	const error = firstError([
+		textError(record.name, "name", STYLE_NAME_MAX_LENGTH),
+		textError(record.description, "description", STYLE_DESCRIPTION_MAX_LENGTH),
+		icon === undefined ? iconMessage : undefined,
+		booleanError(record.base, "base"),
+		booleanError(record.requireQuestion, "requireQuestion"),
+		bodyError(record.body),
+	]);
+	if (error === undefined && icon !== undefined) {
+		return {
+			ok: true,
+			file: {
+				name: String(record.name).trim(),
+				description: String(record.description).trim(),
+				icon,
+				base: record.base === true,
+				requireQuestion: record.requireQuestion === true,
+				body: String(record.body).trim(),
+			},
+		};
 	}
-	const name = record.name.trim();
-	if (!name || name.length > STYLE_NAME_MAX_LENGTH) {
-		return { ok: false, error: `name must contain 1 to ${STYLE_NAME_MAX_LENGTH} characters` };
-	}
-	if (/[\r\n]/.test(name)) {
-		return { ok: false, error: "name must be a single line" };
-	}
-
-	if (typeof record.description !== "string") {
-		return { ok: false, error: "description must be a non-empty string" };
-	}
-	const description = record.description.trim();
-	if (!description || description.length > STYLE_DESCRIPTION_MAX_LENGTH) {
-		return { ok: false, error: `description must contain 1 to ${STYLE_DESCRIPTION_MAX_LENGTH} characters` };
-	}
-	if (/[\r\n]/.test(description)) {
-		return { ok: false, error: "description must be a single line" };
-	}
-
-	if (typeof record.icon !== "string" || !isStyleIcon(record.icon)) {
-		return { ok: false, error: `icon must be one of ${TEACHING_STYLE_ICONS.join(", ")}` };
-	}
-
-	if (record.base !== undefined && typeof record.base !== "boolean") {
-		return { ok: false, error: "base must be a boolean" };
-	}
-
-	if (typeof record.body !== "string") {
-		return { ok: false, error: "body must be a string" };
-	}
-	const body = record.body.trim();
-	if (utf8ByteLength(body) > STYLE_BODY_MAX_BYTES) {
-		return { ok: false, error: `body must not exceed ${STYLE_BODY_MAX_BYTES} bytes` };
-	}
-
-	return {
-		ok: true,
-		file: {
-			name,
-			description,
-			icon: record.icon,
-			base: record.base ?? false,
-			body,
-		},
-	};
+	return { ok: false, error: error ?? iconMessage };
 }
 
 /** Build an "Imported" user style when any legacy teacher pedagogy
@@ -223,6 +234,7 @@ export function buildImportedStyleFromTeacherOverrides(params: {
 		description: "Your previous teacher prompt edits, converted to a style.",
 		icon: "Lightbulb",
 		base: true,
+		requireQuestion: false,
 		body: parts.join("\n\n---\n\n"),
 	};
 }

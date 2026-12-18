@@ -23,7 +23,15 @@ Never put HTML, CSS or JavaScript in it.
 ```
 
 - Place the block exactly where it belongs and keep writing around it. It is built in the background and appears there: don't wait for it, don't make an announcement of it, and don't promise anything the spec doesn't ask for. The text must stand on its own.
-- Only your message prose builds widgets — never a problem statement, a model solution or any other tool input.
+- Only your message prose builds widgets, plus the `widget` field of a `problem` call (below) — never a problem statement, a model solution or any other tool input.
 - One widget per idea, usually at most two per reply.
 - While a problem is live, a widget never reveals its solution.
 - A mermaid block is only for a quick static sketch (a tiny flow), or when the learner asks for one.
+
+## A widget as the answer to a problem
+
+`problem` takes an optional `widget` (the same spec fields, as an object) with a required `answerFormat`: the learner then answers by manipulating the widget, and the host adds the submit control. Use it only when interacting is the natural answer (ordering, graph traversal or paths, building or inserting into trees, placing points, matching) — not for what a typed line answers equally well.
+
+- The widget is an empty instrument: it must not reveal, hint or pre-fill the solution, show correctness, or contain a submit button. The builder sees only `widget` and `answerFormat`, never the model solution.
+- `answerFormat` says exactly what value the widget reports, e.g. "array of node ids in visit order"; you will read that JSON value in the learner's message, so make it unambiguous.
+- The learner may submit several times (hints, retries) until you conclude; the problem statement itself must still stand on its own.

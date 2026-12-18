@@ -31,10 +31,13 @@ import {
 	MAX_WIDGETS_PER_MESSAGE,
 	parseWidgetSpec,
 	utf8Bytes,
+	widgetCheckId,
+	widgetCheckSpecText,
 	widgetId,
 	type WidgetPreview,
 	type WidgetViewRecord,
 } from "../core/widgets.ts";
+import { parseProblemWidget, parseWidgetCheckInput } from "../core/tool-parts.ts";
 import type { WidgetBuilderInput, WidgetBuildResult } from "../agent/subagents/widget-builder.ts";
 
 /** Builds running at once across all chats; the rest wait in FIFO order. */
@@ -100,6 +103,8 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	/** Fence ids already handled per streamed message, so updates re-hash nothing. */
 	const seen = new Map<string, Set<string>>();
 	const scans = new Set<Promise<void>>();
+	/** widget_check arguments by call id, between execution start and end. */
+	const checkInputs = new Map<string, { widget: object; answerFormat: string }>();
 
 	function put(chatId: string, record: WidgetRecord): WidgetRecord {
 		const stored = record.status === "failed" ? { ...record, error: record.error.slice(0, MAX_WIDGET_ERROR_LENGTH) } : record;
@@ -201,6 +206,18 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record;
 	}
 
+	/** `answerFormat` switches the builder to answer mode (no Send, host-owned): only widget_check may set it, never a prose fence. */
+	function withoutAnswerFormat(specText: string): string {
+		try {
+			const json: unknown = JSON.parse(specText);
+			if (typeof json !== "object" || json === null || Array.isArray(json) || !("answerFormat" in json)) return specText;
+			const { answerFormat: _ignored, ...rest } = json as Record<string, unknown>;
+			return JSON.stringify(rest);
+		} catch {
+			return specText;
+		}
+	}
+
 	function admit(chatId: string, id: WidgetId, specText: string, index: number): void {
 		if (inFlight.has(id) || chatStore.getWidget(chatId, id)) return;
 		if (index >= MAX_WIDGETS_PER_MESSAGE) {
@@ -225,7 +242,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			if (handled.has(fenceKey)) continue;
 			handled.add(fenceKey);
 			const id = await widgetId({ chatId, messageTimestamp: message.timestamp, index: fence.index, specText: fence.specText });
-			admit(chatId, id, fence.specText, fence.index);
+			admit(chatId, id, withoutAnswerFormat(fence.specText), fence.index);
 		}
 	}
 
@@ -253,8 +270,32 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record?.status === "building" && preview ? { ...record, preview } : record;
 	}
 
+	/** A widget_check call (or a practice `problem` carrying a widget) that passed validation builds its widget; the id
+	 * comes from the call alone, so a replayed record finds the same one. */
+	function observeCheck(chatId: string, event: AgentEvent): void {
+		if (event.type !== "tool_execution_start" && event.type !== "tool_execution_end") return;
+		// `problem` carries an optional widget; without one it builds nothing.
+		if (event.toolName !== "widget_check" && event.toolName !== "problem") return;
+		if (event.type === "tool_execution_start") {
+			// widget_check applies the same heal as the tool boundary; a problem is coerced by parseProblemWidget (no heal), as the dock and tool do, so the built spec is the one the UI hashes.
+			const parsed = event.toolName === "widget_check" ? parseWidgetCheckInput(event.args) : parseProblemWidget(event.args);
+			if (parsed) checkInputs.set(event.toolCallId, { widget: parsed.widget, answerFormat: parsed.answerFormat });
+		} else {
+			const input = checkInputs.get(event.toolCallId);
+			checkInputs.delete(event.toolCallId);
+			if (!input || event.isError) return;
+			const specText = widgetCheckSpecText(input);
+			const pending = widgetCheckId({ chatId, toolCallId: event.toolCallId })
+				.then((id) => admit(chatId, id, specText, 0))
+				.catch((err) => console.error(`[chat ${chatId}] widget_check detection failed:`, err))
+				.finally(() => scans.delete(pending));
+			scans.add(pending);
+		}
+	}
+
 	return {
 		observe(chatId, event) {
+			observeCheck(chatId, event);
 			if (!mayCloseFence(event)) return;
 			const message = (event as { message: { role?: string; timestamp?: unknown; content?: unknown } }).message;
 			if (message.role !== "assistant" || typeof message.timestamp !== "number") return;

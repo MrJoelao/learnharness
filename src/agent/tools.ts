@@ -10,6 +10,8 @@ import {
 	parseOptionsIfString,
 	probeQuizInputSchema,
 	quizInputObject,
+	widgetCheckInputObject,
+	widgetCheckInputProblems,
 	quizInputProblems,
 } from "../core/question-core.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
@@ -216,6 +218,12 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 	},
 };
 
+/** A rejected question's lesson never reached the learner: say so, or the
+ *  retry may drop it and the teaching is lost. */
+function withLessonNotice(problems: string[], lesson: string | undefined): string[] {
+	return lesson?.trim() ? [...problems, "The learner has not seen this call's lesson. Repeat it in full in the corrected call."] : problems;
+}
+
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
@@ -232,7 +240,7 @@ export function teachExplainToolFor(
 			const problems = [...explainInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			if (problems.length > 0) return invalidInputResult("explain", problems);
+			if (problems.length > 0) return invalidInputResult("explain", withLessonNotice(problems, input.lesson));
 			return questionResult();
 		},
 	};
@@ -384,7 +392,31 @@ export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStor
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			if (problems.length > 0) return invalidInputResult("quiz", problems);
+			if (problems.length > 0) return invalidInputResult("quiz", withLessonNotice(problems, input.lesson));
+			return questionResult();
+		},
+	};
+}
+
+/** The teacher's widget exercise: the learner answers by manipulating a widget built
+ *  from the call (server/widgets.ts). Same call-time validation as quiz, plus the spec. */
+export function widgetCheckToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof widgetCheckInputObject> {
+	return {
+		name: "widget_check",
+		label: "widget_check",
+		description:
+			"Ask a GRADED or assessed question the learner answers by interacting with a widget (reordering, matching, placing, setting a value) " +
+			"and submitting, instead of typing. You supply the widget spec and what value it reports (answerFormat); the host builds the widget, " +
+			"adds the submit button and never reveals correctness. With correctAnswer the answer is graded by deep equality of the submitted JSON value. " +
+			"The learner can add their reasoning or answer I don't know (graded as wrong). It always arrives open, never behind the check reveal. " +
+			"Every call declares `type` and a plan `nodeId` exactly like quiz.",
+		parameters: widgetCheckInputObject,
+		executionMode: "sequential",
+		execute: async (_toolCallId, input) => {
+			const problems = widgetCheckInputProblems(input);
+			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
+			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			if (problems.length > 0) return invalidInputResult("widget_check", withLessonNotice(problems, input.lesson));
 			return questionResult();
 		},
 	};
@@ -448,6 +480,7 @@ export function createTeacherTools(
 		filterEnabledTools(
 			{
 			...quizzing,
+			widget_check: widgetCheckToolFor(ctx),
 			ask_user_question: askUserQuestionTool,
 			// The learner-filesystem set is always-on (user-decided 2026-09,
 			// sources v1): the teacher locates and reads learner-referenced

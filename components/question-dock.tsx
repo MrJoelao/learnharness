@@ -68,8 +68,8 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
 // measure a stand-in of the question card, so both solve the same layout).
-const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
-const QC_QUESTION = "mb-3 font-medium";
+export const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
+export const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
@@ -80,6 +80,7 @@ export function questionCardLabel(tool: string | undefined, kind: string, questi
 	if (tool === "recall") return "Recall";
 	if (kind === "quiz") return questionType === "predict" ? "Prediction" : "Check";
 	if (kind === "explain") return "Explain";
+	if (kind === "widget") return "Exercise";
 	return "Question";
 }
 
@@ -317,7 +318,7 @@ export function QuestionDockBar({
 	label,
 	toolLabel,
 }: {
-	toolName: "quiz" | "ask_user_question" | "explain";
+	toolName: "quiz" | "ask_user_question" | "explain" | "widget_check";
 	question: string;
 	onExpand: () => void;
 	variant?: "collapsed" | "reveal";
@@ -362,7 +363,7 @@ export function QuestionDockBar({
 			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				{label ??
 							toolLabel ??
-							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
+							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : toolName === "widget_check" ? "Exercise" : "Question")}
 			</span>
 			<span className="min-w-0 flex-1 text-muted-foreground">
 				<QuestionPreview>{question}</QuestionPreview>

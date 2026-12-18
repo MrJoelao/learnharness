@@ -28,8 +28,8 @@
  */
 
 import { Value } from "typebox/value";
-import type { TSchema } from "typebox";
-import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
+import { Type, type Static, type TSchema } from "typebox";
+import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, widgetCheckInputObject, widgetCheckInputProblems, widgetInputSchema, type WidgetCheckToolInput, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
 import { readPluginQuestionSnapshot, type PluginQuestionSnapshot } from "./plugin-questions.ts";
@@ -121,13 +121,33 @@ export function parseExplainInput(input: unknown): ExplainToolInput | undefined 
 	return cleaned;
 }
 
+/** The call schema minus `correctAnswer`: an Unknown-typed value is never
+ *  encoded text to heal, and it is the one property the heal's shape cannot describe. */
+const widgetCheckHealShape = Type.Omit(widgetCheckInputObject, ["correctAnswer"]);
+
+/** widget_check parse for DISPLAY: the call schema plus the boundary's own
+ *  contract, so a call the tool rejected never renders as answerable. */
+export function parseWidgetCheckInput(input: unknown): WidgetCheckToolInput | undefined {
+	const cleaned = boundaryParse<WidgetCheckToolInput>(widgetCheckInputObject, healEncodedArguments(input, widgetCheckHealShape));
+	if (!cleaned || widgetCheckInputProblems(cleaned).length > 0) return undefined;
+	return cleaned;
+}
+
+const problemWidgetObject = Type.Object({ widget: widgetInputSchema, answerFormat: Type.String({ minLength: 1 }) });
+
+/** The widget a practice `problem` call carries (both `widget` and `answerFormat`), or undefined for a text-only problem. */
+export function parseProblemWidget(input: unknown): Static<typeof problemWidgetObject> | undefined {
+	return boundaryParse<Static<typeof problemWidgetObject>>(problemWidgetObject, input);
+}
+
 /** One display-validity decision for dock authority and recovery. Does not
  * mutate the recorded input or invent missing authoring fields. */
-export function parseQuestionInput(tool: string, input: unknown): QuizToolInput | AskToolInput | ExplainToolInput | undefined {
+export function parseQuestionInput(tool: string, input: unknown): QuizToolInput | AskToolInput | ExplainToolInput | WidgetCheckToolInput | undefined {
 	switch (tool) {
 		case "quiz": case "probe": return parseQuizInput(input);
 		case "explain": case "recall": return parseExplainInput(input);
 		case "ask_user_question": return parseAskInput(input);
+		case "widget_check": return parseWidgetCheckInput(input);
 		default: return undefined;
 	}
 }
