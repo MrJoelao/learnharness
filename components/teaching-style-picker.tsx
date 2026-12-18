@@ -9,7 +9,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { MenuShell } from "@/components/menu-shell";
 import { overflowXRef } from "@/components/overflow-x-ref";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { ThinSelect } from "@/components/settings/controls";
+import { ThinSelect, Toggle } from "@/components/settings/controls";
 import { cn } from "@/lib/utils";
 import { TEACHING_STYLE_ICONS, validateTeachingStyleInput, type TeachingStyleIcon } from "@/src/core";
 
@@ -23,6 +23,7 @@ export interface TeachingStyleCard {
 
 interface TeachingStyleDetail extends TeachingStyleCard {
 	base: boolean;
+	requireQuestion: boolean;
 	body: string;
 }
 
@@ -337,8 +338,57 @@ function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onCon
 	);
 }
 
-type EditorSnapshot = { name: string; description: string; icon: TeachingStyleIcon; base: boolean; body: string };
-const EMPTY_SNAPSHOT: EditorSnapshot = { name: "", description: "", icon: "BookOpen", base: true, body: "" };
+type EditorSnapshot = { name: string; description: string; icon: TeachingStyleIcon; base: boolean; requireQuestion: boolean; body: string };
+const EMPTY_SNAPSHOT: EditorSnapshot = { name: "", description: "", icon: "BookOpen", base: true, requireQuestion: false, body: "" };
+
+function sameSnapshot(a: EditorSnapshot, b: EditorSnapshot): boolean {
+	return (Object.keys(a) as Array<keyof EditorSnapshot>).every(key => a[key] === b[key]);
+}
+
+async function fetchStyleDetail(id: string): Promise<TeachingStyleDetail> {
+	const res = await fetch(`/api/styles/${encodeURIComponent(id)}`);
+	if (!res.ok) throw new Error(await readError(res, `Could not load the style (${res.status})`));
+	return await res.json() as TeachingStyleDetail;
+}
+
+function closeAction(busy: boolean, dirty: boolean): "blocked" | "confirm" | "close" {
+	if (busy) return "blocked";
+	return dirty ? "confirm" : "close";
+}
+
+type SaveUi = {
+	setError: (error: string | null) => void;
+	setBusy: (busy: boolean) => void;
+	onSaved: (saved: TeachingStyleCard) => void | Promise<void>;
+};
+
+async function saveStyle(editor: EditorState, payload: EditorSnapshot, ui: SaveUi): Promise<void> {
+	const checked = validateTeachingStyleInput(payload);
+	if (!checked.ok) {
+		ui.setError(checked.error);
+		return;
+	}
+	ui.setBusy(true);
+	ui.setError(null);
+	try {
+		const editing = editor.mode === "edit";
+		const res = await fetch(editing ? `/api/styles/${encodeURIComponent(editor.sourceId!)}` : "/api/styles", {
+			method: editing ? "PUT" : "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		});
+		if (!res.ok) {
+			ui.setError(await readError(res, `Save failed (${res.status})`));
+			ui.setBusy(false);
+			return;
+		}
+		const data = await res.json() as { style: TeachingStyleCard };
+		await ui.onSaved(data.style);
+	} catch {
+		ui.setError("Save failed — network error. Try again.");
+		ui.setBusy(false);
+	}
+}
 
 function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 	editor: EditorState;
@@ -351,6 +401,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 	const [description, setDescription] = useState("");
 	const [icon, setIcon] = useState<TeachingStyleIcon>("BookOpen");
 	const [base, setBase] = useState(true);
+	const [requireQuestion, setRequireQuestion] = useState(false);
 	const [body, setBody] = useState("");
 	const [startFrom, setStartFrom] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -358,93 +409,62 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 	const [initial, setInitial] = useState<EditorSnapshot>(EMPTY_SNAPSHOT);
 	const [baselineBody, setBaselineBody] = useState("");
 	const [confirm, setConfirm] = useState<{ kind: "discard" } | { kind: "replace"; id: string } | null>(null);
-	const dirty = !loading && (name !== initial.name || description !== initial.description || icon !== initial.icon || base !== initial.base || body !== initial.body);
+	const dirty = !loading && !sameSnapshot({ name, description, icon, base, requireQuestion, body }, initial);
 
 	useEffect(() => {
-		if (editor.mode === "create" || !editor.sourceId) return;
 		let cancelled = false;
-		void (async () => {
-			try {
-				const res = await fetch(`/api/styles/${encodeURIComponent(editor.sourceId!)}`);
-				if (!res.ok) throw new Error(await readError(res, `Could not load the style (${res.status})`));
-				const detail = await res.json() as TeachingStyleDetail;
-				if (cancelled) return;
-				setName(editor.mode === "duplicate" ? `${detail.name.slice(0, 95)} copy` : detail.name);
-				setDescription(detail.description);
-				setIcon(detail.icon);
-				setBase(detail.base);
-				setBody(detail.body);
-				setLoading(false);
-			} catch (err) {
-				if (cancelled) return;
-				setError(err instanceof Error ? err.message : "Could not load the style.");
-			}
-		})();
+		const sourceId = editor.mode === "create" ? undefined : editor.sourceId;
+		if (sourceId) {
+			void fetchStyleDetail(sourceId).then(
+				(detail) => {
+					if (!cancelled) {
+						setName(editor.mode === "duplicate" ? `${detail.name.slice(0, 95)} copy` : detail.name);
+						setDescription(detail.description);
+						setIcon(detail.icon);
+						setBase(detail.base);
+						setRequireQuestion(detail.requireQuestion);
+						setBody(detail.body);
+						setLoading(false);
+					}
+				},
+				(err: unknown) => {
+					if (!cancelled) setError(err instanceof Error ? err.message : "Could not load the style.");
+				},
+			);
+		}
 		return () => { cancelled = true; };
 	}, [editor.mode, editor.sourceId]);
 
 	const requestStartFrom = (id: string) => {
-		if (id && body !== "" && body !== baselineBody) {
-			setConfirm({ kind: "replace", id });
-			return;
-		}
-		void chooseStartFrom(id);
+		if (id && body !== "" && body !== baselineBody) setConfirm({ kind: "replace", id });
+		else void chooseStartFrom(id);
 	};
 
 	const requestClose = () => {
-		if (busy) return "blocked" as const;
-		if (dirty) {
-			setConfirm({ kind: "discard" });
-			return "blocked" as const;
-		}
-		onClose();
-		return "closed" as const;
+		const action = closeAction(busy, dirty);
+		if (action === "close") onClose();
+		if (action === "confirm") setConfirm({ kind: "discard" });
+		return action === "close" ? "closed" as const : "blocked" as const;
 	};
 
 	const chooseStartFrom = async (id: string) => {
 		setStartFrom(id);
-		if (!id) return;
-		setError(null);
-		try {
-			const res = await fetch(`/api/styles/${encodeURIComponent(id)}`);
-			if (!res.ok) throw new Error(await readError(res, `Could not load the style (${res.status})`));
-			const detail = await res.json() as TeachingStyleDetail;
-			setBody(detail.body);
-			setBaselineBody(detail.body);
-			setBase(detail.base);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Could not load the style.");
+		if (id) {
+			setError(null);
+			try {
+				const detail = await fetchStyleDetail(id);
+				setBody(detail.body);
+				setBaselineBody(detail.body);
+				setBase(detail.base);
+				setRequireQuestion(detail.requireQuestion);
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Could not load the style.");
+			}
 		}
 	};
 
-	const save = async () => {
-		if (busy || loading) return;
-		const payload = { name, description, icon, base, body };
-		const checked = validateTeachingStyleInput(payload);
-		if (!checked.ok) {
-			setError(checked.error);
-			return;
-		}
-		setBusy(true);
-		setError(null);
-		try {
-			const editing = editor.mode === "edit";
-			const res = await fetch(editing ? `/api/styles/${encodeURIComponent(editor.sourceId!)}` : "/api/styles", {
-				method: editing ? "PUT" : "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(payload),
-			});
-			if (!res.ok) {
-				setError(await readError(res, `Save failed (${res.status})`));
-				setBusy(false);
-				return;
-			}
-			const data = await res.json() as { style: TeachingStyleCard };
-			await onSaved(data.style);
-		} catch {
-			setError("Save failed — network error. Try again.");
-			setBusy(false);
-		}
+	const save = () => {
+		if (!busy && !loading) void saveStyle(editor, { name, description, icon, base, requireQuestion, body }, { setError, setBusy, onSaved });
 	};
 
 	const title = editor.mode === "edit" ? "Edit style" : editor.mode === "duplicate" ? "Duplicate style" : "New style";
@@ -508,6 +528,13 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 						<input type="checkbox" data-testid="teaching-style-base" checked={base} disabled={disabled} onChange={(e) => setBase(e.target.checked)} className="size-4 accent-primary" />
 						Include the LearnHarness base
 					</label>
+				</div>
+				<div className="flex items-center justify-between gap-4">
+					<div className="font-ui text-xs">
+						<p className="text-foreground">End every lesson with a question</p>
+						<p className="text-muted-foreground">If the teacher stops without asking, it is asked to continue once.</p>
+					</div>
+					<Toggle label="End every lesson with a question" checked={requireQuestion} disabled={disabled} onChange={setRequireQuestion} />
 				</div>
 				<label className="block">
 					<span className={label}>Instructions</span>

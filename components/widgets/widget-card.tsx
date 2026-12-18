@@ -7,7 +7,7 @@ import { MaximizeIcon, RotateCcwIcon, WrenchIcon, XIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { HostDialog } from "@/components/host-dialog";
-import { WidgetFrame } from "@/components/widgets/widget-frame";
+import { WidgetFrame, type WidgetExercise } from "@/components/widgets/widget-frame";
 
 export type WidgetCardState =
 	| { kind: "building"; title?: string }
@@ -17,9 +17,11 @@ type CardState<Kind extends WidgetCardState["kind"]> = Extract<WidgetCardState, 
 
 const iconButton = "flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground";
 
-export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: {
+export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair, exercise }: {
 	state: WidgetCardState;
 	themeCss: string;
+	/** Set for a `widget_check` exercise (see WidgetFrame). */
+	exercise?: WidgetExercise;
 	actionError?: string;
 	onRetry?: () => void;
 	onRepair?: (error: string) => void;
@@ -29,7 +31,7 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 	switch (state.kind) {
 		case "building": return <BuildingCard title={state.title} />;
 		case "failed": return <FailedCard state={state} actionError={actionError} onRetry={onRetry} showSpec={showSpec} onToggleSpec={() => setShowSpec((v) => !v)} />;
-		case "ready": return <ReadyCard state={state} themeCss={themeCss} actionError={actionError} onRepair={onRepair} />;
+		case "ready": return <ReadyCard state={state} themeCss={themeCss} actionError={actionError} onRepair={onRepair} exercise={exercise} />;
 	}
 }
 
@@ -76,7 +78,7 @@ function FailedCard({ state, actionError, onRetry, showSpec, onToggleSpec }: {
 			<ActionNotice error={actionError} />
 			<div className="mt-3 flex flex-wrap items-center gap-2">
 				{onRetry && (
-					<button type="button" className="lh-pill border text-xs [--pill:1.5rem] hover:bg-accent" data-icon="start" data-testid="widget-retry" onClick={(e) => { blurAfterPointerClick(e); onRetry(); }}>
+					<button type="button" className="lh-pill flex items-center gap-1.5 border text-xs [--pill:1.5rem] hover:bg-accent" data-icon="start" data-testid="widget-retry" onClick={(e) => { blurAfterPointerClick(e); onRetry(); }}>
 						<RotateCcwIcon aria-hidden="true" />
 						Retry
 					</button>
@@ -92,11 +94,12 @@ function FailedCard({ state, actionError, onRetry, showSpec, onToggleSpec }: {
 	);
 }
 
-function ReadyCard({ state, themeCss, actionError, onRepair }: {
+function ReadyCard({ state, themeCss, actionError, onRepair, exercise }: {
 	state: CardState<"ready">;
 	themeCss: string;
 	actionError?: string;
 	onRepair?: (error: string) => void;
+	exercise?: WidgetExercise;
 }) {
 	const [fullScreen, setFullScreen] = useState(false);
 	const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -105,9 +108,9 @@ function ReadyCard({ state, themeCss, actionError, onRepair }: {
 			{state.verifying && (
 				<div className="pr-8 text-xs text-muted-foreground" role="status">Checking visualization…</div>
 			)}
-			<button type="button" aria-label="Open visualization full-screen" title="Full screen" data-testid="widget-fullscreen" className={`${iconButton} absolute top-0 right-0 z-10 opacity-0 transition-opacity group-hover/widget:opacity-100 focus-visible:opacity-100`} onClick={(e) => { blurAfterPointerClick(e); setFullScreen(true); }}>
+			{!exercise && <button type="button" aria-label="Open visualization full-screen" title="Full screen" data-testid="widget-fullscreen" className={`${iconButton} absolute top-0 right-0 z-10 opacity-0 transition-opacity group-hover/widget:opacity-100 focus-visible:opacity-100`} onClick={(e) => { blurAfterPointerClick(e); setFullScreen(true); }}>
 				<MaximizeIcon className="size-3.5" />
-			</button>
+			</button>}
 			<ActionNotice error={actionError} />
 			{runtimeError && (
 				<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-error" data-testid="widget-runtime-error">
@@ -121,7 +124,7 @@ function ReadyCard({ state, themeCss, actionError, onRepair }: {
 					)}
 				</div>
 			)}
-			<WidgetFrame title={state.title} html={state.html} themeCss={themeCss} onError={setRuntimeError} />
+			<WidgetFrame title={state.title} html={state.html} themeCss={themeCss} onError={setRuntimeError} exercise={exercise} />
 			<HostDialog
 				open={fullScreen}
 				onClose={() => { setFullScreen(false); return "closed"; }}

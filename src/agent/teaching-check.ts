@@ -5,8 +5,8 @@ import type { LhMessage } from "../core/native-messages.ts";
 
 export const CHECK_FAILED_MESSAGE = "The model ended the lesson without posing its check question. Use Retry, or send a new message to continue.";
 
-const CHECK_TOOLS = new Set(["quiz", "explain"]);
-const ANSWER_TOOLS = new Set(["quiz", "explain", "ask_user_question"]);
+const CHECK_TOOLS = new Set(["quiz", "explain", "widget_check"]);
+const ANSWER_TOOLS = new Set(["quiz", "explain", "widget_check", "ask_user_question"]);
 
 function calls(message: LhMessage): Array<{ name: string; nodeId?: unknown }> {
 	if (message.role !== "assistant") return [];
