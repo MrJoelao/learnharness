@@ -16,7 +16,7 @@ import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
 import { deliverJobResult, setPluginJobRecovery } from "./jobs.ts";
-import { createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor } from "./plugin-host.ts";
+import { createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor } from "./plugin-host/index.ts";
 import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { setRestoreSwapping } from "../core/restore-gate.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";

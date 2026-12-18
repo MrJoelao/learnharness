@@ -10,7 +10,7 @@ import type { PluginBackendContext } from "../src/core/plugins.ts";
 import type { SearchProvider, SearchStatus } from "../src/core/search.ts";
 import type { UserSettings } from "../src/core/settings.ts";
 import { MAX_DOCUMENT_PDF_PAGES } from "../src/server/plugin-documents.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 import {
 	confineDataPath,
 	createPluginDocumentService,
