@@ -49,7 +49,16 @@ export type ArchiveViewInput = {
 	kindFilter: KindFilter;
 	currentFolderId: string | null;
 	currentView: string | null;
+	scope: FolderScope;
 };
+
+export type FolderScope = { selectedFolder: ChatFolder | null; descendants: ReadonlySet<string> };
+
+/** The query-independent part of the view, so search edits do not repeat the hierarchy walk. */
+export function folderScope(currentFolderId: string | null, archivedFolders: readonly ChatFolder[]): FolderScope {
+	const selectedFolder = currentFolderId ? (archivedFolders.find((f) => f.id === currentFolderId) ?? null) : null;
+	return { selectedFolder, descendants: selectedFolder ? descendantIds(selectedFolder, archivedFolders) : new Set<string>() };
+}
 
 export type ArchiveView = {
 	destination: Destination;
@@ -94,11 +103,10 @@ function mergeFolders(...lists: ChatFolder[][]): ChatFolder[] {
 
 export function deriveArchiveView(input: ArchiveViewInput): ArchiveView {
 	const { archivedChats, archivedFolders, activeFolders, kindFilter, currentFolderId, currentView } = input;
+	const { selectedFolder, descendants } = input.scope;
 	const query = input.searchQuery.trim();
 	const isSearchActive = query !== "";
 	const destination: Destination = currentFolderId ? "folder" : currentView === "unorganized" ? "unorganized" : "all";
-	const selectedFolder = currentFolderId ? (archivedFolders.find((f) => f.id === currentFolderId) ?? null) : null;
-	const descendants = selectedFolder ? descendantIds(selectedFolder, archivedFolders) : new Set<string>();
 
 	const scopedChats = scopeChats(destination, selectedFolder, descendants, archivedChats);
 	const filteredChats = filterChats(scopedChats, kindFilter, query);

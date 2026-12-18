@@ -11,7 +11,7 @@ import { ArchiveEmpty, ArchiveLoading, FilterNoResults, SearchNoResults } from "
 import { AllArchivedList, UnorganizedList } from "./archive-page/archive-lists";
 import { ArchiveToolbar } from "./archive-page/archive-toolbar";
 import { ArchiveTopBar } from "./archive-page/archive-top-bar";
-import { archiveEmptiness, deriveArchiveView } from "./archive-page/derive";
+import { archiveEmptiness, deriveArchiveView, folderScope } from "./archive-page/derive";
 import { searchPlaceholder } from "./archive-page/labels";
 import { FolderNotFound, FolderView } from "./archive-page/folder-view";
 import type { ArchiveItem, ArchiveRowEnv, KindFilter, PendingDelete } from "./archive-page/types";
@@ -62,9 +62,10 @@ export function ArchivePage({
 	const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
+	const scope = useMemo(() => folderScope(currentFolderId, archivedFolders), [currentFolderId, archivedFolders]);
 	const view = useMemo(
-		() => deriveArchiveView({ archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView }),
-		[archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView],
+		() => deriveArchiveView({ archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView, scope }),
+		[archivedChats, archivedFolders, activeFolders, searchQuery, kindFilter, currentFolderId, currentView, scope],
 	);
 	const { destination, selectedFolder, filteredChats, sortedArchivedFolders, sortedChildFolders, visibleFolderChats } = view;
 	const { isArchiveEmpty, isSearchEmpty, isFilterEmpty, showList } = archiveEmptiness({
