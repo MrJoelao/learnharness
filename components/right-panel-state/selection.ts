@@ -21,7 +21,8 @@ function eventBelongsToEntry(c: PanelCtx, entry: RightPanelEntry, target: Node) 
 
 export function trackUse(c: PanelCtx, event: Event) {
 	const { snapshot } = c;
-	if (!event.isTrusted || !currentPage(c) || !snapshot.visible || !snapshot.active || snapshot.active === c.usedEntry) return;
+	const engaged = snapshot.visible && snapshot.active && snapshot.active !== c.usedEntry;
+	if (!event.isTrusted || !currentPage(c) || !engaged) return;
 	const entry = activeEntry(c);
 	const target = event.target as Node | null;
 	if (!entry || !target || typeof target.nodeType !== "number") return;

@@ -17,7 +17,9 @@ function belongsToPanel(c: PanelCtx, scope: Scope, layer: InteractionLayer, seen
 	// A whole-pane picker retains a panel origin just like an anchored
 	// popup. Retiring that origin closes the picker, not global dialogs.
 	const anchoredPicker = layer.kind === "view" && layer.rootRef.current?.hasAttribute("data-plugin-knowledge-picker-pane");
-	if ((!scope.entry && !scope.wholeRegion && !scope.includeHeader) || (layer.kind !== "popup" && !anchoredPicker) || seen.has(layer)) return false;
+	const noScope = !scope.entry && !scope.wholeRegion && !scope.includeHeader;
+	const isPanelLayer = layer.kind === "popup" || !!anchoredPicker;
+	if (noScope || !isPanelLayer || seen.has(layer)) return false;
 	seen.add(layer);
 	const anchor = layer.anchorRef?.current;
 	if (anchor && anchoredWithin(c, scope, anchor)) return true;
@@ -43,18 +45,23 @@ export function captureRetirement(c: PanelCtx, entry: RightPanelEntry | undefine
 	const layers = c.interaction.getSnapshot();
 	const anchoredLayers = anchoredToPanel(c, layers, entry, wholeRegion, includeHeader);
 	const focused = c.region.ownerDocument.activeElement;
-	const disappearingChrome = chromeChanges && c.region.contains(focused) && chromeDisappears(entry, focused, retireTabsExcept);
-	const moveFocus = disappearingChrome || (wholeRegion && c.region.contains(focused)) || (includeReveal && !!c.revealButton && focused === c.revealButton) ||
-		!!entry?.root.contains(focused) || anchoredLayers.some(layer => layer.rootRef.current?.contains(focused));
+	const focusInRegion = c.region.contains(focused);
+	const disappearingChrome = chromeChanges && focusInRegion && chromeDisappears(entry, focused, retireTabsExcept);
+	const onReveal = includeReveal && !!c.revealButton && focused === c.revealButton;
+	const focusInPanel = !!entry?.root.contains(focused) || anchoredLayers.some(layer => layer.rootRef.current?.contains(focused));
+	const wholeRegionFocused = wholeRegion && focusInRegion;
+	const moveFocus = disappearingChrome || wholeRegionFocused || onReveal || focusInPanel;
 	return { layers, anchoredLayers, focused, moveFocus, revision: c.interaction.getFocusRevision(), lifetime: c.pageLifetime };
 }
 export type Retirement = ReturnType<typeof captureRetirement>;
 
 function isCurrent(c: PanelCtx, capture: Retirement) {
 	const doc = c.region.ownerDocument;
-	return c.region.isConnected && c.pageLifetime === capture.lifetime && !capture.lifetime?.aborted && c.interaction.getFocusRevision() === capture.revision &&
-		(doc.activeElement === capture.focused || doc.activeElement === doc.body || !doc.activeElement) &&
-		c.interaction.getSnapshot().every(layer => capture.layers.includes(layer));
+	const sameLifetime = c.pageLifetime === capture.lifetime && !capture.lifetime?.aborted;
+	const sameRevision = c.interaction.getFocusRevision() === capture.revision;
+	const focusUnchanged = doc.activeElement === capture.focused || doc.activeElement === doc.body || !doc.activeElement;
+	const live = c.region.isConnected && sameLifetime && sameRevision;
+	return live && focusUnchanged && c.interaction.getSnapshot().every(layer => capture.layers.includes(layer));
 }
 
 function focusSurvivingBody(c: PanelCtx) {
@@ -91,8 +98,8 @@ export function retire(c: PanelCtx, capture: Retirement, opener: HTMLElement | n
 	for (const layer of [...capture.anchoredLayers].reverse()) {
 		if (c.interaction.getLayer(layer.id) === layer) c.interaction.requestClose(layer.id, "dismiss");
 	}
-	if (!restore) { c.cancelPendingFocus?.(); return; }
-	if (!capture.moveFocus && !tabId) return;
+	if (!restore) c.cancelPendingFocus?.();
+	if (!restore || (!capture.moveFocus && !tabId)) return;
 	c.cancelPendingFocus?.();
 	let canceled = false, unsubscribe: (() => void) | undefined;
 	const afterCommit = () => restoreFocus(true);
@@ -115,8 +122,8 @@ export function retire(c: PanelCtx, capture: Retirement, opener: HTMLElement | n
 	// the exact retiring layers, then give that commit a microtask to settle.
 	// Any new layer or actual focus movement revokes this transition's claim.
 	const check = () => {
-		if (!isCurrent(c, capture)) return cancel();
-		if (capture.anchoredLayers.every(layer => c.interaction.getLayer(layer.id) !== layer)) queueMicrotask(() => restoreFocus());
+		if (!isCurrent(c, capture)) cancel();
+		else if (capture.anchoredLayers.every(layer => c.interaction.getLayer(layer.id) !== layer)) queueMicrotask(() => restoreFocus());
 	};
 	c.cancelPendingFocus = cancel;
 	unsubscribe = c.interaction.subscribe(check);

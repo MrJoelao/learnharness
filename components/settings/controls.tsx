@@ -247,7 +247,8 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 				else if (controller?.isElementEligible(triggerRef.current)) setOpen(true);
 			}}
 			onKeyDown={event => {
-				if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+				const modified = event.altKey || event.ctrlKey || event.metaKey;
+					if (event.nativeEvent.isComposing || event.keyCode === 229 || modified) return;
 				if (shown && event.key === "Tab" && controller?.getTopLayer()?.anchorRef?.current === triggerRef.current) {
 					event.preventDefault(); event.stopPropagation(); closeForTab(event.shiftKey);
 					return;
