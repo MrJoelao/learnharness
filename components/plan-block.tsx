@@ -209,7 +209,8 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		const watch = sentinel.current;
 		const el = measurer.current;
 		const box = breaker.current;
-		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
+		if (nodes.length === 0 || !watch || !el) return;
+			if (!box || typeof el.getComputedTextLength !== "function") return;
 		const measure = () => {
 			if (watch.getComputedTextLength() === 0) return; // not rendered yet
 			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });

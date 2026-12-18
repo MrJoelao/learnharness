@@ -236,12 +236,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (composing.current || event.isComposing || event.keyCode === 229) return;
 			// Shift+Delete is native Cut on Windows/Linux, not forward deletion.
 			// Let the browser dispatch cut so our clipboard handler can own it.
-			if (event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+			const shiftDelete = event.key === "Delete" && event.shiftKey;
+				if (shiftDelete && !event.ctrlKey && !event.metaKey && !event.altKey) return;
 			remember();
 			if ((event.metaKey || event.ctrlKey) && !event.altKey && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
 				event.preventDefault();
 				travel(event.key.toLowerCase() === "y" || event.shiftKey ? "redo" : "undo");
-			} else if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+			} else if (["Backspace", "Delete"].includes(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
 				const range = adjacentPathRange(current, saved, event.key === "Backspace" ? "backward" : "forward");
 				if (range) {
 					event.preventDefault();

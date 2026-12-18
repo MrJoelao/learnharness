@@ -175,7 +175,8 @@ export function useDockHeight({
 		const body = bodyRef.current;
 		const shell = shellRef.current;
 		const content = contentRef.current;
-		if (!column || !block || !viewport || !body || !shell || !content) return;
+		if (!column || !block || !viewport) return;
+		if (!body || !shell || !content) return;
 		onScrollbarInset(Math.round((column.offsetWidth - column.clientWidth) / 2));
 		if (enabled) syncDockHeight({ column, block, viewport, body, shell, content }, expanded);
 		else {

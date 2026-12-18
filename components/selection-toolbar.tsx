@@ -171,7 +171,8 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				// the local binding claims Escape only if no foreground owns it.
 				if (toolbar?.contains(event.target as Node)) return;
 				observer.cancel(); // also cancel a not-yet-shown toolbar
-				const owns = toolbar && stateRef.current && eligible() && selectionKeyOrigin(event, viewport, toolbar) && !event.defaultPrevented;
+				const candidate = toolbar && stateRef.current && eligible();
+				const owns = candidate && selectionKeyOrigin(event, viewport, toolbar) && !event.defaultPrevented;
 				clear();
 				if (!owns || controller?.getEventOwner(event)) return;
 				controller?.claimEscape(event);
@@ -180,8 +181,9 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 			}
 			// Provider capture always prevents native Tab. This is an explicit
 			// local binding, not native tab traversal.
-			if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !toolbar || !eligible() ||
-				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return;
+			if (event.key !== "Tab" || event.shiftKey || event.altKey) return;
+			if (event.ctrlKey || event.metaKey || !toolbar) return;
+			if (!eligible() || toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return;
 			const fresh = visibleCapture(viewport);
 			if (!fresh || !stateRef.current || !sameSelection(stateRef.current.capture, fresh)) { invalidate(); return; }
 			const first = toolbar.querySelector<HTMLButtonElement>("button:not([disabled])");
@@ -228,7 +230,8 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				return;
 			}
 			event.stopPropagation();
-			if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+			if (event.nativeEvent.isComposing) return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 			const enabled = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
 			const index = enabled.indexOf(doc.activeElement as HTMLButtonElement);
 			const next = event.key === "Home" ? enabled[0] : event.key === "End" ? enabled.at(-1)

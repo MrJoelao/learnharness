@@ -628,9 +628,13 @@ export function Chat({
 	// and completed work, without another learner message. Offered from
 	// "error" too: a dropped stream leaves the model there, and send()
 	// recovers from it. Later compaction requires new input instead.
-	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
+	const retryStatus = status === "ready" || status === "error";
+	const idle = !busy && !compacting;
+	const retryable = !pluginOwnsDock && retryStatus && idle && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	const sendAllowed = !isArchived && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const composable = !isArchived && !pluginOwnsDock && reconciliation === "ready";
+	const settled = !pending && !activeProblem && !compacting;
+	const sendAllowed = composable && settled && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -642,11 +646,8 @@ export function Chat({
 	 * the move-on). Enter-on-empty and the Next chip both key on it. */
 	const nextReady =
 		kind === "practice" &&
-		!pending &&
 		!pluginOwnsDock &&
-		!activeProblem &&
-		!compacting &&
-		!busy &&
+		idle && !pending && !activeProblem &&
 		nativeMessages.some(
 			(m) => m.role === "assistant" && m.content.some(
 					(b, contentIndex) => b.type === "toolCall" && !!practiceProblemForCall(nativeMessages, { messageId: m.id, contentIndex, toolCallId: b.id, toolName: b.name }),
@@ -1046,6 +1047,11 @@ export function shouldStampGeometryMute(nextH: number, prevH: number, pending: b
 
 /** Reports the transcript's scroll element once StickToBottom attaches it
  *  (its ref lands after first render, like SessionMessageNavigation's). */
+function isTypingControl(t: HTMLElement): boolean {
+	if (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") return true;
+	return t.tagName === "TEXTAREA" || t.isContentEditable || !!t.closest("button");
+}
+
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
 	const { scrollRef } = useStickToBottomContext();
 	useEffect(() => {
@@ -1551,17 +1557,12 @@ export function DockOverlay({
 	useEffect(() => {
 		if ((!pending && !pluginQuestion && !unreadablePlugin) || expanded) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== "Enter" || e.altKey || e.defaultPrevented || rightPanelOrigin(e.target) || pluginQuestionKeySuppressed(e) || composingQuestionKey(e) || !isInteractionScopeEligible(blockRef.current, controller)) return;
+			if (e.key !== "Enter" || e.altKey || e.defaultPrevented) return;
+		if (rightPanelOrigin(e.target) || pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
+		if (!isInteractionScopeEligible(blockRef.current, controller)) return;
 			if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
 			const t = e.target as HTMLElement | null;
-			if (
-				t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-				t.tagName === "TEXTAREA" ||
-				t.isContentEditable ||
-				t.closest("button"))
-			)
-				return;
+			if (t && isTypingControl(t)) return;
 			e.preventDefault();
 			void finishDictation().then(() => {
 				expandAndRevealRef.current();
