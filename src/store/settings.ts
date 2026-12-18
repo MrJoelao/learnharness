@@ -38,7 +38,7 @@ import { LEGACY_LOOK_KEYS, migrateAppearanceV1, type MigratedTheme } from "../co
 import { listThemesOnDisk, setPendingMigrationTheme, themeStore } from "./themes.ts";
 import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
-import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileIsAbsent, writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
@@ -63,23 +63,7 @@ function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 /** ENOENT from a dangling settings/ancestor symlink is NOT first boot.
  * Find the nearest existing entry and verify its directory is usable. */
 export function settingsAreAbsent(): boolean {
-	let candidate = SETTINGS_FILE;
-	for (;;) {
-		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
-		catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
-			const parent = path.dirname(candidate);
-			if (parent === candidate) return false;
-			candidate = parent;
-			continue;
-		}
-		if (candidate === SETTINGS_FILE) return false;
-		try {
-			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
-			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
-			return true;
-		} catch { return false; }
-	}
+	return fileIsAbsent(SETTINGS_FILE);
 }
 
 export function readFileAccessSettings(): FileAccessSettingsResult {

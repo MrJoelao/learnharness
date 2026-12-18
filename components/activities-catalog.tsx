@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/top-bar";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -15,6 +14,7 @@ import { ensurePluginPage } from "@/components/plugin-pages-client";
 import type { PluginActionLaunch } from "@/components/plugin-manager";
 import { ActionIcon, SIDEBAR_CONTEXT, activitiesPluginActions, entryPointSettings, pluginActionDisabled } from "@/components/plugin-chrome";
 import { useGeneralSettings } from "@/components/settings/general-settings";
+import { useSafeRouter } from "@/components/use-safe-router";
 import { cn } from "@/lib/utils";
 import { formatBinding, fuzzyScore, type PluginAction, type PluginActionContext, type PluginModeMetadata } from "@/src/core";
 import {
@@ -47,29 +47,6 @@ const NO_ITEMS: never[] = [];
 
 export function getModeKey(pluginId: string, modeId: string): string {
 	return `${pluginId}:${modeId}`;
-}
-
-function useSafeRouter() {
-	try {
-		return useRouter();
-	} catch {
-		return {
-			push: (url: string) => {
-				if (typeof window !== "undefined") window.location.href = url;
-			},
-			back: () => {
-				if (typeof window !== "undefined") window.history.back();
-			},
-			forward: () => {
-				if (typeof window !== "undefined") window.history.forward();
-			},
-			refresh: () => {},
-			replace: (url: string) => {
-				if (typeof window !== "undefined") window.location.replace(url);
-			},
-			prefetch: () => {},
-		};
-	}
 }
 
 export function getModeIcon(iconName?: string) {

@@ -510,6 +510,21 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), modes: new Map(), dataDirectory: "", ready: false, lateCleanups: new Set() };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
+		const registerType = <T extends { id: string }>(registry: Map<string, T>, controllers: WeakMap<T, AbortController>, prepare: () => T, label: string) => {
+			requireLive();
+			const registered = prepare();
+			if (registry.has(registered.id)) throw new Error(`Duplicate plugin ${label} type: ${registered.id}`);
+			const controller = new AbortController();
+			controllers.set(registered, controller);
+			registry.set(registered.id, registered);
+			if (activation.ready) change();
+			return () => {
+				if (registry.get(registered.id) !== registered) return;
+				registry.delete(registered.id);
+				controller.abort();
+				if (activation.ready && live(pkg, activation)) change();
+			};
+		};
 		const cleanup = (fn: PluginCleanup) => {
 			if (typeof fn !== "function") throw new Error("Plugin cleanup must be a function");
 			if (live(pkg, activation)) activation.cleanups.push(fn);
@@ -605,36 +620,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						activation.tools.add(registered);
 						return () => { activation.tools.delete(registered); };
 					},
-					registerQuestionType(definition) {
-						requireLive();
-						const registered = preparePluginQuestionType(definition);
-						if (activation.questions.has(registered.id)) throw new Error(`Duplicate plugin question type: ${registered.id}`);
-						const controller = new AbortController();
-						questionControllers.set(registered, controller);
-						activation.questions.set(registered.id, registered);
-						if (activation.ready) change();
-						return () => {
-							if (activation.questions.get(registered.id) !== registered) return;
-							activation.questions.delete(registered.id);
-							controller.abort();
-							if (activation.ready && live(pkg, activation)) change();
-						};
-					},
-					registerProblemType(definition) {
-						requireLive();
-						const registered = preparePluginProblemType(definition);
-						if (activation.problems.has(registered.id)) throw new Error(`Duplicate plugin problem type: ${registered.id}`);
-						const controller = new AbortController();
-						problemControllers.set(registered, controller);
-						activation.problems.set(registered.id, registered);
-						if (activation.ready) change();
-						return () => {
-							if (activation.problems.get(registered.id) !== registered) return;
-							activation.problems.delete(registered.id);
-							controller.abort();
-							if (activation.ready && live(pkg, activation)) change();
-						};
-					},
+					registerQuestionType: (definition) => registerType(activation.questions, questionControllers, () => preparePluginQuestionType(definition), "question"),
+					registerProblemType: (definition) => registerType(activation.problems, problemControllers, () => preparePluginProblemType(definition), "problem"),
 					registerMode(definition) {
 						requireLive();
 						const registered = preparePluginMode(definition, manifest.id);

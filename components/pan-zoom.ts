@@ -3,9 +3,10 @@
  * the plan popup (plan-graph rounds 2–4) so the session overlays (the plan
  * focus, the mermaid focus) run the SAME geometry: fully zoomed out IS the
  * fit (whichever axis binds), panning locks at the floor (nothing to move),
- * wheel zooms to the cursor. Pure on purpose: the overlays are render-tested
- * in static markup (no live pointer events), so the math lives here where
- * tests can pin it (tests/pan-zoom.test.ts).
+ * wheel zooms to the cursor. The math is pure on purpose: the overlays are
+ * render-tested in static markup (no live pointer events), so it lives here
+ * where tests can pin it (tests/pan-zoom.test.ts). The one exception is
+ * `endPanDrag`, which writes the content element's style to end a drag.
  */
 
 /** Zoom ceiling for every surface that uses this math (raised 2×→4× for
@@ -52,4 +53,36 @@ export function zoomedGraphView(
 	if (zoom <= floor) return fitGraphView(box, viewport, floor);
 	const k = zoom / view.zoom;
 	return { zoom, x: focus.x - (focus.x - view.x) * k, y: focus.y - (focus.y - view.y) * k };
+}
+
+/** An in-flight pan gesture: pointer start, view start, and the last committed offset. */
+export interface PanDrag {
+	px: number;
+	py: number;
+	x: number;
+	y: number;
+	zoom: number;
+	lastX: number;
+	lastY: number;
+	moved: boolean;
+}
+
+/** Ends a pan: restores the content's transform styles and, when the pointer
+ *  moved, commits the dragged offset into the view (unless already at the fit
+ *  floor). `onMoved` lets the caller mark the view as user-adjusted. */
+export function endPanDrag(
+	drag: PanDrag | null,
+	content: HTMLElement | null,
+	fitZoom: number,
+	setView: (update: (v: Viewport) => Viewport) => void,
+	onMoved: () => void,
+): void {
+	if (content) {
+		content.style.willChange = "";
+		content.style.transition = "";
+	}
+	if (drag?.moved) {
+		onMoved();
+		setView((v) => (v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: drag.lastX, y: drag.lastY }));
+	}
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { TopBar } from "@/components/top-bar";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog, DeleteWorkspaceDialog, DeletePluginPageDialog } from "@/components/delete-session-dialog";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { fuzzyScore } from "@/src/core";
 import { timeAgo } from "@/components/sidebar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useSafeRouter } from "@/components/use-safe-router";
 import type {
 	ChatFolder,
 	ChatDirectoryItem,
@@ -48,29 +49,6 @@ import {
 	BoxIcon,
 	PuzzleIcon,
 } from "lucide-react";
-
-function useSafeRouter() {
-	try {
-		return useRouter();
-	} catch {
-		return {
-			push: (url: string) => {
-				if (typeof window !== "undefined") window.location.href = url;
-			},
-			back: () => {
-				if (typeof window !== "undefined") window.history.back();
-			},
-			forward: () => {
-				if (typeof window !== "undefined") window.history.forward();
-			},
-			refresh: () => {},
-			replace: (url: string) => {
-				if (typeof window !== "undefined") window.location.replace(url);
-			},
-			prefetch: () => {},
-		};
-	}
-}
 
 function useSafeSearchParams() {
 	try {

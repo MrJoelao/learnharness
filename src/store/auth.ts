@@ -24,7 +24,7 @@ import { AUTH_FILE } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
 import { CUSTOM_PROVIDER, isReservedAuthWriteKey } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
-import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileIsAbsent, writeFileAtomicSync } from "./atomic-write.ts";
 
 /** Custom transcription credentials are private to their one API base URL.
  * Never project the record into the ordinary key inventory or environment. */
@@ -38,29 +38,6 @@ export class AuthStorageError extends Error {
 	constructor(readonly code?: string, message = "Authorization storage unavailable") { super(message); }
 }
 
-/** ENOENT can also mean a dangling symlink in the file or its ancestors.
- * Confirm that the nearest existing parent is a usable directory, as for
- * the strict settings reader. */
-function authFileIsAbsent(): boolean {
-	let candidate = AUTH_FILE;
-	for (;;) {
-		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
-		catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
-			const parent = path.dirname(candidate);
-			if (parent === candidate) return false;
-			candidate = parent;
-			continue;
-		}
-		if (candidate === AUTH_FILE) return false;
-		try {
-			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
-			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
-			return true;
-		} catch { return false; }
-	}
-}
-
 /** The strict read behind every write: only an absent file is {}. An
  * unreadable, corrupt or non-object file throws, so a hand-edit typo is
  * never rewritten as a one-key file (issue #523). */
@@ -69,7 +46,7 @@ function readStoredMap(unavailable?: string): Record<string, unknown> {
 	try {
 		text = fs.readFileSync(AUTH_FILE, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT" && authFileIsAbsent()) return {};
+		if ((error as NodeJS.ErrnoException).code === "ENOENT" && fileIsAbsent(AUTH_FILE)) return {};
 		throw new AuthStorageError(undefined, unavailable);
 	}
 	let raw: unknown;

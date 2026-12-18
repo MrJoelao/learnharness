@@ -2,8 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
+import { useSafeRouter } from "@/components/use-safe-router";
 import type { ThemeMode, ChatDeleteMode } from "@/src/core";
 import {
 	DumbbellIcon,
@@ -586,29 +587,6 @@ export function RenameRow({
  *  snapshot, persisted in localStorage, defaulting to All. */
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
-
-function useSafeRouter() {
-	try {
-		return useRouter();
-	} catch {
-		return {
-			push: (url: string) => {
-				if (typeof window !== "undefined") window.location.href = url;
-			},
-			back: () => {
-				if (typeof window !== "undefined") window.history.back();
-			},
-			forward: () => {
-				if (typeof window !== "undefined") window.history.forward();
-			},
-			refresh: () => {},
-			replace: (url: string) => {
-				if (typeof window !== "undefined") window.location.replace(url);
-			},
-			prefetch: () => {},
-		};
-	}
-}
 
 function useSafePathname() {
 	try {
@@ -1319,6 +1297,37 @@ export function SessionsSidebar({
 		[refresh],
 	);
 
+	const renderMoveButtons = (
+		kind: Parameters<typeof getSiblingMoveAction>[0],
+		id: string,
+		testIdPrefix: string,
+		canMoveUp: boolean,
+		canMoveDown: boolean,
+	) => (
+		<>
+			{([["up", canMoveUp, "Move up"], ["down", canMoveDown, "Move down"]] as const).map(
+				([direction, enabled, label]) =>
+					enabled && (
+						<button
+							key={direction}
+							type="button"
+							data-testid={`${testIdPrefix}-move-${direction}`}
+							onClick={() => {
+								if (organization && chats) {
+									const action = getSiblingMoveAction(kind, id, direction, organization, chats);
+									if (action) void executeAction(action, { organization, chats });
+								}
+								closeContextMenus();
+							}}
+							className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						>
+							{label}
+						</button>
+					),
+			)}
+		</>
+	);
+
 	const handleDestinationMove = useCallback(
 		(destinationParentId: string | null) => {
 			if (!movingTarget) return;
@@ -2027,42 +2036,7 @@ export function SessionsSidebar({
 						const idx = siblings.findIndex((c) => c.id === ctxChatId);
 						const canMoveUp = idx > 0;
 						const canMoveDown = idx >= 0 && idx < siblings.length - 1;
-						return (
-							<>
-								{canMoveUp && (
-									<button
-										type="button"
-										data-testid="ctx-move-up"
-										onClick={() => {
-											if (organization && chats) {
-												const action = getSiblingMoveAction("chat", ctxChatId, "up", organization, chats);
-												if (action) void executeAction(action, { organization, chats });
-											}
-											closeContextMenus();
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-									>
-										Move up
-									</button>
-								)}
-								{canMoveDown && (
-									<button
-										type="button"
-										data-testid="ctx-move-down"
-										onClick={() => {
-											if (organization && chats) {
-												const action = getSiblingMoveAction("chat", ctxChatId, "down", organization, chats);
-												if (action) void executeAction(action, { organization, chats });
-											}
-											closeContextMenus();
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-									>
-										Move down
-									</button>
-								)}
-							</>
-						);
+						return renderMoveButtons("chat", ctxChatId, "ctx", canMoveUp, canMoveDown);
 					})()}
 					<button
 						type="button"
@@ -2173,42 +2147,7 @@ export function SessionsSidebar({
 						const idx = siblings.findIndex((c) => c.id === ctxWorkspaceId);
 						const canMoveUp = idx > 0;
 						const canMoveDown = idx >= 0 && idx < siblings.length - 1;
-						return (
-							<>
-								{canMoveUp && (
-									<button
-										type="button"
-										data-testid="ctx-move-up"
-										onClick={() => {
-											if (organization && chats) {
-												const action = getSiblingMoveAction(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "up", organization, chats);
-												if (action) void executeAction(action, { organization, chats });
-											}
-											closeContextMenus();
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-									>
-										Move up
-									</button>
-								)}
-								{canMoveDown && (
-									<button
-										type="button"
-										data-testid="ctx-move-down"
-										onClick={() => {
-											if (organization && chats) {
-												const action = getSiblingMoveAction(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "down", organization, chats);
-												if (action) void executeAction(action, { organization, chats });
-											}
-											closeContextMenus();
-										}}
-										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-									>
-										Move down
-									</button>
-								)}
-							</>
-						);
+						return renderMoveButtons(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "ctx", canMoveUp, canMoveDown);
 					})()}
 					<button
 						type="button"
@@ -2357,42 +2296,7 @@ export function SessionsSidebar({
 									const idx = siblings.findIndex((f) => f.id === ctxFolderId);
 									const canMoveUp = idx > 0;
 									const canMoveDown = idx >= 0 && idx < siblings.length - 1;
-									return (
-										<>
-											{canMoveUp && (
-												<button
-													type="button"
-													data-testid="ctx-folder-move-up"
-													onClick={() => {
-														if (organization && chats) {
-															const action = getSiblingMoveAction("folder", ctxFolderId, "up", organization, chats);
-															if (action) void executeAction(action, { organization, chats });
-														}
-														closeContextMenus();
-													}}
-													className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-												>
-													Move up
-												</button>
-											)}
-											{canMoveDown && (
-												<button
-													type="button"
-													data-testid="ctx-folder-move-down"
-													onClick={() => {
-														if (organization && chats) {
-															const action = getSiblingMoveAction("folder", ctxFolderId, "down", organization, chats);
-															if (action) void executeAction(action, { organization, chats });
-														}
-														closeContextMenus();
-													}}
-													className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
-												>
-													Move down
-												</button>
-											)}
-										</>
-									);
+									return renderMoveButtons("folder", ctxFolderId, "ctx-folder", canMoveUp, canMoveDown);
 								})()}
 								<button
 									type="button"

@@ -89,7 +89,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { DeleteNodeDialog } from "@/components/delete-node-dialog.tsx";
 import { AssignTopicDialog } from "@/components/assign-topic-dialog.tsx";
-import { ChainTableOverlay } from "@/components/chain-table.tsx";
+import { SnapshotChainTableOverlay } from "@/components/chain-table.tsx";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Hint } from "@/components/ui/hint";
 import {
@@ -124,6 +124,18 @@ import {
 	toSliderPosition,
 } from "@/src/core";
 import { isGraphFilterActive } from "@/src/core";
+
+const REGION_SLIDERS = [
+	{ key: "dilation", label: "Dilation", ladder: REGION_DILATION_LADDER },
+	{ key: "blur", label: "Blur", ladder: REGION_BLUR_LADDER },
+	{ key: "edgeAlpha", label: "Edge alpha", ladder: REGION_EDGE_ALPHA_LADDER },
+] as const;
+
+const DEPTH_SLIDERS = [
+	{ key: "depthStrength", label: "Depth strength", range: DEPTH_STRENGTH_RANGE, radialOnly: false },
+	{ key: "depthSpacing", label: "Depth spacing", range: DEPTH_SPACING_RANGE, radialOnly: false },
+	{ key: "depthBaseRadius", label: "Base ring radius", range: DEPTH_BASE_RADIUS_RANGE, radialOnly: true },
+] as const;
 
 /** The uniform node look (no state classes — canvas wants hex, not oklch):
  *  the accent color, until the state model lands. */
@@ -601,49 +613,23 @@ function GraphSettingsControl({
 										className="accent-primary"
 								/>
 							</label>
-							<SettingSlider
-								label="Dilation"
-								disabled={!regionTuning.enabled}
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(regionTuning.dilation, REGION_DILATION_LADDER)}
-								display={sizeDisplay(regionTuning.dilation)}
-								onChange={(p) =>
-									changeSettings((cur) => ({
-										...cur,
-										regions: { ...cur.regions, dilation: fromLadderPosition(p, REGION_DILATION_LADDER) },
-									}))}
-							/>
-							<SettingSlider
-								label="Blur"
-								disabled={!regionTuning.enabled}
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(regionTuning.blur, REGION_BLUR_LADDER)}
-								display={sizeDisplay(regionTuning.blur)}
-								onChange={(p) =>
-									changeSettings((cur) => ({
-										...cur,
-										regions: { ...cur.regions, blur: fromLadderPosition(p, REGION_BLUR_LADDER) },
-									}))
-								}
-							/>
-							<SettingSlider
-								label="Edge alpha"
-								disabled={!regionTuning.enabled}
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(regionTuning.edgeAlpha, REGION_EDGE_ALPHA_LADDER)}
-								display={sizeDisplay(regionTuning.edgeAlpha)}
-								onChange={(p) =>
-									changeSettings((cur) => ({
-										...cur,
-										regions: { ...cur.regions, edgeAlpha: fromLadderPosition(p, REGION_EDGE_ALPHA_LADDER) },
-									}))}
-							/>
+							{REGION_SLIDERS.map(({ key, label, ladder }) => (
+								<SettingSlider
+									key={key}
+									label={label}
+									disabled={!regionTuning.enabled}
+									min={0}
+									max={100}
+									step={10}
+									value={toLadderPosition(regionTuning[key], ladder)}
+									display={sizeDisplay(regionTuning[key])}
+									onChange={(p) =>
+										changeSettings((cur) => ({
+											...cur,
+											regions: { ...cur.regions, [key]: fromLadderPosition(p, ladder) },
+										}))}
+								/>
+							))}
 							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
 								<span>Bitmap resolution</span>
 								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
@@ -781,48 +767,23 @@ function GraphSettingsControl({
 									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
 									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
 							</div>
-							<SettingSlider
-								label="Depth strength"
-								disabled={physicsTuning.depthMode === "off"}
-								min={0}
-								max={100}
-								step={5}
-								value={toSliderPosition(physicsTuning.depthStrength, DEPTH_STRENGTH_RANGE.min, DEPTH_STRENGTH_RANGE.max)}
-								display={sizeDisplay(physicsTuning.depthStrength)}
-								onChange={(p) =>
-									changeSettings((cur) => ({
-										...cur,
-										physics: { ...cur.physics, depthStrength: fromSliderPosition(p, DEPTH_STRENGTH_RANGE.min, DEPTH_STRENGTH_RANGE.max) },
-									}))}
-							/>
-							<SettingSlider
-								label="Depth spacing"
-								disabled={physicsTuning.depthMode === "off"}
-								min={0}
-								max={100}
-								step={5}
-								value={toSliderPosition(physicsTuning.depthSpacing, DEPTH_SPACING_RANGE.min, DEPTH_SPACING_RANGE.max)}
-								display={sizeDisplay(physicsTuning.depthSpacing)}
-								onChange={(p) =>
-									changeSettings((cur) => ({
-										...cur,
-										physics: { ...cur.physics, depthSpacing: fromSliderPosition(p, DEPTH_SPACING_RANGE.min, DEPTH_SPACING_RANGE.max) },
-									}))}
-							/>
-							<SettingSlider
-								label="Base ring radius"
-								disabled={physicsTuning.depthMode !== "radial"}
-								min={0}
-								max={100}
-								step={5}
-								value={toSliderPosition(physicsTuning.depthBaseRadius, DEPTH_BASE_RADIUS_RANGE.min, DEPTH_BASE_RADIUS_RANGE.max)}
-								display={sizeDisplay(physicsTuning.depthBaseRadius)}
-								onChange={(p) =>
-									changeSettings((cur) => ({
-										...cur,
-										physics: { ...cur.physics, depthBaseRadius: fromSliderPosition(p, DEPTH_BASE_RADIUS_RANGE.min, DEPTH_BASE_RADIUS_RANGE.max) },
-									}))}
-							/>
+							{DEPTH_SLIDERS.map(({ key, label, range, radialOnly }) => (
+								<SettingSlider
+									key={key}
+									label={label}
+									disabled={radialOnly ? physicsTuning.depthMode !== "radial" : physicsTuning.depthMode === "off"}
+									min={0}
+									max={100}
+									step={5}
+									value={toSliderPosition(physicsTuning[key], range.min, range.max)}
+									display={sizeDisplay(physicsTuning[key])}
+									onChange={(p) =>
+										changeSettings((cur) => ({
+											...cur,
+											physics: { ...cur.physics, [key]: fromSliderPosition(p, range.min, range.max) },
+										}))}
+								/>
+							))}
 						</div>
 					</div>
 				</div>
@@ -1799,29 +1760,16 @@ export function GraphView({
 			    surface covering a drag band must paint AFTER everything it
 			    covers. (DeleteNodeDialog is body-portaled — DOM-irrelevant
 			    here.) */}
-			<ChainTableOverlay
+			<SnapshotChainTableOverlay
 				open={chainsOpen}
-				nodes={snapshot?.propositions ?? []}
-				chains={snapshot?.chains ?? []}
-				sessions={snapshot?.sessions ?? {}}
-				fileSources={snapshot?.fileSources ?? {}}
+				snapshot={snapshot}
 				onClose={() => {
 					setChainsOpen(false);
 					onChainSelectClose?.();
 				}}
 				selectMode={chainSelectOpen}
-				controlledSelection={practiceSelection}
-				onSelectionChange={(ids) => {
-					// Resolve ids → nodes against the live snapshot; the
-					// caller holds the pick set (count + seed).
-					const props = snapshot?.propositions ?? [];
-					const picked: { id: string; name: string; statement: string }[] = [];
-					for (const id of ids) {
-						const n = props.find((node) => node.id === id);
-						if (n) picked.push({ id: n.id, name: n.name, statement: n.statement });
-					}
-					onPracticeSelectionChange?.(picked);
-				}}
+				practiceSelection={practiceSelection}
+				onPracticeSelectionChange={onPracticeSelectionChange}
 			/>		</div>
 	);
 }

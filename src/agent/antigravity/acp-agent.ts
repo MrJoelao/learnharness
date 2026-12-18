@@ -15,7 +15,7 @@ import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, p
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionOccurrence, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
 import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
-import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
+import { createPendingAssistantMessage, markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
@@ -57,11 +57,7 @@ export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): Chi
 }
 
 export function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cliContextWindow" | "cliContextUsed"> {
-	return {
-		role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-		stopReason: "pending", timestamp: Date.now(),
-	};
+	return createPendingAssistantMessage(model);
 }
 
 export function acpUsage(usage: AcpUsage): AssistantMessage["usage"] {

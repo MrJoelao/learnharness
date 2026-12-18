@@ -109,7 +109,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
-import { useRouter } from "next/navigation";
+import { useSafeRouter } from "@/components/use-safe-router";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
@@ -280,21 +280,6 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 
 function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
 	return parts.filter((part) => part.type === "image").map((part) => ({ type: "image", data: part.data as string, mimeType: part.mimeType as string }));
-}
-
-function useSafeRouter() {
-	try {
-		return useRouter();
-	} catch {
-		return {
-			push: (url: string) => { if (typeof window !== "undefined") window.location.href = url; },
-			back: () => { if (typeof window !== "undefined") window.history.back(); },
-			forward: () => { if (typeof window !== "undefined") window.history.forward(); },
-			refresh: () => {},
-			replace: (url: string) => { if (typeof window !== "undefined") window.location.replace(url); },
-			prefetch: () => {},
-		};
-	}
 }
 
 /**

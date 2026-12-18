@@ -16,7 +16,7 @@ import {
 	type ItemKey,
 	type OrganizationV2,
 } from "../core/organization.ts";
-import { readPluginPagesTolerant } from "./directory.ts";
+import { readBoundedActionJson, readPluginPagesTolerant } from "./directory.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
 
 export class ChatOrganizationInputError extends Error {}
@@ -170,41 +170,6 @@ export const chatDirectory = createChatDirectory({
 	organizationStore: stores.organizationV2Store,
 });
 
-/**
- * Bound actual JSON bytes as well as declared size; never buffer an unbounded operation body.
- */
-export async function readChatOrganizationAction(request: Request): Promise<unknown> {
-	const limit = 64 * 1024;
-	if (Number(request.headers.get("content-length")) > limit) {
-		void request.body?.cancel().catch(() => undefined);
-		throw new ChatOrganizationInputError("Chat organization request is too large.");
-	}
-	const reader = request.body?.getReader();
-	if (!reader) throw new ChatOrganizationInputError("Missing chat organization action.");
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > limit) {
-				throw new ChatOrganizationInputError("Chat organization request is too large.");
-			}
-			chunks.push(value);
-		}
-		const bytes = new Uint8Array(total);
-		let offset = 0;
-		for (const chunk of chunks) {
-			bytes.set(chunk, offset);
-			offset += chunk.byteLength;
-		}
-		return JSON.parse(new TextDecoder().decode(bytes));
-	} catch (error) {
-		if (error instanceof ChatOrganizationInputError) throw error;
-		throw new ChatOrganizationInputError("Could not read chat organization action.");
-	} finally {
-		void reader.cancel().catch(() => undefined);
-		reader.releaseLock();
-	}
+export function readChatOrganizationAction(request: Request): Promise<unknown> {
+	return readBoundedActionJson(request, "Chat organization", ChatOrganizationInputError);
 }
