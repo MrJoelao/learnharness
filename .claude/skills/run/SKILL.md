@@ -9,6 +9,8 @@ Tests prove contracts; they do not prove the screen works. After a UI change, st
 
 Paths below are relative to the repo root. The instance lifecycle lives in `scripts/ui/` (`cli.mjs`); the browser driver is `scripts/ui/check.mjs` (`npm run ui:check`).
 
+For the full UI-QA workflow (profiles, browser choice, a11y and E2E evidence), use the `ui-review` skill and `docs/agent-ui-testing.md`. This skill covers starting and stopping instances.
+
 ## Rules
 
 - Never touch the user's data: not the repo `data/`, the repo-root `auth.json`, `~/.config/LearnHarness*` or any other real profile. Always set a scratch `LH_DATA_DIR` and a separate `LH_AUTH_FILE` holding `{}`.

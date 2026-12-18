@@ -1,0 +1,89 @@
+# Agent UI testing
+
+Single source for checking a UI change in a real browser on an isolated LearnHarness instance. The skills `ui-review` and `run` point here.
+
+## Prerequisites (fresh clone)
+
+- Node 26 (`engines.node` in `package.json`; `ui:doctor` reports a mismatch).
+- `npm ci`
+- `npm run plugins:setup`
+- `npm run ui:doctor`: read-only check of Node, `node_modules`, plugins, Chrome and the local `agent-browser`. Exit 1 when a required check fails.
+- Optional: `npm run ui:browser:setup`. It reuses a detected Chrome and prints the `AGENT_BROWSER_EXECUTABLE_PATH` export. If no Chrome is found it runs `agent-browser install`, which downloads a browser into `~/.agent-browser`.
+- Linux only, when Chrome cannot start its sandbox (restricted unprivileged user namespaces): `export AGENT_BROWSER_ARGS=--no-sandbox`. `ui:check` already passes `--no-sandbox` on Linux.
+
+## Profiles
+
+`npm run ui:dev -- --profile <name>` (or `node scripts/ui/cli.mjs dev --profile <name>`) accepts:
+
+- `empty` (default): fresh scratch data dir, no records.
+- `demo`: a fixed, synthetic dataset (`scripts/ui/demo-seed.ts`):
+  - chat "Learning about plants" with two messages (a user question and a short assistant answer);
+  - workspace "Plant study" (flashcards mode);
+  - topic "Plants";
+  - graph nodes "Sunlight" and "Photosynthesis", and one argument chain between them;
+  - one study interval.
+
+Both profiles use a scratch directory, an empty auth file and no provider keys. Agent turns (teaching, extraction, research, widget builds) cannot run. Layout, navigation, dialogs, empty states and local data can be checked.
+
+`--sample-modes` (on `dev` and `start`) adds four example study modes. Use it for Activities or plugin-view work.
+
+## The loop
+
+1. Doctor: `npm run ui:doctor`.
+2. Start the instance in the foreground: `npm run ui:dev -- --profile demo`. Wait for the line `UI ready: http://localhost:PORT`. Keep this process running.
+3. Choose the browser:
+   - If the T3 Code preview tools are available in the session, open the printed URL: `preview_status`, then `preview_open` (or `preview_navigate`), then `preview_snapshot`.
+   - Otherwise use the local CLI: `npx --no-install agent-browser --session <name>`. Use a session name unique to this worktree or thread, for example `lh-<worktree>`. Run `agent-browser skills get core` first. For UX audits, also run `agent-browser skills get dogfood`.
+4. Reproduce the bug or the new state. Take screenshots and read them.
+5. Fix the code. App code under `app/`, `components/` and `src/` hot-reloads. Plugin code does not: stop and start the instance again after editing `plugins/` or `examples/plugins/`.
+6. Re-check the same steps. Confirm the end state (text present, spinner gone), not a loading frame.
+7. While the instance is still up, run the headless route check: `npm run ui:check -- --url http://localhost:PORT --out "$OUT" / /activities`. It writes `artifacts/ui/<timestamp>-<id>/` (git-ignored) unless `--out` is given, and exits 1 on any recorded error outside the known noise. Add `--steps <file>` to drive an interaction first, or `--ignore REGEX` for known noise.
+8. Stop your instance with Ctrl-C in its terminal. This stops only that instance.
+9. Run the remaining checks:
+   - `npm run test:ui:a11y`: axe-core in report-only mode. JSON report at `artifacts/ui/a11y/<run-id>/report.json`.
+   - `npm run test:e2e` only after stopping any dev server of this checkout (Next allows one `next dev` per checkout). It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/`. It is not part of `verify`.
+   - `npm run verify`: the definition of done for the code change.
+
+`ui:check` does not take a `--steps` file from inside the repo: keep step modules in the scratch directory or `$OUT`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.
+
+## Safety rules
+
+- Loopback only (`localhost`, `127.0.0.1`, `[::1]`). `target-guard.mjs` refuses other hosts and any port other than the instance recorded in the lock.
+- Never use a personal Chrome profile, cookies or logins, and never auto-connect to a running browser. Use a fresh browser session.
+- Ports 3000–3004 are reserved for the user's standing instances. The helper starts at 3105.
+- Never kill processes you did not start. Do not `pkill next` and do not kill by port. Stop with Ctrl-C or `node scripts/ui/cli.mjs stop SCRATCH`.
+- Plugin code has no hot reload: restart after plugin edits.
+- Wait on ready conditions (a visible element, a text, an end state), not fixed sleeps.
+- `/api/events` is a persistent SSE stream. A browser that waits for zero open connections never sees the page go idle; wait for a ready element instead.
+- Use synthetic data only. Never import real chats, notes or keys into an instance.
+
+## Parallel use
+
+- One instance per checkout. A second `ui:dev` in the same checkout is refused by the lock.
+- Separate git worktrees get separate ports, so they can run side by side.
+- Give each browser session its own `--session` name.
+
+## T3 Code setup
+
+- Settings → Browser → Agent browser access: enable it and use a fresh session. Do not import personal cookies or sign-ins.
+- The `t3.json` actions at the repo root (Setup, Start isolated UI, UI smoke tests, UI accessibility, Verify) appear in the T3 scripts menu. Import them in T3 so they are recognised.
+
+## Web preview vs Electron
+
+- The web preview runs the Next dev server in a browser. Use it for almost all UI work.
+- The Electron app is needed only for changes under `electron/` (see `docs/electron-security.md`). Attach it to an isolated instance with `LH_DEV_URL`; see `.claude/skills/run/SKILL.md`.
+
+## Platforms
+
+- Linux: verified.
+- macOS and Windows: not tested. The launcher is Node-first. Native Windows is not verified.
+
+## Evidence in reports
+
+Attach or cite:
+
+- screenshot paths (under `artifacts/ui/` or the scratch directory);
+- the a11y report path;
+- each command run, with its exit code.
+
+Never claim a check you did not run. If the browser tools were unavailable, say the UI was not visually verified.
