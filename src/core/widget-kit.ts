@@ -233,12 +233,15 @@ export function runnablePrefix(fragment: string): string | null {
 	return end < 0 ? null : fragment.slice(0, end + "</script>".length);
 }
 
-/** Apply FIND/replace blocks. Null when a block does not match exactly once,
- *  so a bad edit is never half applied. */
+const EDIT_BLOCK = /<{7} FIND\r?\n([\s\S]*?)\r?\n={7}\r?\n([\s\S]*?)\r?\n?>{7} END/g;
+
+/** Apply FIND/replace blocks. Null when a block is incomplete or does not
+ *  match exactly once, so a bad edit is never half applied. */
 export function applyWidgetEdits(fragment: string, reply: string): string | null {
 	let next = fragment;
 	let count = 0;
-	for (const [, find = "", replacement = ""] of reply.matchAll(/<{7} FIND\r?\n([\s\S]*?)\r?\n={7}\r?\n([\s\S]*?)\r?\n?>{7} END/g)) {
+	if ((reply.match(/<{7} FIND/g)?.length ?? 0) !== reply.matchAll(EDIT_BLOCK).toArray().length) return null;
+	for (const [, find = "", replacement = ""] of reply.matchAll(EDIT_BLOCK)) {
 		const at = next.indexOf(find);
 		if (!find.trim() || at < 0 || next.indexOf(find, at + 1) >= 0) return null;
 		next = next.slice(0, at) + replacement + next.slice(at + find.length);

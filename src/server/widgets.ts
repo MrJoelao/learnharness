@@ -292,6 +292,8 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 
 	return {
 		observe(chatId, event) {
+			// A new run starts from the stored chat: a rewind may have dropped the last fence.
+			if (event.type === "agent_start") { latest.delete(chatId); return; }
 			if (!mayCloseFence(event)) return;
 			const message = (event as { message: { role?: string; timestamp?: unknown; content?: unknown } }).message;
 			if (message.role !== "assistant" || typeof message.timestamp !== "number") return;

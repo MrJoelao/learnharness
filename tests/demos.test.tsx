@@ -47,7 +47,7 @@ import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
 import { RACE_STEP_MS } from "../src/agent/subagents/widget-request.ts";
-import { composeWidgetDocument, runnablePrefix, widgetFragment } from "../src/core/widget-kit.ts";
+import { applyWidgetEdits, composeWidgetDocument, runnablePrefix, widgetFragment } from "../src/core/widget-kit.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
@@ -537,6 +537,21 @@ describe("widget builder (fake model + fake headless)", () => {
 		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
 		assert.equal(engine.prompts.length, 2);
 		assert.ok(result.ok && !result.html.includes(">>>>>>>"));
+	});
+
+	it("applyWidgetEdits refuses a reply with an incomplete block", () => {
+		assert.equal(applyWidgetEdits("a b", edit("a", "x")), "x b");
+		assert.equal(applyWidgetEdits("a b", `${edit("a", "x")}\n<<<<<<< FIND\nb\n=======\ny`), null);
+		assert.equal(applyWidgetEdits("a b", `${edit("a", "x")}\n<<<<<<< FIND\nb`), null);
+	});
+
+	it("does not ship a valid edit followed by a truncated one: from_previous falls back to scratch", async () => {
+		const base = { spec: { title: "Old", description: "Old plot." }, html: composed(WIDGET) };
+		const truncated = `${edit("sin(x + p)", "cos(x + p)")}\n<<<<<<< FIND\nrender(() => {})\n=======\nfoo()`;
+		const engine = widgetEngine([fauxAssistantMessage(truncated), fauxAssistantMessage(WIDGET)]);
+		const result = await runWidgetBuilder({ spec: SPEC, base }, { engine, headless: fakeHeadless() });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.equal(engine.prompts.length, 2);
 	});
 
 	it("repair with a FIND block that does not match reports the mismatch", async () => {

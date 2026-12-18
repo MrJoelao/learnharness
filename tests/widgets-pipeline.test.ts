@@ -340,6 +340,18 @@ describe("from_previous widgets", () => {
 		assert.equal(builds[0]?.input.base?.spec.from_previous, undefined);
 	});
 
+	it("ignores a predecessor that a rewind removed from the chat", async () => {
+		const chatId = newChat();
+		await earlierWidget(chatId, "ready");
+		service.observe(chatId, end(fenced(FIRST)));
+		await service.idle();
+		builds = [];
+		service.observe(chatId, { type: "agent_start" });
+		service.observe(chatId, later(fenced(NEXT)));
+		await service.idle();
+		assert.equal(builds[0]?.input.base?.html, "<p>first</p>", "A's widget, not the rewound B");
+	});
+
 	it("uses no base when the immediate predecessor is not ready, even if an older one is", async () => {
 		const chatId = newChat();
 		await earlierWidget(chatId, "ready");
