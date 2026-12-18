@@ -9,7 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isolatedEnv } from "../isolated-env.mjs";
 import { seedProfile } from "./profiles.mjs";
-import { seedSampleModes } from "./sample-modes.mjs";
+import { installBundles, planBundles } from "./local-plugins.mjs";
+import { SAMPLE_MODES, seedSampleModes } from "./sample-modes.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const RESERVED_PORTS = [3000, 3001, 3002, 3003, 3004];
@@ -22,7 +23,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * @typedef {{ pid: number, scratch: string, port: number | null }} LockRecord
- * @typedef {{ port: number, url: string, scratch: string, pid: number }} Instance
+ * @typedef {{ port: number, url: string, scratch: string, pid: number, plugins: string[] }} Instance
  */
 
 // ---- ports -----------------------------------------------------------------
@@ -172,11 +173,13 @@ export async function stopGroup(pid) {
  * Create the scratch dir, seed it, spawn `npm run dev` in its own process group and
  * wait until `GET /` answers. On any failure everything is cleaned up.
  * `signal` aborts the boot (then the same cleanup as a failed boot runs and the abort reason is thrown).
- * @param {{ profile?: import("./profiles.mjs").Profile, port?: number, sampleModes?: boolean, readyTimeoutMs?: number, signal?: AbortSignal }} [options]
+ * `plugins` are local bundle dirs (see local-plugins.mjs); they are checked before anything is created.
+ * @param {{ profile?: import("./profiles.mjs").Profile, port?: number, sampleModes?: boolean, plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<Instance>}
  */
-export async function startInstance({ profile = "empty", port, sampleModes = false, readyTimeoutMs = 240_000, signal } = {}) {
+export async function startInstance({ profile = "empty", port, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal } = {}) {
 	signal?.throwIfAborted();
+	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
 	const lock = lockPath();
 	if (port === undefined) port = await pickFreePort();
 	else await assertPortUsable(port);
@@ -189,7 +192,7 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 		throw error;
 	}
 	try {
-		return await boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs, signal });
+		return await boot({ scratch, lock, profile, port, sampleModes, bundles, readyTimeoutMs, signal });
 	} catch (error) {
 		try {
 			await stopInstance(scratch);
@@ -201,7 +204,13 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 	}
 }
 
-async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs, signal }) {
+/** Built-in plugin ids (core-plugins.json) plus, with --sample-modes, the sample ones. */
+function reservedPluginIds(sampleModes) {
+	const core = JSON.parse(fs.readFileSync(path.join(ROOT, "core-plugins.json"), "utf8"));
+	return sampleModes ? [...core, ...SAMPLE_MODES] : core;
+}
+
+async function boot({ scratch, lock, profile, port, sampleModes, bundles, readyTimeoutMs, signal }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	fs.mkdirSync(dataDir);
@@ -213,7 +222,17 @@ async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs,
 
 	await seedProfile(profile, dataDir);
 	if (sampleModes) seedSampleModes(ROOT, dataDir);
+	installBundles({ root: ROOT, scratch, dataDir, bundles });
 	signal?.throwIfAborted();
+	return spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
+}
+
+/** Spawn `npm run dev` in its own process group on the scratch's data and wait for `GET /`. */
+async function spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins }) {
+	const dataDir = path.join(scratch, "data");
+	const authFile = path.join(scratch, "auth.json");
+	const nextEnv = path.join(ROOT, "next-env.d.ts");
+	const snapshot = readOrNull(path.join(scratch, "next-env.d.ts.orig"));
 
 	const logPath = path.join(scratch, "server.log");
 	const log = fs.openSync(logPath, "a");
@@ -240,7 +259,36 @@ async function boot({ scratch, lock, profile, port, sampleModes, readyTimeoutMs,
 		const written = readOrNull(nextEnv);
 		if (written !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.ran"), written);
 	}
-	return { port, url, scratch, pid };
+	return { port, url, scratch, pid, plugins };
+}
+
+/**
+ * Stop the owned server but keep its scratch (data dir, workspaces, plugin storage), reinstall the given
+ * bundles (revision changes after a rebuild) and boot again on the same port.
+ * On a failed boot the server is stopped again and the scratch is kept, still owned by the lock.
+ * @param {string} scratchArg
+ * @param {{ plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
+ * @returns {Promise<Instance>}
+ */
+export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs = 240_000, signal } = {}) {
+	const lock = lockPath();
+	const scratch = resolveScratch(scratchArg);
+	const record = readLock(lock);
+	assertOwnedScratch(scratch, record);
+	const port = record?.port;
+	if (!port) throw new Error(`no port recorded for ${scratch}`);
+	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(fs.existsSync(path.join(scratch, "data", "plugins", SAMPLE_MODES[0]))) });
+	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
+	if (pid > 0) await stopGroup(pid);
+	try {
+		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles });
+		await assertPortUsable(port);
+		return await spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
+	} catch (error) {
+		const failedPid = Number(readOrNull(path.join(scratch, "server.pid")));
+		if (failedPid > 0 && failedPid !== pid) await stopGroup(failedPid);
+		throw error;
+	}
 }
 
 /**

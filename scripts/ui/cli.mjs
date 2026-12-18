@@ -1,15 +1,22 @@
 #!/usr/bin/env node
 // CLI for isolated UI instances.
 //
-//   node scripts/ui/cli.mjs dev   [--profile empty|demo] [--port N] [--sample-modes]  # foreground; Ctrl-C stops
-//   node scripts/ui/cli.mjs start [--profile empty|demo] [--port N] [--sample-modes]  # detached; prints PORT, URL, SCRATCH
-//   node scripts/ui/cli.mjs stop SCRATCH                                              # stops that instance only
+//   node scripts/ui/cli.mjs dev   [--profile empty|demo] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]
+//   node scripts/ui/cli.mjs start [same flags]                      # detached; prints PORT, URL, SCRATCH (or one JSON line with --json)
+//   node scripts/ui/cli.mjs restart SCRATCH [--plugin DIR]... [--json]   # stop the server, keep the scratch, reinstall bundles, boot again
+//   node scripts/ui/cli.mjs stop SCRATCH                            # stops that instance only and deletes its scratch
+//
+// Exit codes: 0 ok, 1 boot failure, 2 usage, 3 invalid plugin bundle, 4 plugin activation error, 5 plugin readiness timeout.
 
+import fs from "node:fs";
+import path from "node:path";
 import { PROFILES } from "./profiles.mjs";
-import { assertOwnedScratch, isPidAlive, lockPath, logTail, readLock, resolveScratch, startInstance, stopInstance } from "./instance.mjs";
+import { attachExistingWorkspaces, describePlugins, waitPluginsActive } from "./local-plugins.mjs";
+import { ROOT, assertOwnedScratch, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopGroup, stopInstance } from "./instance.mjs";
 
 const USAGE = [
-	"usage: cli.mjs dev|start [--profile empty|demo] [--port N] [--sample-modes]",
+	"usage: cli.mjs dev|start [--profile empty|demo] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]",
+	"       cli.mjs restart SCRATCH [--plugin DIR]... [--json]",
 	"       cli.mjs stop SCRATCH",
 ].join("\n");
 
@@ -19,24 +26,22 @@ function fail(message, code = 1) {
 }
 
 /** @param {string[]} args */
-function parseStartOptions(args) {
-	const options = { profile: "empty", port: undefined, sampleModes: false };
+function parseStartOptions(args, { restart = false } = {}) {
+	const options = { profile: "empty", port: undefined, sampleModes: false, plugins: [], open: [], json: false };
+	const value = (i) => (args[i] === undefined || args[i].startsWith("--") ? fail(`${args[i - 1]} needs a value\n${USAGE}`, 2) : args[i]);
 	for (let i = 0; i < args.length; i++) {
-		switch (args[i]) {
-			case "--sample-modes":
-				options.sampleModes = true;
-				break;
-			case "--port":
-				options.port = Number(args[++i]);
-				break;
-			case "--profile":
-				options.profile = args[++i];
-				break;
-			default:
-				fail(`unknown flag ${args[i]}\n${USAGE}`, 2);
-		}
+		const flag = args[i];
+		if (flag === "--plugin") options.plugins.push(value(++i));
+		else if (flag === "--json") options.json = true;
+		else if (restart) fail(`unknown flag ${flag}\n${USAGE}`, 2);
+		else if (flag === "--open") options.open.push(value(++i));
+		else if (flag === "--sample-modes") options.sampleModes = true;
+		else if (flag === "--port") options.port = Number(args[++i]);
+		else if (flag === "--profile") options.profile = args[++i];
+		else fail(`unknown flag ${flag}\n${USAGE}`, 2);
 	}
 	if (!PROFILES.includes(options.profile)) fail(`unknown profile "${options.profile}" (${PROFILES.join("|")})`, 2);
+	if (options.open.length && !options.plugins.length) fail("--open needs at least one --plugin", 2);
 	return options;
 }
 
@@ -65,18 +70,59 @@ function trapSignals() {
 	return trap;
 }
 
-async function boot(args, trap) {
+function bootFailure(error, trap) {
+	if (trap.signal.aborted) fail(`interrupted during startup; ${error?.cleanupFailed ? "cleanup failed" : "cleaned up"}`, trap.code);
+	fail(error.message, error.exitCode ?? 1);
+}
+
+/** Failure report that survives scratch cleanup: stderr plus artifacts/ui/launcher/<ts>/. */
+function writeFailureReport(instance, error, { kept }) {
+	const dir = path.join(ROOT, "artifacts", "ui", "launcher", new Date().toISOString().replace(/[:.]/g, "-"));
+	const report = { exitCode: error.exitCode ?? 1, error: error.message, url: instance.url, scratch: instance.scratch, scratchKept: kept, plugins: instance.plugins, serverLogTail: logTail(path.join(instance.scratch, "server.log"), 60) };
 	try {
-		return await startInstance({ ...parseStartOptions(args), signal: trap.signal });
-	} catch (error) {
-		fail(trap.signal.aborted ? `interrupted during startup; ${error?.cleanupFailed ? "cleanup failed" : "cleaned up"}` : error.message, trap.signal.aborted ? trap.code : 1);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+		fs.copyFileSync(path.join(instance.scratch, "server.log"), path.join(dir, "server.log"));
+		console.error(`failure report: ${dir}`);
+	} catch {
+		/* best effort */
 	}
+	console.error(JSON.stringify(report));
+}
+
+/**
+ * Wait for the requested plugins, create the requested workspaces. Returns the JSON-able plugin list.
+ * On failure: report, then `cleanup` (stop + delete for start/dev, stop only for restart) and exit with the failure class code.
+ */
+async function prepareInstance(instance, options, { cleanup, kept, existing = false }) {
+	if (!instance.plugins.length) return [];
+	try {
+		await waitPluginsActive(instance.url, instance.plugins);
+		const described = await describePlugins(instance.url, instance.plugins, options.open);
+		if (existing) await attachExistingWorkspaces(instance.url, described);
+		return described;
+	} catch (error) {
+		writeFailureReport(instance, error, { kept });
+		try {
+			await cleanup();
+		} catch (cleanupError) {
+			console.error(`cleanup failed: ${cleanupError.message}`);
+		}
+		return fail(error.message, error.exitCode ?? 4);
+	}
+}
+
+const fullCleanup = (instance) => () => stopInstance(instance.scratch);
+
+function printReady(instance, plugins, json) {
+	if (json) console.log(JSON.stringify({ url: instance.url, port: instance.port, scratch: instance.scratch, pid: instance.pid, plugins }));
 }
 
 /** Foreground: run until SIGINT/SIGTERM, then stop the whole owned tree. */
 async function dev(args) {
+	const options = parseStartOptions(args);
 	const trap = trapSignals();
-	const instance = await boot(args, trap);
+	const instance = await startInstance({ ...options, signal: trap.signal }).catch((error) => bootFailure(error, trap));
 	let stopping = false;
 	const shutdown = async (code) => {
 		if (stopping) return;
@@ -100,12 +146,45 @@ async function dev(args) {
 		console.error(`error: dev server exited before ready; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
 		return shutdown(1);
 	}
-	console.log(`UI ready: ${instance.url}`);
+	const plugins = await prepareInstance(instance, options, {
+		kept: false,
+		cleanup: async () => {
+			stopping = true;
+			clearInterval(watch);
+			await stopInstance(instance.scratch);
+		},
+	});
+	if (options.json) printReady(instance, plugins, true);
+	else console.log(`UI ready: ${instance.url}`);
+}
+
+function printHuman(instance, plugins) {
+	console.log(`PORT=${instance.port}\nURL=${instance.url}\nSCRATCH=${instance.scratch}`);
+	for (const p of plugins) for (const w of p.workspaces) console.log(`WORKSPACE=${p.id}/${w.modeId} ${w.url}`);
 }
 
 async function start(args) {
-	const instance = await boot(args, trapSignals());
-	console.log(`PORT=${instance.port}\nURL=${instance.url}\nSCRATCH=${instance.scratch}`);
+	const options = parseStartOptions(args);
+	const trap = trapSignals();
+	const instance = await startInstance({ ...options, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const plugins = await prepareInstance(instance, options, { kept: false, cleanup: fullCleanup(instance) });
+	if (options.json) printReady(instance, plugins, true);
+	else printHuman(instance, plugins);
+}
+
+async function restart(args) {
+	const [scratchArg, ...rest] = args;
+	if (!scratchArg || scratchArg.startsWith("--")) fail(USAGE, 2);
+	const options = parseStartOptions(rest, { restart: true });
+	const trap = trapSignals();
+	const instance = await restartInstance(scratchArg, { plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const plugins = await prepareInstance(instance, { open: [] }, {
+		kept: true,
+		existing: true,
+		cleanup: async () => void (await stopGroup(instance.pid)),
+	});
+	if (options.json) printReady(instance, plugins, true);
+	else printHuman(instance, plugins);
 }
 
 async function stop(args) {
@@ -117,6 +196,6 @@ async function stop(args) {
 }
 
 const [command, ...rest] = process.argv.slice(2);
-const commands = { dev, start, stop };
+const commands = { dev, start, restart, stop };
 if (!(command in commands)) fail(USAGE, 2);
 commands[command](rest).catch((error) => fail(error.message));
