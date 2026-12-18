@@ -92,22 +92,26 @@ function writeFailureReport(instance, error, { kept }) {
 
 /**
  * Wait for the requested plugins, create the requested workspaces. Returns the JSON-able plugin list.
- * On failure: report, then `cleanup` (stop + delete for start/dev, stop only for restart) and exit with the failure class code.
+ * On failure or signal: `cleanup` (stop + delete for start/dev, stop only for restart), then exit with the failure class code
+ * (the signal code when interrupted).
  */
-async function prepareInstance(instance, options, { cleanup, kept, existing = false }) {
-	if (!instance.plugins.length) return [];
+async function prepareInstance(instance, options, trap, { cleanup, kept, existing = false }) {
 	try {
-		await waitPluginsActive(instance.url, instance.plugins);
-		const described = await describePlugins(instance.url, instance.plugins, options.open);
-		if (existing) await attachExistingWorkspaces(instance.url, described);
+		trap.signal.throwIfAborted();
+		if (!instance.plugins.length) return [];
+		await waitPluginsActive(instance.url, instance.plugins, { signal: trap.signal });
+		const described = await describePlugins(instance.url, instance.plugins, options.open, trap.signal);
+		if (existing) await attachExistingWorkspaces(instance.url, described, trap.signal);
 		return described;
 	} catch (error) {
-		writeFailureReport(instance, error, { kept });
+		const interrupted = trap.signal.aborted;
+		if (!interrupted) writeFailureReport(instance, error, { kept });
 		try {
 			await cleanup();
 		} catch (cleanupError) {
 			console.error(`cleanup failed: ${cleanupError.message}`);
 		}
+		if (interrupted) return fail("interrupted while waiting for plugins; instance stopped", trap.code);
 		return fail(error.message, error.exitCode ?? 4);
 	}
 }
@@ -135,7 +139,6 @@ async function dev(args) {
 		}
 		process.exit(code);
 	};
-	trap.onSignal = shutdown;
 	// Il server puo' morire da solo: segnala e pulisci invece di restare appesi.
 	const watch = setInterval(() => {
 		if (isPidAlive(instance.pid)) return;
@@ -146,7 +149,7 @@ async function dev(args) {
 		console.error(`error: dev server exited before ready; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
 		return shutdown(1);
 	}
-	const plugins = await prepareInstance(instance, options, {
+	const plugins = await prepareInstance(instance, options, trap, {
 		kept: false,
 		cleanup: async () => {
 			stopping = true;
@@ -154,6 +157,7 @@ async function dev(args) {
 			await stopInstance(instance.scratch);
 		},
 	});
+	trap.onSignal = shutdown;
 	if (options.json) printReady(instance, plugins, true);
 	else console.log(`UI ready: ${instance.url}`);
 }
@@ -167,7 +171,7 @@ async function start(args) {
 	const options = parseStartOptions(args);
 	const trap = trapSignals();
 	const instance = await startInstance({ ...options, signal: trap.signal }).catch((error) => bootFailure(error, trap));
-	const plugins = await prepareInstance(instance, options, { kept: false, cleanup: fullCleanup(instance) });
+	const plugins = await prepareInstance(instance, options, trap, { kept: false, cleanup: fullCleanup(instance) });
 	if (options.json) printReady(instance, plugins, true);
 	else printHuman(instance, plugins);
 }
@@ -178,7 +182,7 @@ async function restart(args) {
 	const options = parseStartOptions(rest, { restart: true });
 	const trap = trapSignals();
 	const instance = await restartInstance(scratchArg, { plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
-	const plugins = await prepareInstance(instance, { open: [] }, {
+	const plugins = await prepareInstance(instance, { open: [] }, trap, {
 		kept: true,
 		existing: true,
 		cleanup: async () => void (await stopGroup(instance.pid)),

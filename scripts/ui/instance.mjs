@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isolatedEnv } from "../isolated-env.mjs";
 import { seedProfile } from "./profiles.mjs";
-import { installBundles, planBundles } from "./local-plugins.mjs";
+import { installBundles, planBundles, stageBundles } from "./local-plugins.mjs";
 import { SAMPLE_MODES, seedSampleModes } from "./sample-modes.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -22,7 +22,7 @@ const STOP_GRACE_MS = 10_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * @typedef {{ pid: number, scratch: string, port: number | null }} LockRecord
+ * @typedef {{ pid: number, scratch: string, port: number | null, restarting?: boolean }} LockRecord
  * @typedef {{ port: number, url: string, scratch: string, pid: number, plugins: string[] }} Instance
  */
 
@@ -182,7 +182,8 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
 	const lock = lockPath();
 	// Random start: concurrent launchers (separate worktrees) would otherwise both scan from FIRST_PORT and pick the same free port.
-	if (port === undefined) port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
+	const autoPort = port === undefined;
+	if (autoPort) port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
 	else await assertPortUsable(port);
 
 	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH_PREFIX));
@@ -193,7 +194,7 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 		throw error;
 	}
 	try {
-		return await boot({ scratch, lock, profile, port, sampleModes, bundles, readyTimeoutMs, signal });
+		return await boot({ scratch, lock, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal });
 	} catch (error) {
 		try {
 			await stopInstance(scratch);
@@ -211,7 +212,7 @@ function reservedPluginIds(sampleModes) {
 	return sampleModes ? [...core, ...SAMPLE_MODES] : core;
 }
 
-async function boot({ scratch, lock, profile, port, sampleModes, bundles, readyTimeoutMs, signal }) {
+async function boot({ scratch, lock, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	fs.mkdirSync(dataDir);
@@ -225,7 +226,19 @@ async function boot({ scratch, lock, profile, port, sampleModes, bundles, readyT
 	if (sampleModes) seedSampleModes(ROOT, dataDir);
 	installBundles({ root: ROOT, scratch, dataDir, bundles });
 	signal?.throwIfAborted();
-	return spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
+	const plugins = bundles.map((b) => b.id);
+	// The port was free when picked; another launcher may bind it first. Retry on a new port (auto-picked only).
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins });
+		} catch (error) {
+			if (!autoPort || attempt >= 3 || signal?.aborted || !logTail(path.join(scratch, "server.log"), 200).includes("EADDRINUSE")) throw error;
+			const failedPid = Number(readOrNull(path.join(scratch, "server.pid")));
+			if (failedPid > 0) await stopGroup(failedPid);
+			fs.truncateSync(path.join(scratch, "server.log"));
+			port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
+		}
+	}
 }
 
 /** Spawn `npm run dev` in its own process group on the scratch's data and wait for `GET /`. */
@@ -264,8 +277,9 @@ async function spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugin
 }
 
 /**
- * Stop the owned server but keep its scratch (data dir, workspaces, plugin storage), reinstall the given
- * bundles (revision changes after a rebuild) and boot again on the same port.
+ * Validate the given bundles first (an invalid rebuild leaves the running server and previous bundles untouched), then stop the
+ * owned server but keep its scratch (data dir, workspaces, plugin storage), swap the bundles in (revision changes after a rebuild)
+ * and boot again on the same port.
  * On a failed boot the server is stopped again and the scratch is kept, still owned by the lock.
  * @param {string} scratchArg
  * @param {{ plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
@@ -279,10 +293,13 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 	const port = record?.port;
 	if (!port) throw new Error(`no port recorded for ${scratch}`);
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(fs.existsSync(path.join(scratch, "data", "plugins", SAMPLE_MODES[0]))) });
+	const stageDir = bundles.length ? stageBundles({ root: ROOT, scratch, bundles }) : undefined;
 	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
-	if (pid > 0) await stopGroup(pid);
+	// Hold the lock with this (alive) CLI while the old server is down, so a concurrent `start` cannot see a dead pid and claim it.
+	updateLock(lock, { pid: process.pid, scratch, port, restarting: true });
 	try {
-		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles });
+		if (pid > 0) await stopGroup(pid);
+		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles, stageDir });
 		await assertPortUsable(port);
 		return await spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
 	} catch (error) {

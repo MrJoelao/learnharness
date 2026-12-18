@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
-import { BundleError, inspectBundle, installBundles, planBundles } from "../scripts/ui/local-plugins.mjs";
+import * as http from "node:http";
+import { ActivationError, BundleError, inspectBundle, installBundles, planBundles, stageBundles, waitPluginsActive } from "../scripts/ui/local-plugins.mjs";
 import { mergePluginsState } from "../scripts/ui/plugin-install.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -51,9 +52,18 @@ test("rejects symlinks: the input itself and any file inside dist", () => {
 	rejects(() => inspectBundle(root), /symlink not allowed/);
 });
 
-test("rejects path traversal in the argument", () => {
-	const root = makeBundle();
-	rejects(() => inspectBundle(`${root}/dist/../dist`), /traversal/);
+test("accepts a relative-looking path with .. that resolves to a real bundle", () => {
+	const root = makeBundle("my-plugin");
+	assert.deepEqual(inspectBundle(`${root}/dist/../dist`), { id: "my-plugin", dist: path.join(root, "dist") });
+});
+
+test("rejects dev-only dist/dev and dist/harness.json", () => {
+	const withDev = makeBundle();
+	fs.mkdirSync(path.join(withDev, "dist", "dev"));
+	rejects(() => inspectBundle(withDev), /dev-only/);
+	const withHarness = makeBundle();
+	fs.writeFileSync(path.join(withHarness, "dist", "harness.json"), "{}");
+	rejects(() => inspectBundle(withHarness), /dev-only/);
 });
 
 test("rejects an invalid plugin id", () => {
@@ -108,4 +118,45 @@ test("installBundles reports the host's own validation error", () => {
 	const file = path.join(root, "dist", "manifest.json");
 	fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), apiVersion: 2 }));
 	rejects(() => installBundles({ root: ROOT, scratch, dataDir, bundles: planBundles([root]) }), /apiVersion/);
+});
+
+test("an invalid rebuild is rejected at staging and leaves the installed bundle untouched", () => {
+	const scratch = fs.mkdtempSync(path.join(tmp, "lh-run."));
+	const dataDir = path.join(scratch, "data");
+	fs.mkdirSync(dataDir);
+	const root = makeBundle("stable-plugin");
+	const bundles = planBundles([root]);
+	installBundles({ root: ROOT, scratch, dataDir, bundles });
+	const installed = path.join(dataDir, "plugins", "stable-plugin", "dist", "manifest.json");
+	const before = fs.readFileSync(installed, "utf8");
+
+	const file = path.join(root, "dist", "manifest.json");
+	fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), apiVersion: 2 }));
+	rejects(() => stageBundles({ root: ROOT, scratch, bundles }), /apiVersion/);
+	assert.equal(fs.readFileSync(installed, "utf8"), before);
+	assert.deepEqual(fs.readdirSync(scratch).filter((name) => name.startsWith("stage.")), []);
+});
+
+test("installBundles refuses a symlinked plugins dir that escapes the scratch", () => {
+	const scratch = fs.mkdtempSync(path.join(tmp, "lh-run."));
+	const dataDir = path.join(scratch, "data");
+	fs.mkdirSync(dataDir);
+	const outside = fs.mkdtempSync(path.join(tmp, "outside-"));
+	fs.symlinkSync(outside, path.join(dataDir, "plugins"));
+	rejects(() => installBundles({ root: ROOT, scratch, dataDir, bundles: planBundles([makeBundle("escape-plugin")]) }), /not a real directory/);
+	assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("waitPluginsActive fails fast on a disabled plugin that carries an error", async () => {
+	const server = http.createServer((_req, res) => {
+		res.setHeader("content-type", "application/json");
+		res.end(JSON.stringify({ plugins: [{ id: "gated", status: "disabled", error: "Community plugin approval required" }] }));
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const { port } = server.address() as { port: number };
+		await assert.rejects(waitPluginsActive(`http://127.0.0.1:${port}`, ["gated"], { timeoutMs: 20_000 }), (error: unknown) => error instanceof ActivationError && /approval required/.test(error.message));
+	} finally {
+		server.close();
+	}
 });

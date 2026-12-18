@@ -19,7 +19,6 @@ export class BundleError extends Error {
  */
 export function inspectBundle(input) {
 	if (!input) throw new BundleError("--plugin needs a directory");
-	if (input.split(/[\\/]/).includes("..")) throw new BundleError(`path traversal in --plugin ${input}`);
 	let resolved;
 	try {
 		if (fs.lstatSync(input).isSymbolicLink()) throw new BundleError(`${input} is a symlink`);
@@ -34,6 +33,9 @@ export function inspectBundle(input) {
 	if (!fs.existsSync(dist) || !fs.existsSync(manifestFile)) throw new BundleError(`${input}: missing dist/manifest.json`);
 	if (fs.lstatSync(dist).isSymbolicLink()) throw new BundleError(`${dist} is a symlink`);
 	assertNoSymlinks(dist);
+	for (const devOnly of ["dev", "harness.json"]) {
+		if (fs.existsSync(path.join(dist, devOnly))) throw new BundleError(`${dist}/${devOnly} is dev-only content and must not ship in a bundle`);
+	}
 	let manifest;
 	try {
 		manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
@@ -71,28 +73,73 @@ export function planBundles(inputs, { reservedIds = [] } = {}) {
 	});
 }
 
-/** @param {string} child @param {string} parent */
-function assertInside(child, parent) {
-	const relative = path.relative(parent, child);
-	if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error(`refusing to write ${child} outside ${parent}`);
+/**
+ * Every existing ancestor of the install targets must be a real directory (not a symlink) inside the real scratch.
+ * @param {string} scratch
+ * @param {string[]} paths
+ */
+function assertRealInside(scratch, paths) {
+	const realScratch = fs.realpathSync(scratch);
+	for (const p of paths) {
+		let stat;
+		try {
+			stat = fs.lstatSync(p);
+		} catch {
+			continue;
+		}
+		if (stat.isSymbolicLink() || !stat.isDirectory() || !(fs.realpathSync(p) + path.sep).startsWith(realScratch + path.sep)) {
+			throw new BundleError(`refusing to install through ${p}: not a real directory inside ${scratch}`);
+		}
+	}
 }
 
 /**
- * Copy each bundle's dist into <dataDir>/plugins/<id>/dist (replacing a previous dist, keeping plugin data),
- * enable the plugins and community plugins, then validate + trust through the host helpers.
- * @param {{ root: string, scratch: string, dataDir: string, bundles: { id: string, dist: string }[] }} args
+ * Copy the bundles to a staging data dir inside the scratch and run the host's validation (snapshot rules) there.
+ * Nothing in the live data dir is touched; throws BundleError on any invalid bundle.
+ * @param {{ root: string, scratch: string, bundles: { id: string, dist: string }[] }} args
+ * @returns {string} staging data dir, to pass to installBundles
+ */
+export function stageBundles({ root, scratch, bundles }) {
+	assertRealInside(scratch, [scratch]);
+	const stageDir = fs.mkdtempSync(path.join(scratch, "stage."));
+	try {
+		for (const { id, dist } of bundles) {
+			const dest = path.join(stageDir, "plugins", id, "dist");
+			fs.mkdirSync(path.dirname(dest), { recursive: true });
+			fs.cpSync(dist, dest, { recursive: true, dereference: false });
+		}
+		const { errors } = trustPlugins(root, stageDir, bundles.map(({ id }) => id));
+		const failed = Object.entries(errors);
+		if (failed.length) throw new BundleError(failed.map(([id, message]) => `${id}: ${message}`).join("\n"));
+	} catch (error) {
+		fs.rmSync(stageDir, { recursive: true, force: true });
+		throw error;
+	}
+	return stageDir;
+}
+
+/**
+ * Swap the staged dists into <dataDir>/plugins/<id>/dist (replacing a previous dist, keeping plugin data),
+ * enable the plugins and community plugins, then record trust through the host helpers.
+ * @param {{ root: string, scratch: string, dataDir: string, bundles: { id: string, dist: string }[], stageDir?: string }} args
  * @returns {Record<string, string>} revision per id
  */
-export function installBundles({ root, scratch, dataDir, bundles }) {
+export function installBundles({ root, scratch, dataDir, bundles, stageDir }) {
 	if (!bundles.length) return {};
-	const pluginsDir = path.join(dataDir, "plugins");
-	assertInside(pluginsDir, scratch);
-	for (const { id, dist } of bundles) {
-		const dest = path.join(pluginsDir, id, "dist");
-		assertInside(dest, scratch);
-		fs.rmSync(dest, { recursive: true, force: true });
-		fs.mkdirSync(path.dirname(dest), { recursive: true });
-		fs.cpSync(dist, dest, { recursive: true, dereference: false });
+	const staged = stageDir ?? stageBundles({ root, scratch, bundles });
+	try {
+		const pluginsDir = path.join(dataDir, "plugins");
+		const destOf = (id) => path.join(pluginsDir, id, "dist");
+		assertRealInside(scratch, [dataDir, path.join(dataDir, "sync"), pluginsDir, ...bundles.flatMap(({ id }) => [path.dirname(destOf(id)), destOf(id)])]);
+		const stateFile = path.join(dataDir, "plugins-state.json");
+		if (fs.lstatSync(stateFile, { throwIfNoEntry: false })?.isSymbolicLink()) throw new BundleError(`refusing to write through symlink ${stateFile}`);
+		for (const { id } of bundles) {
+			fs.rmSync(destOf(id), { recursive: true, force: true });
+			fs.mkdirSync(path.dirname(destOf(id)), { recursive: true });
+			fs.renameSync(path.join(staged, "plugins", id, "dist"), destOf(id));
+		}
+	} finally {
+		fs.rmSync(staged, { recursive: true, force: true });
 	}
 	mergePluginsState(dataDir, Object.fromEntries(bundles.map(({ id }) => [id, true])), { communityEnabled: true });
 	const { revisions, errors } = trustPlugins(root, dataDir, bundles.map(({ id }) => id));
@@ -109,9 +156,10 @@ export class ReadinessTimeout extends Error {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const withTimeout = (ms, signal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 
 /**
- * Poll GET /api/plugins until every id is active; an error status or timeout throws.
+ * Poll GET /api/plugins until every id is active; an error status, a non-empty error (e.g. disabled by approval) or timeout throws.
  * @param {string} url
  * @param {string[]} ids
  * @param {{ timeoutMs?: number, signal?: AbortSignal }} [options]
@@ -122,11 +170,11 @@ export async function waitPluginsActive(url, ids, { timeoutMs = 60_000, signal }
 	for (;;) {
 		signal?.throwIfAborted();
 		try {
-			const res = await fetch(`${url}/api/plugins`, { signal: AbortSignal.timeout(10_000) });
+			const res = await fetch(`${url}/api/plugins`, { signal: withTimeout(10_000, signal) });
 			if (res.ok) {
 				last = (await res.json()).plugins ?? [];
 				const mine = ids.map((id) => last.find((p) => p.id === id));
-				const bad = mine.find((p) => p?.status === "error");
+				const bad = mine.find((p) => p?.status === "error" || p?.error);
 				if (bad) throw new ActivationError(`plugin ${bad.id} failed to activate: ${bad.error ?? "unknown error"}`);
 				if (mine.every((p) => p?.status === "active")) return last;
 			}
@@ -146,10 +194,11 @@ export async function waitPluginsActive(url, ids, { timeoutMs = 60_000, signal }
  * @param {string} url
  * @param {string[]} ids
  * @param {string[]} openModes mode ids to open
+ * @param {AbortSignal} [signal]
  */
-export async function describePlugins(url, ids, openModes = []) {
+export async function describePlugins(url, ids, openModes = [], signal) {
 	const api = async (route, init) => {
-		const res = await fetch(`${url}${route}`, { ...init, signal: AbortSignal.timeout(30_000) });
+		const res = await fetch(`${url}${route}`, { ...init, signal: withTimeout(30_000, signal) });
 		const body = await res.json().catch(() => ({}));
 		if (!res.ok) throw new ActivationError(`${init?.method ?? "GET"} ${route} failed (${res.status}): ${body.error ?? JSON.stringify(body)}`);
 		return body;
@@ -184,8 +233,8 @@ export async function describePlugins(url, ids, openModes = []) {
  * @param {string} url
  * @param {{ id: string, workspaces: { modeId: string, id: string, url: string }[] }[]} described
  */
-export async function attachExistingWorkspaces(url, described) {
-	const res = await fetch(`${url}/api/workspaces`, { signal: AbortSignal.timeout(30_000) });
+export async function attachExistingWorkspaces(url, described, signal) {
+	const res = await fetch(`${url}/api/workspaces`, { signal: withTimeout(30_000, signal) });
 	const body = await res.json();
 	const list = Array.isArray(body) ? body : (body.workspaces ?? []);
 	for (const plugin of described) {
