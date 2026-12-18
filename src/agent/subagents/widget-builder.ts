@@ -157,6 +157,8 @@ async function acceptMend({ headless, opts, compose }: Build, fragment: string, 
 	return checked.ok && left.length < defects.length && left.every((defect) => known.has(defectKind(defect))) ? html : null;
 }
 
+const EDIT_MARK = "<<<<<<< FIND";
+
 /** Has the builder write the widget, or edit the draft it already has. An
  *  empty fragment is a reply without a widget. */
 async function write({ headless, opts, compose }: Build, asked: Asked, draft: string | null) {
@@ -167,7 +169,8 @@ async function write({ headless, opts, compose }: Build, asked: Asked, draft: st
 	await preview.idle();
 	const spoken: AgentMessage[] = [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
 	const edited = draft === null ? null : applyWidgetEdits(draft, result.text);
-	const fragment = edited ?? widgetFragment(result.text);
+	const unapplied = draft !== null && edited === null && result.text.includes(EDIT_MARK);
+	const fragment = unapplied ? "" : edited ?? widgetFragment(result.text);
 	opts.onActivity?.(`write: ${(fragment.length / 1024).toFixed(1)} KB`);
 	return { fragment, spoken, said: result.text.trim() };
 }
@@ -243,7 +246,7 @@ async function fromBase(build: Build, base: { spec: WidgetSpec; html: string }, 
 	].join("\n");
 	try {
 		const written = await write(build, { messages: [], prompt }, fragment);
-		if (written.fragment) {
+		if (written.fragment && written.fragment.trim() !== fragment.trim()) {
 			const delivered = await deliver(build, written.fragment, written.spoken);
 			if (delivered.ok) return { ...delivered, notes: delivered.notes ? `from previous, ${delivered.notes}` : "from previous" };
 		}

@@ -89,6 +89,8 @@ function end(text: string): AgentEvent {
 	return { type: "message_end", message: assistant(text) };
 }
 
+const later = (text: string): AgentEvent => ({ type: "message_end", message: { ...assistant(text), timestamp: TIMESTAMP + 10 } });
+
 const fenced = (spec: string, closed = true) => `Look:\n\n\`\`\`widget-spec\n${spec}\n${closed ? "```\n" : ""}`;
 
 function newChat(): string {
@@ -321,6 +323,33 @@ describe("from_previous widgets", () => {
 			assert.equal(builds[0]?.input.base, undefined, status);
 			assert.equal(chatStore.getWidget(chatId, await idOf(chatId, NEXT))?.baseId, undefined, status);
 		}
+	});
+
+	it("builds from a ready widget of an earlier, unpersisted message of the same turn", async () => {
+		const chatId = newChat();
+		outcome = async () => ({ ok: true, html: "<!doctype html><p>ok</p>" });
+		await earlierWidget(chatId, "ready");
+		service.observe(chatId, end(fenced(FIRST)));
+		await service.idle();
+		builds = [];
+		service.observe(chatId, later(fenced(NEXT)));
+		await service.idle();
+		assert.equal(builds[0]?.input.base?.spec.title, "First");
+		assert.equal(builds[0]?.input.base?.html, "<!doctype html><p>ok</p>", "the same-turn widget, not the persisted one");
+		assert.equal(builds[0]?.input.spec.from_previous, undefined);
+		assert.equal(builds[0]?.input.base?.spec.from_previous, undefined);
+	});
+
+	it("uses no base when the immediate predecessor is not ready, even if an older one is", async () => {
+		const chatId = newChat();
+		await earlierWidget(chatId, "ready");
+		outcome = async () => ({ ok: false, error: "nope" });
+		service.observe(chatId, end(fenced(FIRST)));
+		await service.idle();
+		builds = [];
+		service.observe(chatId, later(fenced(NEXT)));
+		await service.idle();
+		assert.equal(builds[0]?.input.base, undefined);
 	});
 
 	it("builds from scratch when it is the first widget of the chat", async () => {

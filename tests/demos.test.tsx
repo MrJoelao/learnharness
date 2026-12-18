@@ -529,6 +529,34 @@ describe("widget builder (fake model + fake headless)", () => {
 		}
 	});
 
+	it("does not ship a FIND block that did not match: from_previous falls back to scratch", async () => {
+		const base = { spec: { title: "Old", description: "Old plot." }, html: composed(WIDGET) };
+		const mismatch = "<<<<<<< FIND\n<div id=\"a\">old</div>\n=======\n<div id=\"a\">new</div>\n>>>>>>> END";
+		const engine = widgetEngine([fauxAssistantMessage(mismatch), fauxAssistantMessage(WIDGET)]);
+		const result = await runWidgetBuilder({ spec: SPEC, base }, { engine, headless: fakeHeadless() });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.equal(engine.prompts.length, 2);
+		assert.ok(result.ok && !result.html.includes(">>>>>>>"));
+	});
+
+	it("repair with a FIND block that does not match reports the mismatch", async () => {
+		const mismatch = "<<<<<<< FIND\n<div id=\"a\">old</div>\n=======\n<div id=\"a\">new</div>\n>>>>>>> END";
+		const engine = widgetEngine(Array.from({ length: MAX_WRITES }, () => fauxAssistantMessage(mismatch)));
+		const result = await runWidgetBuilder({ spec: SPEC, repair: { previousHtml: composed(BROKEN_WIDGET), error: "late" } }, { engine, headless: fakeHeadless() });
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /the edits did not match the widget text/);
+		assert.match(engine.prompts[1]!, /did not match the widget text/);
+	});
+
+	it("writes from scratch when the edit leaves the previous widget unchanged", async () => {
+		const base = { spec: { title: "Old", description: "Old plot." }, html: composed(WIDGET) };
+		const noop = edit("sin(x + p)", "sin(x + p)");
+		const engine = widgetEngine([fauxAssistantMessage(noop), fauxAssistantMessage(WIDGET.replace("sin(x + p)", "cos(x + p)"))]);
+		const result = await runWidgetBuilder({ spec: SPEC, base }, { engine, headless: fakeHeadless() });
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET.replace("sin(x + p)", "cos(x + p)")) });
+		assert.equal(engine.prompts.length, 2);
+	});
+
 	it("ignores a base from before the kit", async () => {
 		const engine = widgetEngine([fauxAssistantMessage(WIDGET)]);
 		const base = { spec: SPEC, html: "<!doctype html><p>old</p>" };

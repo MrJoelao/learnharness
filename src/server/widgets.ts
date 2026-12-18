@@ -101,6 +101,9 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	/** Fence ids already handled per streamed message, so updates re-hash nothing. */
 	const seen = new Map<string, Set<string>>();
 	const scans = new Set<Promise<void>>();
+	/** Per chat, the widget fence admitted last in stream order. */
+	type Position = { id: WidgetId; timestamp: number; index: number };
+	const latest = new Map<string, Position>();
 
 	function put(chatId: string, record: WidgetRecord): WidgetRecord {
 		const stored = record.status === "failed" ? { ...record, error: record.error.slice(0, MAX_WIDGET_ERROR_LENGTH) } : record;
@@ -156,8 +159,10 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		const record = baseId ? chatStore.getWidget(chatId, baseId) : null;
 		if (record?.status !== "ready") return null;
 		const parsed = parseWidgetSpec(record.specText);
-		return parsed.ok ? { spec: parsed.spec, html: record.html } : null;
+		return parsed.ok ? { spec: withoutFromPrevious(parsed.spec), html: record.html } : null;
 	}
+
+	const withoutFromPrevious = ({ from_previous: _, ...spec }: WidgetSpec): WidgetSpec => spec;
 
 	async function runBuild({ chatId, widget, repair }: BuildJob): Promise<void> {
 		await slot();
@@ -176,7 +181,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			const base = repair ? null : readyBase(chatId, widget.baseId);
 			result = parsed.ok
 				? await buildWithTimeout(chatId, {
-					spec: parsed.spec,
+					spec: withoutFromPrevious(parsed.spec),
 					...(base ? { base } : {}),
 					...(repair ? { repair: { previousHtml: repair.previousHtml, error: repair.error } } : {}),
 				}, onPreview)
@@ -212,7 +217,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		return record;
 	}
 
-	function admit(chatId: string, id: WidgetId, specText: string, index: number, baseId?: WidgetId): void {
+	async function admit(chatId: string, id: WidgetId, specText: string, index: number, previous: Position | undefined, message: { timestamp: number }): Promise<void> {
 		if (inFlight.has(id) || chatStore.getWidget(chatId, id)) return;
 		if (index >= MAX_WIDGETS_PER_MESSAGE) {
 			fail(chatId, { id, specText }, "invalid_spec", "too many widgets in one reply");
@@ -223,6 +228,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			fail(chatId, { id, specText }, "invalid_spec", parsed.error);
 			return;
 		}
+		const baseId = parsed.spec.from_previous ? await readyPredecessor(chatId, message, previous) : undefined;
 		start(chatId, { id, specText, ...(baseId ? { baseId } : {}) }, 1);
 	}
 
@@ -236,29 +242,28 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			if (handled.has(fenceKey)) continue;
 			handled.add(fenceKey);
 			const id = await widgetId({ chatId, messageTimestamp: message.timestamp, index: fence.index, specText: fence.specText });
-			admit(chatId, id, fence.specText, fence.index, await previousReadyId(chatId, message, fence));
+			const previous = latest.get(chatId);
+			if (!previous || previous.timestamp < message.timestamp || (previous.timestamp === message.timestamp && previous.index < fence.index)) {
+				latest.set(chatId, { id, timestamp: message.timestamp, index: fence.index });
+			}
+			await admit(chatId, id, fence.specText, fence.index, previous, message);
 		}
 	}
 
-	/** For a from_previous fence: the id of the widget fence just before it in
-	 * the chat (same message, else the stored earlier messages), if ready now. */
-	async function previousReadyId(chatId: string, message: { timestamp: number; content: unknown }, fence: { index: number; specText: string }): Promise<WidgetId | undefined> {
-		const parsed = parseWidgetSpec(fence.specText);
-		if (!parsed.ok || !parsed.spec.from_previous) return undefined;
-		const sources: Array<{ timestamp: number; content: unknown }> = [];
-		for (const stored of chatStore.getChat(chatId)?.messages ?? []) {
-			if (stored.role === "assistant" && stored.timestamp === message.timestamp) break;
-			if (stored.role === "assistant") sources.push({ timestamp: stored.timestamp, content: stored.content });
+	/** The id of the widget fence just before a from_previous fence, if it is
+	 * ready now: the fence last seen in this chat, else (after a restart) the
+	 * last one in the stored earlier messages. */
+	async function readyPredecessor(chatId: string, message: { timestamp: number }, previous: Position | undefined): Promise<WidgetId | undefined> {
+		let id = previous?.id;
+		if (!previous) {
+			for (const stored of (chatStore.getChat(chatId)?.messages ?? []).filter((m) => m.role === "assistant" && m.timestamp < message.timestamp).reverse()) {
+				const last = messageWidgetFences(stored.content).filter((f) => f.closed).at(-1);
+				if (!last) continue;
+				id = await widgetId({ chatId, messageTimestamp: stored.timestamp, index: last.index, specText: last.specText });
+				break;
+			}
 		}
-		sources.push(message);
-		for (const source of sources.reverse()) {
-			const earlier = messageWidgetFences(source.content).filter((f) => f.closed && (source !== message || f.index < fence.index));
-			const last = earlier.at(-1);
-			if (!last) continue;
-			const id = await widgetId({ chatId, messageTimestamp: source.timestamp, index: last.index, specText: last.specText });
-			return chatStore.getWidget(chatId, id)?.status === "ready" ? id : undefined;
-		}
-		return undefined;
+		return id && chatStore.getWidget(chatId, id)?.status === "ready" ? id : undefined;
 	}
 
 	/** Re-scan only when a fence could have closed: a delta with a backtick,

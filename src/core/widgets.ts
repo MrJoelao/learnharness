@@ -40,7 +40,7 @@ const widgetSpecSchema = z.object({
 	steps: z.array(z.object({ title: z.string(), state: z.unknown().optional() })).optional(),
 	controls: z.array(z.string()).optional(),
 	interactions: z.array(z.string()).optional(),
-	from_previous: z.boolean().optional(),
+	from_previous: z.boolean().optional().catch(undefined),
 });
 
 export type WidgetSpec = z.infer<typeof widgetSpecSchema>;

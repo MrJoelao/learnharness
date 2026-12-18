@@ -26,11 +26,14 @@ describe("parseWidgetSpec", () => {
 		assert.ok(!("extra" in result.spec));
 	});
 
-	it("accepts a boolean from_previous and rejects any other type", () => {
+	it("accepts a boolean from_previous and ignores any other type", () => {
 		const base = { title: "t", description: "d" };
 		const ok = parseWidgetSpec(JSON.stringify({ ...base, from_previous: true }));
 		assert.ok(ok.ok && ok.spec.from_previous === true);
-		assert.equal(parseWidgetSpec(JSON.stringify({ ...base, from_previous: "yes" })).ok, false);
+		for (const value of ["true", null, 1]) {
+			const loose = parseWidgetSpec(JSON.stringify({ ...base, from_previous: value }));
+			assert.ok(loose.ok && loose.spec.from_previous !== true);
+		}
 	});
 
 	it("distinguishes broken JSON from schema errors", () => {
