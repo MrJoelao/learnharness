@@ -133,6 +133,28 @@ export function useChatAbort({
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
 	}, [controller, sessionFindScopeRef, rightPanelRef, sideThreadOpenRef, closeSideThreadRef, mermaidFocusRef, figureFocusRef, planOpenRef, setupOpenRef, pendingRef, activeProblemRef, busyRef, setMermaidFocus, setPlanOpen]);
+	/** From a pending question the dismiss is silent (A2, 2026-10-03): the
+	 *  skipped toolResult lands via the SILENT route, no turn, no wake — the
+	 *  next plain send is the wake. MID-TURN (owner, 2026-10-04 — the GLM
+	 *  loop): the question can only dangle because a turn is STILL RUNNING,
+	 *  so the discard ALSO kills that turn; the route parks the dismissal
+	 *  (202) and the settle applies it. Returns whether a question was pending. */
+	const dismissPending = useCallback((): boolean => {
+		const p = pendingRef.current;
+		if (!p) return false;
+		const question = (p.input as { question?: string } | null)?.question ?? "";
+		const reading = readingThinkingRef.current.trim() || undefined;
+		clearReadingThinking();
+		void closeSideThreadRef.current(); // its note lands after the skip
+		const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
+		void dismissQuestion(
+			p.toolCallId,
+			reading ? { ...answer, readingThinking: reading } : answer,
+			p.key,
+		);
+		if (busyRef.current) abortInFlightTurn();
+		return true;
+	}, [abortInFlightTurn, dismissQuestion, clearReadingThinking, pendingRef, readingThinkingRef, closeSideThreadRef, busyRef]);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
@@ -145,27 +167,7 @@ export function useChatAbort({
 				abortInFlightTurn();
 				return;
 			}
-			// From a pending question the dismiss is silent (A2, 2026-10-03):
-			// the skipped toolResult lands via the SILENT route, no turn, no
-			// wake — the next plain send is the wake. MID-TURN (owner,
-			// 2026-10-04 — the GLM loop): the question can only dangle because a
-			// turn is STILL RUNNING, so the discard ALSO kills that turn; the
-			// route parks the dismissal (202) and the settle applies it.
-			const p = pendingRef.current;
-			if (p) {
-				const question = (p.input as { question?: string } | null)?.question ?? "";
-				const reading = readingThinkingRef.current.trim() || undefined;
-				clearReadingThinking();
-				void closeSideThreadRef.current(); // its note lands after the skip
-				const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
-				void dismissQuestion(
-					p.toolCallId,
-					reading ? { ...answer, readingThinking: reading } : answer,
-					p.key,
-				);
-				if (busyRef.current) abortInFlightTurn();
-				return;
-			}
+			if (dismissPending()) return;
 			// The practice discard (owner, 2026-10-04): ask-style — the
 			// silent marker route; the conclude synthesis rides the user's
 			// next input. The composer returns immediately. Mid-turn the
@@ -176,7 +178,7 @@ export function useChatAbort({
 				if (busyRef.current) abortInFlightTurn();
 			}
 		},
-		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk, clearReadingThinking, pendingRef, activeProblemRef, busyRef, readingThinkingRef, closeSideThreadRef],
+		[abortInFlightTurn, dismissPending, dismissProblem, closeAbortAsk, activeProblemRef, busyRef],
 	);
-	return { abortAsk, abortInFlightTurn, closeAbortAsk, confirmAbort };
+	return { abortAsk, abortInFlightTurn, closeAbortAsk, confirmAbort, dismissPending };
 }

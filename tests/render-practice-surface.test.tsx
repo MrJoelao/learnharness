@@ -122,6 +122,22 @@ describe("the practice view projection", () => {
 
 // ── the graph-context card (a session's map pick; collapsed by default) ─────
 
+describe("the widget answer join on the problem part", () => {
+	const answer = { value: ["a", "b"], summary: "a → b" };
+	const call = (id: string) => ({ id: `a_${id}`, role: "assistant", content: [{ type: "toolCall", id, name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "S.", widget: { title: "T", description: "D" }, answerFormat: "ids" } }] });
+	const ack = (id: string) => ({ id: `r_${id}`, role: "toolResult", toolCallId: id, toolName: PRACTICE_PROBLEM_TOOL, content: [{ type: "text", text: "Problem posed" }], details: null, isError: false });
+	const problemPart = (messages: unknown[]) => projectView(messages as LhMessage[]).flatMap((m) => m.parts).find((p) => p.type === `tool-${PRACTICE_PROBLEM_TOOL}`)!;
+
+	it("an active problem carries none; a concluded one carries the last submitted answer", () => {
+		const first = newThinkingMessage("p1", "", undefined, { value: ["x"], summary: "x" });
+		const last = newThinkingMessage("p1", "", undefined, answer);
+		const open = [call("p1"), ack("p1"), first, last];
+		assert.equal(problemPart(open).widgetAnswer, undefined);
+		const concluded = [...open, { id: "ac", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "conclude", arguments: { outcome: "solved", verdict: "ok" } }] }, { id: "rc", role: "toolResult", toolCallId: "c1", toolName: "conclude", content: [{ type: "text", text: "ok" }], details: null, isError: false }];
+		assert.deepEqual(problemPart(concluded).widgetAnswer, answer);
+	});
+});
+
 describe("GraphContextCard", () => {
 	it("collapsed: counts only — the statements stay hidden until expanded", () => {
 		const html = renderToStaticMarkup(

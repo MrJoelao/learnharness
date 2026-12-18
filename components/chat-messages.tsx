@@ -5,6 +5,7 @@ import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-e
 import { ToolPartRenderer } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
+import { WidgetCheckAnswered } from "@/components/widgets/widget-check";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { firstSourceTextParts, messageAnchorId, sideEntryPoints, stepBefore, textPartMessageId, type LhViewPart, numberWidgetFences } from "@/src/core";
@@ -272,7 +273,8 @@ export function ChatMessages({
 									case "tool-probe":
 									case "tool-ask_user_question":
 									case "tool-explain":
-									case "tool-recall": {
+									case "tool-recall":
+									case "tool-widget_check": {
 										const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
 										if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
 											reason={pending ? "Answer or discard the remaining question first." : undefined}
@@ -280,6 +282,8 @@ export function ChatMessages({
 										// Pending/streaming questions live in the dock, not the
 										// transcript; answered ones render as graded records.
 										if (part.state === "output-available") {
+											const answered = part.output as QuestionAnswerData;
+											if (answered.kind === "widget" && !answered.dismissed) return <WidgetCheckAnswered key={pi} answer={answered} input={part.input} toolCallId={part.toolCallId} />;
 											return (
 												<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
 											);
