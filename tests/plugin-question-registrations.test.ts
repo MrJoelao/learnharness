@@ -8,7 +8,7 @@ import type { PluginBackendContext, PluginInference, PluginLearningData } from "
 import type { PluginQuestionTypeDefinition } from "../src/core/plugin-questions.ts";
 import type { PluginAgentService } from "../src/core/plugin-agents.ts";
 import type { PluginWorkerService } from "../src/core/plugin-workers.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 
 function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-question-registration-"));

@@ -1,4 +1,4 @@
-import type { AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages, QuestionData } from "../src/core/index.ts";
+import type { WidgetAnswer, AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages, QuestionData } from "../src/core/index.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { MAX_IMPORT_BODY_BYTES } from "@/lib/notes-import-limits";
 
@@ -10,7 +10,7 @@ export interface BuiltinSubmissionCapture {
 	captureImages?: CaptureClipboardSubmission;
 }
 export type PrepareBuiltinSubmission = (capture: BuiltinSubmissionCapture) => void;
-export type PrepareThinkingSubmission = (capture: () => string, onAccepted: (captured: string) => void, captureImages?: CaptureClipboardSubmission) => void;
+export type PrepareThinkingSubmission = (capture: () => string, onAccepted: (captured: string) => void, captureImages?: CaptureClipboardSubmission, widgetAnswer?: WidgetAnswer) => void;
 export type PreparePluginProblemSubmission = (capture: () => Extract<ChatInput, { type: "plugin-problem-submission" }>, isCurrent: () => boolean, onAccepted: () => void) => Promise<boolean>;
 export type PreparePluginQuestionSubmission = (capture: () => Extract<ChatInput, { type: "plugin-question-answer" }>, isCurrent: () => boolean) => Promise<boolean>;
 export function submissionImages(input: Extract<PluginSubmission, { type: "answer" | "plugin-question-answer" }>, channels: readonly string[]): PluginSubmissionImages | undefined {

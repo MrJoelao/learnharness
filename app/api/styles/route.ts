@@ -18,6 +18,7 @@ export async function GET() {
 		name: s.name,
 		description: s.description,
 		icon: s.icon,
+		requireQuestion: s.requireQuestion,
 		builtin: false,
 	}));
 	return Response.json({ styles: [...builtins, ...users], hiddenBuiltins });

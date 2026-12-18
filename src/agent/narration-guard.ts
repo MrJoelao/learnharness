@@ -1,7 +1,7 @@
 import type { ToolCallHooks } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { QUESTION_TOOLS } from "../core/pending.ts";
-import { SEND_TO_USER_TOOL, sendToUserText } from "../core/native-messages.ts";
+import { SEND_TO_USER_TOOL, callProse } from "../core/native-messages.ts";
 import { rejectedSendToUserReason } from "./claude-code/rejected-output.ts";
 import { sendToUserApplies } from "./tools/send-to-user.ts";
 
@@ -19,7 +19,7 @@ export const INVALID_JSON_SEND_TO_USER_BLOCK_REASON =
 export const SEND_TO_USER_DELIVERY_RULE =
 	"## Delivering your prose\n\n" +
 	"Deliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. " +
-	"Send the complete explanation, example, or commentary before calling the accompanying question tool. " +
+	"Teaching that leads into a graded question (`quiz`, `explain` or `widget_check`) goes in that call's `lesson` field instead. " +
 	"Question-only turns do not require an extra message. " +
 	"A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.";
 
@@ -65,7 +65,8 @@ export function makeNarrationGuard(): ToolCallHooks {
 	return {
 		beforeToolCall: async ({ assistantMessage, toolCall }) => {
 			if (blocked >= NARRATION_GUARD_MAX_BLOCKS) return undefined;
-			const wasDelivered = delivered.has(assistantMessage);
+			// A question that carries its own lesson delivers its prose itself.
+			const wasDelivered = delivered.has(assistantMessage) || callProse(toolCall) !== undefined;
 			const reason = rejectedOutputBlockReason(assistantMessage, toolCall.name, wasDelivered)
 				?? (questionLacksDeliveredProse(assistantMessage, toolCall.name, wasDelivered) ? NARRATION_BLOCK_REASON : undefined);
 			if (!reason) return undefined;
@@ -73,7 +74,7 @@ export function makeNarrationGuard(): ToolCallHooks {
 			return { block: true, reason };
 		},
 		afterToolCall: async ({ assistantMessage, toolCall, result, isError }) => {
-			if (toolCall.name === SEND_TO_USER_TOOL && !isError && !result.isError && sendToUserText(toolCall) !== undefined) {
+			if (toolCall.name === SEND_TO_USER_TOOL && !isError && !result.isError && callProse(toolCall) !== undefined) {
 				delivered.add(assistantMessage);
 			}
 			return undefined;

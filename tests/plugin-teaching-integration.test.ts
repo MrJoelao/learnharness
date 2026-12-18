@@ -20,7 +20,7 @@ globalThis.fetch = async () => { throw new Error("Unexpected network in teaching
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
 
 // Configure storage BEFORE loading any module which reads app paths.
-const { createPluginHost } = await import("../src/server/plugin-host.ts");
+const { createPluginHost } = await import("../src/server/plugin-host/index.ts");
 const { createPluginInference } = await import("../src/server/plugin-inference.ts");
 const { createPluginWorkerService } = await import("../src/agent/plugin-workers.ts");
 const { createPluginTaskRecordStore } = await import("../src/store/plugin-task-records.ts");

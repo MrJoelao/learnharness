@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { EXERCISE } from "./widget-exercise.ts";
-import { BUILDER_PROMPT, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
+import { answerModeSection, BUILDER_PROMPT, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
 import { ask, race, type Asked, type RequestOptions } from "./widget-request.ts";
 import { applyWidgetEdits, composedFragment, composeWidgetDocument, runnablePrefix, widgetFragment } from "../../core/widget-kit.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
@@ -204,6 +204,7 @@ async function deliver(build: Build, fragment: string, spoken: AgentMessage[]): 
 
 function firstRequest({ spec, repair }: WidgetBuilderInput, previous: string | null): string {
 	const lines = ["Widget spec:", JSON.stringify(spec, null, 1), ""];
+	if (spec.answerFormat) lines.push(answerModeSection(spec.answerFormat), "");
 	if (repair && previous !== null) lines.push("This widget was built from it and is in front of the learner:", previous, "", repairPrompt(repair.error));
 	else lines.push("Write the widget now. Your reply starts with the comment `<!--`.");
 	return lines.join("\n");
