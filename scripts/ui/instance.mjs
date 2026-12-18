@@ -181,7 +181,8 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 	signal?.throwIfAborted();
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
 	const lock = lockPath();
-	if (port === undefined) port = await pickFreePort();
+	// Random start: concurrent launchers (separate worktrees) would otherwise both scan from FIRST_PORT and pick the same free port.
+	if (port === undefined) port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
 	else await assertPortUsable(port);
 
 	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH_PREFIX));

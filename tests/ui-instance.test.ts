@@ -25,7 +25,7 @@ const never = async () => false;
 test("pickFreePort skips reserved 3000-3004 and busy ports", async () => {
 	assert.equal(await pickFreePort({ start: 3000, isBusy: never }), 3005);
 	const busy = new Set([3105, 3106]);
-	assert.equal(await pickFreePort({ isBusy: async (p: number) => busy.has(p) }), 3107);
+	assert.equal(await pickFreePort({ start: 3105, isBusy: async (p: number) => busy.has(p) }), 3107);
 });
 
 test("assertPortUsable rejects reserved, busy and invalid ports", async () => {
