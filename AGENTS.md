@@ -14,6 +14,8 @@ All design authority belongs to the human. **Never guess a design or implementat
 
 Concretely: first investigate and plan rigorously (asking the user design questions along the way), get the plan approved by the user, and only then implement. Implementation should be mechanical execution of an approved plan — not interpretation.
 
+**Delegated workers** (subagents started by another agent with a brief) have no human to ask: the brief is the approved plan. Edit code as the brief says. Skip a target you are unsure about and list it in your report instead of stopping. Report `blocked` only for an environment error (a failing command, a missing tool) after you have tried to fix it, and include its output. Skipping every target is not a result.
+
 # UI rules
 
 **Pill buttons:** before writing or reviewing any UI with a fully rounded element that holds text (pill, chip, badge, pill segmented control), read and follow [`docs/pill-buttons.md`](docs/pill-buttons.md). It is mandatory: use `.lh-pill`, never equal hand-picked padding.
