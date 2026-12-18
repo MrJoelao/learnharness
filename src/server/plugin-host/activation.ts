@@ -96,9 +96,11 @@ function stopCommunity(pkg: Package, failure?: string): Promise<void> {
 		finish(); change();
 		// A fresh opt-in may have requested this package while its previous
 		// activation was stopping. Resume only that still-current choice.
-		if (!failure && !ctx.disposed && ctx.communityEnabled && pkg.info.enabled && !pkg.activation && !pkg.blocked && !pkg.restart && packages.get(pkg.info.id) === pkg) {
+		const idle = !pkg.activation && !pkg.blocked && !pkg.restart;
+		if (!failure && !ctx.disposed && ctx.communityEnabled && pkg.info.enabled && idle && packages.get(pkg.info.id) === pkg) {
 			background(enqueue(async () => {
-				if (!ctx.disposed && ctx.communityEnabled && pkg.info.enabled && !pkg.activation && !pkg.retiring && !pkg.blocked && !pkg.restart) { await activate(pkg); change(); }
+				const free = !pkg.activation && !pkg.retiring && !pkg.blocked && !pkg.restart;
+				if (!ctx.disposed && ctx.communityEnabled && pkg.info.enabled && free) { await activate(pkg); change(); }
 			}));
 		}
 	})();

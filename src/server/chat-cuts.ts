@@ -48,9 +48,8 @@ export async function rewindChatSession(chatId: string, messageId: string, inten
 	// No await from this read to the write below.
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return refuse(404, "Unknown chat");
-	const blocker = runningWorkBlocker(chatId);
+	const blocker = runningWorkBlocker(chatId) ?? (compactionInFlight(chatId) ? { status: 409, error: COMPACTING } : null);
 	if (blocker) return refuse(blocker.status, blocker.error);
-	if (compactionInFlight(chatId)) return refuse(409, COMPACTING);
 	const cut = cutOrRefusal(() => rewindCut(record, messageId));
 	if (cut instanceof Response) return cut;
 

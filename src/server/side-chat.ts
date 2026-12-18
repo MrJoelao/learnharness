@@ -122,7 +122,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	function selectionStillCurrent(record: ChatRecord, engine: SideEngine): boolean {
 		if (!deps.cachedEngineFor) return true; // injected transport's own selection gate
 		const selected = deps.cachedEngineFor(record);
-		return !!selected && selected !== "metadata-unavailable" && selected.model.provider === ANTIGRAVITY_PROVIDER && selected.model.id === engine.model.id && selected.level === engine.level;
+		if (!selected || selected === "metadata-unavailable") return false;
+		return selected.model.provider === ANTIGRAVITY_PROVIDER && selected.model.id === engine.model.id && selected.level === engine.level;
 	}
 	function saveNativeSideSettlementError(chatId: string, thread: SideChatThread, unavailable: SideChatThread): boolean {
 		try {
@@ -220,7 +221,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				const citations = collectCitations(link);
 				const citation = citations[0]?.citation;
 				const source = citation && record.messages.find((message) => message.id === citation.messageId && message.role === "assistant");
-				if (citations.length !== 1 || citations[0]!.source !== link || !citation || citation.chatId !== chatId || citation.text.trim() !== input.quotes[index] || !source || sideSegmentId(record.messages, source.id) !== target.anchor.messageId) {
+				const matchesCitation = !!citation && citation.chatId === chatId && citation.text.trim() === input.quotes[index];
+				const anchored = !!source && sideSegmentId(record.messages, source.id) === target.anchor.messageId;
+				if (citations.length !== 1 || citations[0]!.source !== link || !matchesCitation || !anchored) {
 					return Response.json({ error: "The quoted source is not in this teaching segment" }, { status: 400 });
 				}
 			}

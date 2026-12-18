@@ -205,11 +205,9 @@ function isInvalidGrantError(error: unknown): boolean {
 		response?: { data?: { error?: unknown } };
 		cause?: unknown;
 	};
-	if (err.code === "invalid_grant") return true;
-	if (err.response?.data?.error === "invalid_grant") return true;
-	if (typeof err.message === "string" && err.message.includes("invalid_grant")) return true;
-	if (err.cause) return isInvalidGrantError(err.cause);
-	return false;
+	const invalidGrantCode = err.code === "invalid_grant" || err.response?.data?.error === "invalid_grant";
+	if (invalidGrantCode || (typeof err.message === "string" && err.message.includes("invalid_grant"))) return true;
+	return err.cause ? isInvalidGrantError(err.cause) : false;
 }
 
 function isAbortLike(error: unknown): boolean {

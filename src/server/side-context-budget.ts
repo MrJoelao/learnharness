@@ -13,6 +13,8 @@ export const ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges ca
  * placeholders nor the host's compaction threshold measure native capacity.
  * The trailing ACP payload is a heuristic (tool results may conservatively
  * overlap the last report), never a reconstructed history. */
+const isPositiveCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
 export function nativeSideBudget(messages: readonly LhMessage[], modelId: string, synchronizedCount: number, nativePromptAdmitted: boolean): "fits" | "over" | "unknown" {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i]!;
@@ -22,7 +24,7 @@ export function nativeSideBudget(messages: readonly LhMessage[], modelId: string
 		if (message.stopReason === "error" || message.stopReason === "aborted") return "unknown";
 		if (message.provider !== ANTIGRAVITY_PROVIDER || message.model !== modelId) return "unknown";
 		const used = message.cliContextUsed, window = message.cliContextWindow;
-		if (typeof used !== "number" || !Number.isSafeInteger(used) || used <= 0 || typeof window !== "number" || !Number.isSafeInteger(window) || window <= 0) return "unknown";
+		if (!isPositiveCount(used) || !isPositiveCount(window)) return "unknown";
 		const delta = messages.slice(i + 1).filter(entry => entry.role !== "assistant");
 		const blocks = buildAcpPromptBlocks(asAgentMessages(delta));
 		const added = Math.ceil(blocks.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 4_800), 0) / 4);
@@ -52,9 +54,9 @@ function isLocalSideBudgetFailure(message: LhMessage, provider: string, model: s
 		message.stopReason !== "error" || message.errorMessage !== SIDE_CONTEXT_BUDGET_ERROR || message.responseId !== undefined || message.cliContextWindow !== undefined ||
 		!message.content.every((block) => block.type === "text" && block.text === "")) return false;
 	const usage = message.usage;
-	return !!usage && [usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.totalTokens].every((tokens) => tokens === 0) &&
-		[usage.reasoning, usage.cacheWrite1h].every((tokens) => tokens === undefined || tokens === 0) &&
-		Object.values(usage.cost ?? {}).every((cost) => cost === 0);
+	const zeroTokens = [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite, usage?.totalTokens].every((tokens) => tokens === 0);
+	const zeroOptionalTokens = [usage?.reasoning, usage?.cacheWrite1h].every((tokens) => tokens === undefined || tokens === 0);
+	return !!usage && zeroTokens && zeroOptionalTokens && Object.values(usage.cost ?? {}).every((cost) => cost === 0);
 }
 
 /** Only a local budget Retry may cross compaction performed by ITS OWN
