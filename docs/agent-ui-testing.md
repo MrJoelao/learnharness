@@ -86,7 +86,7 @@ All evidence is one `evidence.json` per directory (schema v1, [`qa-kit.md`](qa-k
 | E2E failures | `npm run test:e2e` | `artifacts/ui/e2e/<run-id>/<test>/` (`evidence.json`, screenshot, a11y snapshot, `server.log`, `scenario.json`); boot failures in `boot-failure-<scenario>/` |
 | Launcher failures | `cli.mjs start` | `artifacts/ui/launcher/<timestamp>/` |
 
-`test:e2e` needs Chrome, compiles on first run (use a long timeout) and is not part of `verify`. Keep `--steps` modules for `ui:check` outside the repo; routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; never use it to target an instance you did not start.
+`test:e2e` needs Chrome, compiles on first run (use a long timeout) and is not part of `verify`. `LH_E2E_TIMEOUT_SCALE` (number, default 1) multiplies every e2e timeout (`scaled()` and `openPage()` in `tests/e2e/harness.ts`); set it on slow machines instead of editing waits. Keep `--steps` modules for `ui:check` outside the repo; routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; never use it to target an instance you did not start.
 
 ## Loading external plugin bundles
 

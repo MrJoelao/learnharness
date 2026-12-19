@@ -8,13 +8,14 @@ import { promisify } from "node:util";
 import puppeteer from "puppeteer-core";
 import { findChrome } from "../../scripts/isolated-env.mjs";
 import { needsNoSandbox } from "../../scripts/ui/chrome.mjs";
+import { openPage, scaled } from "./harness.ts";
 
 const run = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CLI = path.join(ROOT, "scripts", "ui", "cli.mjs");
 // Any generic example bundle serves as a fixture; the launcher has no knowledge of it.
 const FIXTURE = path.join(ROOT, "examples", "plugins", "multi-mode", "dist");
-const UI_TIMEOUT = 60_000;
+const UI_TIMEOUT = scaled(60_000);
 
 type Ready = {
 	url: string;
@@ -24,7 +25,7 @@ type Ready = {
 
 async function cli(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
 	try {
-		const { stdout, stderr } = await run(process.execPath, [CLI, ...args], { cwd: ROOT, timeout: 480_000 });
+		const { stdout, stderr } = await run(process.execPath, [CLI, ...args], { cwd: ROOT, timeout: scaled(480_000) });
 		return { code: 0, stdout, stderr };
 	} catch (error) {
 		const e = error as { code?: number; stdout?: string; stderr?: string };
@@ -34,7 +35,7 @@ async function cli(...args: string[]): Promise<{ code: number; stdout: string; s
 
 const jsonLine = (stdout: string): Ready => JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
 
-describe("e2e plugin launcher", { timeout: 900_000 }, () => {
+describe("e2e plugin launcher", { timeout: scaled(900_000) }, () => {
 	let scratch: string | undefined;
 	after(async () => {
 		if (scratch && fs.existsSync(scratch)) await cli("stop", scratch);
@@ -63,7 +64,7 @@ describe("e2e plugin launcher", { timeout: 900_000 }, () => {
 
 		const browser = await puppeteer.launch({ executablePath: findChrome(), args: needsNoSandbox() ? ["--no-sandbox"] : [], headless: true });
 		try {
-			const page = await browser.newPage();
+			const page = await openPage(browser);
 			await page.goto(workspace.url, { waitUntil: "networkidle2", timeout: UI_TIMEOUT });
 			await page.waitForSelector("main, [role='main'], body", { timeout: UI_TIMEOUT });
 			await new Promise((r) => setTimeout(r, 2000));

@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { type E2EContext, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
+import { type E2EContext, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 import type { Page } from "puppeteer-core";
 
-const UI_TIMEOUT = 30_000;
+const UI_TIMEOUT = scaled(30_000);
 
-describe("e2e flows (demo profile)", { timeout: 600_000 }, () => {
+describe("e2e flows (demo profile)", { timeout: scaled(600_000) }, () => {
 	let ctx: E2EContext;
 
 	before(async () => {
 		ctx = await startContext("demo");
-	}, { timeout: 540_000 });
+	}, { timeout: scaled(540_000) });
 
 	after(async () => {
 		await ctx?.stop();
@@ -54,7 +54,7 @@ describe("e2e flows (demo profile)", { timeout: 600_000 }, () => {
 				{ timeout: UI_TIMEOUT },
 			);
 			// The first chain-table open compiles its topics and sources routes.
-			await harnessSettle(page, 120_000);
+			await harnessSettle(page, scaled(120_000));
 		});
 	});
 
@@ -74,7 +74,7 @@ describe("e2e flows (demo profile)", { timeout: 600_000 }, () => {
 			await page.goto(`${ctx.baseUrl}/`);
 			await page.locator('[data-testid="open-chain-table"]').click();
 			await page.locator('[data-testid="chains-group-by-topics"]').click();
-			await page.waitForSelector('button[aria-label="Expand topic Plants"]', { timeout: 120_000 });
+			await page.waitForSelector('button[aria-label="Expand topic Plants"]', { timeout: scaled(120_000) });
 		});
 	});
 
@@ -85,7 +85,7 @@ describe("e2e flows (demo profile)", { timeout: 600_000 }, () => {
 				await page.$eval(selector, (el) => (el as HTMLElement).click());
 				await page.waitForFunction(
 					(p) => p === "/chat/chat_" ? location.pathname.startsWith(p) : location.pathname === p,
-					{ timeout: 120_000 },
+					{ timeout: scaled(120_000) },
 					pathname,
 				);
 			};
@@ -124,9 +124,9 @@ describe("e2e flows (demo profile)", { timeout: 600_000 }, () => {
 	] as const) {
 		it(`loading states: ${route} settles without a permanent spinner`, async () => {
 			await withEvidence(ctx, `loading states: ${route}`, async (page) => {
-				await page.goto(`${ctx.baseUrl}${route}`, { timeout: 120_000 });
+				await page.goto(`${ctx.baseUrl}${route}`, { timeout: scaled(120_000) });
 				await page.waitForSelector(ready, { timeout: UI_TIMEOUT });
-				await harnessSettle(page, 120_000);
+				await harnessSettle(page, scaled(120_000));
 				const busy = '[aria-busy="true"], [role="progressbar"], [data-testid="braille-spinner"], .animate-spin';
 				await page.waitForFunction(
 					(selector) => !document.querySelector(selector),

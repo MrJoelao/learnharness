@@ -6,9 +6,9 @@ import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
 import { type LayoutFinding, layoutKey, runLayoutChecks } from "../../scripts/ui/layout-checks.mjs";
-import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
+import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
-const UI_TIMEOUT = 30_000;
+const UI_TIMEOUT = scaled(30_000);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const KNOWN_FILE = path.join(ROOT, "tests", "e2e", "layout-known-issues.json");
 
@@ -22,7 +22,7 @@ const VIEWPORTS = [
 type KnownIssues = { known: Array<{ key: string; note: string }> };
 const readKnown = (): KnownIssues => JSON.parse(fs.readFileSync(KNOWN_FILE, "utf8"));
 
-describe("e2e layout (long-content profile)", { timeout: 900_000 }, () => {
+describe("e2e layout (long-content profile)", { timeout: scaled(900_000) }, () => {
 	let ctx: E2EContext;
 	let chatId = "";
 	const startedAt = new Date().toISOString();
@@ -34,7 +34,7 @@ describe("e2e layout (long-content profile)", { timeout: 900_000 }, () => {
 		ctx = await startContext("long-content");
 		const { chats } = (await (await fetch(`${ctx.baseUrl}/api/chats`)).json()) as { chats: Array<{ id: string; messageCount: number }> };
 		chatId = chats.reduce((best, c) => (c.messageCount > best.messageCount ? c : best)).id;
-	}, { timeout: 540_000 });
+	}, { timeout: scaled(540_000) });
 
 	after(async () => {
 		await ctx?.stop();
@@ -50,7 +50,7 @@ describe("e2e layout (long-content profile)", { timeout: 900_000 }, () => {
 		{
 			name: "home",
 			open: async (page) => {
-				await page.goto(`${ctx.baseUrl}/`, { timeout: 120_000 });
+				await page.goto(`${ctx.baseUrl}/`, { timeout: scaled(120_000) });
 				await page.waitForSelector('[data-testid="open-chain-table"]', { timeout: UI_TIMEOUT });
 				await page.waitForSelector('[data-testid="teaching-style-picker"]', { timeout: UI_TIMEOUT });
 			},
@@ -58,21 +58,21 @@ describe("e2e layout (long-content profile)", { timeout: 900_000 }, () => {
 		{
 			name: "chat",
 			open: async (page) => {
-				await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: 120_000 });
+				await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: scaled(120_000) });
 				await page.waitForSelector('[data-testid="user-message"]', { timeout: UI_TIMEOUT });
 			},
 		},
 		{
 			name: "activities",
 			open: async (page) => {
-				await page.goto(`${ctx.baseUrl}/activities`, { timeout: 120_000 });
+				await page.goto(`${ctx.baseUrl}/activities`, { timeout: scaled(120_000) });
 				await page.waitForSelector("h1", { timeout: UI_TIMEOUT });
 			},
 		},
 		{
 			name: "settings",
 			open: async (page) => {
-				await page.goto(`${ctx.baseUrl}/chat/new`, { timeout: 120_000 });
+				await page.goto(`${ctx.baseUrl}/chat/new`, { timeout: scaled(120_000) });
 				await openSettingsFromSidebar(page, UI_TIMEOUT);
 			},
 		},

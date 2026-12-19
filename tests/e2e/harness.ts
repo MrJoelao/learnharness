@@ -9,7 +9,21 @@ import { readScenarioRecord, runScenarioHook } from "../../scripts/ui/scenario-r
 import { copyServerEvidence, startInstance, stopInstance, writeFailureReport } from "../../scripts/ui/instance.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const CAPTURE_TIMEOUT_MS = 10_000;
+
+const rawScale = Number(process.env.LH_E2E_TIMEOUT_SCALE ?? 1);
+/** Multiplier for every e2e timeout (`LH_E2E_TIMEOUT_SCALE`, default 1): slow CI runners set it above 1. */
+export const TIMEOUT_SCALE = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+
+export const scaled = (ms: number): number => Math.round(ms * TIMEOUT_SCALE);
+
+/** Puppeteer's default wait and navigation timeouts are 30 s; scale them like every other timeout. */
+export async function openPage(browser: Browser): Promise<Page> {
+	const page = await browser.newPage();
+	page.setDefaultTimeout(scaled(30_000));
+	page.setDefaultNavigationTimeout(scaled(30_000));
+	return page;
+}
+const CAPTURE_TIMEOUT_MS = scaled(10_000);
 
 export type E2EContext = {
 	baseUrl: string;
@@ -34,8 +48,8 @@ export async function pressMod(page: Page, key: string, extra: string[] = []): P
 }
 
 const WARM_UP_ROUTES = ["/chat/new", "/", "/activities"];
-const WARM_UP_TIMEOUT_MS = 180_000;
-const WARM_UP_FETCH_TIMEOUT_MS = 240_000;
+const WARM_UP_TIMEOUT_MS = scaled(180_000);
+const WARM_UP_FETCH_TIMEOUT_MS = scaled(240_000);
 
 // `next dev` compiles client chunks and API routes on first request; load each route once so tests run warm.
 // networkidle2, not networkidle0: the app keeps the /api/events SSE stream open.
@@ -57,7 +71,7 @@ export async function openSettingsGeneral(page: Page, timeout: number) {
 		await page.keyboard.down("Control");
 		await page.keyboard.press("Comma");
 		await page.keyboard.up("Control");
-		general = await page.waitForSelector(generalSelector, { timeout: 5000 }).catch(() => null);
+		general = await page.waitForSelector(generalSelector, { timeout: scaled(5000) }).catch(() => null);
 	}
 	if (!general) throw new Error("settings dialog (mod+,) with a General tab did not open");
 	await general.click();
@@ -88,7 +102,7 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 		}
 	}
 	for (const route of WARM_UP_ROUTES) {
-		const page = await browser.newPage();
+		const page = await openPage(browser);
 		try {
 			await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle2", timeout: WARM_UP_TIMEOUT_MS });
 			// The settings dialog fetches /api/keys, /api/custom-provider, ... on first open; a cold compile there made
@@ -294,7 +308,7 @@ export async function withEvidence(
 }
 
 export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
-	const page = await ctx.browser.newPage();
+	const page = await openPage(ctx.browser);
 	await page.setViewport({ width: 1280, height: 900 });
 	const problems: string[] = [];
 	const evidence = { console: [] as string[], httpErrors: [] as string[], jsErrors: [] as string[] };
@@ -354,7 +368,7 @@ export async function openSettingsFromSidebar(page: Page, timeout: number) {
 		// The Next dev indicator badge sits over the bottom-left entry, so a pointer click lands on it; focus + Enter does not.
 		await page.$eval(SETTINGS_ENTRY, (el) => (el as HTMLElement).focus());
 		await page.keyboard.press("Enter");
-		const dialog = await page.waitForSelector('[role="dialog"]', { timeout: 5000 }).catch(() => null);
+		const dialog = await page.waitForSelector('[role="dialog"]', { timeout: scaled(5000) }).catch(() => null);
 		if (dialog) return dialog;
 	}
 	throw new Error("settings dialog did not open from settings-entry");

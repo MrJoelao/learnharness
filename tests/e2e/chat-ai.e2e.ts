@@ -4,22 +4,22 @@ import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
 import type { ChatRecord } from "../../src/core/contracts/chat.ts";
-import { type E2EContext, MOD_KEY, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
+import { type E2EContext, MOD_KEY, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
-const UI_TIMEOUT = 30_000;
+const UI_TIMEOUT = scaled(30_000);
 // The first turn of a fresh instance compiles /chat/[id] and the chat routes on demand.
-const FIRST_TURN_TIMEOUT = 120_000;
+const FIRST_TURN_TIMEOUT = scaled(120_000);
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "ui", "test-provider-scripts", "e2e-chat.json");
 const COMPOSER = '[role="textbox"]';
 const STOP = 'button[aria-label="Stop"]';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-describe("e2e chat with the scripted provider", { timeout: 900_000 }, () => {
+describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, () => {
 	let ctx: E2EContext;
 
 	before(async () => {
 		ctx = await startContext("streaming", { testProviderScript: SCRIPT });
-	}, { timeout: 540_000 });
+	}, { timeout: scaled(540_000) });
 
 	after(async () => {
 		await ctx?.stop();

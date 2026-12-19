@@ -132,10 +132,12 @@ jobs:
             chromium: apt
           - os: macos-15
             label: macos-arm64
+            e2e_scale: 2
           - os: macos-15-intel
             label: macos-x64
             # Intel runners are the slowest: the full e2e suite alone takes ~35 min there.
             timeout: 75
+            e2e_scale: 3
     runs-on: ${{ matrix.os }}
     # Each e2e file boots its own next dev (~6 min on Linux, slower on macOS), plus install, Chrome and build.
     timeout-minutes: ${{ matrix.timeout || 45 }}
@@ -210,6 +212,8 @@ jobs:
           node scripts/ui/doctor.mjs
       # 5. UI e2e, including plugin loading (tests/e2e/plugin-launcher).
       - run: npm run test:e2e
+        env:
+          LH_E2E_TIMEOUT_SCALE: ${{ matrix.e2e_scale || 1 }}
       # A11y reports and failure evidence, uploaded on success and failure.
       - name: Upload UI artifacts
         if: always()

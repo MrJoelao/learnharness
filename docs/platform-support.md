@@ -36,4 +36,5 @@ Chrome for Testing publishes no linux-arm64 build, so `npm run ui:browser:setup`
 - Node >=26 (`engines`); CI pins `"26"`.
 - `curl` and `jq` are used by the lifecycle smoke; both ship on GitHub runners.
 - Each e2e file boots its own `next dev`: expect about 6 minutes on Linux, more on macOS. Job timeout is 45 minutes.
+- Slow runners scale every e2e timeout (waits, settle, navigation, test timeouts) through `LH_E2E_TIMEOUT_SCALE`, set per matrix leg in `ci.yml` (`e2e_scale`): 3 on macos-x64, 2 on macos-arm64, 1 on Linux.
 - One QA instance per checkout (the lock): the smoke stops its instance before e2e starts.

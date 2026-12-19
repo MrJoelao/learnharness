@@ -7,12 +7,12 @@ import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
 import { type VisualResult, captureStable, compareToBaseline, platformKey, prepareStablePage, visualEvidence, visualFailed } from "../../scripts/ui/visual.mjs";
-import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle, startContext } from "./harness.ts";
+import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle, startContext, scaled, openPage } from "./harness.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASELINE_DIR = path.join(ROOT, "tests", "e2e", "visual-baselines");
 const OUT_DIR = path.join(ROOT, "artifacts", "ui", "visual", RUN_ID);
-const UI_TIMEOUT = 90_000;
+const UI_TIMEOUT = scaled(90_000);
 const ENABLED = process.env.LH_VISUAL === "1";
 
 const THEMES = { light: "catppuccin-latte", dark: "default" } as const;
@@ -68,7 +68,7 @@ async function setTheme(ctx: E2EContext, theme: string): Promise<void> {
 	assert.ok(put.ok, `PUT appearance ${put.status} ${await put.text()}`);
 }
 
-describe("visual regression (LH_VISUAL=1)", { timeout: 900_000 }, () => {
+describe("visual regression (LH_VISUAL=1)", { timeout: scaled(900_000) }, () => {
 	let ctx: E2EContext;
 	const startedAt = new Date().toISOString();
 	const results: VisualResult[] = [];
@@ -76,7 +76,7 @@ describe("visual regression (LH_VISUAL=1)", { timeout: 900_000 }, () => {
 	before(async () => {
 		if (!ENABLED) return;
 		ctx = await startContext("demo");
-	}, { timeout: 540_000 });
+	}, { timeout: scaled(540_000) });
 
 	after(async () => {
 		await ctx?.stop();
@@ -90,9 +90,9 @@ describe("visual regression (LH_VISUAL=1)", { timeout: 900_000 }, () => {
 			for (const viewport of VIEWPORTS) {
 				for (const surface of SURFACES) {
 					console.log(`[visual] ${surface.name} ${theme} ${viewport.width}x${viewport.height}`);
-					const page = await ctx.browser.newPage();
+					const page = await openPage(ctx.browser);
 					try {
-						page.setDefaultNavigationTimeout(180_000);
+						page.setDefaultNavigationTimeout(scaled(180_000));
 						await page.setViewport({ width: viewport.width, height: viewport.height });
 						await prepareStablePage(page);
 						await surface.open(page, ctx);

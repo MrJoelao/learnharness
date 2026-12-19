@@ -7,9 +7,9 @@ import type { Page } from "puppeteer-core";
 import { type AxeViolation, AXE_IMPACTS, countByImpact, runAxe } from "../../scripts/ui/axe.mjs";
 import { assertMayUpdateBaseline, diffBaseline, entryKey, normalizeTarget, parseBaseline, renderSummary, serializeBaseline, toEntries } from "../../scripts/ui/a11y-baseline.mjs";
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
-import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
+import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
-const UI_TIMEOUT = process.env.CI ? 120_000 : 60_000;
+const UI_TIMEOUT = scaled(process.env.CI ? 120_000 : 60_000);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASELINE_PATH = path.join(ROOT, "tests", "e2e", "a11y-baseline.json");
 const UPDATE = process.env.LH_A11Y_UPDATE_BASELINE === "1";
@@ -85,7 +85,7 @@ async function setTheme(ctx: E2EContext, mode: Theme): Promise<void> {
 	assert.ok(res.ok, `PUT /api/settings/appearance failed: ${res.status}`);
 }
 
-describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
+describe("a11y gate (axe-core, baseline)", { timeout: scaled(1_800_000) }, () => {
 	const contexts: E2EContext[] = [];
 	const startedAt = new Date().toISOString();
 	const scans: Scan[] = [];
@@ -102,7 +102,7 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 		for (const s of surfaces) {
 			const scanOnce = () => withEvidence(ctx, `a11y: ${s.name} (${theme})`, async (page) => {
 				// Routes not in the harness warm-up (workspaces, chat/<id>) compile on first request in `next dev`.
-				page.setDefaultNavigationTimeout(180_000);
+				page.setDefaultNavigationTimeout(scaled(180_000));
 				await s.open(page, ctx);
 				await harnessSettle(page, UI_TIMEOUT);
 				// Lazy panels and the composer's client-only controls mount after network idle; let them settle.
@@ -143,7 +143,7 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 		}
 	}
 
-	it("scans demo surfaces in light and dark", { timeout: 1_200_000 }, async () => {
+	it("scans demo surfaces in light and dark", { timeout: scaled(1_200_000) }, async () => {
 		demo = await startContext("demo");
 		contexts.push(demo);
 		for (const theme of THEMES) await scanSurfaces(demo, DEMO_SURFACES, theme);
@@ -202,7 +202,7 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 	});
 
 	// One isolated instance per checkout: the demo instance is stopped at the end of the focus test.
-	it("scans the long-content scenario in light and dark", { timeout: 900_000 }, async () => {
+	it("scans the long-content scenario in light and dark", { timeout: scaled(900_000) }, async () => {
 		const long = await startContext("long-content");
 		contexts.push(long);
 		for (const theme of THEMES) await scanSurfaces(long, LONG_SURFACES, theme);

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
-import { type E2EContext, pressMod, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
+import { type E2EContext, pressMod, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
 // Conventions under test are the ones in docs/keyboard.md: custom Tab cycling over text fields, Esc closes the topmost layer,
 // "Mod" shortcuts (Meta on macOS, Control elsewhere). Shortcuts that do nothing observable in a plain browser (Mod+B, Mod+G) are not asserted.
-const UI_TIMEOUT = 30_000;
+const UI_TIMEOUT = scaled(30_000);
 const COMPOSER = '[role="textbox"]';
 
-describe("e2e keyboard conventions (demo profile)", { timeout: 600_000 }, () => {
+describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }, () => {
 	let ctx: E2EContext;
 	let chatId = "";
 
@@ -17,7 +17,7 @@ describe("e2e keyboard conventions (demo profile)", { timeout: 600_000 }, () => 
 		const { chats } = (await (await fetch(`${ctx.baseUrl}/api/chats`)).json()) as { chats: Array<{ id: string }> };
 		assert.ok(chats[0], "demo profile must contain a chat");
 		chatId = chats[0].id;
-	}, { timeout: 540_000 });
+	}, { timeout: scaled(540_000) });
 
 	after(async () => {
 		await ctx?.stop();
@@ -108,7 +108,7 @@ describe("e2e keyboard conventions (demo profile)", { timeout: 600_000 }, () => 
 
 	it("chat page: Tab enters the composer, Mod+F opens Find, F2 opens rename, Mod+N starts a new session", async () => {
 		await withEvidence(ctx, "keyboard: chat page", async (page) => {
-			await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: 120_000 });
+			await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: scaled(120_000) });
 			await page.waitForSelector('[data-testid="user-message"]', { timeout: UI_TIMEOUT });
 			await settle(page);
 			await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
