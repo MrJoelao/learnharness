@@ -35,3 +35,7 @@ xai-credentials.json*
 .claude/worktrees/
 .claude/settings.local.json
 .alone/
+
+# UI testing: screenshots/reports from `npm run ui:check`, agent-browser local state
+artifacts/
+.agent-browser/
