@@ -9,7 +9,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isolatedEnv } from "../isolated-env.mjs";
-import { seedProfile } from "./profiles.mjs";
+import { DEFAULT_SCENARIO, loadScenario, prepareScenario, readScenarioRecord } from "./scenario-registry.mjs";
 import { installBundles, planBundles, stageBundles } from "./local-plugins.mjs";
 import { SAMPLE_MODES, seedSampleModes } from "./sample-modes.mjs";
 
@@ -24,7 +24,7 @@ const STOP_GRACE_MS = 10_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * @typedef {{ port: number, url: string, scratch: string, pid: number, plugins: string[] }} Instance
+ * @typedef {{ port: number, url: string, scratch: string, pid: number, plugins: string[], scenario: string }} Instance
  */
 
 // ---- ports -----------------------------------------------------------------
@@ -396,11 +396,12 @@ export async function stopServerOf(scratch) {
  * wait until `GET /` answers. On any failure everything is cleaned up.
  * `signal` aborts the boot (then the same cleanup as a failed boot runs and the abort reason is thrown).
  * `plugins` are local bundle dirs (see local-plugins.mjs); they are checked before anything is created.
- * @param {{ profile?: import("./profiles.mjs").Profile, port?: number, sampleModes?: boolean, plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
+ * @param {{ scenario?: string, testProviderScript?: string, port?: number, sampleModes?: boolean, plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<Instance>}
  */
-export async function startInstance({ profile = "empty", port, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal } = {}) {
+export async function startInstance({ scenario: scenarioName = DEFAULT_SCENARIO, testProviderScript, port, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal } = {}) {
 	signal?.throwIfAborted();
+	const scenario = await loadScenario(scenarioName);
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
 	const lock = lockPath();
 	sweepStaleScratches();
@@ -419,7 +420,7 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 		throw error;
 	}
 	try {
-		return await boot({ scratch, lock, token, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal });
+		return await boot({ scratch, lock, token, scenario, testProviderScript, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal });
 	} catch (error) {
 		try {
 			await stopInstance(scratch);
@@ -437,7 +438,7 @@ function reservedPluginIds(sampleModes) {
 	return sampleModes ? [...core, ...SAMPLE_MODES] : core;
 }
 
-async function boot({ scratch, lock, token, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal }) {
+async function boot({ scratch, lock, token, scenario, testProviderScript, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	fs.mkdirSync(dataDir);
@@ -447,7 +448,7 @@ async function boot({ scratch, lock, token, profile, port, autoPort, sampleModes
 	const snapshot = readOrNull(nextEnv);
 	if (snapshot !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.orig"), snapshot);
 
-	await seedProfile(profile, dataDir);
+	const { env: scenarioEnv } = await prepareScenario(scenario, { scratch, dataDir, scriptOverride: testProviderScript });
 	if (sampleModes) seedSampleModes(ROOT, dataDir);
 	installBundles({ root: ROOT, scratch, dataDir, bundles });
 	signal?.throwIfAborted();
@@ -455,7 +456,7 @@ async function boot({ scratch, lock, token, profile, port, autoPort, sampleModes
 	// The port was free when picked; another launcher may bind it first. Retry on a new port (auto-picked only).
 	for (let attempt = 1; ; attempt++) {
 		try {
-			return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins });
+			return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins, scenarioEnv, scenario: scenario.name });
 		} catch (error) {
 			if (!autoPort || attempt >= 3 || signal?.aborted || !logTail(path.join(scratch, "server.log"), 200).includes("EADDRINUSE")) throw error;
 			await stopServerOf(scratch);
@@ -466,7 +467,7 @@ async function boot({ scratch, lock, token, profile, port, autoPort, sampleModes
 }
 
 /** Spawn `npm run dev` in its own process group on the scratch's data and wait for `GET /`. */
-async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins }) {
+async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins, scenarioEnv, scenario }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	const nextEnv = path.join(ROOT, "next-env.d.ts");
@@ -477,7 +478,7 @@ async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal,
 	// Loopback only: `npm run dev` passes -H localhost. detached = own process group, so stop reaches every worker.
 	const child = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
 		cwd: ROOT,
-		env: isolatedEnv({ dataDir, authFile }),
+		env: isolatedEnv({ dataDir, authFile, extra: scenarioEnv }),
 		detached: true,
 		stdio: ["ignore", log, log],
 	});
@@ -500,7 +501,7 @@ async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal,
 		const written = readOrNull(nextEnv);
 		if (written !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.ran"), written);
 	}
-	return { port, url, scratch, pid, plugins };
+	return { port, url, scratch, pid, plugins, scenario };
 }
 
 /**
@@ -533,7 +534,8 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 		await stopServerOf(scratch);
 		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles, stageDir });
 		await assertPortUsable(port);
-		return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
+		const recorded = readScenarioRecord(scratch);
+		return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id), scenarioEnv: recorded?.env ?? {}, scenario: recorded?.name ?? DEFAULT_SCENARIO });
 	} catch (error) {
 		await stopServerOf(scratch);
 		try {

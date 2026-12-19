@@ -4,7 +4,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
-import { seedProfile } from "../scripts/ui/profiles.mjs";
 import {
 	acquireLock,
 	assertOwnedScratch,
@@ -75,12 +74,6 @@ test("resolveScratch refuses dirs that are not lh-run.* children of the tmp dir"
 	} finally {
 		fs.rmSync(mine, { recursive: true, force: true });
 	}
-});
-
-test("seedProfile: empty is a no-op and demo seeds data", async () => {
-	await seedProfile("empty", tmp);
-	await seedProfile("demo", tmp);
-	assert.ok(fs.existsSync(path.join(tmp, "chats")));
 });
 
 test("assertOwnedScratch needs the lock's scratch, whether or not its pid is alive", () => {

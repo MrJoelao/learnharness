@@ -11,26 +11,56 @@ Single source for checking a UI change in a real browser on an isolated LearnHar
 - Optional: `npm run ui:browser:setup`. It reuses a detected Chrome and prints the `AGENT_BROWSER_EXECUTABLE_PATH` export. If no Chrome is found it runs `agent-browser install`, which downloads a browser into `~/.agent-browser`.
 - Linux only, when Chrome cannot start its sandbox (restricted unprivileged user namespaces): `export AGENT_BROWSER_ARGS=--no-sandbox`. `ui:check` already passes `--no-sandbox` on Linux.
 
-## Profiles
+## Scenarios
 
-`npm run ui:dev -- --profile <name>` (or `node scripts/ui/cli.mjs dev --profile <name>`) accepts:
+`npm run ui:dev -- --scenario <name>` (or `node scripts/ui/cli.mjs dev|start --scenario <name>`) picks the data and, for some, a scripted AI provider. `--profile <name>` is an alias. The scenario name is printed (`SCENARIO=`), added to `--json` as `scenario`, and recorded in `<scratch>/scenario.json`.
 
-- `empty` (default): fresh scratch data dir, no records.
-- `demo`: a fixed, synthetic dataset (`scripts/ui/demo-seed.ts`):
-  - chat "Learning about plants" with two messages (a user question and a short assistant answer);
-  - workspace "Plant study" (flashcards mode);
-  - topic "Plants";
-  - graph nodes "Sunlight" and "Photosynthesis", and one argument chain between them;
-  - one study interval.
+| Scenario | Data | Test provider |
+| --- | --- | --- |
+| `empty` (default) | none | no |
+| `demo` | chat "Learning about plants", workspace "Plant study", topic "Plants", two graph nodes and a chain | no |
+| `populated` | 40 chats of 12 messages, 120 graph nodes with chains, 12 topics, 5 workspaces | no |
+| `long-content` | huge messages and code lines, unbroken tokens, very long chat/topic/workspace titles and graph labels (overflow checks) | no |
+| `streaming` | demo data | slow progressive long markdown reply (about 60 tokens/s) |
+| `error` | none | first turn fails with `rate_limit`, the next answers "Recovered after the scripted error." |
 
-Both profiles use a scratch directory, an empty auth file and no provider keys. Agent turns (teaching, extraction, research, widget builds) cannot run. Layout, navigation, dialogs, empty states and local data can be checked.
+All scenarios use a scratch directory, an empty auth file and no provider keys. Without a test provider, agent turns cannot run. Scenarios with a test provider run turns against `lh-test/scripted` (see `docs/test-provider.md`); `--test-provider-script <file>` replaces their script. The launcher enables the provider only for those scenarios and writes the model slots into the scratch settings, never the real data dir; `LH_ENABLE_TEST_PROVIDER` and `LH_TEST_PROVIDER_SCRIPT` from the parent shell are stripped. `restart` keeps the scenario's env.
+
+Driving a turn over HTTP (new chat, send, read the stream):
+
+```sh
+C=$(curl -s -X POST $URL/api/chats -H 'content-type: application/json' -d '{"title":"t"}' | jq -r .id)
+curl -s -X POST $URL/api/chat -H 'content-type: application/json' -d "{\"chatId\":\"$C\",\"input\":{\"type\":\"text\",\"text\":\"hi\"}}"   # {"ok":true}, the turn runs in the background
+curl -sN $URL/api/chats/$C/stream    # SSE: message_update events grow the text, then message_end and [DONE]
+curl -s $URL/api/chats/$C            # final record; turnInFlight false when done
+```
+
+Script progress is per chat: each new chat starts the script over.
+
+### Adding a scenario
+
+Drop `scripts/ui/scenarios/<name>.mjs` (name = file name; discovery is a readdir, the launcher is not edited). Default export:
+
+```ts
+{
+  name: string; description: string;
+  seed?(ctx): void | Promise<void>;       // before boot: fill ctx.dataDir (use runSeedScript(file, ctx) with a tsx script in scripts/ui/seeds/ to write through the real stores)
+  env?(ctx): Record<string, string>;      // extra dev-server env (isolation and test-provider vars are refused)
+  testProvider?: { script: string | object };  // path (relative to scenarios/) or inline script; enables lh-test
+  setup?(ctx): void | Promise<void>;      // after boot
+  teardown?(ctx): void | Promise<void>;   // on stop, server still up, best effort
+}
+// ctx = { name, scratch, dataDir, env, log, baseUrl?, api? }; api = { get, post, put, del } limited to same-origin /api/*
+```
+
+The hook names and ctx fields follow the plugin harness scenarios (`setup`, `teardown`, `ctx.api`, `ctx.baseUrl`, `ctx.scratch`, `ctx.dataDir`). Modules are validated when loaded; `tests/ui-scenarios.test.ts` covers the shipped list.
 
 `--sample-modes` (on `dev` and `start`) adds four example study modes. Use it for Activities or plugin-view work.
 
 ## The loop
 
 1. Doctor: `npm run ui:doctor`.
-2. Start the instance in the foreground: `npm run ui:dev -- --profile demo`. Wait for the line `UI ready: http://localhost:PORT`. Keep this process running.
+2. Start the instance in the foreground: `npm run ui:dev -- --scenario demo`. Wait for the line `UI ready: http://localhost:PORT`. Keep this process running.
 3. Choose the browser:
    - If the T3 Code preview tools are available in the session, open the printed URL: `preview_status`, then `preview_open` (or `preview_navigate`), then `preview_snapshot`.
    - Otherwise use the local CLI: `npx --no-install agent-browser --session <name>`. Use a session name unique to this worktree or thread, for example `lh-<worktree>`. Run `agent-browser skills get core` first. For UX audits, also run `agent-browser skills get dogfood`.

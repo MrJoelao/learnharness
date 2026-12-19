@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { findChrome, isolatedEnv } from "../../scripts/isolated-env.mjs";
-import { type Profile, seedProfile } from "../../scripts/ui/profiles.mjs";
+import { loadScenario, prepareScenario } from "../../scripts/ui/scenario-registry.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const READY_TIMEOUT_MS = 240_000;
@@ -106,14 +106,15 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 	}
 }
 
-export async function startContext(profile: Profile = "empty"): Promise<E2EContext> {
+export async function startContext(scenarioName = "empty"): Promise<E2EContext> {
 	const chromePath = findChrome();
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-e2e-"));
 	const dataDir = path.join(tmp, "data");
 	const authFile = path.join(tmp, "auth.json");
 	fs.mkdirSync(dataDir);
 	fs.writeFileSync(authFile, "{}");
-	await seedProfile(profile, dataDir);
+	const scenario = await loadScenario(scenarioName);
+	const { env: scenarioEnv } = await prepareScenario(scenario, { scratch: tmp, dataDir });
 
 	const nextEnvPath = path.join(ROOT, "next-env.d.ts");
 	const nextEnvSnapshot = fs.existsSync(nextEnvPath) ? fs.readFileSync(nextEnvPath, "utf8") : null;
@@ -137,7 +138,7 @@ export async function startContext(profile: Profile = "empty"): Promise<E2EConte
 	let log = "";
 	const child: ChildProcess = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
 		cwd: ROOT,
-		env: isolatedEnv({ dataDir, authFile }),
+		env: isolatedEnv({ dataDir, authFile, extra: scenarioEnv }),
 		detached: true,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
