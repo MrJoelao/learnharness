@@ -16,3 +16,4 @@ export { collectPageIssues, findInAppErrors, describeInAppError, IN_APP_ERROR_TE
 export { runAxe } from "./axe.mjs";
 export { writeEvidence, redact, EVIDENCE_SCHEMA_VERSION } from "./evidence.mjs";
 export { captureStable, prepareStablePage, compareToBaseline, visualFailed, visualEvidence, platformKey, baselineStem } from "./visual.mjs";
+export { runLayoutChecks, findHorizontalOverflow, findClippedText, findOverlappingControls, findUnreachableControls, layoutKey, LAYOUT_KINDS } from "./layout-checks.mjs";

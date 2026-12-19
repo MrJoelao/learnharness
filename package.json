@@ -20,7 +20,7 @@
 		"build": "npm run plugins:build-core && npm run plugins:build-authoring && next build",
 		"start": "next start -H localhost",
 		"test": "node scripts/run-tests.mjs",
-		"test:e2e": "tsx --test --test-concurrency=1 --test-timeout=600000 tests/e2e/*.e2e.ts",
+		"test:e2e": "tsx --test --test-concurrency=1 --test-timeout=1800000 tests/e2e/*.e2e.ts",
 		"test:ui:plugin-launcher": "tsx --test --test-concurrency=1 --test-timeout=900000 tests/e2e/plugin-launcher.e2e.ts",
 		"test:ui:visual": "LH_VISUAL=1 tsx --test --test-concurrency=1 --test-timeout=900000 tests/e2e/visual.e2e.ts",
 		"test:ui:visual:update": "test -z \"$CI\" && LH_VISUAL=1 LH_VISUAL_UPDATE=1 tsx --test --test-concurrency=1 --test-timeout=900000 tests/e2e/visual.e2e.ts",
