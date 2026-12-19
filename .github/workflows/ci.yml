@@ -118,11 +118,28 @@ jobs:
       # Tests for the cross-platform verify and hook tooling.
       - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts tests/hooks-core.test.ts
 
-  e2e:
-    name: E2E smoke
-    runs-on: ubuntu-24.04
-    # Three e2e files, each starting its own next dev (~10 min locally, plus install and Chrome setup).
-    timeout-minutes: 30
+  qa-platforms:
+    name: QA (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: linux-x64
+          - os: ubuntu-24.04-arm
+            label: linux-arm64
+            # Chrome for Testing publishes no linux-arm64 build: use the distro Chromium (see docs/platform-support.md).
+            chromium: apt
+          - os: macos-15
+            label: macos-arm64
+          - os: macos-15-intel
+            label: macos-x64
+    runs-on: ${{ matrix.os }}
+    # Each e2e file boots its own next dev (~6 min on Linux, slower on macOS), plus install, Chrome and build.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -132,21 +149,77 @@ jobs:
         with:
           node-version: "26"
           cache: npm
+      # 1. Setup and doctor
       - run: npm ci
       - run: npm run plugins:setup
-      - run: npm run test:e2e
+      - name: Browser (distro Chromium, linux-arm64 only)
+        if: matrix.chromium == 'apt'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y chromium || sudo apt-get install -y chromium-browser
+          for c in /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
+            if [ -x "$c" ]; then echo "CHROME_PATH=$c" >> "$GITHUB_ENV"; break; fi
+          done
+      - name: Browser (project-local Chrome for Testing)
+        if: matrix.chromium != 'apt'
+        run: npm run ui:browser:setup
+      - name: Doctor
+        run: npm run ui:doctor
+      # 2. Build and typecheck
+      - run: npm run typecheck
         env:
-          CHROME_PATH: /usr/bin/google-chrome
+          NODE_OPTIONS: --max-old-space-size=6144
+      # next build type-checks the whole app; macOS ran out of the default ~2 GB heap (0.8.4 release).
+      - name: Build
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+      # 3. Unit tests (QA area)
+      - name: Unit tests (QA tooling)
+        run: node scripts/run-tests.mjs tests/ui-*.test.ts tests/provider-test-provider.test.ts
+      # 4. Lifecycle: start, serve, one scripted chat turn, stop, no lock left.
+      - name: Lifecycle smoke
+        run: |
+          set -euo pipefail
+          out=$(node scripts/ui/cli.mjs start --scenario streaming --json | tail -n 1)
+          URL=$(jq -r .url <<<"$out")
+          SCRATCH=$(jq -r .scratch <<<"$out")
+          trap 'node scripts/ui/cli.mjs stop "$SCRATCH" --force || true' EXIT
+          curl -fsS "$URL/" -o /dev/null
+          C=$(curl -fsS -X POST "$URL/api/chats" -H 'content-type: application/json' -d '{"title":"t"}' | jq -r .id)
+          curl -fsS -X POST "$URL/api/chat" -H 'content-type: application/json' \
+            -d "{\"chatId\":\"$C\",\"input\":{\"type\":\"text\",\"text\":\"hi\"}}" >/dev/null
+          # The turn starts asynchronously: wait for the assistant reply, then for the turn to settle.
+          text=""
+          for _ in $(seq 1 120); do
+            chat=$(curl -fsS "$URL/api/chats/$C")
+            inflight=$(jq -r .turnInFlight <<<"$chat")
+            text=$(jq -r '[.messages[] | select(.role=="assistant") | .content] | last // [] | map(select(.type=="text") | .text) | join("")' <<<"$chat")
+            if [ "$inflight" = "false" ] && [ -n "$text" ]; then break; fi
+            sleep 1
+          done
+          err=$(jq -r '.turnError // empty' <<<"$chat")
+          [ -z "$err" ] || { echo "turn error: $err"; exit 1; }
+          [ -n "$text" ] || { echo "no assistant text after 120s"; exit 1; }
+          echo "assistant text: ${text:0:80}"
+          trap - EXIT
+          node scripts/ui/cli.mjs stop "$SCRATCH"
+          [ ! -e "$SCRATCH" ] || { echo "scratch still present: $SCRATCH"; exit 1; }
+          node scripts/ui/doctor.mjs
+      # 5. UI e2e, including plugin loading (tests/e2e/plugin-launcher).
+      - run: npm run test:e2e
       # A11y reports and failure evidence, uploaded on success and failure.
       - name: Upload UI artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ui-artifacts
+          name: ui-artifacts-${{ matrix.label }}
           path: artifacts/ui/
           retention-days: 7
           if-no-files-found: ignore
-      - run: python3 -B -m unittest discover -s tests/skills -v
+      - name: Skill tests
+        if: matrix.label == 'linux-x64'
+        run: python3 -B -m unittest discover -s tests/skills -v
 
   standalone:
     name: Standalone (${{ matrix.platform }})

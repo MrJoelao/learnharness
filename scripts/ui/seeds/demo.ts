@@ -1,12 +1,12 @@
 import { mock } from "node:test";
 
 mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
-const { chatStore } = await import("../../src/store/chats.ts");
-const { graphStore } = await import("../../src/store/graph.ts");
-const { workspaceStore } = await import("../../src/store/workspaces.ts");
-const { topicOrganizationStore } = await import("../../src/store/topic-organization.ts");
-const { studyStore } = await import("../../src/store/study.ts");
-const { parseWorkspaceId } = await import("../../src/core/workspaces.ts");
+const { chatStore } = await import("../../../src/store/chats.ts");
+const { graphStore } = await import("../../../src/store/graph.ts");
+const { workspaceStore } = await import("../../../src/store/workspaces.ts");
+const { topicOrganizationStore } = await import("../../../src/store/topic-organization.ts");
+const { studyStore } = await import("../../../src/store/study.ts");
+const { parseWorkspaceId } = await import("../../../src/core/workspaces.ts");
 
 const date = "2026-01-01T00:00:00.000Z";
 const chat = chatStore.createChat("Learning about plants");

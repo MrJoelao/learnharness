@@ -9,7 +9,7 @@ Tests prove contracts; they do not prove the screen works. After a UI change, st
 
 Paths below are relative to the repo root. The instance lifecycle lives in `scripts/ui/` (`cli.mjs`); the browser driver is `scripts/ui/check.mjs` (`npm run ui:check`).
 
-For the full UI-QA workflow (profiles, browser choice, a11y and E2E evidence), use the `ui-review` skill and `docs/agent-ui-testing.md`. This skill covers starting and stopping instances.
+For the full UI-QA workflow (scenarios, browser choice, a11y and E2E evidence), use the `ui-review` skill and `docs/agent-ui-testing.md`. This skill covers starting and stopping instances.
 
 ## Rules
 
@@ -31,7 +31,7 @@ npm run plugins:setup     # fresh checkout, or after plugin API/lockfile changes
 ## Start
 
 ```sh
-node scripts/ui/cli.mjs start                 # empty profile, detached
+node scripts/ui/cli.mjs start                 # empty scenario, detached; --scenario demo|populated|long-content|streaming|error (--profile is an alias)
 node scripts/ui/cli.mjs start --sample-modes  # + four example study modes
 node scripts/ui/cli.mjs start --port 3110     # fixed port
 ```
@@ -55,7 +55,7 @@ The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TE
 For an interactive foreground instance (stays up until Ctrl-C, prints `UI ready: http://localhost:PORT`):
 
 ```sh
-node scripts/ui/cli.mjs dev [--profile empty|demo] [--port N] [--sample-modes]
+node scripts/ui/cli.mjs dev [--scenario NAME] [--test-provider-script FILE] [--port N] [--sample-modes]
 ```
 
 To do it by hand, the equivalent is:

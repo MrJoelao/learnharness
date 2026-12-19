@@ -1,20 +1,24 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
-import { seedProfile } from "../scripts/ui/profiles.mjs";
 import {
 	acquireLock,
 	assertOwnedScratch,
 	assertPortUsable,
+	assertStoppable,
+	isLockOwnerAlive,
 	pickFreePort,
+	processStartId,
 	readLock,
 	releaseLock,
 	resolveScratch,
 	shouldRestoreNextEnv,
+	stopGroup,
 	stopInstance,
+	sweepStaleScratches,
 } from "../scripts/ui/instance.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ui-instance-test-"));
@@ -54,7 +58,7 @@ test("shouldRestoreNextEnv restores only what our run wrote", () => {
 	const snapshot = "orig";
 	assert.equal(shouldRestoreNextEnv({ snapshot, written: "ours", current: "ours" }), true);
 	assert.equal(shouldRestoreNextEnv({ snapshot, written: "ours", current: "someone else" }), false);
-	assert.equal(shouldRestoreNextEnv({ snapshot, written: null, current: "changed" }), true);
+	assert.equal(shouldRestoreNextEnv({ snapshot, written: null, current: "changed" }), false);
 	assert.equal(shouldRestoreNextEnv({ snapshot, written: "ours", current: snapshot }), false);
 	assert.equal(shouldRestoreNextEnv({ snapshot: null, written: "ours", current: "ours" }), false);
 	assert.equal(shouldRestoreNextEnv({ snapshot, written: "ours", current: null }), false);
@@ -72,14 +76,8 @@ test("resolveScratch refuses dirs that are not lh-run.* children of the tmp dir"
 	}
 });
 
-test("seedProfile: empty is a no-op and demo seeds data", async () => {
-	await seedProfile("empty", tmp);
-	await seedProfile("demo", tmp);
-	assert.ok(fs.existsSync(path.join(tmp, "chats")));
-});
-
 test("assertOwnedScratch needs the lock's scratch, whether or not its pid is alive", () => {
-	const lock = { pid: 9, scratch: "/x/lh-run.a", port: 3105 };
+	const lock = { version: 2, token: "t", createdAt: 0, state: "ready" as const, pid: 9, owner: { pid: 9, start: null }, scratch: "/x/lh-run.a", port: 3105 };
 	assertOwnedScratch("/x/lh-run.a", lock);
 	assert.throws(() => assertOwnedScratch("/x/lh-run.b", lock), /not the instance recorded/);
 	assert.throws(() => assertOwnedScratch("/x/lh-run.a", null), /not the instance recorded/);
@@ -91,4 +89,130 @@ test("stopInstance cleans up a scratch whose server pid is dead, without signall
 	fs.writeFileSync(path.join(scratch, "server.pid"), String(dead));
 	await stopInstance(scratch);
 	assert.equal(fs.existsSync(scratch), false);
+});
+
+const INSTANCE = path.resolve("scripts/ui/instance.mjs");
+
+/** Children call acquireLock at the same instant (busy-wait on a shared deadline); winners hold on so their lock stays live. */
+async function race(file: string, count = 6): Promise<string[]> {
+	const go = Date.now() + 1500;
+	const script = `
+		const { acquireLock } = await import(${JSON.stringify(INSTANCE)});
+		while (Date.now() < ${go}) {}
+		try { acquireLock(${JSON.stringify(file)}, { pid: process.pid, scratch: "/s" + process.pid, port: null }); console.log("won"); await new Promise((r) => setTimeout(r, 2500)); }
+		catch (e) { console.log("lost"); }`;
+	const outcomes = await Promise.all(
+		Array.from({ length: count }, () =>
+			new Promise<string>((resolve) => {
+				const child = spawn(process.execPath, ["--input-type=module", "-e", script]);
+				let out = "";
+				child.stdout.on("data", (d) => (out += d));
+				child.on("close", () => resolve(out.trim()));
+			}),
+		),
+	);
+	return outcomes;
+}
+
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid as number;
+
+test("concurrent acquire: exactly one of N processes wins", async () => {
+	const file = path.join(tmp, "race-fresh.json");
+	const outcomes = await race(file);
+	assert.equal(outcomes.filter((o) => o === "won").length, 1, outcomes.join(","));
+	assert.equal(outcomes.filter((o) => o === "lost").length, outcomes.length - 1);
+});
+
+test("stale takeover race: exactly one of N processes replaces a dead holder's lock", async () => {
+	const file = path.join(tmp, "race-stale.json");
+	const dead = deadPid();
+	fs.writeFileSync(file, JSON.stringify({ version: 2, token: "old", createdAt: 1, pid: dead, owner: { pid: dead, start: "1" }, state: "ready", scratch: "/old", port: 3105 }));
+	const outcomes = await race(file);
+	assert.equal(outcomes.filter((o) => o === "won").length, 1, outcomes.join(","));
+	assert.notEqual(readLock(file)?.token, "old");
+});
+
+test("a corrupt lock file is never treated as free; legacy v1 locks still parse", () => {
+	const file = path.join(tmp, "corrupt.json");
+	fs.writeFileSync(file, '{"version":2,"tok');
+	assert.equal(readLock(file)?.corrupt, true);
+	assert.throws(() => acquireLock(file, { pid: process.pid, scratch: "/a", port: null }), /unreadable/);
+	assert.equal(fs.readFileSync(file, "utf8"), '{"version":2,"tok');
+
+	const legacy = path.join(tmp, "legacy.json");
+	fs.writeFileSync(legacy, JSON.stringify({ pid: process.pid, scratch: "/v1", port: 3105, restarting: true }));
+	const lock = readLock(legacy);
+	assert.equal(lock?.version, 1);
+	assert.equal(lock?.state, "restarting");
+	assert.equal(isLockOwnerAlive(lock), true);
+});
+
+test("pid identity mismatch counts as dead and stopGroup does not signal that pid", async () => {
+	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+	child.unref();
+	const pid = child.pid as number;
+	try {
+		const start = processStartId(pid);
+		assert.ok(start);
+		const lock = { version: 2, token: "t", createdAt: 0, pid, owner: { pid, start }, state: "ready" as const, scratch: "/s", port: 1 };
+		assert.equal(isLockOwnerAlive(lock), true);
+		assert.equal(isLockOwnerAlive({ ...lock, owner: { pid, start: "not-the-start" } }), false);
+		await stopGroup(pid, "not-the-start");
+		process.kill(pid, 0);
+		await stopGroup(pid, start);
+		assert.throws(() => process.kill(pid, 0));
+	} finally {
+		try {
+			process.kill(-pid, "SIGKILL");
+		} catch {
+			/* already gone */
+		}
+	}
+});
+
+test("stop is refused while another live process holds state=restarting, unless forced", () => {
+	const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "ignore" });
+	const pid = holder.pid as number;
+	try {
+		const scratch = "/x/lh-run.r";
+		const lock = { version: 2, token: "t", createdAt: 0, pid, owner: { pid, start: processStartId(pid) }, state: "restarting" as const, scratch, port: 1 };
+		assert.throws(() => assertStoppable(lock, scratch), (e: Error & { exitCode?: number }) => /restarting/.test(e.message) && e.exitCode === 2);
+		assertStoppable(lock, scratch, { force: true });
+		assertStoppable({ ...lock, state: "ready" }, scratch);
+		assertStoppable({ ...lock, owner: { pid, start: "other" } }, scratch);
+	} finally {
+		holder.kill();
+	}
+});
+
+test("sweeper removes only this checkout's dead scratches", () => {
+	const root = fs.mkdtempSync(path.join(tmp, "sweep-"));
+	const gitDir = path.join(root, "git");
+	fs.mkdirSync(gitDir);
+	const make = (name: string, marker: object | null, extra: string[] = []) => {
+		const dir = path.join(root, `lh-run.${name}`);
+		fs.mkdirSync(dir);
+		if (marker) fs.writeFileSync(path.join(dir, "lh-owner.json"), JSON.stringify(marker));
+		for (const f of extra) fs.writeFileSync(path.join(dir, f), "");
+		return dir;
+	};
+	const dead = deadPid();
+	const mine = make("dead", { gitDir, pid: dead, start: "1" });
+	const live = make("live", { gitDir, pid: process.pid, start: processStartId(process.pid) });
+	const other = make("other", { gitDir: "/elsewhere/.git", pid: dead, start: "1" });
+	const bare = make("bare", null);
+	const kept = make("kept", { gitDir, pid: dead, start: "1" }, ["kept"]);
+	assert.deepEqual(sweepStaleScratches({ gitDir, tmp: root }), [mine]);
+	for (const dir of [live, other, bare, kept]) assert.ok(fs.existsSync(dir), dir);
+	assert.equal(fs.existsSync(mine), false);
+});
+
+test("acquireLock writes a v2 record with token, owner identity and booting state", () => {
+	const file = path.join(tmp, "v2.json");
+	const lock = acquireLock(file, { pid: process.pid, scratch: "/v2", port: 3105 });
+	assert.equal(lock.version, 2);
+	assert.match(lock.token, /^[0-9a-f-]{36}$/);
+	assert.equal(lock.state, "booting");
+	assert.equal(lock.owner.start, processStartId(process.pid));
+	assert.equal(readLock(file)?.token, lock.token);
 });

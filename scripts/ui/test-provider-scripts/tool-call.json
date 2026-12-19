@@ -1,0 +1,6 @@
+{
+  "steps": [
+    { "kind": "toolCall", "name": "ls", "arguments": { "path": "." }, "text": "Listing the folder. " },
+    { "kind": "text", "content": "The listing is above." }
+  ]
+}
