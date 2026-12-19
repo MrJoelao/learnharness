@@ -176,6 +176,8 @@ export async function startContext(scenarioName = "empty", options: { testProvid
 		browser = await puppeteer.launch({
 			executablePath: chromePath,
 			headless: true,
+			// Puppeteer's CDP default (180 s) is unscaled: on slow runners it fired before the scaled waits.
+			protocolTimeout: scaled(180_000),
 			args: [...(needsNoSandbox() ? ["--no-sandbox"] : []), "--disable-gpu"],
 		});
 		// Best-effort: a slow cold compile must not abort the run, the tests surface real problems with their own waits.
