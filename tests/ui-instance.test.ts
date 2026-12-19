@@ -8,6 +8,7 @@ import {
 	acquireLock,
 	assertOwnedScratch,
 	assertPortUsable,
+	assertRestartable,
 	assertStoppable,
 	isLockOwnerAlive,
 	pickFreePort,
@@ -19,6 +20,7 @@ import {
 	stopGroup,
 	stopInstance,
 	sweepStaleScratches,
+	startInstance,
 } from "../scripts/ui/instance.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ui-instance-test-"));
@@ -180,6 +182,8 @@ test("stop is refused while another live process holds state=restarting, unless 
 		assertStoppable(lock, scratch, { force: true });
 		assertStoppable({ ...lock, state: "ready" }, scratch);
 		assertStoppable({ ...lock, owner: { pid, start: "other" } }, scratch);
+		for (const state of ["booting", "restarting", "stopping"] as const) assert.throws(() => assertRestartable({ ...lock, state }, scratch), new RegExp(state));
+		assertRestartable({ ...lock, state: "ready" }, scratch);
 	} finally {
 		holder.kill();
 	}
@@ -202,9 +206,21 @@ test("sweeper removes only this checkout's dead scratches", () => {
 	const other = make("other", { gitDir: "/elsewhere/.git", pid: dead, start: "1" });
 	const bare = make("bare", null);
 	const kept = make("kept", { gitDir, pid: dead, start: "1" }, ["kept"]);
-	assert.deepEqual(sweepStaleScratches({ gitDir, tmp: root }), [mine]);
+	const restartedOk = make("restarted-ok", { gitDir, pid: dead, start: "1" });
+	assert.deepEqual(sweepStaleScratches({ gitDir, tmp: root }).sort(), [mine, restartedOk].sort());
 	for (const dir of [live, other, bare, kept]) assert.ok(fs.existsSync(dir), dir);
 	assert.equal(fs.existsSync(mine), false);
+	assert.equal(fs.existsSync(restartedOk), false);
+});
+
+test("releaseLock with a token never removes a fresh lock of another start", () => {
+	const file = path.join(tmp, "token.json");
+	const old = acquireLock(file, { pid: 111, scratch: "/same", port: 1 }, () => true);
+	const fresh = acquireLock(file, { pid: 222, scratch: "/same", port: 2 }, () => false);
+	releaseLock(file, "/same", old.token);
+	assert.equal(readLock(file)?.token, fresh.token);
+	releaseLock(file, "/same", fresh.token);
+	assert.equal(readLock(file), null);
 });
 
 test("acquireLock writes a v2 record with token, owner identity and booting state", () => {
@@ -215,4 +231,8 @@ test("acquireLock writes a v2 record with token, owner identity and booting stat
 	assert.equal(lock.state, "booting");
 	assert.equal(lock.owner.start, processStartId(process.pid));
 	assert.equal(readLock(file)?.token, lock.token);
+});
+
+test("startInstance rejects unknown options such as the legacy profile", async () => {
+	await assert.rejects(() => startInstance({ profile: "demo" } as never), /unknown startInstance option.*profile.*scenario/);
 });

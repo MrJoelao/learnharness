@@ -15,7 +15,7 @@ Every leg runs, in order:
 2. Build and typecheck: `npm run typecheck`, `npm run build` (4 GB heap; macOS ran out of the default).
 3. Unit tests: `tests/ui-*.test.ts` and `tests/provider-test-provider.test.ts`.
 4. Lifecycle smoke: start a `streaming` instance, fetch `/`, run one chat turn over HTTP, assert non-empty assistant text and no turn error, stop it, assert the scratch is gone and `ui:doctor` reports no lock.
-5. UI e2e: `npm run test:e2e` (smoke, flows, a11y and the plugin launcher, which covers plugin loading). `artifacts/ui/` is uploaded as `ui-artifacts-<label>`.
+5. UI e2e: `npm run test:e2e` (smoke, flows, a11y, plugin-launcher which covers plugin loading, chat-ai, keyboard and layout; visual no-ops unless `LH_VISUAL=1`). `artifacts/ui/` is uploaded as `ui-artifacts-<label>`.
 
 The Python skill tests run on linux-x64 only.
 

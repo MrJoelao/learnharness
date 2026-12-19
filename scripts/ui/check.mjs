@@ -23,6 +23,7 @@ import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { randomBytes } from "node:crypto";
 import { findChrome } from "../isolated-env.mjs";
+import { needsNoSandbox } from "./chrome.mjs";
 import { buildEvidence, scratchName, writeEvidence } from "./evidence.mjs";
 import { ROOT, lockPath, readLock } from "./instance.mjs";
 import { readScenarioRecord } from "./scenario-registry.mjs";
@@ -152,7 +153,7 @@ async function main() {
 		executablePath,
 		headless: true,
 		// Same as tests/e2e/harness.ts: unprivileged-userns-restricted Linux hosts cannot sandbox Chrome.
-		args: ["--no-first-run", "--no-default-browser-check", ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+		args: ["--no-first-run", "--no-default-browser-check", ...(needsNoSandbox() ? ["--no-sandbox"] : [])],
 	});
 	const report = [];
 	let failed = false;

@@ -115,7 +115,7 @@ function printReady(instance, plugins, json) {
 async function dev(args) {
 	const options = parseStartOptions(args);
 	const trap = trapSignals();
-	const instance = await startInstance({ ...options, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const instance = await startInstance({ scenario: options.scenario, testProviderScript: options.testProviderScript, port: options.port, sampleModes: options.sampleModes, plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
 	let stopping = false;
 	const shutdown = async (code) => {
 		if (stopping) return;
@@ -159,7 +159,7 @@ function printHuman(instance, plugins) {
 async function start(args) {
 	const options = parseStartOptions(args);
 	const trap = trapSignals();
-	const instance = await startInstance({ ...options, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const instance = await startInstance({ scenario: options.scenario, testProviderScript: options.testProviderScript, port: options.port, sampleModes: options.sampleModes, plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
 	const plugins = await prepareInstance(instance, options, trap, { kept: false, cleanup: fullCleanup(instance) });
 	if (options.json) printReady(instance, plugins, true);
 	else printHuman(instance, plugins);

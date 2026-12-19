@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import puppeteer from "puppeteer-core";
 import { findChrome } from "../../scripts/isolated-env.mjs";
+import { needsNoSandbox } from "../../scripts/ui/chrome.mjs";
 
 const run = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -60,7 +61,7 @@ describe("e2e plugin launcher", { timeout: 900_000 }, () => {
 		assert.equal(plugin.status, "active");
 		assert.equal(plugin.workspaces.length, 1);
 
-		const browser = await puppeteer.launch({ executablePath: findChrome(), args: ["--no-sandbox"], headless: true });
+		const browser = await puppeteer.launch({ executablePath: findChrome(), args: needsNoSandbox() ? ["--no-sandbox"] : [], headless: true });
 		try {
 			const page = await browser.newPage();
 			await page.goto(workspace.url, { waitUntil: "networkidle2", timeout: UI_TIMEOUT });

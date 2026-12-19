@@ -19,7 +19,7 @@ Platforms: Linux is verified; macOS and Linux arm64 are pending CI. See [`platfo
    `node scripts/ui/cli.mjs start --scenario <name> --json` (stdout ends with `{"url","port","scratch","pid","scenario",...}`). Keep `scratch`. For a foreground instance use `npm run ui:dev -- --scenario <name>` and wait for `UI ready: <url>`.
 4. Navigate and reproduce, with the first browser available:
    - T3 browser preview tools: `preview_status`, `preview_open` or `preview_navigate`, `preview_snapshot`. Close tabs you opened.
-   - agent-browser from a terminal: `npm run ui:browser -- open <url>`, `snapshot -i`, `screenshot artifacts/ui/<name>.png`, `close` ([`agent-browser.md`](agent-browser.md)). Use your own `--session`.
+   - agent-browser from a terminal: `npm run ui:browser -- open <url>`, `snapshot -i`, `screenshot artifacts/ui/<name>.png`, `close` ([`agent-browser.md`](agent-browser.md)). The wrapper assigns one session per instance; do not pass `--session` (it is refused).
    - Puppeteer for automated tests (`npm run ui:check`, `tests/e2e/`).
 5. Capture initial evidence (screenshot or `ui:check` output) before editing.
 6. Edit the code. `app/`, `components/` and `src/` hot-reload; plugin code does not (`restart <scratch> --plugin DIR`).
@@ -122,7 +122,7 @@ The plugin harness and other external consumers import `scripts/ui/qa-kit.mjs` a
 
 ## Parallel use and lifecycle
 
-- One instance per checkout; a second `ui:dev` is refused by the lock. Separate git worktrees get separate ports. Give each browser session its own `--session` name.
+- One instance per checkout; a second `ui:dev` is refused by the lock. Separate git worktrees get separate ports. Each instance gets its own browser session from the wrapper; never pass `--session`.
 - The lock (`lh-ui-instance.json` in the git dir) is a v2 record: `token`, `createdAt`, `pid`/`owner` (pid plus process start id, so a reused pid is not mistaken for a live owner), `state` (`booting`, `ready`, `restarting`, `stopping`), `scratch`, `port`. Acquire and stale takeover run under a `mkdir` mutex; updates are write-temp-then-rename; an unparseable lock is never treated as free. `ui:doctor` shows state, token prefix and owner liveness.
 - `stop` is refused (exit 2) while another live process holds the lock in `booting` or `restarting`; `stop SCRATCH --force` overrides.
 - Every scratch has an `lh-owner.json` marker. On start, scratches of this checkout whose creator and server are dead are swept; other checkouts, live owners and `kept` (restarted) scratches are never touched.

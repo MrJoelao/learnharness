@@ -31,7 +31,7 @@ To add a platform: run `npm run test:ui:visual:update` on it and commit the new 
 
 ## CI
 
-Add an optional job that sets `LH_VISUAL=1` and runs `npm run test:ui:visual` on the platform whose baselines are committed (linux-x64). Other platforms report `missing-baseline` and stay green. Never run the update script in CI. Upload `artifacts/ui/visual/` on failure to see `actual.png` and `diff.png`.
+CI does not run the visual comparison today; it is opt-in. To add it, create an optional job that sets `LH_VISUAL=1` and runs `npm run test:ui:visual` on the platform whose baselines are committed (linux-x64). Other platforms report `missing-baseline` and stay green. Never run the update script in CI. Upload `artifacts/ui/visual/` on failure to see `actual.png` and `diff.png`.
 
 ## Sharing with the plugin repo
 

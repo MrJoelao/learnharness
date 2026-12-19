@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { findChrome } from "../../scripts/isolated-env.mjs";
+import { needsNoSandbox } from "../../scripts/ui/chrome.mjs";
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
 import { readScenarioRecord, runScenarioHook } from "../../scripts/ui/scenario-registry.mjs";
 import { copyServerEvidence, startInstance, stopInstance, writeFailureReport } from "../../scripts/ui/instance.mjs";
@@ -148,7 +149,7 @@ export async function startContext(scenarioName = "empty", options: { testProvid
 		browser = await puppeteer.launch({
 			executablePath: chromePath,
 			headless: true,
-			args: ["--no-sandbox", "--disable-gpu"],
+			args: [...(needsNoSandbox() ? ["--no-sandbox"] : []), "--disable-gpu"],
 		});
 		await warmUp(browser, baseUrl);
 	} catch (error) {

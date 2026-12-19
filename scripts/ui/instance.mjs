@@ -20,6 +20,7 @@ export const FIRST_PORT = 3105;
 export const SCRATCH_PREFIX = "lh-run.";
 const LOCK_NAME = "lh-ui-instance.json";
 const KEPT = "kept";
+const START_OPTIONS = new Set(["scenario", "testProviderScript", "port", "sampleModes", "plugins", "readyTimeoutMs", "signal", "onBootFailure"]);
 const STOP_GRACE_MS = 10_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -258,10 +259,12 @@ export function updateLock(file, token, patch) {
 	return next;
 }
 
-/** Release only a lock that still belongs to `scratch`. */
-export function releaseLock(file, scratch) {
-	const lock = readLock(file);
-	if (lock && !lock.corrupt && lock.scratch === scratch) fs.rmSync(file, { force: true });
+/** Release only the lock this caller owns: matched by `token` when given, else by `scratch`. Runs inside the mutex so a fresh lock is never removed. */
+export function releaseLock(file, scratch, token) {
+	withMutex(file, () => {
+		const lock = readLock(file);
+		if (lock && !lock.corrupt && (token ? lock.token === token : lock.scratch === scratch)) fs.rmSync(file, { force: true });
+	});
 }
 
 /** Does the lock record exactly this resolved scratch? @param {LockRecord | null} lock @param {string} scratch */
@@ -286,6 +289,13 @@ export function assertStoppable(lock, scratch, { force = false } = {}) {
 	if (force || !lockOwnsScratch(lock, scratch) || !lock) return;
 	if ((lock.state === "booting" || lock.state === "restarting") && isLockOwnerAlive(lock) && lock.owner.pid !== process.pid) {
 		throw Object.assign(new Error(`${scratch} is ${lock.state} (pid ${lock.owner.pid}); wait for it to finish or pass --force`), { exitCode: 2 });
+	}
+}
+
+/** Refuse to restart an instance another live process is booting, restarting or stopping. @param {LockRecord} lock @param {string} scratch */
+export function assertRestartable(lock, scratch) {
+	if ((lock.state === "booting" || lock.state === "restarting" || lock.state === "stopping") && isLockOwnerAlive(lock) && lock.owner.pid !== process.pid) {
+		throw new Error(`${scratch} is ${lock.state} (pid ${lock.owner.pid}); wait for it to finish`);
 	}
 }
 
@@ -401,7 +411,11 @@ export async function stopServerOf(scratch) {
  * @param {{ scenario?: string, testProviderScript?: string, port?: number, sampleModes?: boolean, plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal, onBootFailure?: (scratch: string, error: any) => void }} [options]
  * @returns {Promise<Instance>}
  */
-export async function startInstance({ scenario: scenarioName = DEFAULT_SCENARIO, testProviderScript, port, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal, onBootFailure } = {}) {
+export async function startInstance(options = {}) {
+	const unknown = Object.keys(options).filter((key) => !START_OPTIONS.has(key));
+	if (unknown.length) throw new Error(`unknown startInstance option(s): ${unknown.join(", ")}${unknown.includes("profile") ? " ('profile' was renamed to 'scenario')" : ""}`);
+	const { scenario: scenarioName = DEFAULT_SCENARIO, testProviderScript, port: requestedPort, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal, onBootFailure } = options;
+	let port = requestedPort;
 	signal?.throwIfAborted();
 	const scenario = await loadScenario(scenarioName);
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
@@ -527,9 +541,7 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 	const record = readLock(lock);
 	assertOwnedScratch(scratch, record);
 	if (!record || !lockOwnsScratch(record, scratch)) throw new Error(`cannot restart ${scratch}: this checkout's lock no longer records it; stop it instead`);
-	if ((record.state === "booting" || record.state === "restarting") && isLockOwnerAlive(record) && record.owner.pid !== process.pid) {
-		throw new Error(`${scratch} is ${record.state} (pid ${record.owner.pid}); wait for it to finish`);
-	}
+	assertRestartable(record, scratch);
 	const { port, token } = record;
 	if (!port) throw new Error(`no port recorded for ${scratch}`);
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(fs.existsSync(path.join(scratch, "data", "plugins", SAMPLE_MODES[0]))) });
@@ -542,7 +554,9 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles, stageDir });
 		await assertPortUsable(port);
 		const recorded = readScenarioRecord(scratch);
-		return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id), scenarioEnv: recorded?.env ?? {}, scenario: recorded?.name ?? DEFAULT_SCENARIO });
+		const instance = await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id), scenarioEnv: recorded?.env ?? {}, scenario: recorded?.name ?? DEFAULT_SCENARIO });
+		fs.rmSync(path.join(scratch, KEPT), { force: true });
+		return instance;
 	} catch (error) {
 		await stopServerOf(scratch);
 		try {
@@ -707,6 +721,6 @@ export async function stopInstance(scratch) {
 		current: readOrNull(nextEnv),
 	};
 	if (snapshot !== null && shouldRestoreNextEnv(state)) fs.writeFileSync(nextEnv, snapshot);
-	releaseLock(lock, scratch);
+	releaseLock(lock, scratch, held && lockOwnsScratch(held, scratch) ? held.token : undefined);
 	fs.rmSync(scratch, { recursive: true, force: true });
 }

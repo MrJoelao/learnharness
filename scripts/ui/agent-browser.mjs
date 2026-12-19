@@ -52,7 +52,7 @@ export function checkBrowserArgs(args) {
 
 /** Where screenshots may be written: the artifacts tree or the instance scratch. @param {string} file @param {string} scratch @param {string} [root] */
 export function isAllowedScreenshotPath(file, scratch, root = ROOT) {
-	const resolved = path.resolve(file);
+	const resolved = path.resolve(root, file);
 	return [path.join(root, "artifacts", "ui"), scratch].some((dir) => resolved === dir || resolved.startsWith(dir + path.sep));
 }
 
@@ -133,7 +133,8 @@ export async function runAgentBrowser(args, { root = ROOT, stdio = "inherit" } =
 	if (!fs.existsSync(bin)) throw new Error("agent-browser is not installed; run npm ci");
 	const chrome = resolveChrome({ root });
 	const env = buildAgentEnv({ chrome: chrome.path, noSandbox: needsNoSandbox() });
-	const argv = buildArgv({ args, scratch: lock.scratch, configFile: ensureConfig(root) });
+	const forwarded = checked.screenshotPath ? args.map((arg, i) => (i === args.indexOf(checked.screenshotPath, args.indexOf("screenshot")) ? path.resolve(root, arg) : arg)) : args;
+	const argv = buildArgv({ args: forwarded, scratch: lock.scratch, configFile: ensureConfig(root) });
 	return new Promise((resolve, reject) => {
 		const child = spawn(bin, argv, { cwd: root, env, stdio });
 		child.on("error", reject);

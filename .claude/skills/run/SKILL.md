@@ -70,7 +70,7 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 
 `npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For agent-browser use `npm run ui:browser -- open <url>` (pinned local binary, guarded to the QA instance; see `docs/agent-browser.md`). `npm run ui:browser:setup` finds or downloads Chrome into `.cache/ui-browser`, which every tool picks up without exports.
 
-Use `ui:check` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
+Use `ui:check` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else the project cache (`.cache/ui-browser`), else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 
 ```sh
 npm run ui:check -- --url "$URL" --out "$SCRATCH/shots" / /activities

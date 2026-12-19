@@ -52,6 +52,8 @@ test("screenshots stay under artifacts/ui or the scratch", () => {
 	assert.equal(isAllowedScreenshotPath("/tmp/s/a.png", "/tmp/s", "/repo"), true);
 	assert.equal(isAllowedScreenshotPath("/repo/artifacts/ui/../../../etc/x.png", "/tmp/s", "/repo"), false);
 	assert.equal(isAllowedScreenshotPath("/home/u/a.png", "/tmp/s", "/repo"), false);
+	assert.equal(isAllowedScreenshotPath("artifacts/ui/a.png", "/tmp/s", "/repo"), true);
+	assert.equal(isAllowedScreenshotPath("a.png", "/tmp/s", "/repo"), false);
 });
 
 test("needsNoSandbox: only on Linux with root or restricted user namespaces", () => {
