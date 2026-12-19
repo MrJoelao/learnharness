@@ -26,6 +26,13 @@ type PendingRequest = {
 export type AcpPermissionHandler = (params: Record<string, unknown>) => boolean;
 export type AcpRequestOptions = { signal?: AbortSignal; timeoutMs?: number; onSent?: () => void };
 
+function selectPermissionOption(options: unknown, allowed: boolean): string | undefined {
+	if (!Array.isArray(options)) return;
+	const kind = allowed ? "allow_once" : "reject_once";
+	const chosen = options.find(option => option?.kind === kind && typeof option.optionId === "string");
+	return chosen?.optionId;
+}
+
 export class AcpClient {
 	private nextId = 1;
 	private readonly pending = new Map<number, PendingRequest>();
@@ -120,7 +127,10 @@ export class AcpClient {
 	 * advertised. A clean JSON-RPC acknowledgement precedes writer retirement. */
 	async closeSession(sessionId: string): Promise<void> {
 		const result = await this.request<unknown>("session/close", { sessionId }, { timeoutMs: 5_000 });
-		if (!result || typeof result !== "object" || Array.isArray(result) || Object.entries(result).some(([key, value]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value))) throw new Error("Antigravity did not acknowledge native session close");
+		const notObject = !result || typeof result !== "object" || Array.isArray(result);
+		const invalidField = ([key, value]: [string, unknown]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value);
+		const invalidAck = notObject || Object.entries(result).some(invalidField);
+		if (invalidAck) throw new Error("Antigravity did not acknowledge native session close");
 	}
 
 	private groupAbsent(): boolean {
@@ -195,16 +205,14 @@ export class AcpClient {
 		if (typeof msg.id !== "number" && typeof msg.id !== "string") return;
 		if (msg.method === "session/request_permission") {
 			const allowed = this.allowPermission(params);
-			const options = Array.isArray(params.options) ? params.options as Array<{ optionId?: string; kind?: string }> : [];
-			const chosen = (allowed ? ["allow_once"] : ["reject_once"])
-				.map(kind => options.find(option => option?.kind === kind && typeof option.optionId === "string")).find(Boolean);
+			const optionId = selectPermissionOption(params.options, allowed);
 			if (this.permissionDiagnostics) {
 				this.permissionDiagnostics.callbacks++;
 				this.permissionDiagnostics[allowed ? "allowed" : "rejected"]++;
-				this.permissionDiagnostics[!chosen?.optionId ? "cancelled" : allowed ? "selectedAllow" : "selectedReject"]++;
+				this.permissionDiagnostics[!optionId ? "cancelled" : allowed ? "selectedAllow" : "selectedReject"]++;
 			}
-			this.write({ jsonrpc: "2.0", id: msg.id, result: { outcome: chosen?.optionId
-				? { outcome: "selected", optionId: chosen.optionId }
+			this.write({ jsonrpc: "2.0", id: msg.id, result: { outcome: optionId
+				? { outcome: "selected", optionId }
 				: { outcome: "cancelled" } } });
 		} else if (typeof msg.method === "string") {
 			this.write({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not supported" } });

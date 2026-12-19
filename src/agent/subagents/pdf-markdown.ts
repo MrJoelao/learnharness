@@ -86,7 +86,8 @@ function toLine(glyphs: Glyph[]): Line | null {
 		// the text jumps back left ("2025" then "U.S." on a form, "Hours" then the next column line).
 		const size = g.size || 1;
 		const apart = prevEnd !== null && (g.x - prevEnd > size * 0.25 || g.x < prevEnd - size * 2);
-		if (!rtl && apart && g.str && !/\s$/.test(joined) && !/^\s/.test(g.str)) joined += " ";
+		const boundaryNeedsSpace = !/\s$/.test(joined) && !/^\s/.test(g.str);
+		if (!rtl && apart && g.str && boundaryNeedsSpace) joined += " ";
 		joined += g.str;
 		if (g.str) prevEnd = g.x + g.width;
 	}

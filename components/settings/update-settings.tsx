@@ -48,14 +48,18 @@ export function useUpdateState() {
 	return { state, failed };
 }
 
+const FIXED_UPDATE_TEXT = new Map<string, string>([
+	["checking", "Checking for updates…"],
+	["up-to-date", "No newer version was found at the last check."],
+	["error", UPDATE_ERROR],
+]);
 export function updateStatusText(state: UpdateState | null): string | null {
+	const fixed = FIXED_UPDATE_TEXT.get(state?.status ?? "");
+	if (fixed) return fixed;
 	switch (state?.status) {
-		case "checking": return "Checking for updates…";
 		case "downloading": return state.version ? `Downloading version ${state.version}…` : "Downloading an update…";
-		case "up-to-date": return "No newer version was found at the last check.";
 		case "available": return `${state.version ? `Version ${state.version}` : "A newer version"} is available. Download it from GitHub Releases.`;
 		case "downloaded": return `${state.version ? `Version ${state.version}` : "An update"} is ready. It will install when you quit the app.`;
-		case "error": return UPDATE_ERROR;
 		default: return null;
 	}
 }

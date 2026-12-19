@@ -1897,6 +1897,25 @@ describe("absorbed — the custom role (the doubled thinking card)", () => {
 		assert.ok(!absorbed(serverCopy, [optimistic]), "server ids never drop");
 	});
 
+
+	it("a widget-only submission sent through the model is adopted as one card", async () => {
+		const widgetAnswer = { value: ["A", "B"], summary: "A, B" };
+		const m = model({ chatId: "chat_x", initialMessages: poseRecord(), fetch: async (url) => {
+			if (String(url) === "/api/chat") return Response.json({ ok: true });
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return Response.json({ messages: [], turnInFlight: false });
+		} });
+		const customs = () => m.getState().nativeMessages.filter((x) => (x as { role?: string }).role === "custom");
+		const pending = m.send({ type: "thinking", problemCallId: "call-p1", text: "", widgetAnswer });
+		assert.equal(customs().length, 1);
+		assert.deepEqual((customs()[0] as { details?: { widgetAnswer?: unknown } }).details?.widgetAnswer, widgetAnswer, "the optimistic marker carries the answer");
+		await pending;
+		m.applyWireEvent({ type: "message_start", message: { ...newThinkingMessage("call-p1", "", undefined, widgetAnswer), id: "c_opt2" } });
+		const serverCopy = { ...newThinkingMessage("call-p1", "", undefined, { ...widgetAnswer }), id: "srv_1" } as LhMessage;
+		m.adoptRecord([...poseRecord(), serverCopy]);
+		assert.deepEqual(customs().map((x) => x.id), ["srv_1"]);
+	});
+
 	it("the adoption window cannot double the card (model-level end-to-end)", () => {
 		// The exact client sequence of the incident: the optimistic marker in
 		// the tail (client id), then the +400ms adoption fetch swaps in the

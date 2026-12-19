@@ -29,8 +29,9 @@ function clearCache(): void {
  * proof of quota, inference success or native tool confinement. */
 export function antigravityAvailable(): boolean {
 	const cache = stateGlobal[STATE_KEY];
-	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
-		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && antigravityModels().length > 0;
+	if (!antigravityEnabled() || !cache?.binary) return false;
+	const meetsMinimum = cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION;
+	return cache.binary === getAntigravityBinary() && meetsMinimum && antigravityModels().length > 0;
 }
 setAntigravityRuntimeAdmission(antigravityAvailable);
 

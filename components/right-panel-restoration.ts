@@ -62,7 +62,8 @@ export function restoreRegisteredSidePanels(boundary: SurfaceBoundary, manager: 
 	if (!panel || !boundary.panelView) return () => {};
 	let syncing = false, closed = false;
 	const sync = () => {
-		if (syncing || closed || boundary.signal.aborted || !panel.isLayoutReady() || !boundary.readPanelContext) return;
+		if (syncing || closed) return;
+		if (boundary.signal.aborted || !panel.isLayoutReady() || !boundary.readPanelContext) return;
 		syncing = true;
 		try {
 			for (const intent of panel.getLayout().entries) {

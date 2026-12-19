@@ -19,12 +19,18 @@ type Account = ChatGPTStatus["accounts"][number];
 type Dialog = { kind: "connect" } | { kind: "manage"; accountId: string; account: Account; confirm?: boolean } | { kind: "warning" };
 type LoginAttempt = { generation: number; dialog: Dialog; registration: string; background: boolean; backgroundDirty: boolean; pending: boolean; accountId?: string; phase: "starting" | "pending" | "consent" };
 const CONTROL_ERROR = "The ChatGPT connection could not be changed. Try again.";
+const optionalBoolean = (v: unknown) => v === undefined || typeof v === "boolean";
+function isAccountShape(a: Account): boolean {
+	if (!a) return false;
+	const identified = typeof a.id === "string" && typeof a.email === "string" && typeof a.registration === "string";
+	return identified && typeof a.connected === "boolean" && optionalBoolean(a.planEnabled) && optionalBoolean(a.canSignInAgain);
+}
 function isStatus(value: unknown): value is ChatGPTStatus {
 	if (!value || typeof value !== "object") return false;
 	const s = value as ChatGPTStatus;
-	return typeof s.available === "boolean" && typeof s.pending === "boolean" && typeof s.allowBackgroundUse === "boolean" && (s.activeId === null || typeof s.activeId === "string") &&
-		(s.error === null || typeof s.error === "string") && (s.catalogError == null || typeof s.catalogError === "string") && Array.isArray(s.accounts) &&
-		s.accounts.every((a) => a && typeof a.id === "string" && typeof a.email === "string" && typeof a.registration === "string" && typeof a.connected === "boolean" && (a.planEnabled === undefined || typeof a.planEnabled === "boolean") && (a.canSignInAgain === undefined || typeof a.canSignInAgain === "boolean"));
+	const flagsValid = typeof s.available === "boolean" && typeof s.pending === "boolean" && typeof s.allowBackgroundUse === "boolean";
+	const errorsValid = (s.activeId === null || typeof s.activeId === "string") && (s.error === null || typeof s.error === "string") && (s.catalogError == null || typeof s.catalogError === "string");
+	return flagsValid && errorsValid && Array.isArray(s.accounts) && s.accounts.every(isAccountShape);
 }
 function replyError(value: unknown): string {
 	return value && typeof value === "object" && "error" in value && typeof value.error === "string" ? value.error : CONTROL_ERROR;
@@ -100,7 +106,9 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 			}
 			if (!owns(attempt)) return;
 			const current = next.accounts.find((a) => a.id === account.id && a.id === next.activeId && a.connected);
-			if (replyFailure || next.error || next.pending || !next.available || !current || (attempt.backgroundDirty && next.allowBackgroundUse !== attempt.background)) setError(replyFailure || next.error || CONTROL_ERROR);
+			const unsettled = next.pending || !next.available || !current;
+			const backgroundPending = attempt.backgroundDirty && next.allowBackgroundUse !== attempt.background;
+			if (replyFailure || next.error || unsettled || backgroundPending) setError(replyFailure || next.error || CONTROL_ERROR);
 			else if (dialogRef.current === attempt.dialog) showDialog(null);
 		} catch { if (owns(attempt)) setError(CONTROL_ERROR); }
 		finally { finish(attempt); }
@@ -109,7 +117,9 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		const attempt = loginAttempt.current;
 		if (!attempt || !owns(attempt)) return;
 		if (attempt.phase === "consent") {
-			if (next.pending || next.error || !next.available || next.activeId !== attempt.accountId || !next.accounts.some((a) => a.id === attempt.accountId && a.connected)) {
+			const hasConnectedAccount = next.accounts.some((a) => a.id === attempt.accountId && a.connected);
+			const consentLost = next.activeId !== attempt.accountId || !hasConnectedAccount;
+			if (next.pending || next.error || !next.available || consentLost) {
 				finish(attempt); setError(next.error || CONTROL_ERROR);
 			}
 			return;
@@ -222,7 +232,8 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 	}
 	async function login() {
 		const owner = dialogRef.current;
-		if (!bridge || operation.current || !status.available || status.pending || owner?.kind !== "connect") return;
+		const unavailable = !status.available || status.pending;
+		if (!bridge || operation.current || unavailable || owner?.kind !== "connect") return;
 		const attempt: LoginAttempt = { generation: ++generation.current, dialog: owner, registration, background, backgroundDirty, pending: false, phase: "starting" };
 		loginAttempt.current = attempt; operation.current = "login";
 		const request = ++statusSequence.current;
@@ -257,6 +268,12 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		select: (id: string) => { if (bridge) void control("change", () => bridge.select(id)); },
 		dismissWarning: () => { setDismissedError(REVOCATION_WARNING); setError(null); },
 	};
+	const controlsLocked = busy || status.pending || !status.available;
+	const cursorLocked = busy && operation.current === "change" && status.available && !status.pending;
+	const canSwitchAccount = status.accounts.length > 1 && managedPresent && !busy;
+	const disconnectLocked = busy || status.pending || !managedPresent;
+	const reauthable = managed !== undefined && !managed.connected && managed.canSignInAgain === true;
+	const showSignInAgain = dialog?.kind === "manage" && managedPresent && reauthable && status.available;
 	return <Context.Provider value={context}>
 		{children}
 		{dialog && <AccountDialog key={`${dialog.kind}:${dialog.kind === "manage" && !!dialog.confirm}`} onClose={close} busy={busy && operation.current !== "login"}>
@@ -282,8 +299,8 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 					</div>}
 					<p className="mt-3 text-xs leading-relaxed text-muted-foreground" data-testid="chatgpt-privacy-notice">{chatGPTNotice(web)}</p>
 				</> : null}
-				<div className={`mt-4 flex items-center gap-3 text-xs text-foreground ${busy && operation.current === "change" && status.available && !status.pending ? "[&>button:disabled]:cursor-auto" : ""}`} data-testid="chatgpt-global-background">
-					<Toggle label={BACKGROUND_LABEL} checked={dialog.kind === "connect" ? background : status.allowBackgroundUse} disabled={busy || status.pending || !status.available} onChange={(enabled) => {
+				<div className={`mt-4 flex items-center gap-3 text-xs text-foreground ${cursorLocked ? "[&>button:disabled]:cursor-auto" : ""}`} data-testid="chatgpt-global-background">
+					<Toggle label={BACKGROUND_LABEL} checked={dialog.kind === "connect" ? background : status.allowBackgroundUse} disabled={controlsLocked} onChange={(enabled) => {
 						if (dialog.kind === "connect") { setBackground(enabled); setBackgroundDirty(true); }
 						else if (bridge) void control("change", () => bridge.consent(enabled));
 					}} />
@@ -298,17 +315,17 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 				{context.error && <p role="alert" className="mt-3 text-xs text-error">{context.error}</p>}
 				{dialog.kind === "manage" && managed && <div className="mt-4 flex flex-wrap items-center justify-between gap-3" data-testid="chatgpt-account-strip">
 					<div data-testid="chatgpt-managed-identity" className="flex min-w-0 items-center gap-2 text-xs text-foreground">
-						{status.accounts.length > 1 && managedPresent && !busy ? <ThinSelect ariaLabel="Manage ChatGPT account" value={managed.id} onChange={context.manage}
+						{canSwitchAccount ? <ThinSelect ariaLabel="Manage ChatGPT account" value={managed.id} onChange={context.manage}
 							options={status.accounts.map(a => ({ value: a.id, label: a.email || "ChatGPT account" }))} /> : <span className="break-all">{managed.email || "ChatGPT account"}</span>}
 					</div>
-					<Button variant="ghost" size="sm" data-testid="chatgpt-add-accounts" className="cursor-pointer text-muted-foreground disabled:cursor-not-allowed" onClick={() => openConnect()} disabled={busy || status.pending || !status.available}>Add accounts</Button>
+					<Button variant="ghost" size="sm" data-testid="chatgpt-add-accounts" className="cursor-pointer text-muted-foreground disabled:cursor-not-allowed" onClick={() => openConnect()} disabled={controlsLocked}>Add accounts</Button>
 				</div>}
 				<ConnectionFooter testid="chatgpt-account-footer" leading={dialog.kind === "manage" && <div data-testid="chatgpt-account-actions">
-					<Button variant="ghost" size="sm" className="cursor-pointer text-error hover:bg-error/10 hover:text-error" data-testid="chatgpt-disconnect" disabled={busy || status.pending || !managedPresent} onClick={() => showDialog({ ...dialog, confirm: true })}>Disconnect</Button>
+					<Button variant="ghost" size="sm" className="cursor-pointer text-error hover:bg-error/10 hover:text-error" data-testid="chatgpt-disconnect" disabled={disconnectLocked} onClick={() => showDialog({ ...dialog, confirm: true })}>Disconnect</Button>
 				</div>}>
-					{dialog.kind === "manage" && managedPresent && managed && !managed.connected && managed.canSignInAgain === true && status.available && <Button variant="outline" size="sm" disabled={busy || status.pending || !status.available} onClick={() => openConnect(managed.id)}>Sign in again</Button>}
+					{showSignInAgain && <Button variant="outline" size="sm" disabled={controlsLocked} onClick={() => openConnect(managed?.id)}>Sign in again</Button>}
 					<Button variant={dialog.kind === "manage" ? "outline" : "ghost"} size="sm" onClick={close} disabled={busy && operation.current !== "login"}>{dialog.kind === "connect" ? "Cancel" : "Close"}</Button>
-					{dialog.kind === "connect" && <ContinueButton onClick={() => void login()} disabled={!status.available || busy || status.pending} testid="chatgpt-proceed" />}
+					{dialog.kind === "connect" && <ContinueButton onClick={() => void login()} disabled={controlsLocked} testid="chatgpt-proceed" />}
 				</ConnectionFooter>
 			</>}
 		</AccountDialog>}

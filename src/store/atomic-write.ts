@@ -156,3 +156,26 @@ function removeTemp(tmp: string): void {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[store] could not remove temp file ${tmp}:`, error); // harmless: listings skip it
 	}
 }
+
+/** ENOENT can also mean a dangling symlink in the file or its ancestors.
+ * Walk up to the nearest existing entry and confirm it is a usable
+ * directory before treating `file` as absent. */
+export function fileIsAbsent(file: string): boolean {
+	let candidate = file;
+	for (;;) {
+		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
+		catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+			const parent = path.dirname(candidate);
+			if (parent === candidate) return false;
+			candidate = parent;
+			continue;
+		}
+		if (candidate === file) return false;
+		try {
+			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
+			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
+			return true;
+		} catch { return false; }
+	}
+}

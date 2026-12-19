@@ -9,11 +9,11 @@ import type { AnyAgentTool } from "../tool-execute.ts";
 
 /** The binding-id reminder riding plan_init's slim content (owner,
  *  2026-10-09): plan_init is the exact moment the node ids become
- *  load-bearing — every later quiz/explain call must reference one. The
+ *  load-bearing — every later quiz/explain/widget_check call must reference one. The
  *  field-drop incidents (tools_fails_2) showed the turn's tail is where
  *  discipline slips; the reminder lands right there. */
 const PLAN_NODE_IDS_REMINDER =
-	"These are the plan's node ids — the only valid nodeId values for every quiz and explain call from here on. Reference them exactly.";
+	"These are the plan's node ids — the only valid nodeId values for every quiz, explain and widget_check call from here on. Reference them exactly.";
 
 /** What the plan tools close over (the plan-tree half of the tool context). */
 export interface PlanToolContext {

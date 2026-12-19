@@ -163,7 +163,8 @@ export function createPluginUiStore() {
 				function protect(value: unknown, path: CallbackPathPart[] = []): unknown {
 					if (typeof value === "function" && String(path.at(-1)).startsWith("on")) {
 						return (...args: unknown[]) => {
-							if (scope.signal.aborted || (path.length === 1 && path[0] === "onChange" && admitChange && !admitChange(current, args[0]))) return;
+							if (scope.signal.aborted) return;
+				if (path.length === 1 && path[0] === "onChange" && admitChange && !admitChange(current, args[0])) return;
 							let callback: unknown = current;
 							for (const part of path) {
 								if (typeof part === "object") {

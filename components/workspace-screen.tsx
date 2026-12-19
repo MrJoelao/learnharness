@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/top-bar";
 import { Input } from "@/components/ui/input";
 import { usePlugins } from "@/components/plugins";
 import { useServerEvent } from "@/components/server-events";
+import { useSafeRouter } from "@/components/use-safe-router";
 import type { WorkspaceAvailability, WorkspaceRecord } from "@/src/core";
 import {
 	AlertCircleIcon,
@@ -14,29 +14,6 @@ import {
 	ChevronLeftIcon,
 	RefreshCwIcon,
 } from "lucide-react";
-
-function useSafeRouter() {
-	try {
-		return useRouter();
-	} catch {
-		return {
-			push: (url: string) => {
-				if (typeof window !== "undefined") window.location.href = url;
-			},
-			back: () => {
-				if (typeof window !== "undefined") window.history.back();
-			},
-			forward: () => {
-				if (typeof window !== "undefined") window.history.forward();
-			},
-			refresh: () => {},
-			replace: (url: string) => {
-				if (typeof window !== "undefined") window.location.replace(url);
-			},
-			prefetch: () => {},
-		};
-	}
-}
 
 /** Pure helper to determine if safe in-app back navigation is available. */
 export function canNavigateBack(): boolean {

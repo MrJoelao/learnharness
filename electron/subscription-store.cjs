@@ -8,7 +8,8 @@ const failure = (code) => Object.assign(new Error(code), { code });
 const nonempty = (value) => typeof value === "string" && value.length > 0 && !/[\x00-\x20\x7f]/.test(value);
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function validAntigravityModel(model) {
-	return !!model && nonempty(model.id) && typeof model.name === "string" && Array.isArray(model.input) && Number.isFinite(model.contextWindow) && Number.isFinite(model.maxTokens)
+	if (!model || !nonempty(model.id) || typeof model.name !== "string") return false;
+	return Array.isArray(model.input) && Number.isFinite(model.contextWindow) && Number.isFinite(model.maxTokens)
 		&& (model.routes ? Object.values(model.routes).every(nonempty) : nonempty(model.modelId));
 }
 function validateAntigravityAccount(account) {
@@ -30,7 +31,8 @@ function validateAntigravityAccount(account) {
 	return account;
 }
 function validateCredential(providerId, credential) {
-	if (!credential || credential.type !== "oauth" || !nonempty(credential.access) || !nonempty(credential.refresh) || !Number.isFinite(credential.expires) || credential.expires < 0) throw failure("storage");
+	if (!credential || credential.type !== "oauth" || !nonempty(credential.access) || !nonempty(credential.refresh)) throw failure("storage");
+	if (!Number.isFinite(credential.expires) || credential.expires < 0) throw failure("storage");
 	if (providerId === "github-copilot") {
 		if (credential.enterpriseUrl !== undefined && !safeDomain(credential.enterpriseUrl)) throw failure("storage");
 		if (credential.availableModelIds !== undefined && (!Array.isArray(credential.availableModelIds) || !credential.availableModelIds.every(nonempty))) throw failure("storage");
@@ -86,7 +88,8 @@ function fileStore(file, providerId, io = fs) {
 		async read() {
 			try {
 				const stat = await io.lstat(file);
-				if (!stat.isFile() || (process.platform !== "win32" && ((stat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && stat.uid !== process.getuid())))) throw failure("storage");
+				const ownedByOthers = process.platform !== "win32" && ((stat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && stat.uid !== process.getuid()));
+				if (!stat.isFile() || ownedByOthers) throw failure("storage");
 				return validateState(providerId, JSON.parse(await io.readFile(file, "utf8")));
 			}
 			catch (error) {

@@ -28,6 +28,7 @@
  * turn rides one composition.
  */
 
+import { reduceWidgetAnswer, type WidgetAnswer } from "./widget-answer.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
@@ -48,6 +49,7 @@ import {
 	pluginQuestionCallsOf,
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
+import { parseProblemWidget } from "./tool-parts.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
@@ -71,7 +73,7 @@ export type ChatInput =
 	 *  thinking on the ACTIVE problem — one lane (owner 2026-10-05):
 	 *  whether it claims an answer is read from the text. One
 	 *  problem may carry many submissions; each is its own turn. */
-	| { type: "thinking"; problemCallId: string; text: string; images?: ImageContent[]; occurrence?: PluginSubmissionOccurrence }
+	| { type: "thinking"; problemCallId: string; text: string; images?: ImageContent[]; widgetAnswer?: WidgetAnswer; occurrence?: PluginSubmissionOccurrence }
 	/** The practice move-on signal (owner round 16): the learner's
 	 *  explicit go-ahead during the between-problems pause — the Next
 	 *  chip or Enter on an empty composer. Practice sessions only, and
@@ -191,10 +193,15 @@ export function assertPluginQuestionInputAllowed(messages: readonly LhMessage[],
 	}
 }
 
+const isNonEmptyText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const isContentIndex = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 function parsePluginQuestionOccurrence(value: unknown): PluginQuestionOccurrence {
-	if (!value || typeof value !== "object") throw new ChatInputError("Plugin question input requires an exact occurrence");
+	const invalid = () => new ChatInputError("Plugin question input requires an exact occurrence");
+	if (!value || typeof value !== "object") throw invalid();
 	const o = value as Record<string, unknown>;
-	if (typeof o.messageId !== "string" || !o.messageId || typeof o.toolCallId !== "string" || !o.toolCallId || typeof o.toolName !== "string" || !o.toolName || typeof o.contentIndex !== "number" || !Number.isSafeInteger(o.contentIndex) || o.contentIndex < 0) throw new ChatInputError("Plugin question input requires an exact occurrence");
+	if (!isNonEmptyText(o.messageId) || !isNonEmptyText(o.toolCallId) || !isNonEmptyText(o.toolName)) throw invalid();
+	if (!isContentIndex(o.contentIndex)) throw invalid();
 	return { messageId: o.messageId, contentIndex: o.contentIndex, toolCallId: o.toolCallId, toolName: o.toolName };
 }
 
@@ -264,8 +271,7 @@ export function parseChatInput(input: unknown): ChatInput {
 		case "retry":
 			return { type: "retry" };
 		case "retry-question":
-			if (typeof i.messageId !== "string" || !i.messageId || typeof i.toolCallId !== "string" || !i.toolCallId ||
-				typeof i.contentIndex !== "number" || !Number.isSafeInteger(i.contentIndex) || i.contentIndex < 0) {
+			if (!isNonEmptyText(i.messageId) || !isNonEmptyText(i.toolCallId) || !isContentIndex(i.contentIndex)) {
 				throw new ChatInputError("retry-question input requires an exact question occurrence");
 			}
 			return { type: "retry-question", messageId: i.messageId, contentIndex: i.contentIndex, toolCallId: i.toolCallId };
@@ -275,10 +281,11 @@ export function parseChatInput(input: unknown): ChatInput {
 			}
 			const images = parseImages(i.images);
 			const occurrence = parseOptionalOccurrence(i.occurrence, images);
-			if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
-				throw new ChatInputError("thinking input requires non-empty text or images");
+			const widgetAnswer = i.widgetAnswer === undefined ? undefined : parseWidgetAnswer(i.widgetAnswer);
+			if (typeof i.text !== "string" || (!i.text.trim() && !images && !widgetAnswer)) {
+				throw new ChatInputError("thinking input requires non-empty text, images or a widget answer");
 			}
-			return { type: "thinking", problemCallId: i.problemCallId, text: i.text, ...(images ? { images } : {}), ...(occurrence ? { occurrence } : {}) };
+			return { type: "thinking", problemCallId: i.problemCallId, text: i.text, ...(images ? { images } : {}), ...(widgetAnswer ? { widgetAnswer } : {}), ...(occurrence ? { occurrence } : {}) };
 		}
 		case "next":
 			return { type: "next" };
@@ -298,9 +305,9 @@ export function parseChatInput(input: unknown): ChatInput {
  */
 /** Told to the teacher with a graded answer while a question is still owed:
  * the learner answered, so this turn continues to its next question. */
-export const NEXT_QUESTION_NOTE = "Continue in this same turn and end it by calling quiz or explain.";
+export const NEXT_QUESTION_NOTE = "Continue in this same turn and end it by calling quiz, explain or widget_check.";
 
-const GRADED_TOOLS = new Set(["quiz", "explain"]);
+const GRADED_TOOLS = new Set(["quiz", "explain", "widget_check"]);
 
 type PlanShape = { nodes: ReadonlyArray<{ id: string }>; edges: ReadonlyArray<{ from: string }> };
 
@@ -360,7 +367,8 @@ export function inputAppends(
 				throw new ChatInputError("thinking input targets no active problem");
 			}
 			if (active.pluginProblem) throw new ChatInputError("This problem requires its registered submission editor");
-			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images)];
+			if (input.widgetAnswer && parseProblemWidget(active.input) === undefined) throw new ChatInputError("This problem has no widget to answer");
+			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images, input.widgetAnswer)];
 		}
 		case "next": {
 			// Honest 400s, the thinking gate's discipline: the signal is a
@@ -399,7 +407,10 @@ export function assertNativeSubmissionTarget(messages: readonly LhMessage[], inp
 		const active = activeProblemOccurrenceOf(messages);
 		if (active?.toolCallId === input.problemCallId) occurrence = active;
 	}
-	if (!occurrence || occurrence.messageId !== input.occurrence.messageId || occurrence.contentIndex !== input.occurrence.contentIndex || occurrence.toolCallId !== input.occurrence.toolCallId || occurrence.toolName !== input.occurrence.toolName) {
+	const target = input.occurrence;
+	const sameSlot = occurrence?.messageId === target.messageId && occurrence?.contentIndex === target.contentIndex;
+	const sameCall = occurrence?.toolCallId === target.toolCallId && occurrence?.toolName === target.toolName;
+	if (!sameSlot || !sameCall) {
 		throw new ChatInputError("Submission target is no longer active. Refresh the session.");
 	}
 }
@@ -491,4 +502,11 @@ function dismissalConclusion(record: { messages: LhMessage[] }): LhMessage[] {
 /** Is this tool name a question tool (dock-owned, answer-gated)? */
 export function isQuestionTool(name: string): boolean {
 	return (QUESTION_TOOLS as readonly string[]).includes(name);
+}
+
+/** Boundary parse of a widget answer: the same validator the host applies to the iframe's report. */
+function parseWidgetAnswer(raw: unknown): WidgetAnswer {
+	const answer = typeof raw === "object" && raw !== null ? reduceWidgetAnswer(null, { type: "widget-answer", ...raw }) : null;
+	if (!answer) throw new ChatInputError("widgetAnswer must be { value, summary } within the widget answer limits");
+	return answer;
 }

@@ -37,8 +37,8 @@ function readProfile(file, io) {
 		}
 		if (size !== stat.size) throw new Error("UI preference profile changed during read.");
 		const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
-		if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "values") ||
-			!value.values || typeof value.values !== "object" || Array.isArray(value.values)) throw new Error("Invalid UI preference profile.");
+		if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "values")) throw new Error("Invalid UI preference profile.");
+		if (!value.values || typeof value.values !== "object" || Array.isArray(value.values)) throw new Error("Invalid UI preference profile.");
 		return new Map(Object.entries(value.values).map(([key, data]) => [key, codecFor(key)(JSON.stringify(data))]));
 	} finally { io.closeSync(fd); }
 }

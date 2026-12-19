@@ -27,6 +27,7 @@ import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-a
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
+import { createPendingAssistantMessage } from "../subscription-request-cycle.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliStopDetails, type CliUsage } from "./cli-events.ts";
 import { ClaudeCodeError } from "./constants.ts";
@@ -122,26 +123,6 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 	];
 }
 
-function createOutput(model: Model<Api>): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "pending",
-		timestamp: Date.now(),
-	};
-}
-
 function getAssistantErrorMessage(error: string, text: string): string {
 	return error === NOT_SIGNED_IN_ERROR ? ClaudeCodeError.NotSignedIn : text || error;
 }
@@ -193,7 +174,7 @@ class ClaudeTurn {
 		model: Model<Api>,
 		private readonly harnessToolNames: ReadonlySet<string>,
 	) {
-		this.output = createOutput(model);
+		this.output = createPendingAssistantMessage(model);
 	}
 
 	handle(event: CliEvent): void {
@@ -201,7 +182,8 @@ class ClaudeTurn {
 
 		// An explicit assistant refusal is terminal. Allow the current stream's final
 		// usage and block closures to arrive, but never advance to another message.
-		if (this.assistantRefused && (event.type === "messageStart" || event.type === "messageAbandoned" || event.type === "resultError" || event.type === "resultSuccess")) {
+		const endsMessage = event.type === "messageStart" || event.type === "messageAbandoned" || event.type === "resultError" || event.type === "resultSuccess";
+		if (this.assistantRefused && endsMessage) {
 			this.finish();
 			return;
 		}
@@ -575,13 +557,11 @@ class ClaudeProcess implements LiveProcess {
 
 	canContinue(owner: symbol, sessionId: string | undefined, configuration: unknown, messages: Message[], results: ToolResultMessage[]): boolean {
 		const conversation = conversationForReuse(messages);
-		return !this.stopping && owner === this.owner && !!sessionId && sessionId === this.sessionId
-			&& isDeepStrictEqual(configuration, this.configuration)
-			&& isDeepStrictEqual(conversation.slice(0, this.conversation.length), this.conversation)
-			&& conversation.length === this.conversation.length + this.admitted.length
-			&& results.length === this.admitted.length
-			&& new Set(results.map((result) => result.toolCallId)).size === results.length
+		const sameSession = !this.stopping && owner === this.owner && !!sessionId && sessionId === this.sessionId;
+		const sameConfiguration = isDeepStrictEqual(configuration, this.configuration) && isDeepStrictEqual(conversation.slice(0, this.conversation.length), this.conversation);
+		const admittedResults = results.length === this.admitted.length && new Set(results.map((result) => result.toolCallId)).size === results.length
 			&& this.admitted.every((call) => results.some((result) => result.toolCallId === call.id && result.toolName === call.name));
+		return sameSession && sameConfiguration && conversation.length === this.conversation.length + this.admitted.length && admittedResults;
 	}
 
 	continueTurn(turn: ClaudeTurn, messages: Message[], results: ToolResultMessage[], signal: AbortSignal | undefined): void {

@@ -60,8 +60,7 @@ export function parsePluginPageRecord(value: unknown): PluginPageRecord {
 	if (!isPlainObject(value)) return invalidRecord();
 	const keys = Object.keys(value).sort();
 	const expectedKeys = ["createdAt", "id", "pluginId", "title", "updatedAt", "version", "viewId"];
-	if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index])) return invalidRecord();
-	if (value.version !== 1) return invalidRecord();
+	if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index]) || value.version !== 1) return invalidRecord();
 	try {
 		const id = parsePluginPageId(value.id);
 		const pluginId = parsePluginPagePluginId(value.pluginId);
@@ -81,11 +80,11 @@ export function parsePluginPageFile(value: unknown): PluginPageFile {
 	};
 	if (!isPlainObject(value)) return fail();
 	const keys = Object.keys(value).sort();
-	if (keys.length !== 2 || keys[0] !== "pages" || keys[1] !== "version" || value.version !== 1 || !Array.isArray(value.pages)) return fail();
+	const shapeOk = keys.length === 2 && keys[0] === "pages" && keys[1] === "version";
+	if (!shapeOk || value.version !== 1 || !Array.isArray(value.pages)) return fail();
 	try {
 		const pages = value.pages.map(parsePluginPageRecord);
-		if (new Set(pages.map((page) => page.id)).size !== pages.length) return fail();
-		if (new Set(pages.map((page) => page.pluginId)).size !== pages.length) return fail();
+		if (new Set(pages.map((page) => page.id)).size !== pages.length || new Set(pages.map((page) => page.pluginId)).size !== pages.length) return fail();
 		return { version: 1, pages };
 	} catch (error) {
 		return fail(error);

@@ -298,21 +298,16 @@ export function searchAvailable(): boolean {
 /** The LIVE adapter, or null when unavailable. Composed fresh each call —
  *  the tool layer (Teacher stream) calls this once per search, so key
  *  rotations take effect immediately. */
+const searchProviderFactories: Partial<Record<SearchEngineId, (apiKey: string) => SearchProvider>> = {
+	tavily: tavilyProvider,
+	brave: braveProvider,
+	exa: exaProvider,
+	firecrawl: firecrawlProvider,
+	ollama: ollamaProvider,
+};
+
 export function searchProvider(): SearchProvider | null {
 	const resolved = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys());
-	if (!resolved.available || !resolved.key) return null;
-	switch (resolved.engine) {
-		case "tavily":
-			return tavilyProvider(resolved.key);
-		case "brave":
-			return braveProvider(resolved.key);
-		case "exa":
-			return exaProvider(resolved.key);
-		case "firecrawl":
-			return firecrawlProvider(resolved.key);
-		case "ollama":
-			return ollamaProvider(resolved.key);
-		default:
-			return null;
-	}
+	if (!resolved.available || !resolved.key || !resolved.engine) return null;
+	return searchProviderFactories[resolved.engine]?.(resolved.key) ?? null;
 }

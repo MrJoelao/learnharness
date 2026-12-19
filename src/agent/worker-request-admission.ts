@@ -157,7 +157,9 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		if (synthetic) this.syntheticTerminal = { type: "error", reason: message.stopReason === "aborted" ? "aborted" : "error", error: message };
 		const signal = this.controller.signal;
 		const offer = continuations.get(signal)?.offer;
-		if (message.stopReason === "toolUse" && offer?.message === message && this.owner && !this.owner.aborted && !signal.aborted && !this.signal?.aborted) {
+		const live = !signal.aborted && !this.signal?.aborted;
+		const offered = message.stopReason === "toolUse" && offer?.message === message;
+		if (offered && this.owner && !this.owner.aborted && live) {
 			this.retireContinuation = offer.handoff(this.owner);
 		}
 		continuations.delete(signal);

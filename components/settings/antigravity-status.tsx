@@ -1,10 +1,10 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus, type UserSettings } from "@/src/core";
-import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
+import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "@/src/core";
 import { checkAntigravityStatus } from "@/components/model-catalog";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "./controls";
+import { useProviderEnabled } from "./use-provider-enabled";
 
 export function antigravityStatusLabel(status: AntigravityStatus | null): string {
 	switch (status?.state) {
@@ -16,66 +16,10 @@ export function antigravityStatusLabel(status: AntigravityStatus | null): string
 }
 
 export function AntigravityInstallationStatus() {
-	const [enabled, setEnabled] = useState(false);
-	const [loaded, setLoaded] = useState(false);
-	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const { enabled, loaded, saving, error, save } = useProviderEnabled("antigravity", "Antigravity");
 	const [status, setStatus] = useState<AntigravityStatus | null>(null);
 	const [busy, setBusy] = useState(false);
 	const request = useRef<AbortController | null>(null);
-	const settingsRead = useRef<AbortController | null>(null);
-	const settingsWrite = useRef<AbortController | null>(null);
-
-	const read = useCallback(async () => {
-		settingsRead.current?.abort();
-		const controller = new AbortController();
-		settingsRead.current = controller;
-		setLoaded(false);
-		try {
-			const response = await fetch("/api/settings", { cache: "no-store", signal: controller.signal });
-			if (!response.ok) throw new Error("settings unavailable");
-			const body = await response.json() as { settings: UserSettings | null };
-			if (!controller.signal.aborted) {
-				setEnabled(body.settings?.antigravity?.enabled === true);
-				setLoaded(true);
-				setError(null);
-			}
-		} catch {
-			if (!controller.signal.aborted) setError("Could not load Antigravity settings.");
-		}
-	}, []);
-	useEffect(() => {
-		void read();
-		return () => { settingsRead.current?.abort(); settingsWrite.current?.abort(); };
-	}, [read]);
-	useSettingsSaved((section) => { if (section === "antigravity") void read(); });
-
-	const save = async (next: boolean) => {
-		const controller = new AbortController();
-		settingsWrite.current = controller;
-		settingsRead.current?.abort();
-		setSaving(true);
-		setError(null);
-		try {
-			const response = await fetch("/api/settings/antigravity", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ enabled: next }),
-				signal: controller.signal,
-			});
-			if (!response.ok) throw new Error("settings write failed");
-			const body = await response.json() as { settings: UserSettings };
-			if (typeof body.settings?.antigravity?.enabled !== "boolean") throw new Error("invalid settings response");
-			if (!controller.signal.aborted) {
-				setEnabled(body.settings.antigravity.enabled);
-				notifySettingsSaved("antigravity");
-			}
-		} catch {
-			if (!controller.signal.aborted) setError("Could not save Antigravity settings.");
-		} finally {
-			if (!controller.signal.aborted) setSaving(false);
-		}
-	};
 
 	const refresh = useCallback(async (explicit = false) => {
 		if (!enabled) return;

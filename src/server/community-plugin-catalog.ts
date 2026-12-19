@@ -1,13 +1,13 @@
 import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, COMMUNITY_ZIP_LIMIT, communityReadmeAsset, communityRepositoryFile, communityReleaseAsset, compareCommunityVersions, compatibleCommunityRelease, isCommunityReadmeImagePath, parseCommunityFeed, parseCommunityReadme, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
 import { PLUGIN_API_VERSION, PLUGIN_ID_PATTERN } from "../core/plugins.ts";
-import { PluginHostError } from "./plugin-host.ts";
+import { PluginHostError } from "./plugin-host/index.ts";
 import { CommunityPackageChecksumError, verifyCommunityPluginPackage } from "./community-plugin-package.ts";
 import { communityReadmeImageMime } from "./community-readme-image.ts";
 import { communityReadmeReferences } from "./community-readme-references.ts";
 import { catalogUpdateId } from "./community-plugin-updates.ts";
 import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
 
-type Host = ReturnType<typeof import("./plugin-host.ts").createPluginHost>;
+type Host = ReturnType<typeof import("./plugin-host/index.ts").createPluginHost>;
 const noStore = { "Cache-Control": "no-store" };
 const redirectCodes = new Set([301, 302, 303, 307, 308]);
 const cdnHosts = new Set(["release-assets.githubusercontent.com", "objects.githubusercontent.com"]);
@@ -20,7 +20,8 @@ async function boundedBytes(fetcher: typeof fetch, url: string, limit: number, s
 			const location = response.headers.get("Location");
 			if (!asset || !location) throw new Error("Unexpected redirect");
 			target = new URL(location, target);
-			if (target.protocol !== "https:" || target.port || target.username || target.password || !cdnHosts.has(target.hostname)) throw new Error("Unexpected release asset host");
+			const plainHttpsCdn = target.protocol === "https:" && !target.port && !target.username && !target.password && cdnHosts.has(target.hostname);
+			if (!plainHttpsCdn) throw new Error("Unexpected release asset host");
 			continue;
 		}
 		if (response.status !== 200 || !response.body || Number(response.headers.get("content-length")) > limit) {
@@ -196,7 +197,9 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			try { selection = await request.json(); } catch { throw new PluginHostError(400, "Invalid install request"); }
 			const sha256 = selection && typeof selection === "object" ? Reflect.get(selection, "sha256") : undefined;
 			const action = selection && typeof selection === "object" ? Reflect.get(selection, "action") : undefined;
-			if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || typeof sha256 !== "string" || !SHA256_PATTERN.test(sha256) || (action !== "Install" && action !== "Update")) throw new PluginHostError(400, "Invalid install request");
+			const validId = id.length <= 80 && PLUGIN_ID_PATTERN.test(id);
+			const validDigest = typeof sha256 === "string" && SHA256_PATTERN.test(sha256);
+			if (!validId || !validDigest || (action !== "Install" && action !== "Update")) throw new PluginHostError(400, "Invalid install request");
 			const host = await deps.getHost();
 			if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
 			const recoveryFailure = host.catalogRecoveryIssue(id);
@@ -215,7 +218,10 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			try { selection = await request.json(); } catch { throw new PluginHostError(400, "Invalid uninstall request"); }
 			const revision = selection && typeof selection === "object" ? Reflect.get(selection, "revision") : undefined;
 			const repository = selection && typeof selection === "object" ? Reflect.get(selection, "repository") : undefined;
-			if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || typeof revision !== "string" || !SHA256_PATTERN.test(revision) || typeof repository !== "string" || !REPOSITORY_PATTERN.test(repository)) throw new PluginHostError(400, "Invalid uninstall request");
+			const validId = id.length <= 80 && PLUGIN_ID_PATTERN.test(id);
+			const validBuild = typeof revision === "string" && SHA256_PATTERN.test(revision);
+			const validRepository = typeof repository === "string" && REPOSITORY_PATTERN.test(repository);
+			if (!validId || !validBuild || !validRepository) throw new PluginHostError(400, "Invalid uninstall request");
 			// Removal is a local operation. It never depends on a remote listing
 			// still existing, and can only touch the selected attested build.
 			await (await deps.getHost()).uninstallFromCatalog(id, repository, revision, request.signal);

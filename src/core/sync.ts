@@ -43,13 +43,10 @@ function isExcludedBasename(basename: string): boolean {
  * and temp/OS metadata basenames.
  */
 export function isSyncedDataRelPath(relPath: string): boolean {
-	if (!relPath || relPath.includes("\\")) return false;
-	if (relPath.startsWith("/") || /^[A-Za-z]:/.test(relPath)) return false;
+	if (!relPath || relPath.includes("\\") || relPath.startsWith("/") || /^[A-Za-z]:/.test(relPath)) return false;
 
 	const segments = relPath.split("/");
-	for (const seg of segments) {
-		if (!seg || seg === "." || seg === "..") return false;
-	}
+	if (segments.some((seg) => !seg || seg === "." || seg === "..")) return false;
 
 	const first = segments[0];
 	const basename = segments[segments.length - 1];
@@ -99,8 +96,7 @@ export function isSyncedWatchPath(absPath: string, dataRoot: string): boolean {
 		? rawRel.replace(/\\/g, "/")
 		: rawRel;
 
-	if (!relPath) return true;
-	if (SYNCED_DATA_DIRS.has(relPath)) return true;
+	if (!relPath || SYNCED_DATA_DIRS.has(relPath)) return true;
 	return isSyncedDataRelPath(relPath);
 }
 

@@ -26,9 +26,9 @@ export function useBackdropDismiss(onDismiss: () => void) {
 		},
 		onPointerUpCapture(event: PointerEvent<HTMLDivElement>) {
 			const press = gesture.current;
-			gesture.current = press && press.pointerId === event.pointerId &&
-				event.isPrimary && event.button === 0 && event.target === event.currentTarget &&
-				press.backdrop === event.currentTarget
+			const primary = event.isPrimary && event.button === 0;
+			const onBackdrop = event.target === event.currentTarget && press?.backdrop === event.currentTarget;
+			gesture.current = press && press.pointerId === event.pointerId && primary && onBackdrop
 				? { ...press, released: true }
 				: null;
 		},

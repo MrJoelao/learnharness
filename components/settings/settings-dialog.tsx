@@ -87,6 +87,7 @@ type SectionId = (typeof SECTIONS)[number]["id"] | "plugins:available" | `plugin
 /** Plugin deep links land on the Plugins section with that plugin open. */
 const pluginsViewFor = (section: SectionId): PluginsView => section.startsWith("plugin:") ? { view: "detail", id: section.slice("plugin:".length) } : section === "plugins:available" ? { view: "list", filter: "available" } : { view: "list" };
 const sectionFor = (section: SectionId): SectionId => section.startsWith("plugin:") || section === "plugins:available" ? "plugins" : section;
+const isStoredRecord = (value: unknown): value is object => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -334,8 +335,8 @@ export function SettingsDialogBody({
 				// request body, including when normalization leaves the old value.
 				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
 				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || !Number.isInteger(stored.version) || stored.version < 1 ||
-					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
+				const sectionOk = isStoredRecord(stored) && Number.isInteger(stored.version) && stored.version >= 1 && isStoredRecord(stored[section]);
+					if (!sectionOk) {
 					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
 					return false;
 				}

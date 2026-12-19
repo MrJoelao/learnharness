@@ -1058,6 +1058,32 @@ export function ChatFolderTree({
 	);
 }
 
+function RestoreChatButton({
+	chat,
+	onRestore,
+	className,
+}: {
+	chat: ChatDirectoryItem;
+	onRestore: (chatId: string) => void;
+	className?: string;
+}) {
+	return (
+		<button
+			type="button"
+			data-testid={`restore-chat-${chat.id}`}
+			aria-label={`Restore ${("kind" in chat && (chat as { kind?: unknown }).kind === "workspace") ? "workspace" : "session"} ${chat.title}`}
+			onClick={(e) => {
+				e.stopPropagation();
+				onRestore(chat.id);
+			}}
+			className={`${className ? `${className} ` : ""}flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100`}
+		>
+			<RotateCcwIcon className="size-3" />
+			<span>Restore</span>
+		</button>
+	);
+}
+
 /** The Archive browsing view: allows browsing archived folders and chats without restoring them. */
 export function ArchiveView({
 	folders,
@@ -1198,21 +1224,7 @@ export function ArchiveView({
 										style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
 									/>
 								</div>
-								{onRestoreChat && (
-									<button
-										type="button"
-										data-testid={`restore-chat-${c.id}`}
-										aria-label={`Restore ${("kind" in c && (c as { kind?: unknown }).kind === "workspace") ? "workspace" : "session"} ${c.title}`}
-										onClick={(e) => {
-											e.stopPropagation();
-											onRestoreChat(c.id);
-										}}
-										className="absolute right-2 flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
-									>
-										<RotateCcwIcon className="size-3" />
-										<span>Restore</span>
-									</button>
-								)}
+								{onRestoreChat && <RestoreChatButton chat={c} onRestore={onRestoreChat} className="absolute right-2" />}
 							</div>
 						))}
 						{childFolders.length === 0 && childChats.length === 0 && (
@@ -1275,21 +1287,7 @@ export function ArchiveView({
 											onContextMenu={onContextMenuChat ? (e) => onContextMenuChat(e, c) : undefined}
 										/>
 									</div>
-									{onRestoreChat && (
-										<button
-											type="button"
-											data-testid={`restore-chat-${c.id}`}
-											aria-label={`Restore ${("kind" in c && (c as { kind?: unknown }).kind === "workspace") ? "workspace" : "session"} ${c.title}`}
-											onClick={(e) => {
-												e.stopPropagation();
-												onRestoreChat(c.id);
-											}}
-											className="flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
-										>
-											<RotateCcwIcon className="size-3" />
-											<span>Restore</span>
-										</button>
-									)}
+									{onRestoreChat && <RestoreChatButton chat={c} onRestore={onRestoreChat} />}
 								</div>
 							))}
 						</div>

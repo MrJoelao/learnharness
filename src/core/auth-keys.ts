@@ -207,6 +207,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 				? nonEmpty(20)
 				: { ok: false, error: `${id} must start with "tvly-" (Tavily's key format)` };
 		case "BRAVE_API_KEY":
+		case "DEEPGRAM_API_KEY":
 			// No public format — a length floor + paste hygiene only.
 			return nonEmpty(20);
 		case "EXA_API_KEY":
@@ -217,9 +218,6 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 			return value.startsWith("fc-")
 				? nonEmpty(20)
 				: { ok: false, error: `${id} must start with "fc-" (Firecrawl's key format)` };
-		case "DEEPGRAM_API_KEY":
-			// No public format — the length floor only catches truncated pastes.
-			return nonEmpty(20);
 		default:
 			return { ok: false, error: `unknown key "${id}" (supported: ${[...AUTH_KEY_IDS].join(", ")})` };
 	}

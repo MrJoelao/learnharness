@@ -8,7 +8,7 @@
  * - This module contains only pure logic (no fs, no network).
  */
 
-import type { ChatFolder } from "./chat-organization.ts";
+import { type ChatFolder, getFolderDescendantIds } from "./chat-organization.ts";
 
 export type ChatItemKey = `chat:${string}`;
 export type WorkspaceItemKey = `workspace:${string}`;
@@ -152,6 +152,7 @@ export type OrganizationAction =
 			targetParentId?: string | null;
 	  };
 
+const isTimestamp = (value: unknown): boolean => typeof value === "string" && value.trim() !== "" && !Number.isNaN(Date.parse(value));
 export function parseOrganizationV2(raw: unknown): OrganizationV2 {
 	const fail = (reason?: string): never => {
 		throw new Error(
@@ -163,15 +164,8 @@ export function parseOrganizationV2(raw: unknown): OrganizationV2 {
 	if (typeof r.version === "number" && r.version > 2) {
 		return fail("newer version than supported");
 	}
-	if (
-		r.version !== 2 ||
-		!Array.isArray(r.folders) ||
-		!r.placements ||
-		typeof r.placements !== "object" ||
-		Array.isArray(r.placements)
-	) {
-		return fail("invalid version or structure");
-	}
+	if (r.version !== 2 || !Array.isArray(r.folders)) return fail("invalid version or structure");
+	if (!r.placements || typeof r.placements !== "object" || Array.isArray(r.placements)) return fail("invalid version or structure");
 
 	const allowedTopKeys = new Set(["version", "folders", "placements"]);
 	for (const key of Object.keys(r)) {
@@ -195,19 +189,19 @@ export function parseOrganizationV2(raw: unknown): OrganizationV2 {
 		if (folderIds.has(f.id)) {
 			return fail(`duplicate folder id: ${f.id}`);
 		}
-		if (
-			typeof f.id !== "string" ||
-			!f.id.trim() ||
-			typeof f.name !== "string" ||
-			!f.name.trim() ||
-			(f.parentId !== null && (typeof f.parentId !== "string" || !f.parentId.trim())) ||
-			typeof f.createdAt !== "string" ||
-			!f.createdAt.trim() ||
-			Number.isNaN(Date.parse(f.createdAt)) ||
-			(f.updatedAt !== undefined && (typeof f.updatedAt !== "string" || !f.updatedAt.trim() || Number.isNaN(Date.parse(f.updatedAt)))) ||
-			(f.archivedAt !== undefined && f.archivedAt !== null && (typeof f.archivedAt !== "string" || !f.archivedAt.trim() || Number.isNaN(Date.parse(f.archivedAt)))) ||
-			(f.order !== undefined && (typeof f.order !== "number" || !Number.isFinite(f.order)))
-		) {
+		if (typeof f.id !== "string" || !f.id.trim() || typeof f.name !== "string" || !f.name.trim()) {
+			return fail("invalid folder entry");
+		}
+		if (f.parentId !== null && (typeof f.parentId !== "string" || !f.parentId.trim())) {
+			return fail("invalid folder entry");
+		}
+		if (!isTimestamp(f.createdAt) || (f.updatedAt !== undefined && !isTimestamp(f.updatedAt))) {
+			return fail("invalid folder entry");
+		}
+		if (f.archivedAt !== undefined && f.archivedAt !== null && !isTimestamp(f.archivedAt)) {
+			return fail("invalid folder entry");
+		}
+		if (f.order !== undefined && (typeof f.order !== "number" || !Number.isFinite(f.order))) {
 			return fail("invalid folder entry");
 		}
 		folderIds.add(f.id);
@@ -255,12 +249,8 @@ export function parseOrganizationV2(raw: unknown): OrganizationV2 {
 		if (p.folderId !== null && !folderIds.has(p.folderId)) {
 			return fail(`placement references nonexistent folder ${p.folderId}`);
 		}
-		if (
-			(p.archivedAt !== undefined && p.archivedAt !== null && (typeof p.archivedAt !== "string" || !p.archivedAt.trim() || Number.isNaN(Date.parse(p.archivedAt)))) ||
-			(p.order !== undefined && (typeof p.order !== "number" || !Number.isFinite(p.order)))
-		) {
-			return fail("invalid placement");
-		}
+		if (p.archivedAt !== undefined && p.archivedAt !== null && !isTimestamp(p.archivedAt)) return fail("invalid placement");
+		if (p.order !== undefined && (typeof p.order !== "number" || !Number.isFinite(p.order))) return fail("invalid placement");
 	}
 
 	return r as OrganizationV2;
@@ -505,26 +495,6 @@ export function canMoveFolderV2(
 	return true;
 }
 
-export function getFolderDescendantIdsV2(
-	state: { folders: ChatFolder[] },
-	folderId: string,
-	inclusive = false,
-): Set<string> {
-	const result = new Set<string>();
-	if (inclusive) result.add(folderId);
-	const queue = [folderId];
-	while (queue.length > 0) {
-		const current = queue.shift()!;
-		for (const f of state.folders) {
-			if (f.parentId === current && !result.has(f.id)) {
-				result.add(f.id);
-				queue.push(f.id);
-			}
-		}
-	}
-	return result;
-}
-
 /**
  * A folder is empty only when it has no child folders AND no item placements
  * in it — regardless of item kind.
@@ -576,6 +546,42 @@ function unarchiveFolderChainV2(state: OrganizationV2, folderId: string): void {
 		folder.updatedAt = new Date().toISOString();
 		current = folder.parentId;
 	}
+}
+
+function reorderMixedEntries(
+	next: OrganizationV2,
+	parentId: string | null,
+	entries: readonly SiblingEntry[],
+	itemKeys: ReadonlySet<ItemKey>,
+): OrganizationV2 {
+	const seenKeys = new Set<ItemKey>();
+	for (const entry of entries) {
+		const key = itemKeyOf(entry.kind, entry.id);
+		if (seenKeys.has(key)) {
+			throw new Error(`Duplicate entry in reorder: ${entry.kind} ${entry.id}.`);
+		}
+		seenKeys.add(key);
+
+		if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
+			throw new Error(`${itemKindLabel(entry.kind)} no longer exists: ${entry.id}.`);
+		}
+
+		const existing = placementOf(next, key);
+		const currentParent = existing?.folderId ?? null;
+		if (currentParent !== parentId) {
+			throw new Error(
+				`${itemKindLabel(entry.kind)} ${entry.id} does not belong to parent ${parentId ?? "root"}.`,
+			);
+		}
+	}
+
+	entries.forEach((entry, index) => {
+		const key = itemKeyOf(entry.kind, entry.id);
+		const existing = placementOf(next, key);
+		next.placements[key] = { ...existing, folderId: parentId, order: index };
+	});
+
+	return next;
 }
 
 /**
@@ -681,75 +687,12 @@ export function applyOrganizationAction(
 			return next;
 		}
 
-		case "reorder-mixed-siblings": {
-			const seenKeys = new Set<ItemKey>();
-			for (const entry of action.entries) {
-				const key = itemKeyOf(entry.kind, entry.id);
-				if (seenKeys.has(key)) {
-					throw new Error(`Duplicate entry in reorder: ${entry.kind} ${entry.id}.`);
-				}
-				seenKeys.add(key);
-
-				if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-					throw new Error(`${itemKindLabel(entry.kind)} no longer exists: ${entry.id}.`);
-				}
-
-				const existing = placementOf(next, key);
-				const currentParent = existing?.folderId ?? null;
-				if (currentParent !== action.parentId) {
-					throw new Error(
-						`${itemKindLabel(entry.kind)} ${entry.id} does not belong to parent ${action.parentId ?? "root"}.`,
-					);
-				}
-			}
-
-			action.entries.forEach((entry, index) => {
-				const key = itemKeyOf(entry.kind, entry.id);
-				const existing = placementOf(next, key);
-				next.placements[key] = {
-					...existing,
-					folderId: action.parentId,
-					order: index,
-				};
-			});
-
-			return next;
-		}
+		case "reorder-mixed-siblings":
+			return reorderMixedEntries(next, action.parentId, action.entries, itemKeys);
 
 		case "reorder-siblings": {
 			if ("entries" in action) {
-				const seenKeys = new Set<ItemKey>();
-				for (const entry of action.entries) {
-					const key = itemKeyOf(entry.kind, entry.id);
-					if (seenKeys.has(key)) {
-						throw new Error(`Duplicate entry in reorder: ${entry.kind} ${entry.id}.`);
-					}
-					seenKeys.add(key);
-
-					if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-						throw new Error(`${itemKindLabel(entry.kind)} no longer exists: ${entry.id}.`);
-					}
-
-					const existing = placementOf(next, key);
-					const currentParent = existing?.folderId ?? null;
-					if (currentParent !== action.parentId) {
-						throw new Error(
-							`${itemKindLabel(entry.kind)} ${entry.id} does not belong to parent ${action.parentId ?? "root"}.`,
-						);
-					}
-				}
-
-				action.entries.forEach((entry, index) => {
-					const key = itemKeyOf(entry.kind, entry.id);
-					const existing = placementOf(next, key);
-					next.placements[key] = {
-						...existing,
-						folderId: action.parentId,
-						order: index,
-					};
-				});
-
-				return next;
+				return reorderMixedEntries(next, action.parentId, action.entries, itemKeys);
 			}
 
 			if (action.kind === "folder") {
@@ -798,7 +741,7 @@ export function applyOrganizationAction(
 			// kind === "folder": archive the whole subtree
 			const targetFolder = next.folders.find((f) => f.id === action.id);
 			if (!targetFolder) throw new Error("Folder no longer exists.");
-			const descendantFolderIds = getFolderDescendantIdsV2(next, action.id, true);
+			const descendantFolderIds = getFolderDescendantIds(next, action.id, true);
 
 			for (const folder of next.folders) {
 				if (descendantFolderIds.has(folder.id)) {
@@ -882,7 +825,7 @@ export function applyOrganizationAction(
 				}
 			}
 
-			const descendantFolderIds = getFolderDescendantIdsV2(next, folder.id, true);
+			const descendantFolderIds = getFolderDescendantIds(next, folder.id, true);
 			for (const f of next.folders) {
 				if (descendantFolderIds.has(f.id)) {
 					f.archivedAt = null;

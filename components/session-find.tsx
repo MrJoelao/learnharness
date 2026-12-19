@@ -96,7 +96,9 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		inputRef.current?.focus({ preventScroll: true });
 		inputRef.current?.select();
 		const onEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || rightPanelOrigin(event.target) || controller?.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+		if (rightPanelOrigin(event.target) || controller?.isEscapeOwned(event)) return;
+		if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
 			controller?.claimEscape(event);
 			event.preventDefault();
 			event.stopPropagation();

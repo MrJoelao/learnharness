@@ -125,7 +125,8 @@ export class PluginQuestionLedger {
 		if (!this.isAcknowledgment(value)) return;
 		const result = value as { details: object; terminate?: boolean };
 		const call = this.acknowledgments.get(result.details);
-		if (result.terminate !== true || !call || this.epochs.get(assistant) !== call.epoch || assistant.content[call.index] !== toolCall || call.toolCallId !== toolCall.id || call.toolName !== toolCall.name) return;
+		const stale = result.terminate !== true || !call || this.epochs.get(assistant) !== call.epoch;
+		if (stale || assistant.content[call.index] !== toolCall || call.toolCallId !== toolCall.id || call.toolName !== toolCall.name) return;
 		const pose = call.epoch.poses.get(call.index);
 		if (!pose) return;
 		pose.contribution.requireActive();
@@ -140,9 +141,8 @@ export class PluginQuestionLedger {
 		if (!epoch) return mapped; // historical records are never reclassified by current tool names
 		const id = canonical ? (mapped as AgentMessage & { id?: string }).id ?? newMessageId() : undefined;
 		mapped.content.forEach((call, index) => {
-			if (call.type !== "toolCall") return;
-			const contribution = this.definitions.get(call.name);
-			if (!contribution) return;
+			const contribution = call.type === "toolCall" ? this.definitions.get(call.name) : undefined;
+			if (call.type !== "toolCall" || !contribution) return;
 			const pose = canonical ? epoch?.poses.get(index) : undefined;
 			annotations[String(index)] = freezePluginQuestionValue(pose ? {
 				...snapshotFor(pose), occurrence: { messageId: id!, contentIndex: index, toolCallId: call.id, toolName: call.name },

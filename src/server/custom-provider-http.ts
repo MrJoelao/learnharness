@@ -123,7 +123,8 @@ export async function customProviderMutation(request: Request): Promise<Response
 		// the actual environment key when authorizing a different endpoint.
 		const hasNewEffectiveKey = Boolean(supplied) && !envOwned;
 		const changedTarget = before.cp?.baseUrl !== base;
-		if (authMode === "apiKey" && (changedTarget || !customKeyAuthorized(before.cp, before.auth)) && !hasNewEffectiveKey && raw.reuseKey !== true) {
+		const needsReusableKey = authMode === "apiKey" && (changedTarget || !customKeyAuthorized(before.cp, before.auth));
+		if (needsReusableKey && !hasNewEffectiveKey && raw.reuseKey !== true) {
 			return failure("Enter a new key or explicitly allow reuse of the effective existing key for this URL.");
 		}
 		const effectiveKey = authMode === "apiKey" ? (envOwned ? before.key : supplied || before.key) : undefined;

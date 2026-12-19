@@ -1,4 +1,4 @@
-import { isPluginHostError } from "./plugin-host.ts";
+import { isPluginHostError } from "./plugin-host/index.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import type { PluginFrontendContext, PluginInfo, PluginModeMetadata } from "../core/plugins.ts";
 import type { WorkspaceRecord } from "../core/workspaces.ts";

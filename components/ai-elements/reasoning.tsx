@@ -84,13 +84,9 @@ export const Reasoning = memo(
     // of the kind is open, by the setting or a shortcut, closing this one
     // would leave the chat in mixed states, so it stays open.
     useEffect(() => {
-      if (
-        !kindOpen("agentThinking", expandByDefault) &&
-        hasEverStreamedRef.current &&
-        !isStreaming &&
-        isOpen &&
-        !hasAutoClosed
-      ) {
+      const streamEnded = hasEverStreamedRef.current && !isStreaming;
+      const canAutoClose = isOpen && !hasAutoClosed;
+      if (!kindOpen("agentThinking", expandByDefault) && streamEnded && canAutoClose) {
         const timer = setTimeout(() => {
           if (kindOpen("agentThinking", expandByDefault)) return;
           setIsOpen(false);

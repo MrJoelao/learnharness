@@ -27,7 +27,8 @@ export function readCommunityPluginArchive(zip: Buffer, id?: string): { files: M
 	}
 	if (end < Math.max(0, zip.length - 65557)) bad("missing directory");
 	const total = u16(end + 10), start = u32(end + 16);
-	if (u16(end + 4) || u16(end + 6) || u16(end + 8) !== total || !total || total > MAX_ENTRIES || start + u32(end + 12) !== end) bad("unsupported directory");
+	const splitArchive = u16(end + 4) || u16(end + 6) || u16(end + 8) !== total;
+	if (splitArchive || !total || total > MAX_ENTRIES || start + u32(end + 12) !== end) bad("unsupported directory");
 	const entries: { name: string; dir: boolean; from: number; compressed: number; size: number; method: number; crc: number; offset: number; limit: number }[] = [];
 	const paths = new Map<string, { name: string; dir: boolean; explicit: boolean }>();
 	const rawNames = new Set<string>();
@@ -36,7 +37,9 @@ export function readCommunityPluginArchive(zip: Buffer, id?: string): { files: M
 		if (cursor + 46 > end || u32(cursor) !== 0x02014b50) bad("invalid directory record");
 		const flags = u16(cursor + 8), method = u16(cursor + 10), crc = u32(cursor + 16), compressed = u32(cursor + 20), size = u32(cursor + 24);
 		const length = u16(cursor + 28), next = cursor + 46 + length + u16(cursor + 30) + u16(cursor + 32);
-		if (!length || next > end || u16(cursor + 34) || (flags & ~0x080e) || (method !== 0 && method !== 8)) bad("unsupported member");
+		const reservedBits = u16(cursor + 34) || (flags & ~0x080e);
+		const supportedMethod = method === 0 || method === 8;
+		if (!length || next > end || reservedBits || !supportedMethod) bad("unsupported member");
 		const raw = zip.subarray(cursor + 46, cursor + 46 + length);
 		const full = utf8.decode(raw), dir = full.endsWith("/"), name = dir ? full.slice(0, -1) : full;
 		const parts = name.split("/");
@@ -51,7 +54,8 @@ export function readCommunityPluginArchive(zip: Buffer, id?: string): { files: M
 		}
 		const attrs = u32(cursor + 38), kind = (attrs >>> 16) & 0xf000;
 		if ((attrs & 0x400) || (kind && kind !== (dir ? 0x4000 : 0x8000)) || (!dir && (attrs & 0x10))) bad("non-regular member");
-		if ((dir && size !== 0) || (method === 0 && size !== compressed) || size > FILE_LIMIT || (expanded += size) > EXPANDED_LIMIT) bad("expanded size");
+		const sizeMismatch = (dir && size !== 0) || (method === 0 && size !== compressed);
+		if (sizeMismatch || size > FILE_LIMIT || (expanded += size) > EXPANDED_LIMIT) bad("expanded size");
 		const offset = u32(cursor + 42);
 		if (offset + 30 > start || u32(offset) !== 0x04034b50 || u16(offset + 6) !== flags || u16(offset + 8) !== method || u16(offset + 26) !== length) bad("inconsistent local header");
 		const from = offset + 30 + length + u16(offset + 28);

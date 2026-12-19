@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import type { AssistantMessage, TranscriptContext } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { createPluginHost, isPluginHostError } from "../src/server/plugin-host.ts";
+import { createPluginHost, isPluginHostError } from "../src/server/plugin-host/index.ts";
 import { createPluginInference, type PluginInferenceDeps } from "../src/server/plugin-inference.ts";
 import { createPluginAgentService } from "../src/agent/plugin-agents.ts";
 import { createPluginAgentRecordStore } from "../src/store/plugin-agent-records.ts";

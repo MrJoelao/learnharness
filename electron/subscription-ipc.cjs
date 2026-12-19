@@ -21,7 +21,8 @@ function attachSubscriptionChild(child, controller) {
 	};
 }
 function validScope(scope) {
-	return scope && PROVIDERS.includes(scope.providerId) && typeof scope.connectionId === "string" && !!scope.connectionId && typeof scope.selectedModelId === "string" && !!scope.selectedModelId && [scope.epoch, scope.authorityRevision].every((n) => Number.isSafeInteger(n) && n >= 0);
+	if (!scope || !PROVIDERS.includes(scope.providerId)) return false;
+	return typeof scope.connectionId === "string" && !!scope.connectionId && typeof scope.selectedModelId === "string" && !!scope.selectedModelId && [scope.epoch, scope.authorityRevision].every((n) => Number.isSafeInteger(n) && n >= 0);
 }
 /** Caller authenticates the exact trusted main-frame origin before dispatch. */
 async function subscriptionControl(command, controller) {

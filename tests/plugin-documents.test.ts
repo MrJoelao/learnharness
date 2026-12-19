@@ -4,7 +4,7 @@ import {
 	createPluginDocumentConverter, MAX_DOCUMENT_BODY_BYTES, MAX_DOCUMENT_FILE_BYTES,
 	MAX_DOCUMENT_MARKDOWN_BYTES, MAX_DOCUMENT_PDF_PAGES,
 } from "../src/server/plugin-documents.ts";
-import { PluginHostError } from "../src/server/plugin-host.ts";
+import { PluginHostError } from "../src/server/plugin-host/index.ts";
 import type { convertPdf, PdfConversion } from "../src/agent/subagents/pdf-ops.ts";
 import { joinPages, type PdfPage } from "../src/agent/subagents/pdf-markdown.ts";
 

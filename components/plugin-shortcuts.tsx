@@ -47,7 +47,8 @@ export function pluginShortcutScopeLabel(candidate: PluginShortcutCandidate): st
 
 /** Window-bubble fallback only; never an independent low-level plugin listener. */
 export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: PluginFrontendManager | null, controller: InteractionLayersController | null): boolean {
-	if (!manager || !controller || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.getModifierState?.("AltGraph")) return false;
+	if (!manager || !controller || event.defaultPrevented) return false;
+	if (event.repeat || event.isComposing || event.keyCode === 229 || event.getModifierState?.("AltGraph")) return false;
 	if (isTypingSurface(event) && !(event.metaKey || event.ctrlKey || event.altKey)) return false;
 	const binding = eventBinding(event), snapshot = manager.getSnapshot();
 	const rows = resolvePluginShortcuts(pluginShortcutCandidates(snapshot.plugins), loadOverrides(), coreShortcutBindings()).filter(row => row.binding === binding && row.status === "active");

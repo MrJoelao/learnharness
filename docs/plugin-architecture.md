@@ -26,7 +26,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Boundary | Main implementation |
 | --- | --- |
 | Public browser-safe contracts | `src/core/plugins.ts`, `plugin-modes.ts`, `plugin-ui.ts`, `plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`, `plugin-problems.ts`, `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts` |
-| Server composition and runtime | `src/server/plugins.ts`, `plugin-host.ts` |
+| Server composition and runtime | `src/server/plugins.ts`, `plugin-host/` |
 | Native external backend loading | `scripts/plugin-loader.cjs` |
 | Browser module loading | `public/plugin-loader.js`, `components/plugin-manager.ts`, `plugins.tsx` |
 | Core selection/build staging | `core-plugins.json`, `scripts/build-core-plugins.mjs` |
@@ -34,7 +34,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Workspace metadata and plugin state | `src/server/workspaces.ts`, `src/store/workspaces.ts`, `src/store/plugin-workspace-state.ts` |
 | Plugin page sidebar entries | `src/core/plugin-pages.ts`, `src/server/plugin-pages.ts`, `src/store/plugin-pages.ts`, `components/plugin-pages-client.ts`, `plugin-page-row.tsx` |
 | Data/model adapters | `src/server/plugin-learning.ts`, `plugin-inference.ts` |
-| Persistent conversations/tasks | `src/agent/plugin-agents.ts`, `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts` |
+| Persistent conversations/tasks | `src/agent/plugin-agents.ts` (parts in `src/agent/plugin-agents/`), `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts` |
 | Background result delivery/activity | `src/server/plugin-background-tools.ts`, `plugin-worker-activity.ts` and existing host jobs/steers |
 | Agent tool contributions | Native agent composition plus `src/agent/plugin-question-tools.ts`, `plugin-problem-tools.ts` |
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |

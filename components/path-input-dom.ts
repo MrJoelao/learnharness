@@ -117,8 +117,9 @@ export function pathInputOffset(root: HTMLElement, node: Node, offset: number): 
 /** Validate a browser beforeinput StaticRange before projecting its exact endpoints. */
 export function pathInputStaticRange(root: HTMLElement, range: Pick<StaticRange, "startContainer" | "startOffset" | "endContainer" | "endOffset">): TextSelection | null {
 	function valid(node: Node, offset: number) {
-		return (node === root || root.contains(node)) && Number.isInteger(offset) && offset >= 0
-			&& offset <= (node.nodeType === 3 ? (node as Text).length : node.childNodes.length);
+		const inRoot = node === root || root.contains(node);
+		const inRange = Number.isInteger(offset) && offset >= 0;
+		return inRoot && inRange && offset <= (node.nodeType === 3 ? (node as Text).length : node.childNodes.length);
 	}
 	if (!valid(range.startContainer, range.startOffset) || !valid(range.endContainer, range.endOffset)) return null;
 	const anchor = pathInputOffset(root, range.startContainer, range.startOffset);
@@ -158,8 +159,8 @@ export function readNativePathInputChips(root: HTMLElement, value: string, previ
 		}
 		const chip = previous[chips.length];
 		const token = tokens[chips.length];
-		if (child !== chip?.host || !token || token.start !== offset || token.text !== chip.token.text
-			|| chip.host.getAttribute(PATH_SOURCE_ATTRIBUTE) !== token.text) return null;
+		if (child !== chip?.host || !token || token.start !== offset) return null;
+		if (token.text !== chip.token.text || chip.host.getAttribute(PATH_SOURCE_ATTRIBUTE) !== token.text) return null;
 		chips.push(token.start === chip.token.start ? chip : { host: chip.host, token });
 		offset = token.end;
 	}

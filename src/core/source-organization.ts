@@ -70,21 +70,23 @@ export function canMoveFolder(state: SourceOrganization, id: string, parentId: s
 /** Reject unsupported/corrupt data rather than overwrite organization on a write. */
 export function parseSourceOrganization(raw: unknown): SourceOrganization {
 	const fail = (): never => { throw new Error("Could not read source organization. Its data is invalid or newer than this app."); };
-	if (!raw || typeof raw !== "object") return fail();
+	if (!raw || typeof raw !== "object") throw fail();
 	const r = raw as Partial<SourceOrganization>;
-	if (r.version !== 1 || !Array.isArray(r.folders) || !r.placements || typeof r.placements !== "object" || Array.isArray(r.placements)) return fail();
+	if (r.version !== 1 || !Array.isArray(r.folders)) throw fail();
+	if (!r.placements || typeof r.placements !== "object" || Array.isArray(r.placements)) throw fail();
 	const ids = new Set<string>();
 	for (const f of r.folders) {
-		if (!f || typeof f.id !== "string" || !f.id || ids.has(f.id) || typeof f.name !== "string" || !f.name.trim()
-			|| (f.parentId !== null && typeof f.parentId !== "string") || typeof f.createdAt !== "string"
-			|| (f.importPath !== undefined && typeof f.importPath !== "string")) return fail();
+		if (!f || typeof f.id !== "string" || !f.id || ids.has(f.id)) throw fail();
+		if (typeof f.name !== "string" || !f.name.trim()) throw fail();
+		if (f.parentId !== null && typeof f.parentId !== "string") throw fail();
+		if (typeof f.createdAt !== "string" || (f.importPath !== undefined && typeof f.importPath !== "string")) throw fail();
 		ids.add(f.id);
 	}
 	const state = r as SourceOrganization;
-	for (const f of state.folders) if (!canMoveFolder(state, f.id, f.parentId)) return fail();
+	for (const f of state.folders) if (!canMoveFolder(state, f.id, f.parentId)) throw fail();
 	for (const p of Object.values(state.placements)) {
-		if (!p || typeof p !== "object" || (p.folderId !== null && !ids.has(p.folderId))
-			|| (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim()))) return fail();
+		if (!p || typeof p !== "object" || (p.folderId !== null && !ids.has(p.folderId))) throw fail();
+		if (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim())) throw fail();
 	}
 	return state;
 }

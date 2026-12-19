@@ -134,8 +134,8 @@ not a forced flush of pending speech.
 
 ## Host implementation and testing
 
-`components/chat.tsx` supplies its existing native history, projected transcript, current
-session metadata and shared submission-target factories. Its native dock publishes a
+`components/chat.tsx` (through `use-plugin-session-actions.ts` and `use-chat-submissions.ts`) supplies its
+existing native history, projected transcript, current session metadata and shared submission-target factories. Its native dock publishes a
 private view-local reader. Mounted question/practice components read their actual
 presentation and ref-backed draft state; custom components expose their already-published
 editor value and availability. Cleanup is generation-owned. No second history parser,

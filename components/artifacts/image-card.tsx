@@ -17,14 +17,10 @@ import { useImageSnapshot } from "./use-image-snapshot";
 
 function isShowImageDetails(value: unknown): value is ShowImageDetails {
 	const v = value as Partial<ShowImageDetails> | null | undefined;
-	return (
-		typeof v?.snapshotId === "string" &&
-		/^[a-f0-9]{64}$/.test(v.snapshotId) &&
-		(v.mimeType === "image/png" || v.mimeType === "image/jpeg") &&
-		typeof v.path === "string" &&
-		typeof v.width === "number" &&
-		typeof v.height === "number"
-	);
+	if (typeof v?.snapshotId !== "string" || !/^[a-f0-9]{64}$/.test(v.snapshotId)) return false;
+	const isImage = v.mimeType === "image/png" || v.mimeType === "image/jpeg";
+	const hasSize = typeof v.width === "number" && typeof v.height === "number";
+	return isImage && typeof v.path === "string" && hasSize;
 }
 
 /** The learner's file name, without its directory. Pure. */

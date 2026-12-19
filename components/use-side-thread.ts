@@ -286,7 +286,8 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	}, [cancelRestore, dispatch]);
 	const ask = useCallback(async (text: string, retry = false, expectedThreadId?: string): Promise<boolean> => {
 		const current = stateRef.current;
-		if (!current || (expectedThreadId && expectedThreadId !== current.threadId) || current.answering || (!text.trim() && !retry)) return false;
+		if (!current || (expectedThreadId && expectedThreadId !== current.threadId)) return false;
+	if (current.answering || (!text.trim() && !retry)) return false;
 		cancelRestore();
 		const passage = current.pendingPassage;
 		const quote = passage ? serializeCitation({ version: 1, chatId, messageId: passage.sourceMessageId, text: passage.text,

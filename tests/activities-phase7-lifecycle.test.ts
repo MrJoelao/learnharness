@@ -10,7 +10,7 @@ import {
 } from "../src/core/workspaces.ts";
 import { createWorkspaceStore } from "../src/store/workspaces.ts";
 import { createPluginWorkspaceStateStore } from "../src/store/plugin-workspace-state.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
+import { createPluginHost } from "../src/server/plugin-host/index.ts";
 import { createWorkspaceService } from "../src/server/workspaces.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-phase7-lifecycle-"));

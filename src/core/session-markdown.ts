@@ -16,6 +16,7 @@
  */
 
 import { citationsToReadableText } from "./citations.ts";
+import { widgetValueText } from "./widget-answer.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
 	failedOutputCallIds,
@@ -86,6 +87,13 @@ type BodyLine = string | { quotedText: string };
  * Expand citations BEFORE quoting, since that expansion adds newlines. */
 function quotedMarkdown(text: string): string {
 	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
+}
+
+/** A json code block whose fence is longer than any backtick run in the body. */
+function jsonFence(body: string): string {
+	const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map(run => run.length));
+	const fence = "`".repeat(Math.max(3, longest + 1));
+	return `${fence}json\n${body}\n${fence}`;
 }
 
 function formattedTime(value: string | number | undefined): string {
@@ -183,6 +191,25 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 	const out = result.details as SavedAnswer | undefined;
 
+	if (result.toolName === "widget_check") {
+		const body: BodyLine[] = [`**Q:** ${typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)"}`];
+		if (out?.dismissed === true) body.push("The learner skipped this check.");
+		else {
+			if (out?.dontKnow === true) body.push("The learner did not know.");
+			else {
+				const summary = typeof out?.widget?.summary === "string" ? out.widget.summary.trim() : "";
+				const value = out?.widget?.value !== undefined ? ` (value: ${widgetValueText(out.widget.value)})` : "";
+				const line = `The learner submitted: ${summary || "(no summary)"}${value}`;
+				body.push(learnerRecord ? { quotedText: line } : line);
+				if (out?.correct === true) body.push("The learner answered correctly.");
+				else if (out?.correct === false) body.push("The learner answered incorrectly.");
+			}
+			if (typeof out?.explanation === "string" && out.explanation.trim()) body.push("**Explanation:**", learnerRecord ? { quotedText: out.explanation } : out.explanation);
+		}
+		appendThinking(body, out, learnerRecord);
+		return { heading: "Widget check", body };
+	}
+
 	if (
 		result.toolName === "quiz" ||
 		result.toolName === "probe" ||
@@ -203,8 +230,9 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		// The answered card's projection may recover the public Why/reference
 		// answer, question and old display labels from the preceding call. Never derive
 		// a key from that call or reveal a skipped/unanswered question.
-		const hasAnswer = out && typeof out.questionText === "string" && (Array.isArray(out.answers) || typeof out.correct === "boolean"
-			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
+		const answered = Array.isArray(out?.answers) || typeof out?.correct === "boolean" || out?.dontKnow === true;
+		const hasText = typeof out?.text === "string" || typeof out?.explanation === "string" || typeof out?.committed === "string";
+		const hasAnswer = out && typeof out.questionText === "string" && (answered || hasText);
 		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
 			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
 		const question = presented?.questionText ?? out?.questionText;
@@ -218,7 +246,8 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			const text = `The learner answered in his own words: ${out.text.trim()}`;
 			body.push(learnerRecord ? { quotedText: text } : text);
 		}
-		if (learnerRecord && isChoice && !out?.dismissed && !out?.dontKnow && typeof out?.confidence === "number" && Number.isFinite(out.confidence)) {
+		const showConfidence = isChoice && !out?.dismissed && !out?.dontKnow;
+		if (learnerRecord && showConfidence && typeof out?.confidence === "number" && Number.isFinite(out.confidence)) {
 			body.push(`**Confidence:** ${out.confidence}%`);
 		}
 		appendThinking(body, out, learnerRecord);
@@ -300,8 +329,14 @@ export function messageMarkdown(
 		const submitted = readPluginProblemSubmission(message.details);
 		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
 	} else if (learnerRecord && message.role === "custom" && message.customType === "practice-thinking") {
-		const text = (message.details as { text?: unknown } | null)?.text;
-		if (typeof text === "string" && text.trim()) parts.push(`### Learner (notes on the problem)${anchor}\n\n${quotedMarkdown(text)}`);
+		const details = message.details as { text?: unknown; widgetAnswer?: { value?: unknown; summary?: unknown } } | null;
+		const text = details?.text;
+		const widget = details?.widgetAnswer;
+		const lines = [
+			...(widget && typeof widget.summary === "string" ? [`**Widget answer:** ${widget.summary || "(no summary)"}`, jsonFence(JSON.stringify(widget.value))] : []),
+			...(typeof text === "string" && text.trim() ? [quotedMarkdown(text)] : []),
+		];
+		if (lines.length) parts.push(`### Learner (notes on the problem)${anchor}\n\n${lines.join("\n\n")}`);
 	} else if (role === "user") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content)) {
 			parts.push(`### Learner${anchor}\n\n${learnerRecord ? quotedMarkdown(text) : citationsToReadableText(text).trim()}`);

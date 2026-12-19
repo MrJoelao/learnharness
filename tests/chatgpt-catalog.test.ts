@@ -117,3 +117,11 @@ test("bundled GPT-6.2 Sol/Astra and GPT-6.3 Astra are selectable only when the C
  assert.deepEqual(inPicker().map(({ id }) => id), ["gpt-6.1-terra"]);
  for (const { id } of offers) assert.throws(() => piEngineForSpec({ provider: "chatgpt", id }), /catalog has no model/);
 });
+
+test("a successful lease reply with a null payload is reported as stale, not a TypeError", async () => {
+ const refresh = refreshChatGPTModels([model as never]);
+ reply(pending.at(-1), value("C", 12, "C", 3)); await refresh;
+ const lease = chatGPTLease(chatGPTScope(model.id), false);
+ reply(pending.at(-1), null);
+ await assert.rejects(lease, /ChatGPT lease is stale/);
+});

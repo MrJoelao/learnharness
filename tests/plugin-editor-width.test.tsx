@@ -57,7 +57,7 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			onPrepareBuiltin={refuse} onBuiltinPendingInput={() => false} onPrepareThinking={refuse} onPreparePluginQuestion={refuse}
 			pendingThinkingInput={false} preparing={false} preparationStatus={null} onSaveQuestionDraft={noop} compactionRunning={false}
 			onSubmitThinking={noop} requiresReveal={state.requiresReveal} readingThinking="" readingThinkingRevision={0} onReadingThinking={noop}
-			phase="probe" turns={[]} contextTokens={null} cliContextWindow={null} composer={null} onSubmitAnswer={noop}
+			phase="probe" turns={[]} contextTokens={null} cliContextWindow={null} composer={null} onSubmitAnswer={noop} onSkipQuestion={noop}
 			onModelChange={noop} onReserve={noop} onOpenPlan={noop} queuedSteers={[]} />
 		</StickToBottom>;
 	}

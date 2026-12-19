@@ -56,11 +56,8 @@ function isBmp(buffer) {
     const declaredFileSize = readUint32LE(buffer, 2);
     const pixelDataOffset = readUint32LE(buffer, 10);
     const dibHeaderSize = readUint32LE(buffer, 14);
-    if (declaredFileSize !== 0 && declaredFileSize < 26)
-        return false;
-    if (pixelDataOffset < 14 + dibHeaderSize)
-        return false;
-    if (declaredFileSize !== 0 && pixelDataOffset >= declaredFileSize)
+    if (pixelDataOffset < 14 + dibHeaderSize ||
+        (declaredFileSize !== 0 && (declaredFileSize < 26 || pixelDataOffset >= declaredFileSize)))
         return false;
     let colorPlanes;
     let bitsPerPixel;
