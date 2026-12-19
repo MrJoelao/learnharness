@@ -74,7 +74,12 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 		body: "{}",
 	});
 	if (!put.ok) throw new Error(`warm-up PUT /api/settings/general failed: ${put.status} ${await put.text()}`);
-	for (const route of WARM_UP_ROUTES) {
+	// /chat/[id] and its chat-only APIs (notes, side-chats, jobs, stream) are not behind /chat/new; cold under CI load they
+	// stalled the first chat test's reload past the UI timeout. Warm them through an existing chat when the scenario has one.
+	const listed: { chats?: Array<{ id: string }> } = await (await fetch(`${baseUrl}/api/chats`)).json();
+	const firstChat = listed.chats?.[0]?.id;
+	const routes = firstChat ? [...WARM_UP_ROUTES, `/chat/${firstChat}`] : WARM_UP_ROUTES;
+	for (const route of routes) {
 		const page = await browser.newPage();
 		try {
 			await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle2", timeout: WARM_UP_TIMEOUT_MS });
