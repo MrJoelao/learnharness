@@ -140,6 +140,7 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 	const dialogGone = (page: Page) => page.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: UI_TIMEOUT });
 
 	it("focus: keyboard and dialogs", async () => {
+		assert.ok(demo, "demo instance missing: the first test's startContext failed");
 		await setTheme(demo, "light");
 		try {
 		await withEvidence(demo, "a11y: keyboard focus", async (page) => {

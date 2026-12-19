@@ -35,6 +35,7 @@ export async function pressMod(page: Page, key: string, extra: string[] = []): P
 
 const WARM_UP_ROUTES = ["/chat/new", "/", "/activities"];
 const WARM_UP_TIMEOUT_MS = 180_000;
+const WARM_UP_FETCH_TIMEOUT_MS = 240_000;
 
 // `next dev` compiles client chunks and API routes on first request; load each route once so tests run warm.
 // networkidle2, not networkidle0: the app keeps the /api/events SSE stream open.
@@ -78,8 +79,15 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 	// stalled the first chat test's reload past the UI timeout. Warm them through an existing chat when the scenario has one.
 	const listed: { chats?: Array<{ id: string }> } = await (await fetch(`${baseUrl}/api/chats`)).json();
 	const firstChat = listed.chats?.[0]?.id;
-	const routes = firstChat ? [...WARM_UP_ROUTES, `/chat/${firstChat}`] : WARM_UP_ROUTES;
-	for (const route of routes) {
+	if (firstChat) {
+		// Plain GETs, not a browser load: the chat page keeps /api/events open, so a navigation can outlast any timeout
+		// while Next compiles cold. Each response is only awaited, the compiled route is the point.
+		for (const route of [`/chat/${firstChat}`, `/api/chats/${firstChat}`, `/api/chats/${firstChat}/notes`, `/api/chats/${firstChat}/side-chats`]) {
+			const res = await fetch(`${baseUrl}${route}`, { signal: AbortSignal.timeout(WARM_UP_FETCH_TIMEOUT_MS) });
+			await res.arrayBuffer();
+		}
+	}
+	for (const route of WARM_UP_ROUTES) {
 		const page = await browser.newPage();
 		try {
 			await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle2", timeout: WARM_UP_TIMEOUT_MS });
@@ -156,7 +164,8 @@ export async function startContext(scenarioName = "empty", options: { testProvid
 			headless: true,
 			args: [...(needsNoSandbox() ? ["--no-sandbox"] : []), "--disable-gpu"],
 		});
-		await warmUp(browser, baseUrl);
+		// Best-effort: a slow cold compile must not abort the run, the tests surface real problems with their own waits.
+		await warmUp(browser, baseUrl).catch((error) => console.warn(`e2e warm-up failed (continuing): ${error instanceof Error ? error.message : String(error)}`));
 	} catch (error) {
 		const copiedLog = copyServerEvidence(scratch, bootFailureDir);
 		writeEvidence(
