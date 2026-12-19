@@ -26,12 +26,11 @@ if (kit.QA_KIT_VERSION !== 1) throw new Error(`unsupported host QA kit ${kit.QA_
 | Guards | `assertAllowedTarget`, `assertLoopbackUrl`, `assertQaInstance` |
 | Page checks | `collectPageIssues`, `findInAppErrors`, `describeInAppError`, `IN_APP_ERROR_TEXT`, `KNOWN_NOISE` |
 | Axe | `runAxe` |
-
-`collectPageIssues` differs on purpose from the e2e harness collector (`openWatchedPage` in `tests/e2e/harness.ts`). The harness one has an expected-failure allowlist (status plus path), records only same-origin `requestfailed`, tracks pending requests and filters the generic "Failed to load resource" console line. `collectPageIssues` also records off-origin failures. Use `collectPageIssues` for ad-hoc checks and from the plugin harness; use `openWatchedPage` inside `tests/e2e/` files.
-
 | Evidence | `writeEvidence`, `redact`, `EVIDENCE_SCHEMA_VERSION` |
 | Visual (optional, additive; see [`visual-regression.md`](visual-regression.md)) | `captureStable`, `prepareStablePage`, `compareToBaseline`, `visualFailed`, `visualEvidence`, `platformKey`, `baselineStem` |
 | Layout (additive; see [Layout checks](#layout-checks)) | `runLayoutChecks`, `findHorizontalOverflow`, `findClippedText`, `findOverlappingControls`, `findUnreachableControls`, `layoutKey`, `LAYOUT_KINDS` |
+
+`collectPageIssues` differs on purpose from the e2e harness collector (`openWatchedPage` in `tests/e2e/harness.ts`). The harness one has an expected-failure allowlist (status plus path), records only same-origin `requestfailed`, tracks pending requests and filters the generic "Failed to load resource" console line. `collectPageIssues` also records off-origin failures. Use `collectPageIssues` for ad-hoc checks and from the plugin harness; use `openWatchedPage` inside `tests/e2e/` files.
 
 `runAxe(page, { include?, exclude?, tags? })` injects axe-core from the host's `node_modules` (once per page) and returns `{ violations, incompleteCount, passesCount }`. `violations` has one entry per offending node: `{ id, impact, target: string[], html (at most 200 chars), help }`; `impact` is `critical|serious|moderate|minor|unknown`.
 

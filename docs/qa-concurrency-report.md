@@ -36,7 +36,7 @@ Five simultaneous `node scripts/ui/cli.mjs start --json` in one checkout: one wi
 
 `kill -9 -- -<pgid>` of the whole server group. Doctor: `stale lock (owner pid ... dead or reused); next start replaces it`. The next `cli.mjs start` exited 0 and took over the lock with a new token and port. The dead instance's scratch was swept by that `start` when it had never been restarted.
 
-Finding, fixed: a scratch that had been restarted was not swept after the crash. `restartInstance` wrote a `kept` marker before every restart and never removed it, and the sweeper skips scratches with it. The marker is now removed once the restarted server is up, and stays only after a failed restart (`tests/ui-instance.test.ts` covers both cases).
+Finding, fixed: a scratch that had been restarted was not swept after the crash. `restartInstance` wrote a `kept` marker before every restart and never removed it, and the sweeper skips scratches with it. The marker is now removed once the restarted server is up, and stays only after a failed restart (`tests/ui-instance.test.ts` covers the sweeper side: a restarted scratch without the marker is swept, one with it survives; the real start → restart → `kill -9` → start sequence was re-run and the scratch was swept).
 
 ### Cleanup (pass)
 
