@@ -167,6 +167,8 @@ jobs:
         run: npm run ui:doctor
       # 2. Build and typecheck
       - run: npm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       # next build type-checks the whole app; macOS ran out of the default ~2 GB heap (0.8.4 release).
       - name: Build
         run: npm run build
@@ -206,15 +208,6 @@ jobs:
           node scripts/ui/doctor.mjs
       # 5. UI e2e, including plugin loading (tests/e2e/plugin-launcher).
       - run: npm run test:e2e
-      # A11y reports and failure evidence, uploaded on success and failure.
-      - name: Upload UI artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ui-artifacts-${{ matrix.label }}
-          path: artifacts/ui/
-          retention-days: 7
-          if-no-files-found: ignore
       - name: Skill tests
         if: matrix.label == 'linux-x64'
         run: python3 -B -m unittest discover -s tests/skills -v
