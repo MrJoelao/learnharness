@@ -81,6 +81,9 @@ Security: plugins are trusted local code, not a sandbox. The scratch dir isolate
 ## Parallel use
 
 - One instance per checkout. A second `ui:dev` in the same checkout is refused by the lock.
+- The lock (`lh-ui-instance.json` in the git dir) is a v2 record: `token`, `createdAt`, `pid`/`owner` (pid plus its process start id, so a reused pid does not keep a dead lock alive or get signalled), `state` (`booting`, `ready`, `restarting`, `stopping`), `scratch`, `port`. Acquire and stale takeover run under a `mkdir` mutex (`<lock>.d`); updates are write-temp-then-rename. An unparseable lock is never treated as free. `ui:doctor` shows state, token prefix and owner liveness.
+- `stop` is refused (exit 2) while another live process holds the lock in `booting` or `restarting`; `stop SCRATCH --force` overrides.
+- Every scratch gets an `lh-owner.json` marker. On start, scratches of this checkout whose creator and server are dead (for example a launcher killed with SIGKILL) are swept; other checkouts, live owners and restarted (`kept`) scratches are never touched. A kept scratch can still be stopped after another `start` replaced the lock.
 - Separate git worktrees get separate ports, so they can run side by side.
 - Give each browser session its own `--session` name.
 

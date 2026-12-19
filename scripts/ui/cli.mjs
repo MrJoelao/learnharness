@@ -4,20 +4,20 @@
 //   node scripts/ui/cli.mjs dev   [--profile empty|demo] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]
 //   node scripts/ui/cli.mjs start [same flags]                      # detached; prints PORT, URL, SCRATCH (or one JSON line with --json)
 //   node scripts/ui/cli.mjs restart SCRATCH [--plugin DIR]... [--json]   # stop the server, keep the scratch, reinstall bundles, boot again
-//   node scripts/ui/cli.mjs stop SCRATCH                            # stops that instance only and deletes its scratch
+//   node scripts/ui/cli.mjs stop SCRATCH [--force]                  # stops that instance only and deletes its scratch; refused (2) while another process is booting/restarting it, unless --force
 //
-// Exit codes: 0 ok, 1 boot failure, 2 usage, 3 invalid plugin bundle, 4 plugin activation error, 5 plugin readiness timeout.
+// Exit codes: 0 ok, 1 boot failure, 2 usage (also: stop refused while booting/restarting), 3 invalid plugin bundle, 4 plugin activation error, 5 plugin readiness timeout.
 
 import fs from "node:fs";
 import path from "node:path";
 import { PROFILES } from "./profiles.mjs";
 import { attachExistingWorkspaces, describePlugins, waitPluginsActive } from "./local-plugins.mjs";
-import { ROOT, assertOwnedScratch, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopGroup, stopInstance } from "./instance.mjs";
+import { ROOT, assertOwnedScratch, assertStoppable, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopInstance, stopServerOf } from "./instance.mjs";
 
 const USAGE = [
 	"usage: cli.mjs dev|start [--profile empty|demo] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]",
 	"       cli.mjs restart SCRATCH [--plugin DIR]... [--json]",
-	"       cli.mjs stop SCRATCH",
+	"       cli.mjs stop SCRATCH [--force]",
 ].join("\n");
 
 function fail(message, code = 1) {
@@ -185,16 +185,20 @@ async function restart(args) {
 	const plugins = await prepareInstance(instance, { open: [] }, trap, {
 		kept: true,
 		existing: true,
-		cleanup: async () => void (await stopGroup(instance.pid)),
+		cleanup: () => stopServerOf(instance.scratch),
 	});
 	if (options.json) printReady(instance, plugins, true);
 	else printHuman(instance, plugins);
 }
 
 async function stop(args) {
-	if (args.length !== 1) fail(USAGE, 2);
-	const scratch = resolveScratch(args[0]);
-	assertOwnedScratch(scratch, readLock(lockPath()));
+	const force = args.includes("--force");
+	const [target, ...extra] = args.filter((a) => a !== "--force");
+	if (!target || extra.length) fail(USAGE, 2);
+	const scratch = resolveScratch(target);
+	const lock = readLock(lockPath());
+	assertOwnedScratch(scratch, lock);
+	assertStoppable(lock, scratch, { force });
 	await stopInstance(scratch);
 	console.log(`stopped; removed ${scratch}`);
 }
@@ -202,4 +206,4 @@ async function stop(args) {
 const [command, ...rest] = process.argv.slice(2);
 const commands = { dev, start, restart, stop };
 if (!(command in commands)) fail(USAGE, 2);
-commands[command](rest).catch((error) => fail(error.message));
+commands[command](rest).catch((error) => fail(error.message, error.exitCode ?? 1));

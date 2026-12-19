@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { findChrome } from "../isolated-env.mjs";
-import { ROOT, isPidAlive, lockPath, readLock } from "./instance.mjs";
+import { ROOT, isLockOwnerAlive, lockPath, readLock } from "./instance.mjs";
 
 /**
  * @typedef {{ id: string, label: string, required: boolean, ok: boolean, detail: string, fix?: string }} Check
@@ -120,7 +120,13 @@ export function gatherChecks(root = ROOT) {
 	let lockDetail = "no lock";
 	if (git.ok) {
 		const lock = readLock(lockPath(root));
-		if (lock) lockDetail = isPidAlive(lock.pid) ? `QA instance running: pid ${lock.pid}, port ${lock.port}, ${lock.scratch}` : `stale lock (pid ${lock.pid} dead); next start replaces it`;
+		if (lock?.corrupt) lockDetail = "lock file unreadable (corrupt); remove it if no instance is running";
+		else if (lock) {
+			const id = `v${lock.version} state=${lock.state} token=${lock.token.slice(0, 8) || "none"}`;
+			lockDetail = isLockOwnerAlive(lock)
+				? `QA instance running: pid ${lock.pid}, port ${lock.port}, ${lock.scratch} (${id}, owner alive)`
+				: `stale lock (owner pid ${lock.owner.pid} dead or reused; ${id}); next start replaces it`;
+		}
 	}
 	checks.push({ id: "qa-lock", label: "QA instance lock", required: false, ok: true, detail: lockDetail });
 	return checks;

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isolatedEnv } from "../isolated-env.mjs";
 import { seedProfile } from "./profiles.mjs";
@@ -17,12 +18,12 @@ export const RESERVED_PORTS = [3000, 3001, 3002, 3003, 3004];
 export const FIRST_PORT = 3105;
 export const SCRATCH_PREFIX = "lh-run.";
 const LOCK_NAME = "lh-ui-instance.json";
+const KEPT = "kept";
 const STOP_GRACE_MS = 10_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * @typedef {{ pid: number, scratch: string, port: number | null, restarting?: boolean }} LockRecord
  * @typedef {{ port: number, url: string, scratch: string, pid: number, plugins: string[] }} Instance
  */
 
@@ -73,8 +74,25 @@ export async function assertPortUsable(port, { isBusy = isPortBusy, reserved = R
 
 // ---- one instance per checkout (lock file in the git dir) --------------------
 
+/**
+ * Lock record v2. `pid` is the process whose death frees the lock (the launcher while booting, the server's group leader once
+ * spawned); `owner` repeats it with its start identity so a reused pid is not mistaken for the holder. v1 records (pid, scratch,
+ * port, restarting?) are still read and treated as owned by pid only. `corrupt` marks an existing but unparseable file.
+ * @typedef {"booting" | "ready" | "restarting" | "stopping"} LockState
+ * @typedef {{ version: number, token: string, createdAt: number, pid: number, owner: { pid: number, start: string | null }, state: LockState, scratch: string, port: number | null, corrupt?: boolean }} LockRecord
+ */
+
+const MUTEX_STALE_MS = 30_000;
+const MUTEX_WAIT_MS = 10_000;
+
+/** @param {number} ms */
+function sleepSync(ms) {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /** @param {number} pid */
 export function isPidAlive(pid) {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, 0);
 		return true;
@@ -83,59 +101,252 @@ export function isPidAlive(pid) {
 	}
 }
 
-export function lockPath(root = ROOT) {
-	const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, encoding: "utf8" }).trim();
-	return path.join(gitDir, LOCK_NAME);
-}
-
-/** @param {string} file @returns {LockRecord | null} */
-export function readLock(file) {
+/**
+ * Opaque identity of a process incarnation, stable for its lifetime and different for a later process reusing the pid.
+ * Linux: starttime (field 22 of /proc/<pid>/stat). macOS: `ps -o lstart=`. null when it cannot be read.
+ * @param {number} pid
+ * @returns {string | null}
+ */
+export function processStartId(pid) {
 	try {
-		return JSON.parse(fs.readFileSync(file, "utf8"));
+		if (process.platform === "linux") {
+			const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+			return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+		}
+		return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
 	} catch {
 		return null;
 	}
 }
 
-/**
- * Take the per-checkout lock. A lock whose holder is dead is stale and replaced.
- * @param {string} file
- * @param {LockRecord} record
- * @param {(pid: number) => boolean} [alive]
- */
-export function acquireLock(file, record, alive = isPidAlive) {
-	const held = readLock(file);
-	if (held && alive(held.pid)) {
-		const where = held.port ? ` on port ${held.port}` : "";
-		throw new Error(
-			`an isolated instance is already running in this checkout (pid ${held.pid}${where}, ${held.scratch}); stop it first`,
-		);
-	}
-	fs.rmSync(file, { force: true });
-	fs.writeFileSync(file, JSON.stringify(record), { flag: "wx" });
+/** Alive and, when a start identity was recorded and is readable now, still the same incarnation. @param {number} pid @param {string | null | undefined} start */
+function identityAlive(pid, start) {
+	if (!isPidAlive(pid)) return false;
+	if (!start) return true;
+	const now = processStartId(pid);
+	return now === null || now === start;
 }
 
-/** @param {string} file @param {LockRecord} record */
-export function updateLock(file, record) {
-	fs.writeFileSync(file, JSON.stringify(record));
+/** @param {LockRecord | null} lock */
+export function isLockOwnerAlive(lock) {
+	return lock !== null && !lock.corrupt && identityAlive(lock.owner.pid, lock.owner.start);
+}
+
+/** @param {number} pid */
+const holder = (pid) => ({ pid, owner: { pid, start: processStartId(pid) } });
+
+/** @param {string} root */
+function gitDirOf(root) {
+	return execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, encoding: "utf8" }).trim();
+}
+
+export function lockPath(root = ROOT) {
+	return path.join(gitDirOf(root), LOCK_NAME);
+}
+
+/** @type {LockRecord} */
+const CORRUPT = { version: 0, token: "", createdAt: 0, pid: 0, owner: { pid: 0, start: null }, state: "booting", scratch: "", port: null, corrupt: true };
+
+/** @param {any} raw @returns {LockRecord} */
+function normalizeLock(raw) {
+	if (typeof raw?.pid !== "number" || typeof raw.scratch !== "string") throw new Error("not a lock record");
+	if (raw.version === 2) return raw;
+	return { version: 1, token: "", createdAt: 0, pid: raw.pid, owner: { pid: raw.pid, start: null }, state: raw.restarting ? "restarting" : "ready", scratch: raw.scratch, port: raw.port ?? null };
+}
+
+/**
+ * null only when no lock file exists. An existing file that stays unparseable after a few retries yields a `corrupt` record,
+ * never null, so nobody mistakes it for "free".
+ * @param {string} file @returns {LockRecord | null}
+ */
+export function readLock(file) {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		let text;
+		try {
+			text = fs.readFileSync(file, "utf8");
+		} catch (error) {
+			if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return null;
+			throw error;
+		}
+		try {
+			return normalizeLock(JSON.parse(text));
+		} catch {
+			sleepSync(20);
+		}
+	}
+	return CORRUPT;
+}
+
+/** Readers never see a partial file: write a sibling temp file, then rename over the target. */
+function writeLockAtomic(file, lock) {
+	const tmp = `${file}.tmp-${process.pid}-${randomUUID()}`;
+	fs.writeFileSync(tmp, JSON.stringify(lock));
+	fs.renameSync(tmp, file);
+}
+
+/**
+ * Run `fn` holding the mutex directory `<file>.d`. mkdir is atomic: exactly one process creates it, the others get EEXIST and wait.
+ * A mutex older than MUTEX_STALE_MS (holder crashed inside the few-millisecond critical section) is renamed away, then retried.
+ */
+function withMutex(file, fn) {
+	const dir = `${file}.d`;
+	const deadline = Date.now() + MUTEX_WAIT_MS;
+	for (;;) {
+		try {
+			fs.mkdirSync(dir);
+			break;
+		} catch (error) {
+			if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST") throw error;
+		}
+		try {
+			if (Date.now() - fs.statSync(dir).mtimeMs > MUTEX_STALE_MS) {
+				const aside = `${dir}.stale-${randomUUID()}`;
+				fs.renameSync(dir, aside);
+				fs.rmSync(aside, { recursive: true, force: true });
+				continue;
+			}
+		} catch {
+			continue;
+		}
+		if (Date.now() > deadline) throw new Error(`lock mutex ${dir} is busy; another launcher is acquiring the lock`);
+		sleepSync(15);
+	}
+	try {
+		return fn();
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * Take the per-checkout lock. A lock whose holder is dead is stale and replaced.
+ * Atomic: read, judge and replace all happen inside the `<file>.d` mutex, so two launchers that see the same stale lock cannot both
+ * win; the first-ever creation uses O_EXCL, a replacement uses rename (readers never see a gap or a partial file).
+ * @param {string} file
+ * @param {{ pid: number, scratch: string, port: number | null }} record
+ * @param {(lock: LockRecord) => boolean} [alive]
+ * @returns {LockRecord}
+ */
+export function acquireLock(file, record, alive = isLockOwnerAlive) {
+	return withMutex(file, () => {
+		const held = readLock(file);
+		if (held?.corrupt && Date.now() - fs.statSync(file).mtimeMs < MUTEX_STALE_MS) throw new Error(`lock file ${file} is unreadable; retry in a moment or remove it`);
+		if (held && !held.corrupt && alive(held)) {
+			const where = held.port ? ` on port ${held.port}` : "";
+			throw new Error(
+				`an isolated instance is already running in this checkout (pid ${held.pid}${where}, ${held.scratch}); stop it first`,
+			);
+		}
+		/** @type {LockRecord} */
+		const lock = { version: 2, token: randomUUID(), createdAt: Date.now(), state: "booting", ...holder(record.pid), scratch: record.scratch, port: record.port };
+		if (held) writeLockAtomic(file, lock);
+		else fs.writeFileSync(file, JSON.stringify(lock), { flag: "wx" });
+		return lock;
+	});
+}
+
+/**
+ * Change fields of the lock this caller owns (matched by token). Throws when the lock was replaced or released meanwhile.
+ * @param {string} file @param {string} token @param {Partial<LockRecord>} patch
+ */
+export function updateLock(file, token, patch) {
+	const current = readLock(file);
+	if (!current || current.corrupt || current.token !== token) throw new Error("the instance lock was replaced or released");
+	const next = { ...current, version: 2, ...patch };
+	writeLockAtomic(file, next);
+	return next;
 }
 
 /** Release only a lock that still belongs to `scratch`. */
 export function releaseLock(file, scratch) {
-	if (readLock(file)?.scratch === scratch) fs.rmSync(file, { force: true });
+	const lock = readLock(file);
+	if (lock && !lock.corrupt && lock.scratch === scratch) fs.rmSync(file, { force: true });
+}
+
+/** Does the lock record exactly this resolved scratch? @param {LockRecord | null} lock @param {string} scratch */
+export function lockOwnsScratch(lock, scratch) {
+	return lock !== null && !lock.corrupt && realOrSelf(lock.scratch) === scratch;
+}
+
+/** @param {string} p */
+function realOrSelf(p) {
+	try {
+		return fs.realpathSync(p);
+	} catch {
+		return p;
+	}
+}
+
+/**
+ * Refuse to stop an instance another live process is booting or restarting (deleting its scratch would break it), unless forced.
+ * @param {LockRecord | null} lock @param {string} scratch @param {{ force?: boolean }} [options]
+ */
+export function assertStoppable(lock, scratch, { force = false } = {}) {
+	if (force || !lockOwnsScratch(lock, scratch) || !lock) return;
+	if ((lock.state === "booting" || lock.state === "restarting") && isLockOwnerAlive(lock) && lock.owner.pid !== process.pid) {
+		throw Object.assign(new Error(`${scratch} is ${lock.state} (pid ${lock.owner.pid}); wait for it to finish or pass --force`), { exitCode: 2 });
+	}
+}
+
+// ---- scratch ownership marker and sweeper --------------------------------------
+
+const MARKER = "lh-owner.json";
+
+/** Bind a scratch to this checkout and its creating process, before the lock exists. @param {string} scratch @param {string} gitDir */
+function writeMarker(scratch, gitDir) {
+	fs.writeFileSync(path.join(scratch, MARKER), JSON.stringify({ gitDir, ...holder(process.pid).owner }));
+}
+
+/** @param {string} scratch @returns {{ gitDir: string, pid: number, start: string | null } | null} */
+function readMarker(scratch) {
+	try {
+		const raw = JSON.parse(fs.readFileSync(path.join(scratch, MARKER), "utf8"));
+		return typeof raw.gitDir === "string" && typeof raw.pid === "number" ? raw : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Is the server recorded in the scratch still the process we started? @param {string} scratch */
+function serverAlive(scratch) {
+	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
+	return pid > 0 && identityAlive(pid, readOrNull(path.join(scratch, "server.start"))?.trim());
+}
+
+/**
+ * Remove leaked `lh-run.*` scratches of THIS checkout (marker's git dir matches) whose creator and server are dead and that are not
+ * the live lock's scratch or a kept (restarted) one. Scratches of other checkouts, without a marker, or with a live owner are untouched.
+ * @param {{ gitDir?: string, tmp?: string }} [options]
+ * @returns {string[]} removed paths
+ */
+export function sweepStaleScratches({ gitDir = gitDirOf(ROOT), tmp = os.tmpdir() } = {}) {
+	const lock = readLock(path.join(gitDir, LOCK_NAME));
+	if (lock?.corrupt) return [];
+	const removed = [];
+	for (const entry of fs.readdirSync(tmp, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !entry.name.startsWith(SCRATCH_PREFIX)) continue;
+		const dir = path.join(tmp, entry.name);
+		const marker = readMarker(dir);
+		if (!marker || marker.gitDir !== gitDir) continue;
+		if (fs.existsSync(path.join(dir, KEPT)) || identityAlive(marker.pid, marker.start) || serverAlive(dir)) continue;
+		if (lockOwnsScratch(lock, realOrSelf(dir)) && isLockOwnerAlive(lock)) continue;
+		fs.rmSync(dir, { recursive: true, force: true });
+		removed.push(dir);
+	}
+	return removed;
 }
 
 // ---- next-env.d.ts ------------------------------------------------------------
 
 /**
  * `next dev` rewrites next-env.d.ts. Restore the snapshot only when the file still
- * holds what Next wrote during our run (or we never recorded it): never clobber a
- * concurrent session's change.
+ * holds what Next wrote during our run: never clobber a concurrent session's change
+ * (an unrecorded run leaves the file alone).
  * @param {{ snapshot: string | null, written: string | null, current: string | null }} state
  */
 export function shouldRestoreNextEnv({ snapshot, written, current }) {
 	if (snapshot === null || current === null || current === snapshot) return false;
-	return written === null || current === written;
+	return written !== null && current === written;
 }
 
 /** @param {string} file @returns {string | null} */
@@ -159,12 +370,23 @@ function signalGroup(pid, signal) {
 	}
 }
 
-/** TERM the whole group (npm -> next -> workers), KILL after the grace period. @param {number} pid */
-export async function stopGroup(pid) {
+/**
+ * TERM the whole group (npm -> next -> workers), KILL after the grace period.
+ * With `expectedStart` nothing is signalled unless the pid still has that start identity (the pid may have been reused).
+ * @param {number} pid @param {string | null} [expectedStart]
+ */
+export async function stopGroup(pid, expectedStart) {
+	if (expectedStart && processStartId(pid) !== expectedStart) return;
 	if (!signalGroup(pid, "SIGTERM")) return;
 	const deadline = Date.now() + STOP_GRACE_MS;
 	while (Date.now() < deadline && signalGroup(pid, 0)) await sleep(250);
 	signalGroup(pid, "SIGKILL");
+}
+
+/** Stop the server recorded in `scratch` (server.pid + server.start); a no-op when it is gone or the pid was reused. @param {string} scratch */
+export async function stopServerOf(scratch) {
+	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
+	if (pid > 0) await stopGroup(pid, readOrNull(path.join(scratch, "server.start"))?.trim());
 }
 
 // ---- start / stop -----------------------------------------------------------------
@@ -181,20 +403,23 @@ export async function startInstance({ profile = "empty", port, sampleModes = fal
 	signal?.throwIfAborted();
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
 	const lock = lockPath();
+	sweepStaleScratches();
 	// Random start: concurrent launchers (separate worktrees) would otherwise both scan from FIRST_PORT and pick the same free port.
 	const autoPort = port === undefined;
 	if (autoPort) port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
 	else await assertPortUsable(port);
 
 	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH_PREFIX));
+	let token;
 	try {
-		acquireLock(lock, { pid: process.pid, scratch, port });
+		writeMarker(scratch, path.dirname(lock));
+		token = acquireLock(lock, { pid: process.pid, scratch, port }).token;
 	} catch (error) {
 		fs.rmSync(scratch, { recursive: true, force: true });
 		throw error;
 	}
 	try {
-		return await boot({ scratch, lock, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal });
+		return await boot({ scratch, lock, token, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal });
 	} catch (error) {
 		try {
 			await stopInstance(scratch);
@@ -212,7 +437,7 @@ function reservedPluginIds(sampleModes) {
 	return sampleModes ? [...core, ...SAMPLE_MODES] : core;
 }
 
-async function boot({ scratch, lock, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal }) {
+async function boot({ scratch, lock, token, profile, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	fs.mkdirSync(dataDir);
@@ -230,11 +455,10 @@ async function boot({ scratch, lock, profile, port, autoPort, sampleModes, bundl
 	// The port was free when picked; another launcher may bind it first. Retry on a new port (auto-picked only).
 	for (let attempt = 1; ; attempt++) {
 		try {
-			return await spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins });
+			return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins });
 		} catch (error) {
 			if (!autoPort || attempt >= 3 || signal?.aborted || !logTail(path.join(scratch, "server.log"), 200).includes("EADDRINUSE")) throw error;
-			const failedPid = Number(readOrNull(path.join(scratch, "server.pid")));
-			if (failedPid > 0) await stopGroup(failedPid);
+			await stopServerOf(scratch);
 			fs.truncateSync(path.join(scratch, "server.log"));
 			port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
 		}
@@ -242,7 +466,7 @@ async function boot({ scratch, lock, profile, port, autoPort, sampleModes, bundl
 }
 
 /** Spawn `npm run dev` in its own process group on the scratch's data and wait for `GET /`. */
-async function spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins }) {
+async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins }) {
 	const dataDir = path.join(scratch, "data");
 	const authFile = path.join(scratch, "auth.json");
 	const nextEnv = path.join(ROOT, "next-env.d.ts");
@@ -260,7 +484,9 @@ async function spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugin
 	fs.closeSync(log);
 	const pid = /** @type {number} */ (child.pid);
 	fs.writeFileSync(path.join(scratch, "server.pid"), String(pid));
-	updateLock(lock, { pid, scratch, port });
+	const start = processStartId(pid);
+	if (start) fs.writeFileSync(path.join(scratch, "server.start"), start);
+	updateLock(lock, token, { ...holder(pid), state: "booting" });
 	let exited = false;
 	child.once("exit", () => {
 		exited = true;
@@ -269,6 +495,7 @@ async function spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugin
 
 	const url = `http://localhost:${port}`;
 	await waitReady(url, () => exited, logPath, readyTimeoutMs, signal);
+	updateLock(lock, token, { state: "ready" });
 	if (snapshot !== null) {
 		const written = readOrNull(nextEnv);
 		if (written !== null) fs.writeFileSync(path.join(scratch, "next-env.d.ts.ran"), written);
@@ -280,7 +507,8 @@ async function spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugin
  * Validate the given bundles first (an invalid rebuild leaves the running server and previous bundles untouched), then stop the
  * owned server but keep its scratch (data dir, workspaces, plugin storage), swap the bundles in (revision changes after a rebuild)
  * and boot again on the same port.
- * On a failed boot the server is stopped again and the scratch is kept, still owned by the lock.
+ * On a failed boot the server is stopped again and the scratch is kept (marked `kept`, so the sweeper leaves it): `stop` still
+ * accepts it even after another `start` replaced the dead lock.
  * @param {string} scratchArg
  * @param {{ plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<Instance>}
@@ -290,21 +518,29 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 	const scratch = resolveScratch(scratchArg);
 	const record = readLock(lock);
 	assertOwnedScratch(scratch, record);
-	const port = record?.port;
+	if (!record || !lockOwnsScratch(record, scratch)) throw new Error(`cannot restart ${scratch}: this checkout's lock no longer records it; stop it instead`);
+	if ((record.state === "booting" || record.state === "restarting") && isLockOwnerAlive(record) && record.owner.pid !== process.pid) {
+		throw new Error(`${scratch} is ${record.state} (pid ${record.owner.pid}); wait for it to finish`);
+	}
+	const { port, token } = record;
 	if (!port) throw new Error(`no port recorded for ${scratch}`);
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(fs.existsSync(path.join(scratch, "data", "plugins", SAMPLE_MODES[0]))) });
 	const stageDir = bundles.length ? stageBundles({ root: ROOT, scratch, bundles }) : undefined;
-	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
+	fs.writeFileSync(path.join(scratch, KEPT), "");
 	// Hold the lock with this (alive) CLI while the old server is down, so a concurrent `start` cannot see a dead pid and claim it.
-	updateLock(lock, { pid: process.pid, scratch, port, restarting: true });
+	updateLock(lock, token, { ...holder(process.pid), state: "restarting" });
 	try {
-		if (pid > 0) await stopGroup(pid);
+		await stopServerOf(scratch);
 		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles, stageDir });
 		await assertPortUsable(port);
-		return await spawnServer({ scratch, lock, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
+		return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id) });
 	} catch (error) {
-		const failedPid = Number(readOrNull(path.join(scratch, "server.pid")));
-		if (failedPid > 0 && failedPid !== pid) await stopGroup(failedPid);
+		await stopServerOf(scratch);
+		try {
+			updateLock(lock, token, { state: "ready" });
+		} catch {
+			/* lock already replaced: stop still works through the scratch marker */
+		}
 		throw error;
 	}
 }
@@ -358,19 +594,17 @@ export function resolveScratch(scratch) {
 }
 
 /**
- * `stop` may only touch the instance this checkout's lock records. A dead recorded pid is fine: stopInstance then only cleans up.
+ * `stop` may only touch the instance this checkout's lock records, or a dead scratch whose marker names this checkout.
+ * A dead recorded pid is fine: stopInstance then only cleans up.
  * @param {string} scratch resolved scratch path
  * @param {LockRecord | null} lock
  */
 export function assertOwnedScratch(scratch, lock) {
-	const real = (/** @type {string} */ p) => {
-		try {
-			return fs.realpathSync(p);
-		} catch {
-			return p;
-		}
-	};
-	if (!lock || real(lock.scratch) !== scratch) throw new Error(`refusing to stop ${scratch}: it is not the instance recorded in this checkout's lock`);
+	if (lockOwnsScratch(lock, scratch)) return;
+	// The lock may have moved on to another instance (a restart that failed left this scratch behind): the marker proves it is ours.
+	const marker = readMarker(scratch);
+	if (marker && marker.gitDir === gitDirOf(ROOT) && !identityAlive(marker.pid, marker.start) && !serverAlive(scratch)) return;
+	throw new Error(`refusing to stop ${scratch}: it is not the instance recorded in this checkout's lock`);
 }
 
 /**
@@ -379,8 +613,15 @@ export function assertOwnedScratch(scratch, lock) {
  * @param {string} scratch
  */
 export async function stopInstance(scratch) {
-	const pid = Number(readOrNull(path.join(scratch, "server.pid")));
-	if (pid > 0) await stopGroup(pid);
+	const lock = lockPath();
+	const held = readLock(lock);
+	if (lockOwnsScratch(held, scratch) && held)
+		try {
+			updateLock(lock, held.token, { state: "stopping" });
+		} catch {
+			/* replaced meanwhile; nothing to mark */
+		}
+	await stopServerOf(scratch);
 	const nextEnv = path.join(ROOT, "next-env.d.ts");
 	const snapshot = readOrNull(path.join(scratch, "next-env.d.ts.orig"));
 	const state = {
@@ -389,6 +630,6 @@ export async function stopInstance(scratch) {
 		current: readOrNull(nextEnv),
 	};
 	if (snapshot !== null && shouldRestoreNextEnv(state)) fs.writeFileSync(nextEnv, snapshot);
-	releaseLock(lockPath(), scratch);
+	releaseLock(lock, scratch);
 	fs.rmSync(scratch, { recursive: true, force: true });
 }

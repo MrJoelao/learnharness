@@ -1,7 +1,7 @@
 // What `ui:check` may point a browser at: loopback only, and only the QA instance
 // recorded by the lifecycle lock (never the user's standing dev servers).
 
-import { isPidAlive, lockPath, readLock } from "./instance.mjs";
+import { isLockOwnerAlive, lockPath, readLock } from "./instance.mjs";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -26,10 +26,10 @@ export function assertLoopbackUrl(raw) {
  * Require that the URL's port is the running QA instance recorded in the lock.
  * @param {URL} url
  * @param {import("./instance.mjs").LockRecord | null} lock
- * @param {(pid: number) => boolean} [alive]
+ * @param {(lock: import("./instance.mjs").LockRecord) => boolean} [alive]
  */
-export function assertQaInstance(url, lock, alive = isPidAlive) {
-	if (!lock || !alive(lock.pid)) throw new Error("no running QA instance recorded for this checkout; start one with `npm run ui:dev` (or pass --allow-unregistered)");
+export function assertQaInstance(url, lock, alive = isLockOwnerAlive) {
+	if (!lock || !alive(lock)) throw new Error("no running QA instance recorded for this checkout; start one with `npm run ui:dev` (or pass --allow-unregistered)");
 	if (String(lock.port) !== url.port) throw new Error(`port ${url.port || "(default)"} is not the QA instance (lock records port ${lock.port}); pass --allow-unregistered to override`);
 }
 
