@@ -39,7 +39,7 @@ test("update writes the baseline, then identical pixels match", () => {
 	const { root, input, baseline } = setup();
 	try {
 		const png = solid([10, 20, 30]);
-		assert.equal(compareToBaseline(input(png, { update: true })).status, "updated");
+		assert.equal(compareToBaseline(input(png, { update: true, ci: false })).status, "updated");
 		assert.ok(fs.existsSync(baseline));
 		const r = compareToBaseline(input(png));
 		assert.equal(r.status, "match");
@@ -53,7 +53,7 @@ test("update writes the baseline, then identical pixels match", () => {
 test("mismatch over maxDiffRatio writes diff.png; under it still matches", () => {
 	const { root, input } = setup();
 	try {
-		compareToBaseline(input(solid([255, 255, 255]), { update: true }));
+		compareToBaseline(input(solid([255, 255, 255]), { update: true, ci: false }));
 		const changed = solid([255, 255, 255], (png) => {
 			for (let x = 0; x < 10; x++) png.data.set([0, 0, 0, 255], x * 4);
 		});
@@ -73,18 +73,14 @@ test("mismatch over maxDiffRatio writes diff.png; under it still matches", () =>
 
 test("size change is a mismatch; update refuses in CI", () => {
 	const { root, input } = setup();
-	const ci = process.env.CI;
 	try {
-		compareToBaseline(input(solid([1, 2, 3]), { update: true }));
+		compareToBaseline(input(solid([1, 2, 3]), { update: true, ci: false }));
 		const big = PNG.sync.write(new PNG({ width: 30, height: 10 }));
 		const r = compareToBaseline(input(big));
 		assert.equal(r.status, "mismatch");
 		assert.equal(r.diffRatio, 1);
-		process.env.CI = "1";
-		assert.throws(() => compareToBaseline(input(solid([1, 2, 3]), { update: true })), /CI/);
+		assert.throws(() => compareToBaseline(input(solid([1, 2, 3]), { update: true, ci: true })), /CI/);
 	} finally {
-		if (ci === undefined) delete process.env.CI;
-		else process.env.CI = ci;
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

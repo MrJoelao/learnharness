@@ -96,11 +96,11 @@ export async function captureStable(page, { fullPage = false, mask = [], hide = 
 /**
  * Compare `png` with the baseline of the current platform.
  * @param {{ name: string, surface: string, theme: string, viewport: { width: number, height: number }, png: Buffer, baselineDir: string, outDir: string,
- *   threshold?: number, maxDiffRatio?: number, update?: boolean, platform?: string }} input
+ *   threshold?: number, maxDiffRatio?: number, update?: boolean, platform?: string, ci?: boolean }} input
  *   `update` rewrites the baseline (status `updated`); it defaults to LH_VISUAL_UPDATE=1 and throws when CI is set.
  * @returns {VisualResult}
  */
-export function compareToBaseline({ name, surface, theme, viewport, png, baselineDir, outDir, threshold = DEFAULT_PIXEL_THRESHOLD, maxDiffRatio = DEFAULT_MAX_DIFF_RATIO, update = process.env.LH_VISUAL_UPDATE === "1", platform = platformKey() }) {
+export function compareToBaseline({ name, surface, theme, viewport, png, baselineDir, outDir, threshold = DEFAULT_PIXEL_THRESHOLD, maxDiffRatio = DEFAULT_MAX_DIFF_RATIO, update = process.env.LH_VISUAL_UPDATE === "1", platform = platformKey(), ci = Boolean(process.env.CI) }) {
 	const stem = baselineStem({ surface, theme, viewport });
 	const baselinePath = path.join(baselineDir, platform, `${stem}.png`);
 	const dir = path.join(outDir, stem);
@@ -109,7 +109,7 @@ export function compareToBaseline({ name, surface, theme, viewport, png, baselin
 	fs.writeFileSync(actualPath, png);
 	const base = { name, surface, theme, viewport, threshold, maxDiffRatio, platform, actualPath, baselinePath };
 	if (update) {
-		if (process.env.CI) throw new Error("visual baselines are not updated in CI (CI is set)");
+		if (ci) throw new Error("visual baselines are not updated in CI (CI is set)");
 		fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
 		fs.writeFileSync(baselinePath, png);
 		return { ...base, status: "updated", diffRatio: 0, diffPixels: 0, diffPath: null };
