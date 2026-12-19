@@ -23,6 +23,7 @@
 		"test:e2e": "tsx --test --test-concurrency=1 --test-timeout=600000 tests/e2e/*.e2e.ts",
 		"test:ui:plugin-launcher": "tsx --test --test-concurrency=1 --test-timeout=900000 tests/e2e/plugin-launcher.e2e.ts",
 		"test:ui:a11y": "tsx --test --test-concurrency=1 --test-timeout=600000 tests/e2e/a11y.e2e.ts",
+		"test:ui:a11y:update-baseline": "node scripts/ui/a11y-update-baseline.mjs",
 		"test:changed": "node scripts/test-changed.mjs",
 		"test:settings": "node scripts/run-tests.mjs tests/settings*.test.ts* tests/file-access-settings.test.ts tests/models-settings-repair.test.ts tests/render-settings.test.*",
 		"test:chat": "node scripts/run-tests.mjs tests/chat*.test.ts* tests/side-chat*.test.ts*",
