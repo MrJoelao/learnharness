@@ -46,13 +46,34 @@ Both profiles use a scratch directory, an empty auth file and no provider keys. 
 
 Keep `--steps` modules in the scratch directory or `$OUT`, not in the repo, so they are never committed. Routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.
 
+## Loading external plugin bundles
+
+Load built plugin bundles from outside this repo into the isolated instance. They go through the host's real loader, validation, trust and activation. Nothing is hardcoded per plugin.
+
+```
+node scripts/ui/cli.mjs dev|start --plugin /abs/path/to/plugin[/dist] [--plugin ...] [--open MODE_ID ...] [--json]
+node scripts/ui/cli.mjs restart SCRATCH [--plugin /abs/path ...] [--json]
+```
+
+- `--plugin DIR` (repeatable): a plugin root containing `dist/`, or the `dist` dir itself. Only `dist` is copied, to `<scratch>/data/plugins/<id>/dist`. Symlinks anywhere in the bundle, `..` in the path, a missing `dist/manifest.json`, an invalid or duplicate id, and a collision with a core plugin id are rejected. The manifest is validated by the host's own `snapshot()`/`parsePluginManifest`. The plugin is then enabled (`communityEnabled` and `enabled[id]`) and trusted at its current revision.
+- `--open MODE_ID` (repeatable, needs `--plugin`): after readiness, create a workspace with the real `POST /api/workspaces`. The mode id must belong to exactly one requested plugin.
+- `--json`: print one JSON line on stdout when ready (human output is unchanged without it):
+  `{"url","port","scratch","pid","plugins":[{"id","status","error"?,"modes":[{"modeId","name"}],"workspaces":[{"modeId","id","url"}]}]}`
+- Readiness: after the server answers, `GET /api/plugins` is polled until every requested plugin is `active`.
+- Exit codes: `0` ok, `1` boot failure, `2` usage, `3` invalid bundle or install (before boot), `4` plugin activation error (the host's error text is in the message), `5` plugins not active before the timeout (60s after the server is up).
+- After a failure past boot (4, 5), the instance is stopped and the scratch deleted. A report (`report.json` with the server log tail, plus `server.log`) is written to `artifacts/ui/launcher/<timestamp>/` (git-ignored) and printed to stderr.
+- Rebuilt a plugin? There is no hot reload. `restart SCRATCH --plugin DIR` stops only the owned server, keeps the scratch (workspaces, plugin storage), re-validates and re-trusts the bundles (the revision changes after a rebuild) and boots again on the same port. It uses the same lock and ownership checks as `stop`. `--json` lists the plugins' existing workspaces. If the restart fails, the server is stopped and the scratch is kept; fix and run `restart` again, or `stop`. `stop` still deletes the scratch.
+- Proof: `npm run test:ui:plugin-launcher` (starts with a bundle, opens a workspace, loads it in Chrome, restarts, checks persistence, stops).
+
+Security: plugins are trusted local code, not a sandbox. The scratch dir isolates app data only; a loaded plugin can still reach the filesystem and network like any process of yours. Load only bundles you built or reviewed.
+
 ## Safety rules
 
 - Loopback only (`localhost`, `127.0.0.1`, `[::1]`). `target-guard.mjs` refuses other hosts and any port other than the instance recorded in the lock.
 - Never use a personal Chrome profile, cookies or logins, and never auto-connect to a running browser. Use a fresh browser session.
 - Ports 3000–3004 are reserved for the user's standing instances. The helper starts at 3105.
 - Never kill processes you did not start. Do not `pkill next` and do not kill by port. Stop with Ctrl-C or `node scripts/ui/cli.mjs stop SCRATCH`; `stop` refuses a scratch that this checkout's lock does not record, and cleans up one whose server already died.
-- Plugin code has no hot reload: restart after plugin edits.
+- Plugin code has no hot reload: restart after plugin edits (`restart SCRATCH --plugin DIR` keeps the data).
 - Wait on ready conditions (a visible element, a text, an end state), not fixed sleeps.
 - `/api/events` is a persistent SSE stream. A browser that waits for zero open connections never sees the page go idle; wait for a ready element instead.
 - Use synthetic data only. Never import real chats, notes or keys into an instance.
