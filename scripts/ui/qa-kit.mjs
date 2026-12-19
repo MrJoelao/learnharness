@@ -15,3 +15,4 @@ export { assertAllowedTarget, assertLoopbackUrl, assertQaInstance } from "./targ
 export { collectPageIssues, findInAppErrors, describeInAppError, IN_APP_ERROR_TEXT, KNOWN_NOISE } from "./check.mjs";
 export { runAxe } from "./axe.mjs";
 export { writeEvidence, redact, EVIDENCE_SCHEMA_VERSION } from "./evidence.mjs";
+export { runLayoutChecks, findHorizontalOverflow, findClippedText, findOverlappingControls, findUnreachableControls, layoutKey, LAYOUT_KINDS } from "./layout-checks.mjs";

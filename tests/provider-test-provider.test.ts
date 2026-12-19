@@ -20,7 +20,7 @@ const { abortTurn, runningTurn } = await import("../src/server/turn-runs.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { piModels } = await import("../src/agent/models.ts");
-const { validateModelsSettings } = await import("../src/server/model-catalog.ts");
+const { modelCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
 const { providerKeyPresent } = await import("../src/server/keys.ts");
 const { slotsConfigured } = await import("../src/core/settings.ts");
 
@@ -75,6 +75,9 @@ const assistantTexts = (chatId: string): string[] =>
 
 test("catalog, slot validation and key gate accept lh-test without any credential", () => {
 	assert.ok(piModels().getProviders().some((p) => p.id === "lh-test"));
+	const { models, providers } = modelCatalog();
+	assert.deepEqual(providers.find((p) => p.id === "lh-test"), { id: "lh-test", envVar: "", keyPresent: true });
+	assert.ok(models.some((m) => m.provider === "lh-test" && m.id === "scripted"));
 	assert.deepEqual(validateModelsSettings(MODELS), { ok: true });
 	assert.equal(providerKeyPresent("lh-test"), true);
 	assert.equal(slotsConfigured(MODELS), true);
@@ -175,14 +178,35 @@ test("an invalid script fails the turn with a parser message", async () => {
 	assert.match(JSON.stringify(events), /Invalid test-provider script/);
 });
 
-test("with the flag off the provider is absent and slots naming it are rejected", async () => {
-	delete process.env.LH_ENABLE_TEST_PROVIDER;
+test("the test provider and model are absent from the catalog unless the flag is 1", () => {
 	try {
-		assert.equal(piModels().getProviders().some((p) => p.id === "lh-test"), false);
-		const verdict = validateModelsSettings(MODELS);
-		assert.equal(verdict.ok, false);
-		assert.match((verdict as { error: string }).error, /Unknown provider "lh-test"/);
+		for (const flag of [undefined, "0"]) {
+			if (flag === undefined) delete process.env.LH_ENABLE_TEST_PROVIDER;
+			else process.env.LH_ENABLE_TEST_PROVIDER = flag;
+			assert.equal(piModels().getProviders().some((p) => p.id === "lh-test"), false);
+			const { models, providers } = modelCatalog();
+			assert.equal(providers.some((p) => p.id === "lh-test"), false);
+			assert.equal(models.some((m) => m.provider === "lh-test"), false);
+			const verdict = validateModelsSettings(MODELS);
+			assert.equal(verdict.ok, false);
+			if (!verdict.ok) assert.match(verdict.error, /Unknown provider "lh-test"/);
+		}
 	} finally {
 		process.env.LH_ENABLE_TEST_PROVIDER = "1";
+	}
+});
+
+test("production excludes the test provider even when the flag is 1", () => {
+	const env: NodeJS.Dict<string> = process.env;
+	const previous = env.NODE_ENV;
+	env.NODE_ENV = "production";
+	try {
+		assert.equal(piModels().getProviders().some((p) => p.id === "lh-test"), false);
+		const { models, providers } = modelCatalog();
+		assert.equal(providers.some((p) => p.id === "lh-test"), false);
+		assert.equal(models.some((p) => p.provider === "lh-test"), false);
+	} finally {
+		if (previous === undefined) delete env.NODE_ENV;
+		else env.NODE_ENV = previous;
 	}
 });

@@ -1,0 +1,204 @@
+{
+	"known": [
+		{
+			"key": "chat @compact | overlapping-controls | button\"A very long chat title that ke\" x button[aria:Close sidebar]",
+			"note": "KUI-4: the very long session title intersects the Close sidebar button in the geometric scan."
+		},
+		{
+			"key": "chat @compact | unreachable-control | button[branch-session-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @compact | unreachable-control | button[delete-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @compact | unreachable-control | button[edit-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @compact | unreachable-control | button[side-conversation-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @desktop | overlapping-controls | button\"A very long chat title that ke\" x button[aria:Close sidebar]",
+			"note": "KUI-4: the very long session title intersects the Close sidebar button in the geometric scan."
+		},
+		{
+			"key": "chat @desktop | unreachable-control | button[branch-session-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @desktop | unreachable-control | button[delete-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @desktop | unreachable-control | button[edit-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @desktop | unreachable-control | button[side-conversation-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @large | overlapping-controls | button\"A very long chat title that ke\" x button[aria:Close sidebar]",
+			"note": "KUI-4: the very long session title intersects the Close sidebar button in the geometric scan."
+		},
+		{
+			"key": "chat @large | unreachable-control | button[branch-session-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @large | unreachable-control | button[delete-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @large | unreachable-control | button[edit-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @large | unreachable-control | button[side-conversation-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @mobile | horizontal-overflow | page",
+			"note": "KUI-5: the long chat can overflow horizontally at 390px."
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | a[activities-nav-button] x div[aria:Ask, answer, or steer the lesson…]",
+			"note": "KUI-2: 91x27px intersection"
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | button[archive-nav-button] x button[dictation-toggle]",
+			"note": "KUI-2: 4x9px intersection"
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | button[archive-nav-button] x div[aria:Ask, answer, or steer the lesson…]",
+			"note": "KUI-2: 69x4px intersection"
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | button[aria:Close sidebar] x button[sources-chip]",
+			"note": "KUI-2: 24x23px intersection"
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | button[dictation-toggle] x button[settings-entry]",
+			"note": "KUI-2: 11x15px intersection"
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | button[new-menu-trigger] x button[setup-cta]",
+			"note": "KUI-2: 8x5px intersection"
+		},
+		{
+			"key": "chat @mobile | overlapping-controls | button[new-menu-trigger] x div[aria:Ask, answer, or steer the lesson…]",
+			"note": "KUI-2: 98x8px intersection"
+		},
+		{
+			"key": "chat @mobile | unreachable-control | button[branch-session-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "chat @mobile | unreachable-control | button[delete-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @mobile | unreachable-control | button[edit-message]",
+			"note": "KUI-1: the Edit and Delete actions can be clipped at the top of the long user-message box."
+		},
+		{
+			"key": "chat @mobile | unreachable-control | button[side-conversation-button]",
+			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
+		},
+		{
+			"key": "home @compact | overlapping-controls | button[teaching-style-actions-guided-lesson] x button[teaching-style-guided-lesson]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @compact | overlapping-controls | button[teaching-style-actions-socratic] x button[teaching-style-socratic]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @compact | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @desktop | overlapping-controls | button[teaching-style-actions-guided-lesson] x button[teaching-style-guided-lesson]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @desktop | overlapping-controls | button[teaching-style-actions-socratic] x button[teaching-style-socratic]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @desktop | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @large | overlapping-controls | button[teaching-style-actions-guided-lesson] x button[teaching-style-guided-lesson]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @large | overlapping-controls | button[teaching-style-actions-socratic] x button[teaching-style-socratic]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @large | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @mobile | horizontal-overflow | page",
+			"note": "KUI-5: scrollWidth 561 > clientWidth 390; first wide element div\"Study time\""
+		},
+		{
+			"key": "home @mobile | overlapping-controls | a[activities-nav-button] x div[aria:What do you want to learn?]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | a[sidebar-brand-home] x input[aria:Search nodes]",
+			"note": "KUI-2: 32x25px intersection"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[archive-nav-button] x button[home-mode-practice]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[archive-nav-button] x button[home-mode-teach]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[archive-nav-button] x div[aria:What do you want to learn?]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[aria:Close sidebar] x button[import-notes]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[home-mode-practice] x button[settings-entry]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[home-mode-teach] x button[settings-entry]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[new-menu-trigger] x button[study-time-button]",
+			"note": "KUI-2: at 390px the sidebar is open over the home content and its controls overlap the composer and mode switch"
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[teaching-style-actions-guided-lesson] x button[teaching-style-guided-lesson]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[teaching-style-actions-socratic] x button[teaching-style-socratic]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "home @mobile | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
+		},
+		{
+			"key": "settings @mobile | horizontal-overflow | page",
+			"note": "KUI-3: at 390px the Keys settings row (\"key ↗ not set\") is wider than the dialog and the page scrolls horizontally"
+		}
+	]
+}

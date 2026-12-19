@@ -75,6 +75,10 @@ Every evidence dir holds one `evidence.json`, written with `writeEvidence(dir, r
 
 Writers in the host: e2e failures (`artifacts/ui/e2e/<run-id>/<test>/`, kind `e2e-test`), e2e boot failures (kind `boot-failure`), `ui:check` (`<out>/<route>/`, kind `ui-check`), the launcher failure report (kind `boot-failure`), the a11y run (`artifacts/ui/a11y/<run-id>/`, kind `a11y`). `buildEvidence(partial)` in `scripts/ui/evidence.mjs` fills the defaults; it is not part of the stable surface, so external writers should fill every field themselves.
 
+## Layout checks
+
+`runLayoutChecks(page, { limit })` returns heuristic findings for horizontal overflow, clipped text in controls and headings, overlapping controls, and unreachable controls. Individual detectors are `findHorizontalOverflow`, `findClippedText`, `findOverlappingControls`, and `findUnreachableControls`; each takes a Puppeteer page and an optional maximum finding count. `LAYOUT_KINDS` lists the kinds. `layoutKey(surface, viewport, finding)` builds a stable key for an allowlist. Findings contain `kind`, `label`, and `detail`; inspect them in context before treating them as product defects.
+
 ## Plugin harness migration
 
 Once the plugin harness imports qa-kit, these helpers can be deleted and replaced:

@@ -21,6 +21,17 @@ export type E2EContext = {
 	stop: () => Promise<void>;
 };
 
+/** The platform modifier of the app's "Mod" shortcuts (the dispatcher accepts either; Meta is the native one on macOS). */
+export const MOD_KEY = process.platform === "darwin" ? "Meta" : "Control";
+
+/** Press `key` while holding the platform modifier (and optional extra modifiers). */
+export async function pressMod(page: Page, key: string, extra: string[] = []): Promise<void> {
+	const held = [MOD_KEY, ...extra];
+	for (const k of held) await page.keyboard.down(k as never);
+	await page.keyboard.press(key as never);
+	for (const k of [...held].reverse()) await page.keyboard.up(k as never);
+}
+
 const WARM_UP_ROUTES = ["/chat/new", "/", "/activities"];
 const WARM_UP_TIMEOUT_MS = 180_000;
 
@@ -82,11 +93,12 @@ function scenarioRecord(scratch: string, fallback: string) {
 	return { name: record?.name ?? fallback, testProvider: record?.testProvider ?? false };
 }
 
-export async function startContext(scenarioName = "empty"): Promise<E2EContext> {
+export async function startContext(scenarioName = "empty", options: { testProviderScript?: string } = {}): Promise<E2EContext> {
 	const chromePath = findChrome();
 	const bootFailureDir = path.join(ROOT, "artifacts", "ui", "e2e", RUN_ID, `boot-failure-${scenarioName}`);
 	const instance = await startInstance({
 		scenario: scenarioName,
+		testProviderScript: options.testProviderScript,
 		onBootFailure: (scratch, error) => writeFailureReport({ scratch }, error, { kept: false, dir: bootFailureDir }),
 	});
 	const { scratch, url: baseUrl, pid } = instance;

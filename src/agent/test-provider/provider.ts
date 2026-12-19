@@ -24,7 +24,7 @@ export const ENABLE_ENV = "LH_ENABLE_TEST_PROVIDER";
 export const SCRIPT_ENV = "LH_TEST_PROVIDER_SCRIPT";
 export const EXHAUSTED_TEXT = "[lh-test] script exhausted";
 
-export const testProviderEnabled = (): boolean => process.env[ENABLE_ENV] === "1";
+export const testProviderEnabled = (): boolean => process.env.NODE_ENV !== "production" && process.env[ENABLE_ENV] === "1";
 
 const cores = new Map<string, ReturnType<typeof createFauxCore>>();
 function coreFor(tokensPerSecond?: number, chunkSize?: number) {

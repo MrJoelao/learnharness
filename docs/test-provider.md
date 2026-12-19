@@ -6,7 +6,7 @@ A deterministic, scripted model provider for isolated QA runs (the UI launcher, 
 
 | Env var | Meaning |
 | --- | --- |
-| `LH_ENABLE_TEST_PROVIDER=1` | Registers provider `lh-test` in `piModels()`. Any other value, or unset: the provider exists nowhere (not in catalogs, pickers, slot validation), and a slot naming it is rejected as an unknown provider. |
+| `LH_ENABLE_TEST_PROVIDER=1` | Registers provider `lh-test` in `piModels()` outside production. In production, or when the flag is unset or has any other value, the catalog omits the provider and slot validation rejects it as unknown. |
 | `LH_TEST_PROVIDER_SCRIPT` | Absolute path to the active script (JSON). Read on every model call; a missing or invalid file fails that call with a clear error message. |
 
 The provider has one model, `lh-test/scripted`, needs no credential, and passes the key gate (`providerKeyPresent`) because it has no key entry. Write the launcher's settings slots as:
