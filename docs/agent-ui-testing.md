@@ -70,7 +70,7 @@ The hook names and ctx fields follow the plugin harness scenarios (`setup`, `tea
 7. While the instance is still up, run the headless route check: `npm run ui:check -- --url http://localhost:PORT --out "$OUT" / /activities`. It writes `artifacts/ui/<timestamp>-<id>/` (git-ignored) unless `--out` is given, with the screenshots and one `<route>/evidence.json` per route, and exits 1 on any recorded error outside the known noise. Add `--steps <file>` to drive an interaction first, or `--ignore REGEX` for known noise.
 8. Stop your instance with Ctrl-C in its terminal. This stops only that instance.
 9. Run the remaining checks:
-   - `npm run test:ui:a11y`: axe-core in report-only mode. Standard evidence at `artifacts/ui/a11y/<run-id>/evidence.json` (full per-scan data in `axe.json`).
+   - `npm run test:ui:a11y`: axe-core regression gate in light and dark theme; fails only on violations not in `tests/e2e/a11y-baseline.json`. Read `artifacts/ui/a11y/<run-id>/summary.md` first; standard evidence at `evidence.json` (`axe.newViolations`), full data in `axe.json`. Baseline update and the list of pre-existing issues: [`a11y.md`](a11y.md).
    - `npm run test:e2e` only after stopping your instance: e2e boots through the same launcher and takes the per-checkout lock, so a running `ui:dev` makes it fail at once with the lock message. It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/` (`evidence.json`, screenshot, a11y snapshot, `server.log`, `scenario.json`); a failed boot writes `artifacts/ui/e2e/<run-id>/boot-failure-<scenario>/`. It is not part of `verify`.
    - `npm run verify`: the definition of done for the code change.
 
