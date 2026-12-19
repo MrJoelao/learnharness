@@ -134,9 +134,11 @@ jobs:
             label: macos-arm64
           - os: macos-15-intel
             label: macos-x64
+            # Intel runners are the slowest: the full e2e suite alone takes ~35 min there.
+            timeout: 75
     runs-on: ${{ matrix.os }}
     # Each e2e file boots its own next dev (~6 min on Linux, slower on macOS), plus install, Chrome and build.
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.timeout || 45 }}
     defaults:
       run:
         shell: bash
