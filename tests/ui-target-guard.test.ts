@@ -13,7 +13,7 @@ test("assertLoopbackUrl accepts loopback hosts only", () => {
 
 test("assertQaInstance requires a live lock on the same port", () => {
 	const url = new URL("http://localhost:3105");
-	const lock = { pid: 1, scratch: "/s", port: 3105 };
+	const lock = { version: 2, token: "t", createdAt: 0, state: "ready" as const, pid: 1, owner: { pid: 1, start: null }, scratch: "/s", port: 3105 };
 	assertQaInstance(url, lock, () => true);
 	assert.throws(() => assertQaInstance(url, null, () => true), /no running QA instance/);
 	assert.throws(() => assertQaInstance(url, lock, () => false), /no running QA instance/);

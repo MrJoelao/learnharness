@@ -217,6 +217,8 @@ export interface OpenedModel {
 	readonly resolvers: SubmissionResolvers;
 	readonly gate: ModelGate;
 	readonly engines: Exclude<ReturnType<typeof buildEngines>, Response>;
+	/** Image policy of the engine as it was BEFORE image preparation awaited. */
+	readonly capturedPolicy: ReturnType<typeof submissionImagePolicyKey>;
 }
 
 /** The per-request context once every gate and image preparation has passed. */
@@ -234,7 +236,7 @@ export function newTurnCtx(params: TurnParams, input: TurnInput, opened: OpenedM
 		problemResolver: resolvers.problemResolver,
 		effective, conversation, callPurpose, dispatch,
 		conversationEngine, compactionEngine,
-		capturedPolicy: submissionImagePolicyKey(conversationEngine),
+		capturedPolicy: opened.capturedPolicy,
 		capturedConversation: JSON.stringify(conversation),
 		modelIdForCompaction, contextWindow,
 		thresholdTokens: effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow),

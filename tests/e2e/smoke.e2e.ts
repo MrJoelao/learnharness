@@ -3,16 +3,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
-import { type E2EContext, openSettingsGeneral, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
+import { type E2EContext, openSettingsGeneral, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
-const UI_TIMEOUT = 30_000;
+const UI_TIMEOUT = scaled(30_000);
 
-describe("e2e smoke", { timeout: 600_000 }, () => {
+describe("e2e smoke", { timeout: scaled(600_000) }, () => {
 	let ctx: E2EContext;
 
 	before(async () => {
 		ctx = await startContext();
-	}, { timeout: 540_000 });
+	}, { timeout: scaled(540_000) });
 
 	after(async () => {
 		await ctx?.stop();

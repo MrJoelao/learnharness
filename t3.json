@@ -3,23 +3,43 @@
   "scripts": [
     {
       "name": "Setup",
-      "command": "npm ci && npm run plugins:setup",
+      "command": "npm ci && npm run plugins:setup && npm run ui:browser:setup",
       "icon": "configure",
       "runOnWorktreeCreate": false
     },
     {
-      "name": "Start isolated UI",
-      "command": "npm run ui:dev -- --profile demo",
+      "name": "Doctor",
+      "command": "npm run ui:doctor",
+      "icon": "lint"
+    },
+    {
+      "name": "Preview empty",
+      "command": "npm run ui:dev -- --scenario empty",
       "icon": "play"
     },
     {
-      "name": "UI smoke tests",
+      "name": "Preview demo",
+      "command": "npm run ui:dev -- --scenario demo",
+      "icon": "play"
+    },
+    {
+      "name": "Preview streaming AI",
+      "command": "npm run ui:dev -- --scenario streaming",
+      "icon": "play"
+    },
+    {
+      "name": "UI tests",
       "command": "npm run test:e2e",
       "icon": "test"
     },
     {
-      "name": "UI accessibility",
+      "name": "Accessibility",
       "command": "npm run test:ui:a11y",
+      "icon": "test"
+    },
+    {
+      "name": "Visual regression",
+      "command": "npm run test:ui:visual",
       "icon": "test"
     },
     {

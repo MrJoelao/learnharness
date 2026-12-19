@@ -10,8 +10,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { findChrome } from "../isolated-env.mjs";
-import { ROOT, isPidAlive, lockPath, readLock } from "./instance.mjs";
+import { agentBrowserVersion, agentBrowserConfigPath, sessionName } from "./agent-browser.mjs";
+import { needsNoSandbox, resolveChrome } from "./chrome.mjs";
+import { ROOT, isLockOwnerAlive, lockPath, readLock } from "./instance.mjs";
 
 /**
  * @typedef {{ id: string, label: string, required: boolean, ok: boolean, detail: string, fix?: string }} Check
@@ -64,7 +65,7 @@ export function gatherChecks(root = ROOT) {
 	const range = pkg.engines?.node ?? "";
 	checks.push({
 		id: "node", label: "Node", required: true, ok: nodeSatisfies(range, process.version),
-		detail: `${process.version} (engines ${range})`, fix: `use Node ${range} (fnm use / PATH)`,
+		detail: `${process.version} (engines ${range})`, fix: `use Node ${range} (fnm use / PATH); in a non-interactive shell put its bin dir on PATH first (fnm/nvm do not load there)`,
 	});
 
 	const nm = fs.existsSync(path.join(root, "node_modules"));
@@ -86,30 +87,40 @@ export function gatherChecks(root = ROOT) {
 		detail: staged ? "core-plugins/ present" : "core-plugins/ empty (npm run dev stages them on start)", fix: "npm run plugins:build-core",
 	});
 
-	/** @type {string | null} */
+	/** @type {import("./chrome.mjs").ChromeResolution | null} */
 	let chrome = null;
 	let chromeError = "";
 	try {
-		chrome = findChrome();
+		chrome = resolveChrome({ root });
 	} catch (error) {
 		chromeError = /** @type {Error} */ (error).message;
 	}
 	checks.push({
-		id: "chrome", label: "Chrome (ui:check)", required: true, ok: chrome !== null,
-		detail: chrome ?? chromeError, fix: "set CHROME_PATH to a Chrome/Chromium binary",
+		id: "chrome", label: "Chrome (ui:check, ui:browser)", required: true, ok: chrome !== null,
+		detail: chrome ? `${chrome.path} (source: ${chrome.source})` : chromeError, fix: "npm run ui:browser:setup",
+	});
+	const noSandbox = needsNoSandbox();
+	checks.push({
+		id: "sandbox", label: "Chrome --no-sandbox", required: false, ok: true,
+		detail: noSandbox ? "needed here (root or restricted user namespaces); ui:browser adds it" : "not needed",
 	});
 
-	const bin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "agent-browser.cmd" : "agent-browser");
-	const ab = fs.existsSync(bin) ? tryRun(bin, ["--version"]) : { ok: false, out: "node_modules/.bin/agent-browser missing" };
-	checks.push({ id: "agent-browser", label: "agent-browser (local)", required: true, ok: ab.ok, detail: ab.out, fix: "npm ci" });
-
-	const exe = process.env.AGENT_BROWSER_EXECUTABLE_PATH;
-	const installed = hasEntries(path.join(os.homedir(), ".agent-browser", "browsers"));
-	const abBrowser = exe ? fs.existsSync(exe) : installed;
+	const abVersion = agentBrowserVersion(root);
+	const pinned = pkg.devDependencies?.["agent-browser"] ?? "";
 	checks.push({
-		id: "agent-browser-browser", label: "agent-browser browser", required: false, ok: abBrowser,
-		detail: exe ? `AGENT_BROWSER_EXECUTABLE_PATH=${exe}${abBrowser ? "" : " (missing file)"}` : installed ? "installed under ~/.agent-browser/browsers" : "none configured",
-		fix: "npm run ui:browser:setup",
+		id: "agent-browser", label: "agent-browser (project binary)", required: true, ok: abVersion !== null,
+		detail: abVersion ? `${abVersion} (pinned ${pinned || "?"}, node_modules/.bin only, never global)` : "node_modules/.bin/agent-browser missing or not runnable", fix: "npm ci",
+	});
+
+	const globalConfigs = [path.join(os.homedir(), ".agent-browser", "config.json"), path.join(root, "agent-browser.json")].filter((file) => fs.existsSync(file));
+	const ambient = Object.keys(process.env).filter((key) => key.startsWith("AGENT_BROWSER_"));
+	checks.push({
+		id: "agent-browser-isolation", label: "agent-browser config isolation", required: false, ok: true,
+		detail: `${globalConfigs.length ? `found ${globalConfigs.join(", ")}` : "no user config"}; ignored: ui:browser loads only ${path.relative(root, agentBrowserConfigPath(root))}${ambient.length ? ` and strips ${ambient.join(", ")}` : ""}; never auto-connects to a running Chrome`,
+	});
+	checks.push({
+		id: "agent-browser-session", label: "agent-browser session isolation", required: false, ok: true,
+		detail: "one session and one Chrome profile per QA instance (session lh-<scratch name>, profile inside the scratch)",
 	});
 
 	const git = tryRun("git", ["-C", root, "rev-parse", "--absolute-git-dir", "--show-toplevel"]);
@@ -120,7 +131,13 @@ export function gatherChecks(root = ROOT) {
 	let lockDetail = "no lock";
 	if (git.ok) {
 		const lock = readLock(lockPath(root));
-		if (lock) lockDetail = isPidAlive(lock.pid) ? `QA instance running: pid ${lock.pid}, port ${lock.port}, ${lock.scratch}` : `stale lock (pid ${lock.pid} dead); next start replaces it`;
+		if (lock?.corrupt) lockDetail = "lock file unreadable (corrupt); remove it if no instance is running";
+		else if (lock) {
+			const id = `v${lock.version} state=${lock.state} token=${lock.token.slice(0, 8) || "none"}`;
+			lockDetail = isLockOwnerAlive(lock)
+				? `QA instance running (browser session ${sessionName(lock.scratch)}): pid ${lock.pid}, port ${lock.port}, ${lock.scratch} (${id}, owner alive)`
+				: `stale lock (owner pid ${lock.owner.pid} dead or reused; ${id}); next start replaces it`;
+		}
 	}
 	checks.push({ id: "qa-lock", label: "QA instance lock", required: false, ok: true, detail: lockDetail });
 	return checks;

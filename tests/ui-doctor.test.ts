@@ -21,3 +21,14 @@ test("formatReport lists fixes for failures and the T3 browser caveat", () => {
 	assert.match(text, /T3 browser tool/);
 	assert.match(text, /1 required check/);
 });
+
+test("gatherChecks reports the pinned agent-browser, Chrome source and isolation without writing", async () => {
+	const { gatherChecks } = await import("../scripts/ui/doctor.mjs");
+	const checks = gatherChecks();
+	const byId: Record<string, { detail: string; label: string }> = Object.fromEntries(checks.map((c: { id: string; detail: string; label: string }) => [c.id, c]));
+	assert.match(byId["agent-browser"]!.detail, /pinned/);
+	assert.match(byId["chrome"]!.label, /ui:browser/);
+	assert.match(byId["agent-browser-isolation"]!.detail, /never auto-connects/);
+	assert.match(byId["agent-browser-session"]!.detail, /one session/);
+	assert.ok(byId["sandbox"]);
+});

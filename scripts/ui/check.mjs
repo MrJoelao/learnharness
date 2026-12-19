@@ -23,7 +23,10 @@ import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { randomBytes } from "node:crypto";
 import { findChrome } from "../isolated-env.mjs";
-import { ROOT } from "./instance.mjs";
+import { needsNoSandbox } from "./chrome.mjs";
+import { buildEvidence, scratchName, writeEvidence } from "./evidence.mjs";
+import { ROOT, lockPath, readLock } from "./instance.mjs";
+import { readScenarioRecord } from "./scenario-registry.mjs";
 import { assertAllowedTarget, resolveRoute } from "./target-guard.mjs";
 
 // Expected on a scratch instance with no keys: no favicon route, and dictation
@@ -104,6 +107,34 @@ function parseArgs(argv) {
 	return opts;
 }
 
+/** One standard evidence.json per route, in <out>/<route-name>/ (the screenshot stays at <out>/<route-name>.png). */
+function writeRouteEvidence(r, opts, startedAt, name) {
+	const dir = path.join(opts.out, name);
+	const url = new URL(opts.url);
+	const lock = readLock(lockPath());
+	const registered = lock && !lock.corrupt && String(lock.port) === url.port;
+	const scenario = registered ? readScenarioRecord(lock.scratch) : null;
+	const clean = !(r.consoleErrors.length || r.pageErrors.length || r.failedRequests.length || r.badResponses.length || r.inAppErrors.length);
+	writeEvidence(
+		dir,
+		buildEvidence({
+			kind: "ui-check",
+			name: `ui:check ${r.route}`,
+			status: clean ? "passed" : "failed",
+			startedAt,
+			scenario: scenario && { name: scenario.name, testProvider: scenario.testProvider },
+			viewport: { width: opts.width, height: opts.height },
+			lifecycle: { state: registered ? lock.state : "unregistered", port: url.port ? Number(url.port) : null, scratchName: registered ? scratchName(lock.scratch) : "" },
+			files: { screenshots: r.screenshot ? [path.relative(dir, r.screenshot)] : [] },
+			console: r.consoleErrors,
+			httpErrors: [...r.badResponses, ...r.failedRequests],
+			jsErrors: r.pageErrors,
+			inAppErrors: r.inAppErrors,
+			notes: [`route: ${r.route}`, `status: ${r.status}`, `finalUrl: ${r.finalUrl}`, ...r.ignored.map((i) => `ignored: ${i}`)],
+		}),
+	);
+}
+
 async function main() {
 	const opts = parseArgs(process.argv.slice(2));
 	let executablePath;
@@ -122,10 +153,11 @@ async function main() {
 		executablePath,
 		headless: true,
 		// Same as tests/e2e/harness.ts: unprivileged-userns-restricted Linux hosts cannot sandbox Chrome.
-		args: ["--no-first-run", "--no-default-browser-check", ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+		args: ["--no-first-run", "--no-default-browser-check", ...(needsNoSandbox() ? ["--no-sandbox"] : [])],
 	});
 	const report = [];
 	let failed = false;
+	const startedAt = new Date().toISOString();
 	try {
 		for (const route of opts.routes) {
 			const page = await browser.newPage();
@@ -156,6 +188,7 @@ async function main() {
 			await page.screenshot({ path: r.screenshot, fullPage: true }).catch((e) => r.pageErrors.push(`screenshot: ${e.message}`));
 			if (r.consoleErrors.length || r.pageErrors.length || r.failedRequests.length || r.badResponses.length || r.inAppErrors.length) failed = true;
 			report.push(r);
+			writeRouteEvidence(r, opts, startedAt, name);
 			await page.close();
 		}
 	} finally {

@@ -1,0 +1,6 @@
+{
+  "steps": [
+    { "kind": "text", "content": "This reply starts late and streams slowly so a cancel lands mid-stream. ", "repeat": 20, "delayMs": 1500, "pacing": { "tokensPerSecond": 20, "chunkSize": 2 } },
+    { "kind": "timeout" }
+  ]
+}
