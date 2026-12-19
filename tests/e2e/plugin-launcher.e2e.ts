@@ -78,6 +78,7 @@ describe("e2e plugin launcher", { timeout: 900_000 }, () => {
 		const again = jsonLine(restarted.stdout);
 		assert.equal(again.scratch, ready.scratch);
 		assert.equal(again.plugins[0]?.status, "active");
+		assert.equal(fs.existsSync(path.join(ready.scratch, "kept")), false, "kept marker removed after a fully successful restart");
 		assert.deepEqual(again.plugins[0]?.workspaces.map((w) => w.id), [workspace.id]);
 
 		const stopped = await cli("stop", ready.scratch);

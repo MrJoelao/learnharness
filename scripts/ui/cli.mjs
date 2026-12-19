@@ -12,7 +12,7 @@
 import path from "node:path";
 import { DEFAULT_SCENARIO, runScenarioHook, scenarioNames } from "./scenario-registry.mjs";
 import { attachExistingWorkspaces, describePlugins, waitPluginsActive } from "./local-plugins.mjs";
-import { assertOwnedScratch, assertStoppable, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopInstance, stopServerOf, writeFailureReport } from "./instance.mjs";
+import { ROOT, assertOwnedScratch, assertStoppable, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopInstance, stopServerOf, writeFailureReport } from "./instance.mjs";
 
 const USAGE = [
 	"usage: cli.mjs dev|start [--scenario NAME] [--test-provider-script FILE] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]",
@@ -71,6 +71,13 @@ function trapSignals() {
 	return trap;
 }
 
+/** Keep the evidence of a failed boot (startInstance deletes the scratch right after) and name its directory in the error. */
+function onBootFailure(scratch, error) {
+	const dir = path.join(ROOT, "artifacts", "ui", "launcher", new Date().toISOString().replace(/[:.]/g, "-"));
+	writeFailureReport({ scratch }, error, { kept: false, dir });
+	error.message += `\nfailure report: ${dir}`;
+}
+
 function bootFailure(error, trap) {
 	if (trap.signal.aborted) fail(`interrupted during startup; ${error?.cleanupFailed ? "cleanup failed" : "cleaned up"}`, trap.code);
 	fail(error.message, error.exitCode ?? 1);
@@ -115,7 +122,7 @@ function printReady(instance, plugins, json) {
 async function dev(args) {
 	const options = parseStartOptions(args);
 	const trap = trapSignals();
-	const instance = await startInstance({ scenario: options.scenario, testProviderScript: options.testProviderScript, port: options.port, sampleModes: options.sampleModes, plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const instance = await startInstance({ scenario: options.scenario, testProviderScript: options.testProviderScript, port: options.port, sampleModes: options.sampleModes, plugins: options.plugins, signal: trap.signal, onBootFailure }).catch((error) => bootFailure(error, trap));
 	let stopping = false;
 	const shutdown = async (code) => {
 		if (stopping) return;
@@ -159,7 +166,7 @@ function printHuman(instance, plugins) {
 async function start(args) {
 	const options = parseStartOptions(args);
 	const trap = trapSignals();
-	const instance = await startInstance({ scenario: options.scenario, testProviderScript: options.testProviderScript, port: options.port, sampleModes: options.sampleModes, plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const instance = await startInstance({ scenario: options.scenario, testProviderScript: options.testProviderScript, port: options.port, sampleModes: options.sampleModes, plugins: options.plugins, signal: trap.signal, onBootFailure }).catch((error) => bootFailure(error, trap));
 	const plugins = await prepareInstance(instance, options, trap, { kept: false, cleanup: fullCleanup(instance) });
 	if (options.json) printReady(instance, plugins, true);
 	else printHuman(instance, plugins);
@@ -170,12 +177,13 @@ async function restart(args) {
 	if (!scratchArg || scratchArg.startsWith("--")) fail(USAGE, 2);
 	const options = parseStartOptions(rest, { restart: true });
 	const trap = trapSignals();
-	const instance = await restartInstance(scratchArg, { plugins: options.plugins, signal: trap.signal }).catch((error) => bootFailure(error, trap));
+	const instance = await restartInstance(scratchArg, { plugins: options.plugins, signal: trap.signal, onBootFailure }).catch((error) => bootFailure(error, trap));
 	const plugins = await prepareInstance(instance, { open: [] }, trap, {
 		kept: true,
 		existing: true,
 		cleanup: () => stopServerOf(instance.scratch),
 	});
+	instance.commit();
 	if (options.json) printReady(instance, plugins, true);
 	else printHuman(instance, plugins);
 }

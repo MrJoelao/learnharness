@@ -518,7 +518,7 @@ async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal,
 	fs.writeFileSync(path.join(scratch, "server.pid"), String(pid));
 	const start = processStartId(pid);
 	if (start) fs.writeFileSync(path.join(scratch, "server.start"), start);
-	updateLock(lock, token, { ...holder(pid), state: "booting" });
+	updateLock(lock, token, { ...holder(pid), port, state: "booting" });
 	let exited = false;
 	child.once("exit", () => {
 		exited = true;
@@ -540,10 +540,11 @@ async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal,
  * owned server but keep its scratch (data dir, workspaces, plugin storage), swap the bundles in (revision changes after a rebuild)
  * and boot again on the same port.
  * On a failed boot the server is stopped again and the scratch is kept (marked `kept`, so the sweeper leaves it): `stop` still
- * accepts it even after another `start` replaced the dead lock.
+ * accepts it even after another `start` replaced the dead lock. The marker stays after a successful boot too, until the caller
+ * runs the returned `commit()` (after its own readiness checks).
  * @param {string} scratchArg
  * @param {{ plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
- * @returns {Promise<Instance>}
+ * @returns {Promise<Instance & { commit: () => void }>}
  */
 export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs = 240_000, signal } = {}) {
 	const lock = lockPath();
@@ -565,8 +566,7 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 		await assertPortUsable(port);
 		const recorded = readScenarioRecord(scratch);
 		const instance = await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins: bundles.map((b) => b.id), scenarioEnv: recorded?.env ?? {}, scenario: recorded?.name ?? DEFAULT_SCENARIO });
-		fs.rmSync(path.join(scratch, KEPT), { force: true });
-		return instance;
+		return { ...instance, commit: () => fs.rmSync(path.join(scratch, KEPT), { force: true }) };
 	} catch (error) {
 		await stopServerOf(scratch);
 		try {
