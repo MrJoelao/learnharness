@@ -28,14 +28,14 @@ import { assertAllowedTarget, resolveRoute } from "./target-guard.mjs";
 
 // Expected on a scratch instance with no keys: no favicon route, and dictation
 // token minting answers 503 without DEEPGRAM_API_KEY.
-const KNOWN_NOISE = [/\/favicon\.ico$/, /\/api\/stt\/token$/];
+export const KNOWN_NOISE = [/\/favicon\.ico$/, /\/api\/stt\/token$/];
 
 // In-app errors never reach the console. A study mode whose plugin failed shows this text on its card.
-const IN_APP_ERROR_TEXT = "Plugin Error";
+export const IN_APP_ERROR_TEXT = "Plugin Error";
 
 // Runs in the page. Returns one hit per text node containing `text` in the body, naming the nearest
 // plugin (data-plugin-id / data-mode-id) and test id, so the report says which plugin shows it.
-function findInAppErrors(text) {
+export function findInAppErrors(text) {
 	const hits = [];
 	const walker = globalThis.document.createTreeWalker(globalThis.document.body, globalThis.NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -51,9 +51,37 @@ function findInAppErrors(text) {
 	return hits;
 }
 
-function describeInAppError(hit, route) {
+export function describeInAppError(hit, route) {
 	const where = hit.pluginId ? `plugin "${hit.pluginId}"${hit.modeId ? ` mode "${hit.modeId}"` : ""}` : `route ${route}`;
 	return `${IN_APP_ERROR_TEXT} shown by ${where}${hit.testId ? ` (testid ${hit.testId})` : ""}`;
+}
+
+/**
+ * Attach console / page error / failed request / HTTP >= 400 / off-origin navigation collectors to `page`, filling the
+ * lists of `r` (consoleErrors, pageErrors, failedRequests, badResponses, ignored). Returns `record` for adding more entries.
+ * @param {import("puppeteer-core").Page} page
+ * @param {{ consoleErrors: string[], pageErrors: string[], failedRequests: string[], badResponses: string[], ignored: string[] }} r
+ * @param {{ ignore: RegExp[], origin: string }} options
+ */
+export function collectPageIssues(page, r, { ignore, origin }) {
+	const noise = (...texts) => texts.some((t) => t && ignore.some((re) => re.test(t)));
+	const record = (list, entry, ...match) => (noise(entry, ...match) ? r.ignored : list).push(entry);
+	page.on("console", (m) => {
+		if (m.type() === "error") record(r.consoleErrors, m.text(), m.location()?.url);
+	});
+	page.on("pageerror", (e) => record(r.pageErrors, String(e?.message ?? e)));
+	page.on("requestfailed", (q) => {
+		const reason = q.failure()?.errorText ?? "failed";
+		// Navigations and streams cancelled by the next page load are noise.
+		if (reason !== "net::ERR_ABORTED") record(r.failedRequests, `${reason} ${q.url()}`, q.url());
+	});
+	page.on("response", (s) => {
+		if (s.status() >= 400) record(r.badResponses, `${s.status()} ${s.url()}`, s.url());
+	});
+	page.on("framenavigated", (f) => {
+		if (f === page.mainFrame() && new URL(f.url()).origin !== origin) r.pageErrors.push(`check: navigated to ${f.url()} (leaves ${origin})`);
+	});
+	return { record };
 }
 
 function parseArgs(argv) {
@@ -76,78 +104,66 @@ function parseArgs(argv) {
 	return opts;
 }
 
-const opts = parseArgs(process.argv.slice(2));
-let executablePath;
-try {
-	assertAllowedTarget(opts.url, { allowUnregistered: opts.allowUnregistered });
-	for (const route of opts.routes) resolveRoute(route, opts.url);
-	executablePath = findChrome();
-} catch (e) {
-	console.error(`error: ${e.message}`);
-	process.exit(2);
-}
-fs.mkdirSync(opts.out, { recursive: true });
-const steps = opts.steps ? (await import(pathToFileURL(path.resolve(opts.steps)).href)).default : null;
-
-const browser = await puppeteer.launch({
-	executablePath,
-	headless: true,
-	// Same as tests/e2e/harness.ts: unprivileged-userns-restricted Linux hosts cannot sandbox Chrome.
-	args: ["--no-first-run", "--no-default-browser-check", ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
-});
-const report = [];
-let failed = false;
-try {
-	for (const route of opts.routes) {
-		const page = await browser.newPage();
-		await page.setViewport({ width: opts.width, height: opts.height });
-		const r = { route, status: null, finalUrl: null, consoleErrors: [], pageErrors: [], failedRequests: [], badResponses: [], inAppErrors: [], ignored: [], screenshot: null };
-		const noise = (...texts) => texts.some((t) => t && opts.ignore.some((re) => re.test(t)));
-		const record = (list, entry, ...match) => (noise(entry, ...match) ? r.ignored : list).push(entry);
-		page.on("console", (m) => {
-			if (m.type() === "error") record(r.consoleErrors, m.text(), m.location()?.url);
-		});
-		page.on("pageerror", (e) => record(r.pageErrors, String(e?.message ?? e)));
-		page.on("requestfailed", (q) => {
-			const reason = q.failure()?.errorText ?? "failed";
-			// Navigations and streams cancelled by the next page load are noise.
-			if (reason !== "net::ERR_ABORTED") record(r.failedRequests, `${reason} ${q.url()}`, q.url());
-		});
-		page.on("response", (s) => {
-			if (s.status() >= 400) record(r.badResponses, `${s.status()} ${s.url()}`, s.url());
-		});
-		const origin = new URL(opts.url).origin;
-		const leftOrigin = () => new URL(page.url()).origin !== origin;
-		page.on("framenavigated", (f) => {
-			if (f === page.mainFrame() && new URL(f.url()).origin !== origin) r.pageErrors.push(`check: navigated to ${f.url()} (leaves ${origin})`);
-		});
-		try {
-			const res = await page.goto(resolveRoute(route, opts.url).href, { waitUntil: "networkidle2", timeout: 120_000 });
-			r.status = res?.status() ?? null;
-			if (steps) await steps(page, route);
-			if (leftOrigin()) r.pageErrors.push(`check: ended on ${page.url()} (leaves ${origin})`);
-		} catch (e) {
-			r.pageErrors.push(`check: ${e?.message ?? e}`);
-		}
-		r.finalUrl = page.url();
-		try {
-			for (const hit of await page.evaluate(findInAppErrors, IN_APP_ERROR_TEXT)) {
-				const entry = describeInAppError(hit, route);
-				record(r.inAppErrors, entry, hit.pluginId ?? "", hit.testId ?? "");
-			}
-		} catch (e) {
-			r.pageErrors.push(`check: in-app error scan failed: ${e?.message ?? e}`);
-		}
-		const name = route.replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "") || "home";
-		r.screenshot = path.join(opts.out, `${name}.png`);
-		await page.screenshot({ path: r.screenshot, fullPage: true }).catch((e) => r.pageErrors.push(`screenshot: ${e.message}`));
-		if (r.consoleErrors.length || r.pageErrors.length || r.failedRequests.length || r.badResponses.length || r.inAppErrors.length) failed = true;
-		report.push(r);
-		await page.close();
+async function main() {
+	const opts = parseArgs(process.argv.slice(2));
+	let executablePath;
+	try {
+		assertAllowedTarget(opts.url, { allowUnregistered: opts.allowUnregistered });
+		for (const route of opts.routes) resolveRoute(route, opts.url);
+		executablePath = findChrome();
+	} catch (e) {
+		console.error(`error: ${e.message}`);
+		process.exit(2);
 	}
-} finally {
-	await browser.close();
+	fs.mkdirSync(opts.out, { recursive: true });
+	const steps = opts.steps ? (await import(pathToFileURL(path.resolve(opts.steps)).href)).default : null;
+
+	const browser = await puppeteer.launch({
+		executablePath,
+		headless: true,
+		// Same as tests/e2e/harness.ts: unprivileged-userns-restricted Linux hosts cannot sandbox Chrome.
+		args: ["--no-first-run", "--no-default-browser-check", ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+	});
+	const report = [];
+	let failed = false;
+	try {
+		for (const route of opts.routes) {
+			const page = await browser.newPage();
+			await page.setViewport({ width: opts.width, height: opts.height });
+			const r = { route, status: null, finalUrl: null, consoleErrors: [], pageErrors: [], failedRequests: [], badResponses: [], inAppErrors: [], ignored: [], screenshot: null };
+			const origin = new URL(opts.url).origin;
+			const { record } = collectPageIssues(page, r, { ignore: opts.ignore, origin });
+			const leftOrigin = () => new URL(page.url()).origin !== origin;
+			try {
+				const res = await page.goto(resolveRoute(route, opts.url).href, { waitUntil: "networkidle2", timeout: 120_000 });
+				r.status = res?.status() ?? null;
+				if (steps) await steps(page, route);
+				if (leftOrigin()) r.pageErrors.push(`check: ended on ${page.url()} (leaves ${origin})`);
+			} catch (e) {
+				r.pageErrors.push(`check: ${e?.message ?? e}`);
+			}
+			r.finalUrl = page.url();
+			try {
+				for (const hit of await page.evaluate(findInAppErrors, IN_APP_ERROR_TEXT)) {
+					const entry = describeInAppError(hit, route);
+					record(r.inAppErrors, entry, hit.pluginId ?? "", hit.testId ?? "");
+				}
+			} catch (e) {
+				r.pageErrors.push(`check: in-app error scan failed: ${e?.message ?? e}`);
+			}
+			const name = route.replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "") || "home";
+			r.screenshot = path.join(opts.out, `${name}.png`);
+			await page.screenshot({ path: r.screenshot, fullPage: true }).catch((e) => r.pageErrors.push(`screenshot: ${e.message}`));
+			if (r.consoleErrors.length || r.pageErrors.length || r.failedRequests.length || r.badResponses.length || r.inAppErrors.length) failed = true;
+			report.push(r);
+			await page.close();
+		}
+	} finally {
+		await browser.close();
+	}
+	console.error(`screenshots: ${opts.out}`);
+	console.log(JSON.stringify(report, null, 2));
+	process.exit(failed ? 1 : 0);
 }
-console.error(`screenshots: ${opts.out}`);
-console.log(JSON.stringify(report, null, 2));
-process.exit(failed ? 1 : 0);
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) await main();
