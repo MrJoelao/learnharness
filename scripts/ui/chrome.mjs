@@ -5,7 +5,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT } from "./instance.mjs";
+import { fileURLToPath } from "node:url";
+
+// Not imported from instance.mjs: isolated-env.mjs (which instance.mjs imports) delegates findChrome to this module.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export const SYSTEM_CHROME_CANDIDATES = [
 	"/usr/bin/google-chrome",

@@ -1,56 +1,23 @@
-import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
-import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { findChrome, isolatedEnv } from "../../scripts/isolated-env.mjs";
-import { loadScenario, prepareScenario } from "../../scripts/ui/scenario-registry.mjs";
+import { findChrome } from "../../scripts/isolated-env.mjs";
+import { runScenarioHook } from "../../scripts/ui/scenario-registry.mjs";
+import { copyServerEvidence, startInstance, stopInstance, writeFailureReport } from "../../scripts/ui/instance.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const READY_TIMEOUT_MS = 240_000;
 const CAPTURE_TIMEOUT_MS = 10_000;
-
-function freePort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const srv = net.createServer();
-		srv.on("error", reject);
-		srv.listen(0, "127.0.0.1", () => {
-			const address = srv.address();
-			const port = typeof address === "object" && address ? address.port : 0;
-			srv.close(() => resolve(port));
-		});
-	});
-}
 
 export type E2EContext = {
 	baseUrl: string;
 	dataDir: string;
+	/** Scratch dir of the instance (server.log, scenario.json); deleted by `stop`. */
+	scratch: string;
 	chromePath: string;
 	browser: Browser;
 	stop: () => Promise<void>;
 };
-
-function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
-	if (!child.pid) return;
-	try {
-		process.kill(-child.pid, signal);
-	} catch {
-		/* already gone */
-	}
-}
-
-function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
-	return new Promise((resolve) => {
-		if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
-		const timer = setTimeout(() => resolve(false), timeoutMs);
-		child.once("exit", () => {
-			clearTimeout(timer);
-			resolve(true);
-		});
-	});
-}
 
 const WARM_UP_ROUTES = ["/chat/new", "/", "/activities"];
 const WARM_UP_TIMEOUT_MS = 180_000;
@@ -108,52 +75,16 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 
 export async function startContext(scenarioName = "empty"): Promise<E2EContext> {
 	const chromePath = findChrome();
-	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-e2e-"));
-	const dataDir = path.join(tmp, "data");
-	const authFile = path.join(tmp, "auth.json");
-	fs.mkdirSync(dataDir);
-	fs.writeFileSync(authFile, "{}");
-	const scenario = await loadScenario(scenarioName);
-	const { env: scenarioEnv } = await prepareScenario(scenario, { scratch: tmp, dataDir });
-
-	const nextEnvPath = path.join(ROOT, "next-env.d.ts");
-	const nextEnvSnapshot = fs.existsSync(nextEnvPath) ? fs.readFileSync(nextEnvPath, "utf8") : null;
-	// Content Next wrote during our run; restore only if nobody changed it since (concurrent sessions).
-	let nextEnvWritten: string | null = null;
-	const restoreNextEnv = () => {
-		if (nextEnvSnapshot === null) return;
-		try {
-			const current = fs.readFileSync(nextEnvPath, "utf8");
-			if (current === nextEnvSnapshot) return;
-			if (nextEnvWritten === null || current === nextEnvWritten) {
-				fs.writeFileSync(nextEnvPath, nextEnvSnapshot, "utf8");
-			}
-		} catch {
-			/* ignore if unreadable */
-		}
-	};
-
-	const port = await freePort();
-	const baseUrl = `http://localhost:${port}`;
-	let log = "";
-	const child: ChildProcess = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
-		cwd: ROOT,
-		env: isolatedEnv({ dataDir, authFile, extra: scenarioEnv }),
-		detached: true,
-		stdio: ["ignore", "pipe", "pipe"],
+	const bootFailureDir = path.join(ROOT, "artifacts", "ui", "e2e", RUN_ID, `boot-failure-${scenarioName}`);
+	const instance = await startInstance({
+		scenario: scenarioName,
+		onBootFailure: (scratch, error) => writeFailureReport({ scratch }, error, { kept: false, dir: bootFailureDir }),
 	});
-	const collect = (chunk: Buffer) => {
-		log = (log + chunk.toString()).slice(-8000);
-	};
-	child.stdout?.on("data", collect);
-	child.stderr?.on("data", collect);
-
+	const { scratch, url: baseUrl, pid } = instance;
 	let browser: Browser | undefined;
 	let stopped = false;
 
-	const cleanupSync = () => {
-		if (stopped) return;
-		stopped = true;
+	const killSync = () => {
 		const browserPid = browser?.process()?.pid;
 		if (browserPid) {
 			try {
@@ -162,24 +93,12 @@ export async function startContext(scenarioName = "empty"): Promise<E2EContext> 
 				/* already gone */
 			}
 		}
-		killTree(child, "SIGKILL");
-		fs.rmSync(tmp, { recursive: true, force: true });
-		restoreNextEnv();
+		try {
+			process.kill(-pid, "SIGKILL");
+		} catch {
+			/* already gone */
+		}
 	};
-
-	const onExit = () => cleanupSync();
-	const onSigint = () => {
-		cleanupSync();
-		process.exit(130);
-	};
-	const onSigterm = () => {
-		cleanupSync();
-		process.exit(143);
-	};
-	process.once("exit", onExit);
-	process.once("SIGINT", onSigint);
-	process.once("SIGTERM", onSigterm);
-
 	const stop = async () => {
 		if (stopped) return;
 		stopped = true;
@@ -187,45 +106,36 @@ export async function startContext(scenarioName = "empty"): Promise<E2EContext> 
 		process.off("SIGINT", onSigint);
 		process.off("SIGTERM", onSigterm);
 		await browser?.close().catch(() => undefined);
-		killTree(child, "SIGTERM");
-		if (!(await waitForExit(child, 5000))) killTree(child, "SIGKILL");
-		fs.rmSync(tmp, { recursive: true, force: true });
-		restoreNextEnv();
+		await runScenarioHook("teardown", { scratch, baseUrl });
+		await stopInstance(scratch);
 	};
+	// A synchronous exit cannot await stopInstance: kill the server group and leave the scratch to the next start's sweeper.
+	const onExit = () => {
+		if (!stopped) killSync();
+	};
+	const onSignal = (code: number) => () => {
+		void stop().finally(() => process.exit(code));
+	};
+	const onSigint = onSignal(130);
+	const onSigterm = onSignal(143);
+	process.once("exit", onExit);
+	process.once("SIGINT", onSigint);
+	process.once("SIGTERM", onSigterm);
 
 	try {
-		const deadline = Date.now() + READY_TIMEOUT_MS;
-		for (;;) {
-			if (child.exitCode !== null) {
-				throw new Error(`dev server exited early (code ${child.exitCode}). Log tail:\n${log}`);
-			}
-			if (Date.now() > deadline) {
-				throw new Error(`dev server not ready after ${READY_TIMEOUT_MS}ms. Log tail:\n${log}`);
-			}
-			try {
-				const res = await fetch(`${baseUrl}/chat/new`);
-				if (res.ok) break;
-			} catch {
-				/* not listening yet */
-			}
-			await new Promise((r) => setTimeout(r, 500));
-		}
+		await runScenarioHook("setup", { scratch, baseUrl });
 		browser = await puppeteer.launch({
 			executablePath: chromePath,
 			headless: true,
 			args: ["--no-sandbox", "--disable-gpu"],
 		});
 		await warmUp(browser, baseUrl);
-		try {
-			nextEnvWritten = fs.readFileSync(nextEnvPath, "utf8");
-		} catch {
-			/* no next-env.d.ts */
-		}
 	} catch (error) {
+		copyServerEvidence(scratch, bootFailureDir);
 		await stop();
 		throw error;
 	}
-	return { baseUrl, dataDir, chromePath, browser, stop };
+	return { baseUrl, dataDir: path.join(scratch, "data"), scratch, chromePath, browser, stop };
 }
 
 /**
@@ -257,10 +167,11 @@ function slug(name: string): string {
  * Write failure evidence to artifacts/ui/e2e/<run-id>/<test-name>/. Never throws: the original test error stays the reported one.
  * Captures no request bodies, cookies or storage.
  */
-export async function captureEvidence(watch: PageWatch, testName: string, error: unknown): Promise<string | null> {
+export async function captureEvidence(watch: PageWatch, testName: string, error: unknown, scratch?: string): Promise<string | null> {
 	const dir = path.join(ROOT, "artifacts", "ui", "e2e", RUN_ID, slug(testName));
 	try {
 		fs.mkdirSync(dir, { recursive: true });
+		if (scratch) copyServerEvidence(scratch, dir);
 		const { page } = watch;
 		const step = async (fn: () => Promise<void>) => {
 			try {
@@ -307,7 +218,7 @@ export async function withEvidence(
 		await fn(watch.page, watch);
 		watch.assertClean();
 	} catch (error) {
-		const dir = await captureEvidence(watch, testName, error);
+		const dir = await captureEvidence(watch, testName, error, ctx.scratch);
 		if (dir) console.error(`[e2e] failure evidence: ${dir}`);
 		throw error;
 	} finally {

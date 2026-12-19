@@ -9,11 +9,10 @@
 //
 // Exit codes: 0 ok, 1 boot failure, 2 usage (also: stop refused while booting/restarting), 3 invalid plugin bundle, 4 plugin activation error, 5 plugin readiness timeout.
 
-import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_SCENARIO, runScenarioHook, scenarioNames } from "./scenario-registry.mjs";
 import { attachExistingWorkspaces, describePlugins, waitPluginsActive } from "./local-plugins.mjs";
-import { ROOT, assertOwnedScratch, assertStoppable, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopInstance, stopServerOf } from "./instance.mjs";
+import { assertOwnedScratch, assertStoppable, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopInstance, stopServerOf, writeFailureReport } from "./instance.mjs";
 
 const USAGE = [
 	"usage: cli.mjs dev|start [--scenario NAME] [--test-provider-script FILE] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]",
@@ -75,21 +74,6 @@ function trapSignals() {
 function bootFailure(error, trap) {
 	if (trap.signal.aborted) fail(`interrupted during startup; ${error?.cleanupFailed ? "cleanup failed" : "cleaned up"}`, trap.code);
 	fail(error.message, error.exitCode ?? 1);
-}
-
-/** Failure report that survives scratch cleanup: stderr plus artifacts/ui/launcher/<ts>/. */
-function writeFailureReport(instance, error, { kept }) {
-	const dir = path.join(ROOT, "artifacts", "ui", "launcher", new Date().toISOString().replace(/[:.]/g, "-"));
-	const report = { exitCode: error.exitCode ?? 1, error: error.message, url: instance.url, scratch: instance.scratch, scratchKept: kept, plugins: instance.plugins, serverLogTail: logTail(path.join(instance.scratch, "server.log"), 60) };
-	try {
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(path.join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-		fs.copyFileSync(path.join(instance.scratch, "server.log"), path.join(dir, "server.log"));
-		console.error(`failure report: ${dir}`);
-	} catch {
-		/* best effort */
-	}
-	console.error(JSON.stringify(report));
 }
 
 /**

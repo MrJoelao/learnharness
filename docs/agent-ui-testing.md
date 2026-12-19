@@ -71,7 +71,7 @@ The hook names and ctx fields follow the plugin harness scenarios (`setup`, `tea
 8. Stop your instance with Ctrl-C in its terminal. This stops only that instance.
 9. Run the remaining checks:
    - `npm run test:ui:a11y`: axe-core in report-only mode. JSON report at `artifacts/ui/a11y/<run-id>/report.json`.
-   - `npm run test:e2e` only after stopping any dev server of this checkout (Next allows one `next dev` per checkout). It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/`. It is not part of `verify`.
+   - `npm run test:e2e` only after stopping your instance: e2e boots through the same launcher and takes the per-checkout lock, so a running `ui:dev` makes it fail at once with the lock message. It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/` (with `server.log` and `scenario.json`); a failed boot writes `artifacts/ui/e2e/<run-id>/boot-failure-<scenario>/`. It is not part of `verify`.
    - `npm run verify`: the definition of done for the code change.
 
 Keep `--steps` modules in the scratch directory or `$OUT`, not in the repo, so they are never committed. Routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.

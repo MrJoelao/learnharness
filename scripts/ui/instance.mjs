@@ -396,10 +396,11 @@ export async function stopServerOf(scratch) {
  * wait until `GET /` answers. On any failure everything is cleaned up.
  * `signal` aborts the boot (then the same cleanup as a failed boot runs and the abort reason is thrown).
  * `plugins` are local bundle dirs (see local-plugins.mjs); they are checked before anything is created.
- * @param {{ scenario?: string, testProviderScript?: string, port?: number, sampleModes?: boolean, plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal }} [options]
+ * `onBootFailure(scratch, error)` runs after a failed boot and before the scratch is deleted (to keep evidence); its errors are ignored.
+ * @param {{ scenario?: string, testProviderScript?: string, port?: number, sampleModes?: boolean, plugins?: string[], readyTimeoutMs?: number, signal?: AbortSignal, onBootFailure?: (scratch: string, error: any) => void }} [options]
  * @returns {Promise<Instance>}
  */
-export async function startInstance({ scenario: scenarioName = DEFAULT_SCENARIO, testProviderScript, port, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal } = {}) {
+export async function startInstance({ scenario: scenarioName = DEFAULT_SCENARIO, testProviderScript, port, sampleModes = false, plugins = [], readyTimeoutMs = 240_000, signal, onBootFailure } = {}) {
 	signal?.throwIfAborted();
 	const scenario = await loadScenario(scenarioName);
 	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(sampleModes) });
@@ -422,6 +423,11 @@ export async function startInstance({ scenario: scenarioName = DEFAULT_SCENARIO,
 	try {
 		return await boot({ scratch, lock, token, scenario, testProviderScript, port, autoPort, sampleModes, bundles, readyTimeoutMs, signal });
 	} catch (error) {
+		try {
+			onBootFailure?.(scratch, error);
+		} catch {
+			/* evidence is best effort */
+		}
 		try {
 			await stopInstance(scratch);
 		} catch (cleanupError) {
@@ -581,6 +587,54 @@ export function logTail(file, lines = 30) {
 	return (readOrNull(file) ?? "").split("\n").slice(-lines).join("\n");
 }
 
+const EVIDENCE_LOG_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Copy the end of server.log (at most 2 MB) and scenario.json from `scratch` into `dir`. Never throws.
+ * @param {string} scratch @param {string} dir
+ */
+export function copyServerEvidence(scratch, dir) {
+	try {
+		fs.mkdirSync(dir, { recursive: true });
+		const log = path.join(scratch, "server.log");
+		if (fs.existsSync(log)) {
+			const { size } = fs.statSync(log);
+			const fd = fs.openSync(log, "r");
+			try {
+				const length = Math.min(size, EVIDENCE_LOG_MAX_BYTES);
+				const buffer = Buffer.alloc(length);
+				fs.readSync(fd, buffer, 0, length, size - length);
+				fs.writeFileSync(path.join(dir, "server.log"), buffer);
+			} finally {
+				fs.closeSync(fd);
+			}
+		}
+		const scenario = path.join(scratch, "scenario.json");
+		if (fs.existsSync(scenario)) fs.copyFileSync(scenario, path.join(dir, "scenario.json"));
+	} catch {
+		/* best effort */
+	}
+}
+
+/**
+ * Failure report that survives scratch cleanup: stderr plus `dir` (default artifacts/ui/launcher/<ts>/) with report.json,
+ * server.log and scenario.json.
+ * @param {{ url?: string, scratch: string, plugins?: string[] }} instance @param {{ exitCode?: number, message: string }} error
+ * @param {{ kept: boolean, dir?: string }} options
+ */
+export function writeFailureReport(instance, error, { kept, dir = path.join(ROOT, "artifacts", "ui", "launcher", new Date().toISOString().replace(/[:.]/g, "-")) }) {
+	const report = { exitCode: error.exitCode ?? 1, error: error.message, url: instance.url ?? null, scratch: instance.scratch, scratchKept: kept, plugins: instance.plugins ?? [], serverLogTail: logTail(path.join(instance.scratch, "server.log"), 60) };
+	try {
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+		copyServerEvidence(instance.scratch, dir);
+		console.error(`failure report: ${dir}`);
+	} catch {
+		/* best effort */
+	}
+	console.error(JSON.stringify(report));
+}
+
 /** Resolve and validate that `scratch` is one of ours: a direct child of the tmp dir named lh-run.*. */
 export function resolveScratch(scratch) {
 	let resolved;
@@ -624,6 +678,12 @@ export async function stopInstance(scratch) {
 			/* replaced meanwhile; nothing to mark */
 		}
 	await stopServerOf(scratch);
+	try {
+		// Dynamic: agent-browser.mjs imports this module.
+		(await import("./agent-browser.mjs")).closeAgentBrowserSession(scratch);
+	} catch (error) {
+		console.error(`agent-browser session close failed: ${error instanceof Error ? error.message : error}`);
+	}
 	const nextEnv = path.join(ROOT, "next-env.d.ts");
 	const snapshot = readOrNull(path.join(scratch, "next-env.d.ts.orig"));
 	const state = {
