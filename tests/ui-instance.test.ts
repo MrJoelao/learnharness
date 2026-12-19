@@ -10,6 +10,7 @@ import {
 	assertPortUsable,
 	assertRestartable,
 	assertStoppable,
+	createScratch,
 	isLockOwnerAlive,
 	pickFreePort,
 	processStartId,
@@ -64,6 +65,32 @@ test("shouldRestoreNextEnv restores only what our run wrote", () => {
 	assert.equal(shouldRestoreNextEnv({ snapshot, written: "ours", current: snapshot }), false);
 	assert.equal(shouldRestoreNextEnv({ snapshot: null, written: "ours", current: "ours" }), false);
 	assert.equal(shouldRestoreNextEnv({ snapshot, written: "ours", current: null }), false);
+});
+
+test("scratch paths are canonical when the tmp dir is a symlink (macOS /var -> /private/var)", () => {
+	const real = fs.mkdtempSync(path.join(tmp, "real-tmp-"));
+	const link = path.join(tmp, "link-tmp");
+	try {
+		fs.symlinkSync(real, link, "dir");
+	} catch {
+		return;
+	}
+	const saved = process.env.TMPDIR;
+	process.env.TMPDIR = link;
+	let scratch;
+	try {
+		scratch = createScratch();
+		assert.equal(scratch, fs.realpathSync(scratch));
+		assert.equal(path.dirname(scratch), fs.realpathSync(real));
+		const viaLink = path.join(link, path.basename(scratch));
+		assert.notEqual(viaLink, scratch);
+		assert.equal(resolveScratch(viaLink), scratch);
+		assert.equal(resolveScratch(scratch), scratch);
+	} finally {
+		if (saved === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = saved;
+		if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+	}
 });
 
 test("resolveScratch refuses dirs that are not lh-run.* children of the tmp dir", () => {

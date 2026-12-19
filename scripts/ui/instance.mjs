@@ -272,6 +272,16 @@ export function lockOwnsScratch(lock, scratch) {
 	return lock !== null && !lock.corrupt && realOrSelf(lock.scratch) === scratch;
 }
 
+/** The canonical tmp dir (macOS: /var/folders is a symlink to /private/var/folders), so every scratch path compares equal. */
+function tmpRoot() {
+	return fs.realpathSync(os.tmpdir());
+}
+
+/** Create a scratch dir under the canonical tmp dir. */
+export function createScratch() {
+	return fs.mkdtempSync(path.join(tmpRoot(), SCRATCH_PREFIX));
+}
+
 /** @param {string} p */
 function realOrSelf(p) {
 	try {
@@ -330,7 +340,7 @@ function serverAlive(scratch) {
  * @param {{ gitDir?: string, tmp?: string }} [options]
  * @returns {string[]} removed paths
  */
-export function sweepStaleScratches({ gitDir = gitDirOf(ROOT), tmp = os.tmpdir() } = {}) {
+export function sweepStaleScratches({ gitDir = gitDirOf(ROOT), tmp = tmpRoot() } = {}) {
 	const lock = readLock(path.join(gitDir, LOCK_NAME));
 	if (lock?.corrupt) return [];
 	const removed = [];
@@ -426,7 +436,7 @@ export async function startInstance(options = {}) {
 	if (autoPort) port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });
 	else await assertPortUsable(port);
 
-	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH_PREFIX));
+	const scratch = createScratch();
 	let token;
 	try {
 		writeMarker(scratch, path.dirname(lock));
@@ -673,7 +683,7 @@ export function resolveScratch(scratch) {
 		throw new Error(`no such scratch dir ${scratch}`);
 	}
 	const owned =
-		path.basename(resolved).startsWith(SCRATCH_PREFIX) && path.dirname(resolved) === fs.realpathSync(os.tmpdir());
+		path.basename(resolved).startsWith(SCRATCH_PREFIX) && path.dirname(resolved) === tmpRoot();
 	if (!owned) throw new Error(`refusing to touch ${scratch}`);
 	return resolved;
 }
