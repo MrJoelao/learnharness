@@ -314,6 +314,35 @@ test("foreground monitor follows the lock across a restart and only gives up whe
 	assert.equal(foregroundVerdict(null, "/x/lh-run.a"), "gone");
 });
 
+test("foreground monitor leaves a kept scratch (failed restart) alone", () => {
+	const scratch = fs.mkdtempSync(path.join(tmp, "kept-"));
+	const dead = deadPid();
+	const lock = lockRecord({ scratch, state: "ready", pid: dead, owner: { pid: dead, start: null } }) as never;
+	assert.equal(foregroundVerdict(lock, scratch), "gone");
+	fs.writeFileSync(path.join(scratch, "kept"), "");
+	assert.equal(foregroundVerdict(lock, scratch), "kept");
+});
+
+test("two concurrent restart claims on one ready record: exactly one wins", async () => {
+	const file = path.join(tmp, "claim.json");
+	fs.writeFileSync(file, JSON.stringify(lockRecord({ scratch: "/x/lh-run.c" })));
+	const code = `
+		const { updateLock, assertRestartable, processStartId } = await import(${JSON.stringify(INSTANCE)});
+		try {
+			updateLock(${JSON.stringify(file)}, "t", { pid: process.pid, owner: { pid: process.pid, start: processStartId(process.pid) }, state: "restarting" }, (c) => assertRestartable(c, "/x/lh-run.c"));
+			setTimeout(() => process.exit(0), 3000);
+		} catch (e) { console.error(e.message); process.exit(3); }`;
+	const run = () => new Promise<{ code: number | null; err: string }>((resolve) => {
+		const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"] });
+		let err = "";
+		child.stderr.on("data", (d) => (err += d));
+		child.on("close", (c) => resolve({ code: c, err }));
+	});
+	const results = await Promise.all([run(), run()]);
+	assert.deepEqual(results.map((r) => r.code).sort(), [0, 3]);
+	assert.match(results.find((r) => r.code === 3)?.err ?? "", /restart already in progress/);
+});
+
 function probeScenarios() {
 	const dir = fs.mkdtempSync(path.join(tmp, "scenarios-"));
 	fs.writeFileSync(

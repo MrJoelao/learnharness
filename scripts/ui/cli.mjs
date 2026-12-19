@@ -137,9 +137,21 @@ async function dev(args) {
 	};
 	// Il server puo' morire da solo: segnala e pulisci invece di restare appesi.
 	// Segue il lock, non il pid iniziale: `restart` sostituisce il server e il lock sempre nomina quello corrente.
+	const lock = lockPath();
 	const watch = setInterval(() => {
-		if (foregroundVerdict(readLock(lockPath()), instance.scratch) !== "gone") return;
-		console.error(`error: dev server exited; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
+		try {
+			const verdict = foregroundVerdict(readLock(lock), instance.scratch);
+			if (verdict === "kept") {
+				stopping = true;
+				clearInterval(watch);
+				console.error(`error: the dev server is down after a failed restart; the scratch is kept: ${instance.scratch}\nFix the problem and run \`restart ${instance.scratch}\`, or \`stop ${instance.scratch}\` to delete it.`);
+				process.exit(1);
+			}
+			if (verdict !== "gone") return;
+			console.error(`error: dev server exited; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
+		} catch (error) {
+			console.error(`error: instance monitor failed: ${error.message}`);
+		}
 		shutdown(1);
 	}, 2000);
 	if (!isPidAlive(instance.pid)) {

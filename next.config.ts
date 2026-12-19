@@ -138,7 +138,7 @@ const nextConfig: NextConfig = {
 	],
 	// Isolated UI instances (scripts/ui) set LH_INSTANCE_ID so the launcher can tell its own server from another one on the same port.
 	async headers() {
-		const id = process.env.LH_INSTANCE_ID;
+		const id = process.env.NODE_ENV === "production" ? undefined : process.env.LH_INSTANCE_ID;
 		return id ? [{ source: "/:path*", headers: [{ key: "x-lh-instance", value: id }] }] : [];
 	},
 	// The Study Hub route is now Activities. Old bookmarks and links land on /activities.

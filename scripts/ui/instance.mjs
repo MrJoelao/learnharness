@@ -265,13 +265,15 @@ export function acquireLock(file, record, alive = isLockOwnerAlive) {
  * updaters (stop, restart, the booting launcher) never overwrite each other's fields.
  * "stopping" is terminal: once a stop marked it, no other patch may change the lock (a racing restart gets an error instead of
  * resurrecting the instance). Throws when the lock was replaced or released meanwhile.
- * @param {string} file @param {string} token @param {Partial<LockRecord>} patch
+ * `guard` runs on the current record inside the same mutex, so a check and its patch are one compare-and-swap.
+ * @param {string} file @param {string} token @param {Partial<LockRecord>} patch @param {(current: LockRecord) => void} [guard]
  */
-export function updateLock(file, token, patch) {
+export function updateLock(file, token, patch, guard) {
 	return withMutex(file, () => {
 		const current = readLock(file);
 		if (!current || current.corrupt || current.token !== token) throw new Error("the instance lock was replaced or released");
 		if (current.state === "stopping" && patch.state !== "stopping") throw new Error("the instance is being stopped");
+		guard?.(current);
 		const next = { ...current, version: 2, ...patch };
 		writeLockAtomic(file, next);
 		return next;
@@ -280,13 +282,13 @@ export function updateLock(file, token, patch) {
 
 /**
  * What the foreground `dev` monitor should do given the lock: "up" (keep going), "restarting" (another process is swapping the
- * server, so the watched pid is expected to change), or "gone" (the lock no longer names this scratch or its holder is dead).
- * @param {LockRecord | null} lock @param {string} scratch @returns {"up" | "restarting" | "gone"}
+ * server, so the watched pid is expected to change), "kept" (a failed restart stopped the server and kept the scratch for retry:
+ * leave it alone), or "gone" (the lock no longer names this scratch or its holder is dead).
+ * @param {LockRecord | null} lock @param {string} scratch @returns {"up" | "restarting" | "kept" | "gone"}
  */
 export function foregroundVerdict(lock, scratch) {
 	if (lock?.corrupt) return "restarting";
-	if (!lockOwnsScratch(lock, scratch) || !lock) return "gone";
-	if (!isLockOwnerAlive(lock)) return "gone";
+	if (!lockOwnsScratch(lock, scratch) || !lock || !isLockOwnerAlive(lock)) return fs.existsSync(path.join(scratch, KEPT)) ? "kept" : "gone";
 	return lock.state === "restarting" ? "restarting" : "up";
 }
 
@@ -336,7 +338,7 @@ export function assertStoppable(lock, scratch, { force = false } = {}) {
 /** Refuse to restart an instance another live process is booting, restarting or stopping. @param {LockRecord} lock @param {string} scratch */
 export function assertRestartable(lock, scratch) {
 	if ((lock.state === "booting" || lock.state === "restarting" || lock.state === "stopping") && isLockOwnerAlive(lock) && lock.owner.pid !== process.pid) {
-		throw new Error(`${scratch} is ${lock.state} (pid ${lock.owner.pid}); wait for it to finish`);
+		throw new Error(lock.state === "restarting" ? `restart already in progress for ${scratch} (state restarting, pid ${lock.owner.pid})` : `${scratch} is ${lock.state} (pid ${lock.owner.pid}); wait for it to finish`);
 	}
 }
 
@@ -612,14 +614,22 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 	const record = readLock(lock);
 	assertOwnedScratch(scratch, record);
 	if (!record || !lockOwnsScratch(record, scratch)) throw new Error(`cannot restart ${scratch}: this checkout's lock no longer records it; stop it instead`);
-	assertRestartable(record, scratch);
 	const { port, token } = record;
 	if (!port) throw new Error(`no port recorded for ${scratch}`);
-	const bundles = planBundles(plugins, { reservedIds: reservedPluginIds(fs.existsSync(path.join(scratch, "data", "plugins", SAMPLE_MODES[0]))) });
-	const stageDir = bundles.length ? stageBundles({ root: ROOT, scratch, bundles }) : undefined;
+	// Check and claim in one mutex-protected step, so two restarts cannot both pass on the same `ready` record.
+	// This also holds the lock with this (alive) CLI while the old server is down, so a concurrent `start` cannot claim it.
+	updateLock(lock, token, { ...holder(process.pid), state: "restarting" }, (current) => assertRestartable(current, scratch));
+	let bundles;
+	let stageDir;
+	try {
+		bundles = planBundles(plugins, { reservedIds: reservedPluginIds(fs.existsSync(path.join(scratch, "data", "plugins", SAMPLE_MODES[0]))) });
+		stageDir = bundles.length ? stageBundles({ root: ROOT, scratch, bundles }) : undefined;
+	} catch (error) {
+		// Invalid bundles leave the running server untouched: give the claim back.
+		updateLock(lock, token, { ...record, state: "ready" });
+		throw error;
+	}
 	fs.writeFileSync(path.join(scratch, KEPT), "");
-	// Hold the lock with this (alive) CLI while the old server is down, so a concurrent `start` cannot see a dead pid and claim it.
-	updateLock(lock, token, { ...holder(process.pid), state: "restarting" });
 	try {
 		await stopServerOf(scratch);
 		installBundles({ root: ROOT, scratch, dataDir: path.join(scratch, "data"), bundles, stageDir });

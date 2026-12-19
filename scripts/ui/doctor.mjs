@@ -65,7 +65,7 @@ export function gatherChecks(root = ROOT) {
 	const range = pkg.engines?.node ?? "";
 	checks.push({
 		id: "node", label: "Node", required: true, ok: nodeSatisfies(range, process.version),
-		detail: `${process.version} (engines ${range})`, fix: `use Node ${range} (fnm use / PATH)`,
+		detail: `${process.version} (engines ${range})`, fix: `use Node ${range} (fnm use / PATH); in a non-interactive shell put its bin dir on PATH first (fnm/nvm do not load there)`,
 	});
 
 	const nm = fs.existsSync(path.join(root, "node_modules"));

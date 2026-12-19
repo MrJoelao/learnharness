@@ -73,3 +73,13 @@ test("resolveChrome order: env, system, project cache; missing env path is an er
 	assert.deepEqual(resolveChrome({ env: {}, exists: none, cacheFinder: () => "/c" }), { path: "/c", source: "project cache" });
 	assert.throws(() => resolveChrome({ env: {}, exists: none, cacheFinder: () => null }), /ui:browser:setup/);
 });
+
+test("ui:browser close with no running instance is a successful no-op", async () => {
+	const { spawnSync } = await import("node:child_process");
+	const dir = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "lh-nobrowser-"));
+	spawnSync("git", ["init", "-q", dir]);
+	const script = (await import("node:path")).resolve("scripts/ui/agent-browser.mjs");
+	const res = spawnSync(process.execPath, [script, "close"], { cwd: dir, encoding: "utf8" });
+	assert.equal(res.status, 0, res.stderr);
+	assert.match(res.stdout, /nothing to close/);
+});
