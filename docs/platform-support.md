@@ -4,10 +4,10 @@ CI job `qa-platforms` (`.github/workflows/ci.yml`) runs on every pull request an
 
 | OS (runner) | Arch | Browser | CI status |
 | --- | --- | --- | --- |
-| ubuntu-24.04 | x64 | Chrome for Testing (project cache) or system Chrome | pending CI |
-| ubuntu-24.04-arm | arm64 | distro Chromium via `CHROME_PATH` | pending CI |
-| macos-15 | arm64 (Apple Silicon) | Chrome for Testing (project cache) | pending CI |
-| macos-15-intel | x64 | Chrome for Testing (project cache) | pending CI |
+| ubuntu-24.04 | x64 | Chrome for Testing (project cache) or system Chrome | green |
+| macos-15 | arm64 (Apple Silicon) | Chrome for Testing (project cache) | green |
+
+The legs match the desktop release targets for Linux and macOS (`electron-builder.yml`: linux x64, mac arm64). Linux arm64 and macOS x64 are not built for release, so they are not tested.
 
 Every leg runs, in order:
 
@@ -19,16 +19,12 @@ Every leg runs, in order:
 
 The Python skill tests run on linux-x64 only.
 
-## Linux arm64 browser
-
-Chrome for Testing publishes no linux-arm64 build, so `npm run ui:browser:setup` cannot work there. That leg installs Chromium with `apt-get install chromium` (falling back to `chromium-browser`) and exports `CHROME_PATH` to whichever of `/usr/bin/chromium`, `/usr/bin/chromium-browser` or `/snap/bin/chromium` exists. On Ubuntu 24.04 the apt package may be a snap shim; if that fails in CI, this is the leg to fix first.
-
 ## Local verification
 
 | Platform | Status |
 | --- | --- |
 | Linux x64 (dev server) | lifecycle smoke block run locally, passes up to `ui:doctor`; that local run had Node 24, so the Node check failed as expected |
-| Linux arm64, macOS arm64, macOS x64 | not verified locally: pending CI |
+| macOS arm64 | not verified locally: covered by CI |
 | Windows | out of scope for `qa-platforms` (the QA launcher is Linux and macOS only; `windows-scripts` covers the verify tooling) |
 
 ## Requirements and limits
@@ -36,5 +32,5 @@ Chrome for Testing publishes no linux-arm64 build, so `npm run ui:browser:setup`
 - Node >=26 (`engines`); CI pins `"26"`.
 - `curl` and `jq` are used by the lifecycle smoke; both ship on GitHub runners.
 - Each e2e file boots its own `next dev`: expect about 6 minutes on Linux, more on macOS. Job timeout is 45 minutes.
-- Slow runners scale every e2e timeout (waits, settle, navigation, test timeouts) through `LH_E2E_TIMEOUT_SCALE`, set per matrix leg in `ci.yml` (`e2e_scale`): 3 on macos-x64, 2 on macos-arm64, 1 on Linux.
+- Slow runners scale every e2e timeout (waits, settle, navigation, test timeouts) through `LH_E2E_TIMEOUT_SCALE`, set per matrix leg in `ci.yml` (`e2e_scale`): 2 on macos-arm64, 1 on Linux.
 - One QA instance per checkout (the lock): the smoke stops its instance before e2e starts.

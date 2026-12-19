@@ -126,21 +126,12 @@ jobs:
         include:
           - os: ubuntu-24.04
             label: linux-x64
-          - os: ubuntu-24.04-arm
-            label: linux-arm64
-            # Chrome for Testing publishes no linux-arm64 build: use the distro Chromium (see docs/platform-support.md).
-            chromium: apt
           - os: macos-15
             label: macos-arm64
             e2e_scale: 2
-          - os: macos-15-intel
-            label: macos-x64
-            # Intel runners are the slowest: the full e2e suite alone takes ~35 min there.
-            timeout: 75
-            e2e_scale: 3
     runs-on: ${{ matrix.os }}
     # Each e2e file boots its own next dev (~6 min on Linux, slower on macOS), plus install, Chrome and build.
-    timeout-minutes: ${{ matrix.timeout || 45 }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -156,16 +147,7 @@ jobs:
       # 1. Setup and doctor
       - run: npm ci
       - run: npm run plugins:setup
-      - name: Browser (distro Chromium, linux-arm64 only)
-        if: matrix.chromium == 'apt'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y chromium || sudo apt-get install -y chromium-browser
-          for c in /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
-            if [ -x "$c" ]; then echo "CHROME_PATH=$c" >> "$GITHUB_ENV"; break; fi
-          done
       - name: Browser (project-local Chrome for Testing)
-        if: matrix.chromium != 'apt'
         run: npm run ui:browser:setup
       - name: Doctor
         run: npm run ui:doctor
