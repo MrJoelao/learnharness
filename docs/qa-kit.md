@@ -27,6 +27,7 @@ if (kit.QA_KIT_VERSION !== 1) throw new Error(`unsupported host QA kit ${kit.QA_
 | Page checks | `collectPageIssues`, `findInAppErrors`, `describeInAppError`, `IN_APP_ERROR_TEXT`, `KNOWN_NOISE` |
 | Axe | `runAxe` |
 | Evidence | `writeEvidence`, `redact`, `EVIDENCE_SCHEMA_VERSION` |
+| Visual (optional, additive; see [`visual-regression.md`](visual-regression.md)) | `captureStable`, `prepareStablePage`, `compareToBaseline`, `visualFailed`, `visualEvidence`, `platformKey`, `baselineStem` |
 
 `runAxe(page, { include?, exclude?, tags? })` injects axe-core from the host's `node_modules` (once per page) and returns `{ violations, incompleteCount, passesCount }`. `violations` has one entry per offending node: `{ id, impact, target: string[], html (at most 200 chars), help }`; `impact` is `critical|serious|moderate|minor|unknown`.
 

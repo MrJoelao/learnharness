@@ -101,6 +101,8 @@ Security: plugins are trusted local code, not a sandbox. The scratch dir isolate
 
 The plugin harness and other external consumers import `scripts/ui/qa-kit.mjs` and read the evidence schema; see [`docs/qa-kit.md`](qa-kit.md).
 
+Optional screenshot regression (`npm run test:ui:visual`): [`docs/visual-regression.md`](visual-regression.md).
+
 ## Safety rules
 
 - Loopback only (`localhost`, `127.0.0.1`, `[::1]`). `target-guard.mjs` refuses other hosts and any port other than the instance recorded in the lock.
