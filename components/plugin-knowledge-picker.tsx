@@ -96,7 +96,8 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 	}, []);
 	const promote = useCallback(() => {
 		const owner = lease.current;
-		if (!alive.current || signal.aborted || latest.current.disabled || !graphCache.current || !owner?.owns() || presented.current === owner) return;
+		if (!alive.current || signal.aborted || latest.current.disabled) return;
+		if (!graphCache.current || !owner?.owns() || presented.current === owner) return;
 		if (!owner.ready()) { waitingForRetirement.current = true; return; }
 		waitingForRetirement.current = false;
 		if (owner.activate()) { presented.current = owner; setOpen(true); }
@@ -130,7 +131,8 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		catch (error) { latest.current.onError(error); }
 	};
 	const show = () => {
-		if (!alive.current || signal.aborted || latest.current.disabled || pending.current || trigger.current?.closest("[data-right-panel][hidden], [data-right-panel-entry][hidden]")) return;
+		if (!alive.current || signal.aborted || latest.current.disabled) return;
+		if (pending.current || trigger.current?.closest("[data-right-panel][hidden], [data-right-panel-entry][hidden]")) return;
 		if (!controller) { latest.current.onError(new Error("Interaction layers require InteractionLayersProvider in AppShell (or the test fixture)")); return; }
 		// React portals originate at the global widget host. Resolve actual DOM
 		// ownership at invocation instead of inheriting that root's context.
@@ -143,7 +145,8 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 			if (ancestor.kind === "modal") { modal = true; break; }
 			ancestor = ancestor.ownerId ? controller.getLayer(ancestor.ownerId) ?? null : null;
 		}
-		if (!modal && (!pane?.isConnected || !pane.contains(trigger.current) || !route || route.signal.aborted)) {
+		const detached = !pane?.isConnected || !pane.contains(trigger.current) || !route || route.signal.aborted;
+		if (!modal && detached) {
 			latest.current.onError(new Error("Knowledge picker source is no longer in an active host pane")); return;
 		}
 		// Global dialogs own their own lifetime; the unrelated page behind a
@@ -171,10 +174,12 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 				const response = await fetch("/api/graph", { signal: request.signal });
 				if (!response.ok) throw new Error("Could not read knowledge graph.");
 				const graph = await response.json() as GraphSnapshot;
-				if (!alive.current || signal.aborted || request.signal.aborted || pending.current !== request || latest.current.disabled || !owner.owns()) return;
+				if (!alive.current || signal.aborted || request.signal.aborted) return;
+				if (pending.current !== request || latest.current.disabled || !owner.owns()) return;
 				graphCache.current = graph; setSnapshot(graph); promote();
 			} catch (error) {
-				if (alive.current && !signal.aborted && !request.signal.aborted && pending.current === request && owner.owns()) {
+				const live = alive.current && !signal.aborted && !request.signal.aborted;
+				if (live && pending.current === request && owner.owns()) {
 					close(); latest.current.onError(error);
 				}
 			} finally { if (pending.current === request) pending.current = null; }

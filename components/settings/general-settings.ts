@@ -59,15 +59,9 @@ export function fetchGeneralSettings(): Promise<ResolvedGeneralSettings> {
 				loaded: true,
 				loadFailed: false,
 			};
-			if (
-				next.loaded !== currentSnapshot.loaded ||
-				next.loadFailed !== currentSnapshot.loadFailed ||
-				next.autoUpdate !== currentSnapshot.autoUpdate ||
-				next.activities !== currentSnapshot.activities ||
-				next.sidebarPlugins.length !== currentSnapshot.sidebarPlugins.length ||
-				next.sidebarPlugins.some((id, i) => id !== currentSnapshot.sidebarPlugins[i]) ||
-				next.notes !== currentSnapshot.notes
-			) {
+			const sameFlags = next.loaded === currentSnapshot.loaded && next.loadFailed === currentSnapshot.loadFailed && next.autoUpdate === currentSnapshot.autoUpdate && next.activities === currentSnapshot.activities;
+			const sameSidebar = next.sidebarPlugins.length === currentSnapshot.sidebarPlugins.length && next.sidebarPlugins.every((id, i) => id === currentSnapshot.sidebarPlugins[i]);
+			if (!(sameFlags && sameSidebar && next.notes === currentSnapshot.notes)) {
 				currentSnapshot = next;
 				emitChange();
 			}

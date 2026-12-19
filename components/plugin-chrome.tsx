@@ -200,7 +200,8 @@ function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; 
 /** A mixed panel is not a menu. Maintain row navigation only on the
  * standard actions themselves; nothing walks or intercepts custom controls. */
 function walkOverflowActions(event: ReactKeyboardEvent<HTMLDivElement>) {
-	if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	if (event.defaultPrevented) return;
+	if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 	const key = event.key;
 	if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
 	const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-plugin-action]:not([disabled])")];

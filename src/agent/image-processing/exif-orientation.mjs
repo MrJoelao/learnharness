@@ -41,11 +41,9 @@ function findJpegTiffOffset(bytes) {
             continue;
         }
         if (marker === 0xe1) {
-            if (offset + 4 >= bytes.length)
+            if (offset + 4 >= bytes.length || offset + 10 > bytes.length)
                 return -1;
             const segmentStart = offset + 4;
-            if (segmentStart + 6 > bytes.length)
-                return -1;
             if (hasExifHeader(bytes, segmentStart))
                 return segmentStart + 6;
         }
@@ -74,13 +72,11 @@ function findWebpTiffOffset(bytes) {
     }
     return -1;
 }
+function bytesMatch(bytes, offset, expected) {
+    return expected.every((byte, i) => bytes[offset + i] === byte);
+}
 function hasExifHeader(bytes, offset) {
-    return (bytes[offset] === 0x45 &&
-        bytes[offset + 1] === 0x78 &&
-        bytes[offset + 2] === 0x69 &&
-        bytes[offset + 3] === 0x66 &&
-        bytes[offset + 4] === 0x00 &&
-        bytes[offset + 5] === 0x00);
+    return bytesMatch(bytes, offset, [0x45, 0x78, 0x69, 0x66, 0x00, 0x00]);
 }
 export function getExifOrientation(bytes) {
     let tiffOffset = -1;
@@ -89,15 +85,7 @@ export function getExifOrientation(bytes) {
         tiffOffset = findJpegTiffOffset(bytes);
     }
     // WebP: starts with RIFF....WEBP
-    else if (bytes.length >= 12 &&
-        bytes[0] === 0x52 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x46 &&
-        bytes[8] === 0x57 &&
-        bytes[9] === 0x45 &&
-        bytes[10] === 0x42 &&
-        bytes[11] === 0x50) {
+    else if (bytes.length >= 12 && bytesMatch(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && bytesMatch(bytes, 8, [0x57, 0x45, 0x42, 0x50])) {
         tiffOffset = findWebpTiffOffset(bytes);
     }
     if (tiffOffset === -1)

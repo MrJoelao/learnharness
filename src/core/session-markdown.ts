@@ -230,8 +230,9 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		// The answered card's projection may recover the public Why/reference
 		// answer, question and old display labels from the preceding call. Never derive
 		// a key from that call or reveal a skipped/unanswered question.
-		const hasAnswer = out && typeof out.questionText === "string" && (Array.isArray(out.answers) || typeof out.correct === "boolean"
-			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
+		const answered = Array.isArray(out?.answers) || typeof out?.correct === "boolean" || out?.dontKnow === true;
+		const hasText = typeof out?.text === "string" || typeof out?.explanation === "string" || typeof out?.committed === "string";
+		const hasAnswer = out && typeof out.questionText === "string" && (answered || hasText);
 		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
 			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
 		const question = presented?.questionText ?? out?.questionText;
@@ -245,7 +246,8 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			const text = `The learner answered in his own words: ${out.text.trim()}`;
 			body.push(learnerRecord ? { quotedText: text } : text);
 		}
-		if (learnerRecord && isChoice && !out?.dismissed && !out?.dontKnow && typeof out?.confidence === "number" && Number.isFinite(out.confidence)) {
+		const showConfidence = isChoice && !out?.dismissed && !out?.dontKnow;
+		if (learnerRecord && showConfidence && typeof out?.confidence === "number" && Number.isFinite(out.confidence)) {
 			body.push(`**Confidence:** ${out.confidence}%`);
 		}
 		appendThinking(body, out, learnerRecord);

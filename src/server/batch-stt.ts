@@ -38,10 +38,11 @@ function recordingConfig(request: Request): Config | undefined {
 
 function stillCurrent(config: Config): boolean {
 	const current = resolveSettings(readSettings()).dictation;
+	const sameCustomEndpoint = config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel;
 	return config.engine === current.engine
 		&& (config.engine === "parakeet" || config.language === current.language)
 		&& (config.engine !== "groq" || config.groqModel === current.groqModel)
-		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel));
+		&& (config.engine !== "custom" || sameCustomEndpoint);
 }
 
 class BodyLimitError extends Error {}

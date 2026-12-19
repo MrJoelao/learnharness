@@ -40,14 +40,17 @@ async function loadSubscriptionSDK(baseDirectory) {
 	return { ...providerRuntime, ...copilot, ...xai, antigravityProvider: () => antigravityFactory(providerRuntime, core), antigravityCore: core };
 }
 function validEndpoint(providerId, auth, credential) {
-	if (!auth || (!(typeof auth.apiKey === "string" && auth.apiKey.length > 0) && !Object.entries(auth.headers ?? {}).some(([key, value]) => ["authorization", "x-api-key", "api-key"].includes(key.toLowerCase()) && typeof value === "string" && value.trim().length > 0))) return false;
+	const hasApiKey = !!auth && typeof auth.apiKey === "string" && auth.apiKey.length > 0;
+	const hasAuthHeader = !!auth && Object.entries(auth.headers ?? {}).some(([key, value]) => ["authorization", "x-api-key", "api-key"].includes(key.toLowerCase()) && typeof value === "string" && value.trim().length > 0);
+	if (!hasApiKey && !hasAuthHeader) return false;
 	const value = auth.baseUrl ?? (providerId === "xai" ? "https://api.x.ai/v1" : providerId === "google-antigravity" ? "https://daily-cloudcode-pa.googleapis.com" : "https://api.individual.githubcopilot.com");
 	if (!safeHttps(value)) return false;
 	const url = new URL(value);
 	if (providerId === "xai") return url.origin === "https://api.x.ai" && url.pathname.replace(/\/$/, "") === "/v1" && !url.search && !url.hash;
 	if (providerId === "google-antigravity") return url.origin === "https://daily-cloudcode-pa.googleapis.com" && !url.search && !url.hash && url.pathname === "/";
 	const domain = credential?.enterpriseUrl;
-	return !url.search && !url.hash && url.pathname === "/" && (!url.port || url.port === "443") && (url.hostname.endsWith(".githubcopilot.com") || (domain && (url.hostname === domain || url.hostname.endsWith(`.${domain}`))));
+	const hostOk = url.hostname.endsWith(".githubcopilot.com") || (domain && (url.hostname === domain || url.hostname.endsWith(`.${domain}`)));
+	return !url.search && !url.hash && url.pathname === "/" && (!url.port || url.port === "443") && hostOk;
 }
 /** Main owns durable credentials and refresh. Everything returned by status/snapshot is explicitly projected. */
 function extractCredential(account) {
@@ -245,7 +248,8 @@ function createSubscriptions(options) {
 					read: async (id) => id === entry.providerId ? clone(activeCredential(entry)) : undefined,
 					list: async () => activeCredential(entry) ? [{ providerId: entry.providerId, type: "oauth" }] : [],
 					modify: (id, fn, operation) => serialized(entry, async () => {
-						if (id !== entry.providerId || entry.fatal || closed || paused || operation?.signal?.aborted) throw failure("unavailable");
+						if (id !== entry.providerId || entry.fatal || closed || paused) throw failure("unavailable");
+						if (operation?.signal?.aborted) throw failure("unavailable");
 						const currentCred = activeCredential(entry);
 						const next = await fn(clone(currentCred));
 						// A returned rotation must be saved even if the app paused while
@@ -285,7 +289,8 @@ function createSubscriptions(options) {
 		}));
 	})();
 	function current(entry, scope) {
-		return statusOf(entry).connected && scope?.providerId === entry.providerId && scope.connectionId === activeConnectionId(entry) && scope.epoch === entry.epoch && scope.authorityRevision === entry.authorityRevision && entry.catalog.some((m) => m.id === scope.selectedModelId);
+		const sameScope = scope?.providerId === entry.providerId && scope.connectionId === activeConnectionId(entry) && scope.epoch === entry.epoch && scope.authorityRevision === entry.authorityRevision;
+		return statusOf(entry).connected && sameScope && entry.catalog.some((m) => m.id === scope.selectedModelId);
 	}
 	async function consent(providerId, enabled) {
 		await ready; const entry = entryFor(providerId);
@@ -295,7 +300,8 @@ function createSubscriptions(options) {
 	async function login(providerId, enabled, accountId) {
 		await ready; const entry = entryFor(providerId);
 		if (typeof enabled === "string" && accountId === undefined) { accountId = enabled; enabled = undefined; }
-		if ((enabled !== undefined && typeof enabled !== "boolean") || (accountId !== undefined && typeof accountId !== "string") || entry.fatal || closed || paused || !entry.ready) throw failure("unavailable");
+		const badArgs = (enabled !== undefined && typeof enabled !== "boolean") || (accountId !== undefined && typeof accountId !== "string");
+		if (badArgs || entry.fatal || closed || paused || !entry.ready) throw failure("unavailable");
 		if (accountId !== undefined && (providerId !== "google-antigravity" || !entry.state.accounts?.some((account) => account.id === accountId))) throw failure("unavailable");
 		if ([...entries.values()].some((e) => e.attempt)) throw failure("interaction");
 		const abort = new AbortController();
@@ -400,7 +406,8 @@ function createSubscriptions(options) {
 		login, consent, cancel,
 		async respond(providerId, attemptId, promptId, value) {
 			const entry = entryFor(providerId), attempt = entry.attempt;
-			if (!attempt || attempt.id !== attemptId || attempt.prompt?.id !== promptId || typeof value !== "string" || value.length > 4096) throw failure("interaction");
+			if (!attempt || attempt.id !== attemptId || attempt.prompt?.id !== promptId) throw failure("interaction");
+			if (typeof value !== "string" || value.length > 4096) throw failure("interaction");
 			const prompt = attempt.public.prompt;
 			if (prompt.type === "select" && !prompt.options.some((option) => option.id === value)) throw failure("interaction");
 			attempt.prompt.resolve(value); changed(entry);

@@ -105,7 +105,9 @@ export function createLifecycleOps(ctx: PluginHostContext, host: {
 		const gate = ctx.communityGeneration.signal;
 		for (const pkg of packages.values()) {
 			if (gate.aborted || !ctx.communityEnabled || ctx.disposed) break;
-			if (pkg.info.origin !== "community" || (only && !only.has(pkg.info.id)) || bootUpdateHolds.has(pkg.info.id) || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked || pkg.restart) continue;
+			const excluded = (only && !only.has(pkg.info.id)) || bootUpdateHolds.has(pkg.info.id) || state.enabled[pkg.info.id] !== true;
+			const busy = pkg.activation || pkg.blocked || pkg.restart;
+			if (pkg.info.origin !== "community" || excluded || busy) continue;
 			pkg.info.enabled = true;
 			if (!pkg.retiring) await activate(pkg);
 			if (!gate.aborted) { change(); deps.onWorkspaceChanged?.(); }
@@ -126,9 +128,10 @@ export function createLifecycleOps(ctx: PluginHostContext, host: {
 			allowCompletion: state.communityEnabled === true,
 			proveSettingsCandidate(id, live) {
 				const install = state.catalog[id], pending = updates.read(id, true);
-				return !!install && !!pending?.zip && pending.metadata.repository === install.repository &&
-					pending.metadata.installedRevision === install.revision && pending.metadata.installedTree === install.tree &&
-					pendingMatchesTree(id, pending.metadata, pending.zip, live);
+				if (!install || !pending?.zip) return false;
+				const sameInstall = pending.metadata.repository === install.repository &&
+					pending.metadata.installedRevision === install.revision && pending.metadata.installedTree === install.tree;
+				return sameInstall && pendingMatchesTree(id, pending.metadata, pending.zip, live);
 			},
 			commit(id, live, tree) {
 				const installed = state.catalog[id]!;

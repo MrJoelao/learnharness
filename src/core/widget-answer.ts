@@ -27,8 +27,7 @@ function isJson(value: unknown, depth: number): value is JsonValue {
 	if (typeof value !== "object" || depth >= MAX_WIDGET_ANSWER_DEPTH) return false;
 	if (Array.isArray(value)) return value.length <= MAX_WIDGET_ANSWER_ARRAY && Array.from(value).every((item) => isJson(item, depth + 1));
 	const proto = Object.getPrototypeOf(value);
-	if (proto !== Object.prototype && proto !== null) return false;
-	return Object.values(value).every((item) => isJson(item, depth + 1));
+	return (proto === Object.prototype || proto === null) && Object.values(value).every((item) => isJson(item, depth + 1));
 }
 
 /**
@@ -43,8 +42,7 @@ export function reduceWidgetAnswer(state: WidgetAnswer | null, data: unknown): W
 	if (message.type !== "widget-answer") return state;
 	const summary = message.summary ?? "";
 	if (typeof summary !== "string" || summary.length > MAX_WIDGET_ANSWER_SUMMARY) return null;
-	if (!isJsonValue(message.value)) return null;
-	if (message.value === null) return null;
+	if (!isJsonValue(message.value) || message.value === null) return null;
 	return { value: message.value, summary };
 }
 

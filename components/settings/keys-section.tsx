@@ -912,7 +912,10 @@ function CustomEndpointEditor({
 	const [pinsBusy, setPinsBusy] = useState(false);
 	const [pinsError, setPinsError] = useState<string | null>(null);
 	const changedTarget = normalizeBaseUrl(baseUrl) !== normalizeBaseUrl(baseUrl0);
-	const canConnect = Boolean(baseUrl.trim()) && (authMode === "keyless" || (!authLoading && ((Boolean(key.trim()) && keySource !== "env") || (keyPresent && (!(changedTarget || keyReuseRequired) || reuseKey)))));
+	const keyProvided = Boolean(key.trim()) && keySource !== "env";
+	const reuseAllowed = !(changedTarget || keyReuseRequired) || reuseKey;
+	const keyUsable = keyProvided || (keyPresent && reuseAllowed);
+	const canConnect = Boolean(baseUrl.trim()) && (authMode === "keyless" || (!authLoading && keyUsable));
 
 	const draftOf = (m: CustomModel): PinDraft => drafts[m.id] ?? pinDraft(overrides[m.id]);
 	const setDraft = (m: CustomModel, patch: Partial<PinDraft>) =>

@@ -154,7 +154,8 @@ export function MenuShell({
 		if (!controller.isElementEligible(menuRef.current)) return;
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		const { key } = e;
-		if (onTab && key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+		const modifierFree = !e.metaKey && !e.ctrlKey && !e.altKey;
+			if (onTab && key === "Tab" && modifierFree) {
 			e.preventDefault(); e.stopPropagation();
 			onTab(e.shiftKey);
 			return;

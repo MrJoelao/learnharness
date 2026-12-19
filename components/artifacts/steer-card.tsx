@@ -54,6 +54,10 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			</div>
 		);
 	}
+	return <ArtifactSteerCard message={message} data={data} />;
+}
+
+function ArtifactSteerCard({ message, data }: { message: LhViewMessage; data: SubagentArtifactData }) {
 	switch (data.kind) {
 		case "plugin": {
 			const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;

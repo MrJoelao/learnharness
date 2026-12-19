@@ -33,7 +33,8 @@ function accept(state: State, snapshot: NativeSubscriptionSnapshot) {
 		if (!NATIVE_SUBSCRIPTIONS.some((p) => p.providerId === entry.providerId) || ![entry.revision, entry.epoch, entry.authorityRevision].every((n) => Number.isSafeInteger(n) && n >= 0)) continue;
 		const previous = state.statuses.get(entry.providerId);
 		if (previous && entry.revision < previous.revision) continue;
-		const all = !!previous && (entry.connectionId !== previous.connectionId || entry.epoch !== previous.epoch || entry.authorityRevision !== previous.authorityRevision || !entry.available || !entry.connected);
+		const identityChanged = !!previous && (entry.connectionId !== previous.connectionId || entry.epoch !== previous.epoch || entry.authorityRevision !== previous.authorityRevision);
+		const all = identityChanged || (!!previous && (!entry.available || !entry.connected));
 		for (const [controller, owner] of state.controllers) {
 			if (owner.providerId !== entry.providerId) continue;
 			if (all) controller.abort("all");

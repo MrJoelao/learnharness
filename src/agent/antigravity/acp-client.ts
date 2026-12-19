@@ -127,7 +127,10 @@ export class AcpClient {
 	 * advertised. A clean JSON-RPC acknowledgement precedes writer retirement. */
 	async closeSession(sessionId: string): Promise<void> {
 		const result = await this.request<unknown>("session/close", { sessionId }, { timeoutMs: 5_000 });
-		if (!result || typeof result !== "object" || Array.isArray(result) || Object.entries(result).some(([key, value]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value))) throw new Error("Antigravity did not acknowledge native session close");
+		const notObject = !result || typeof result !== "object" || Array.isArray(result);
+		const invalidField = ([key, value]: [string, unknown]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value);
+		const invalidAck = notObject || Object.entries(result).some(invalidField);
+		if (invalidAck) throw new Error("Antigravity did not acknowledge native session close");
 	}
 
 	private groupAbsent(): boolean {

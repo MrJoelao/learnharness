@@ -100,8 +100,7 @@ export function parseWorkspaceRecord(value: unknown): WorkspaceRecord {
 	if (!isPlainObject(value)) return invalidWorkspaceRecord();
 	const keys = Object.keys(value).sort();
 	const expectedKeys = ["createdAt", "id", "modeId", "pluginId", "title", "updatedAt", "version"];
-	if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index])) return invalidWorkspaceRecord();
-	if (value.version !== 1) return invalidWorkspaceRecord();
+	if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index]) || value.version !== 1) return invalidWorkspaceRecord();
 
 	let id: WorkspaceId;
 	let title: string;
@@ -111,20 +110,20 @@ export function parseWorkspaceRecord(value: unknown): WorkspaceRecord {
 	} catch (error) {
 		return invalidWorkspaceRecord(error);
 	}
-	if (typeof value.pluginId !== "string" || !PLUGIN_ID_PATTERN.test(value.pluginId)
-		|| typeof value.modeId !== "string" || !MODE_ID_PATTERN.test(value.modeId)
-		|| typeof value.createdAt !== "string" || !isIsoTimestamp(value.createdAt)
-		|| typeof value.updatedAt !== "string" || !isIsoTimestamp(value.updatedAt)) {
-		return invalidWorkspaceRecord();
-	}
+	const { pluginId, modeId, createdAt, updatedAt } = value;
+	const idsOk = typeof pluginId === "string" && PLUGIN_ID_PATTERN.test(pluginId)
+		&& typeof modeId === "string" && MODE_ID_PATTERN.test(modeId);
+	const timesOk = typeof createdAt === "string" && isIsoTimestamp(createdAt)
+		&& typeof updatedAt === "string" && isIsoTimestamp(updatedAt);
+	if (!idsOk || !timesOk) return invalidWorkspaceRecord();
 	return {
 		version: 1,
 		id,
-		pluginId: value.pluginId,
-		modeId: value.modeId,
+		pluginId,
+		modeId,
 		title,
-		createdAt: value.createdAt,
-		updatedAt: value.updatedAt,
+		createdAt,
+		updatedAt,
 	};
 }
 
@@ -133,8 +132,8 @@ export function parseWorkspaceIndex(value: unknown): WorkspaceIndex {
 		throw new Error("Could not read workspace index. Its data is invalid or newer than this app.");
 	}
 	const keys = Object.keys(value).sort();
-	if (keys.length !== 2 || keys[0] !== "version" || keys[1] !== "workspaceIds"
-		|| value.version !== 1 || !Array.isArray(value.workspaceIds)) {
+	const keysOk = keys.length === 2 && keys[0] === "version" && keys[1] === "workspaceIds";
+	if (!keysOk || value.version !== 1 || !Array.isArray(value.workspaceIds)) {
 		throw new Error("Could not read workspace index. Its data is invalid or newer than this app.");
 	}
 	try {

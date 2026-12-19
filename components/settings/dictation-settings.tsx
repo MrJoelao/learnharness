@@ -185,6 +185,7 @@ export function CustomDictationSettings({ shown, expanded, onToggle, onFold }: {
 	const dirty = url !== savedUrl || model !== savedModel;
 	const locked = active || preference.saving || busy;
 	const canSaveKey = !locked && !dirty && present !== null && Boolean(key.trim());
+	const keyLocked = locked || dirty;
 	function fold() {
 		onFold();
 		if (isInteractionScopeEligible(triggerRef.current, interactions)) triggerRef.current?.focus();
@@ -242,10 +243,10 @@ export function CustomDictationSettings({ shown, expanded, onToggle, onFold }: {
 			{dirty && <div className="flex justify-end gap-2"><button type="button" className={actionClass} disabled={locked} onClick={() => void saveEndpoint()}>Save</button></div>}
 			{savedUrl && <>
 				<SettingsRow label="API key" hint="Optional; bound to this server">
-					<input className={inputClass} aria-label="Transcription server key" type="password" value={key} disabled={locked || dirty || present === null} onChange={e => setKey(e.target.value)} onKeyDown={e => fieldKey(e, () => void changeKey("PUT"))} placeholder={present ? "Configured" : "Not set"} autoComplete="off" />
+					<input className={inputClass} aria-label="Transcription server key" type="password" value={key} disabled={keyLocked || present === null} onChange={e => setKey(e.target.value)} onKeyDown={e => fieldKey(e, () => void changeKey("PUT"))} placeholder={present ? "Configured" : "Not set"} autoComplete="off" />
 				</SettingsRow>
 				<div className="flex justify-end gap-2">
-					{present && <button type="button" className={actionClass} disabled={locked || dirty} onClick={() => void changeKey("DELETE")}>Delete key</button>}
+					{present && <button type="button" className={actionClass} disabled={keyLocked} onClick={() => void changeKey("DELETE")}>Delete key</button>}
 					<button type="button" className={actionClass} disabled={!canSaveKey} onClick={() => void changeKey("PUT")}>Save key</button>
 				</div>
 			</>}

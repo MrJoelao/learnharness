@@ -65,15 +65,11 @@ export function useReadme({
 	const handleReadmeScroll = (e: React.UIEvent<HTMLDivElement>) => {
 		const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
 
-		if (scrollHeight <= clientHeight + 20) {
-			setIsLaunchPillVisible(true);
-			return;
-		}
-
+		const isShortContent = scrollHeight <= clientHeight + 20;
 		const isAtTop = scrollTop <= 25;
 		const isAtBottom = scrollTop + clientHeight >= scrollHeight - 35;
 
-		setIsLaunchPillVisible(isAtTop || isAtBottom);
+		setIsLaunchPillVisible(isShortContent || isAtTop || isAtBottom);
 	};
 
 	const loadReadme = async (requestId: number, pluginId: string, fallback: string) => {

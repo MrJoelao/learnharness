@@ -241,7 +241,8 @@ function MetadataPopover({
 	const miss = typeof concludeInput.missClass === "string" ? concludeInput.missClass : "";
 	const retest = typeof concludeInput.retest === "boolean" ? concludeInput.retest : undefined;
 	const outcome = typeof concludeInput.outcome === "string" ? concludeInput.outcome : "";
-	if (!mode && targets.length === 0 && !rung && !miss && retest === undefined) return null;
+	const unscheduled = !rung && !miss && retest === undefined;
+	if (!mode && targets.length === 0 && unscheduled) return null;
 
 	return (
 		<div ref={rootRef} className="relative mt-3">

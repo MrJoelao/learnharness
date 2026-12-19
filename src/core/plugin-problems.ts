@@ -191,9 +191,9 @@ function readProblemSnapshot(value: unknown): PluginProblemSnapshot | null {
     // their prepared identity instead of compiling a second clone of each.
     copy.problemSchema = fields.problemSchema as TSchema;
     copy.submissionSchema = fields.submissionSchema as TSchema;
-    if (!copy || copy.protocolVersion !== 1 || typeof copy.problemId !== "string" || !copy.problemId.trim() ||
-      typeof copy.pluginId !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(copy.pluginId) ||
-      typeof copy.requiresSubmissionRefinement !== "boolean" || typeof copy.requiresProcessing !== "boolean") return null;
+    if (!copy || copy.protocolVersion !== 1 || typeof copy.problemId !== "string" || !copy.problemId.trim()) return null;
+    if (typeof copy.pluginId !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(copy.pluginId)) return null;
+    if (typeof copy.requiresSubmissionRefinement !== "boolean" || typeof copy.requiresProcessing !== "boolean") return null;
     const definition = preparePluginProblemType({ id: copy.typeId, label: copy.label, contractVersion: copy.contractVersion,
       tool: { toolName: "saved_problem", description: "Saved problem" }, problemSchema: copy.problemSchema, submissionSchema: copy.submissionSchema });
     const accepted = validatePluginProblemInput(definition, { chatId: "", input: copy.input });
@@ -210,7 +210,8 @@ export function validatePluginProblemSubmission(snapshot: PluginProblemSnapshot,
     if (!saved) return failed("Problem contract is unreadable.");
     const submission = freezePluginQuestionValue(clonePluginQuestionJson(context.submission));
     if (!checkPluginSchema(saved.submissionSchema, submission)) return failed("Submission does not satisfy the saved problem contract.");
-    if (saved.requiresSubmissionRefinement && (!definition || definition.id !== saved.typeId || definition.contractVersion !== saved.contractVersion || !definition.validateSubmission)) return failed("Required submission validation is unavailable.");
+    const matchesSaved = !!definition && definition.id === saved.typeId && definition.contractVersion === saved.contractVersion;
+    if (saved.requiresSubmissionRefinement && (!matchesSaved || !definition?.validateSubmission)) return failed("Required submission validation is unavailable.");
     const errors = saved.requiresSubmissionRefinement ? refinement(definition!.validateSubmission as never,
       { chatId: context.chatId, problemId: saved.problemId, contractVersion: saved.contractVersion, input: saved.input, submission }) : [];
     return errors.length ? { ok: false, problems: errors } : { ok: true, value: submission };
@@ -224,17 +225,17 @@ export function readPluginProblemSubmission(value: unknown): PluginProblemSubmis
 function readProblemSubmission(value: unknown): PluginProblemSubmission | null {
   try {
     const copy = clonePluginQuestionJson(value) as unknown as PluginProblemSubmission;
-    if (!copy || copy.kind !== "plugin-problem-submission" || typeof copy.problemId !== "string" || !copy.problemId ||
-      typeof copy.pluginId !== "string" || typeof copy.typeId !== "string" || !Number.isSafeInteger(copy.contractVersion) || copy.contractVersion < 1 ||
-      !Object.hasOwn(copy, "submission") || typeof copy.thinking !== "string" || typeof copy.submittedAt !== "string") return null;
+    if (!copy || copy.kind !== "plugin-problem-submission" || typeof copy.problemId !== "string" || !copy.problemId) return null;
+    if (typeof copy.pluginId !== "string" || typeof copy.typeId !== "string" || !Number.isSafeInteger(copy.contractVersion) || copy.contractVersion < 1) return null;
+    if (!Object.hasOwn(copy, "submission") || typeof copy.thinking !== "string" || typeof copy.submittedAt !== "string"
+      || (copy.processing !== undefined && !isProcessingOutcome(copy.processing))) return null;
     if (copy.images !== undefined) copy.images = preparePluginProblemSubmissionImages(copy.images);
-    if (copy.processing !== undefined) {
-      const outcome = copy.processing;
-      if (!outcome || typeof outcome !== "object" || Array.isArray(outcome) || Object.keys(outcome).length !== 1 ||
-        !(Object.hasOwn(outcome, "result") || (Object.hasOwn(outcome, "error") && typeof (outcome as { error: unknown }).error === "string"))) return null;
-    }
     return freezePluginQuestionValue(copy);
   } catch { return null; }
+}
+function isProcessingOutcome(outcome: unknown): boolean {
+  if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return false;
+  return Object.keys(outcome).length === 1 && (Object.hasOwn(outcome, "result") || (Object.hasOwn(outcome, "error") && typeof (outcome as { error: unknown }).error === "string"));
 }
 
 export function pluginProblemById(messages: readonly LhMessage[], problemId: string): PluginProblemSnapshot | null {

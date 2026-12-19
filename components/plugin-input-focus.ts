@@ -40,7 +40,8 @@ export function claimPluginWidgetKeys(root: HTMLElement, selector: string, keys:
 }
 export function isPluginWidgetLocalKey(event: KeyboardEvent): boolean {
 	const target = event.target;
-	if (!(target instanceof HTMLElement) || target.ownerDocument.activeElement !== target || event.altKey || event.ctrlKey || event.metaKey) return false;
+	if (!(target instanceof HTMLElement) || target.ownerDocument.activeElement !== target) return false;
+	if (event.altKey || event.ctrlKey || event.metaKey) return false;
 	for (let node = target.parentElement; node; node = node.parentElement) {
 		const claim = widgetKeys.get(node);
 		if (claim && target.matches(claim.selector)) {

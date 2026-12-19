@@ -95,7 +95,10 @@ export function validatePluginInferenceOptions(value: PluginInferenceOptions | u
 	for (const key of ["temperature", "maxTokens", "timeoutMs", "maxRetries", "maxRetryDelayMs"] as const) {
 		const n = options[key];
 		if (n === undefined) continue;
-		if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || (key !== "temperature" && !Number.isSafeInteger(n)) || ((key === "maxTokens" || key === "timeoutMs") && n === 0)) throw new Error(`Invalid inference option: ${key}`);
+		const rangeInvalid = typeof n !== "number" || !Number.isFinite(n) || n < 0;
+			const integerInvalid = key !== "temperature" && !Number.isSafeInteger(n);
+			const zeroInvalid = (key === "maxTokens" || key === "timeoutMs") && n === 0;
+			if (rangeInvalid || integerInvalid || zeroInvalid) throw new Error(`Invalid inference option: ${key}`);
 	}
 	if (options.reasoning !== undefined && !levels.filter((l) => l !== "off").includes(options.reasoning)) throw new Error("Invalid inference option: reasoning");
 	if (options.cacheRetention !== undefined && !["none", "short", "long"].includes(options.cacheRetention)) throw new Error("Invalid inference option: cacheRetention");

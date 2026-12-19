@@ -101,7 +101,8 @@ export function gapBlanksHandlers() {
 			priority: 40,
 			handle(text: string) {
 				try {
-					return before !== undefined && text.length === before.length + 2 && text.endsWith("__") && text.startsWith(before) && endsWithGap(before) ? before : text;
+					if (before === undefined || text.length !== before.length + 2) return text;
+					return text.endsWith("__") && text.startsWith(before) && endsWithGap(before) ? before : text;
 				} finally {
 					before = undefined;
 				}

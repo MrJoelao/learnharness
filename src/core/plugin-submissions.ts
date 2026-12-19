@@ -99,7 +99,9 @@ function content(value: unknown): PluginSubmissionContent {
 export function preparePluginSubmissionImage(value: unknown): Readonly<ImageContent> {
 	const item = object(clonePluginQuestionJson(value));
 	keys(item, ["type", "data", "mimeType"]);
-	if (item.type !== "image" || typeof item.mimeType !== "string" || !isSubmissionImageMimeType(item.mimeType) || typeof item.data !== "string" || !item.data.length || !base64.test(item.data)) throw new Error("Submission images require PNG, JPEG, WebP or GIF native base64 image blocks");
+	const invalidImage = () => new Error("Submission images require PNG, JPEG, WebP or GIF native base64 image blocks");
+	if (item.type !== "image" || typeof item.mimeType !== "string" || !isSubmissionImageMimeType(item.mimeType)) throw invalidImage();
+	if (typeof item.data !== "string" || !item.data.length || !base64.test(item.data)) throw invalidImage();
 	// Padding bits must be zero; accepting a permissive decoder's truncated input
 	// would hide malformed plugin output rather than validate native base64.
 	if ((item.data.endsWith("==") && (alphabet.indexOf(item.data.at(-3)!) & 15) !== 0) || (item.data.endsWith("=") && !item.data.endsWith("==") && (alphabet.indexOf(item.data.at(-2)!) & 3) !== 0)) throw new Error("Submission image data must be canonical base64");

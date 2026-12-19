@@ -27,20 +27,22 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 	const { retainedCatalogRoot, requireCatalogRestart } = lifecycleOps;
 	const { updates, updateFailures, waitingUpdates, failedReceiptWrites, clearStaleReceipt, cancelOptIn } = updateOps;
 
+	const hasRecordedFailure = (id: string) => Object.hasOwn(deps.installationErrors ?? {}, id) || Object.hasOwn(ctx.bootstrapErrors, id) || ctx.catalogRecoveries.has(id);
 	function catalogAction(listing: CommunityListing, release: CommunityRelease): "Install" | "Update" | null {
-		if (!ctx.communityEnabled || coreIds.has(listing.id) || !PLUGIN_ID_PATTERN.test(listing.id) || Object.hasOwn(deps.installationErrors ?? {}, listing.id) || Object.hasOwn(ctx.bootstrapErrors, listing.id) || ctx.catalogRecoveries.has(listing.id)) return null;
+		if (!ctx.communityEnabled || coreIds.has(listing.id) || !PLUGIN_ID_PATTERN.test(listing.id) || hasRecordedFailure(listing.id)) return null;
 		pluginRoot(directory);
 		const root = path.join(directory, listing.id);
 		const pkg = packages.get(listing.id), state = readState(stateFile), previous = state.catalog[listing.id];
 		const retained = retainedCatalogRoot(listing.id, state);
 		if (!exists(root) || (retained && previous?.repository === listing.repository)) return pkg && (!pkg.blocked || pkg.info.manifest) ? null : "Install";
 		if (!pkg?.info.manifest || pkg.info.enabled || pkg.activation || pkg.restart || pkg.blocked) return null;
-		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
+		const replaced = previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true;
+		if (replaced || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
 		try { pluginRoot(root); } catch { return null; }
 		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
 	}
 	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
-		if (!ctx.communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || Object.hasOwn(deps.installationErrors ?? {}, id) || Object.hasOwn(ctx.bootstrapErrors, id) || ctx.catalogRecoveries.has(id)) return false;
+		if (!ctx.communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || hasRecordedFailure(id)) return false;
 		const pkg = packages.get(id), previous = state.catalog[id];
 		if (!pkg?.info.manifest || pkg.blocked || previous?.repository !== repository || previous.revision !== pkg.info.revision) return false;
 		const root = path.join(directory, id);
@@ -64,7 +66,8 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 		return pkg.info.repository ? catalogUninstallable(pkg.info.id, pkg.info.repository, state) : storeUninstallable(pkg.info.id, state);
 	}
 	function canUninstall(pkg: Package, state: State): boolean {
-		return !pkg.info.enabled && !pkg.activation && !pkg.retiring && state.enabled[pkg.info.id] !== true && pkg.info.status === "disabled";
+		const idle = !pkg.info.enabled && !pkg.activation && !pkg.retiring;
+		return idle && state.enabled[pkg.info.id] !== true && pkg.info.status === "disabled";
 	}
 
 	const api = {

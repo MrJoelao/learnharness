@@ -44,7 +44,8 @@ async function bounded<T>(value: PromiseLike<T> | T, signal: AbortSignal): Promi
 	finally { signal.removeEventListener("abort", abort); }
 }
 function modelSpec(value: PluginModelSpec): PluginModelSpec {
-	if (!value || typeof value.provider !== "string" || !value.provider.trim() || typeof value.id !== "string" || !value.id.trim()) throw new Error("An explicit model provider and id are required");
+	const named = (text: unknown) => typeof text === "string" && text.trim() !== "";
+	if (!value || !named(value.provider) || !named(value.id)) throw new Error("An explicit model provider and id are required");
 	if (value.thinkingLevel !== undefined && !levels.includes(value.thinkingLevel)) throw new Error("Invalid model thinkingLevel");
 	return { provider: value.provider, id: value.id, ...(value.thinkingLevel === undefined ? {} : { thinkingLevel: value.thinkingLevel }) };
 }

@@ -113,7 +113,8 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 	// Switching a pinned conversation updates the exact identity data without
 	// replacing its tab or changing the remembered tab order.
 	useLayoutEffect(() => {
-		if (!state || !nativeThread || nativeRestored || attachedNative.current === undefined || findSurfaceBoundary(nativeTarget)?.rightPanel !== state) return;
+		if (!state || !nativeThread || nativeRestored) return;
+		if (attachedNative.current === undefined || findSurfaceBoundary(nativeTarget)?.rightPanel !== state) return;
 		const key = JSON.stringify(nativeThread);
 		if (key === attachedNative.current) return;
 		attachedNative.current = key;

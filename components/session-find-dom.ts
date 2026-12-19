@@ -151,6 +151,7 @@ export function sessionRangeIdentity(range: Range): SessionRangeIdentity {
 	return { start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset };
 }
 export function sameSessionRange(range: Range, identity: SessionRangeIdentity | null): boolean {
-	return !!identity && range.startContainer === identity.start && range.startOffset === identity.startOffset
-		&& range.endContainer === identity.end && range.endOffset === identity.endOffset;
+	if (!identity) return false;
+	const start = range.startContainer === identity.start && range.startOffset === identity.startOffset;
+	return start && range.endContainer === identity.end && range.endOffset === identity.endOffset;
 }

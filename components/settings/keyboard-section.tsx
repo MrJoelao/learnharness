@@ -74,8 +74,8 @@ export function KeyboardSection() {
 	useEffect(() => {
 		if (!rebinding) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
-			if (rebinding.startsWith("plugin:") && (e.repeat || e.isComposing || e.keyCode === 229)) return;
+			const pluginRepeat = rebinding.startsWith("plugin:") && (e.repeat || e.isComposing || e.keyCode === 229);
+			if (!isInteractionScopeEligible(rootRef.current, controller) || pluginRepeat) return;
 			if (e.key === "Escape") controller?.claimEscape(e);
 			e.preventDefault();
 			e.stopPropagation();
@@ -86,9 +86,9 @@ export function KeyboardSection() {
 			// Modifier keydowns arrive one by one (⌘ down, then ⇧, then the
 			// key) — each is a keydown this capture listener sees. They are
 			// not bindings; keep listening for the real key.
-			if (e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift") return;
 			const binding = eventBinding(e);
-			if (!binding) return;
+			const isModifierKey = ["Control", "Meta", "Alt", "Shift"].includes(e.key);
+			if (isModifierKey || !binding) return;
 			const next = nextOverrides(loadOverrides(), rebinding, binding);
 			if (rebinding.startsWith("plugin:")) {
 				if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }

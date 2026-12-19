@@ -95,10 +95,10 @@ export function isSafeRelativePath(value: unknown, options?: { allowDot?: boolea
 	if (typeof value !== "string") return false;
 	const trimmed = value.trim();
 	if (!trimmed || trimmed !== value) return false;
-	if (trimmed.includes("\0") || trimmed.includes("\\")) return false;
-	if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
-	if (trimmed.startsWith("/") || trimmed.endsWith("/")) return false;
 	if (trimmed === ".") return Boolean(options?.allowDot);
+	const unsafeCharacters = trimmed.includes("\0") || trimmed.includes("\\");
+	const unsafeForm = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("/") || trimmed.endsWith("/");
+	if (unsafeCharacters || unsafeForm) return false;
 	const segments = trimmed.split("/");
 	return segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }

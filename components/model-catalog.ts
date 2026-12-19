@@ -27,11 +27,12 @@ export function checkAntigravityStatus(force = true): Promise<AntigravityStatus>
 	}).then(async (response) => {
 		if (!response.ok) throw new Error("Antigravity status unavailable");
 		const value = await response.json() as AntigravityStatus;
-		if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
-			|| value.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION
-			|| (value.version !== null && !parseAntigravityVersion(value.version))
-			|| (value.modelCount !== undefined && (!Number.isSafeInteger(value.modelCount) || value.modelCount <= 0))
-			|| (value.catalogError !== undefined && typeof value.catalogError !== "string")) throw new Error("Invalid Antigravity status");
+		const stateKnown = ["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
+			&& value.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION;
+		const badVersion = value.version !== null && !parseAntigravityVersion(value.version);
+		const badCount = value.modelCount !== undefined && (!Number.isSafeInteger(value.modelCount) || value.modelCount <= 0);
+		const badError = value.catalogError !== undefined && typeof value.catalogError !== "string";
+		if (!stateKnown || badVersion || badCount || badError) throw new Error("Invalid Antigravity status");
 		return value;
 	}).finally(() => {
 		antigravityStatusInflight = undefined;

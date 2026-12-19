@@ -102,7 +102,9 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   useEffect(() => ownPluginQuestionKeys({
     eligible: () => {
       const now = current.current;
-      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isInteractionScopeEligible(root.current, controller);
+      if (!now.ready || now.reconciliation !== "ready" || !now.expanded || !now.available) return false;
+      const bound = owner.current === now.registration && ownerKey.current === now.key;
+      return !!lease.current?.mounted && bound && isInteractionScopeEligible(root.current, controller);
     },
     contains: target => target instanceof Node && !!editor.current?.contains(target),
     key: key => lease.current?.key(key) ?? "pass",
@@ -112,7 +114,10 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       if (editor.current?.contains(document.activeElement)) thinking?.focus(); else lease.current?.focus();
     },
   }), [controller]);
-  const canSubmit = ready && reconciliation === "ready" && available && !!registration && owner.current === registration && ownerKey.current === key && !failed && !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
+  const surfaceReady = ready && reconciliation === "ready" && available && !failed;
+  const bound = !!registration && owner.current === registration && ownerKey.current === key;
+  const submittable = !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
+  const canSubmit = surfaceReady && bound && submittable;
   const unavailable = reconciliation === "ready" && (!available || !registration || failed);
   return <div ref={root} data-testid="plugin-problem-dock">
     <PracticeDock problemCallId={occurrence.toolCallId} input={snapshot.input} expanded={expanded} onExpand={props.onExpand}

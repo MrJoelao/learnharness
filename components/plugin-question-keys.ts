@@ -34,10 +34,12 @@ export function capturePluginQuestionKey(event: KeyboardEvent): void {
 	// Reserved host submit works even in an arbitrary plugin editor subtree.
 	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) { claim(); current.submit(); return; }
 	if (!current.contains(event.target)) {
-		if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) { claim(); current.cycle("Tab"); }
+		const plainTab = event.key === "Tab" && !event.shiftKey && !event.metaKey;
+		if (plainTab && !event.ctrlKey && !event.altKey) { claim(); current.cycle("Tab"); }
 		return;
 	}
-	if (event.metaKey || event.ctrlKey || event.altKey || (event.shiftKey && (event.key === "Tab" || event.key === "Escape"))) return;
+	if (event.metaKey || event.ctrlKey || event.altKey) return;
+	if (event.shiftKey && (event.key === "Tab" || event.key === "Escape")) return;
 	const key = event.key === "Enter" && event.shiftKey ? "Shift+Enter" : event.key;
 	if (key !== "Tab" && key !== "Enter" && key !== "Shift+Enter" && key !== "Escape") return;
 	if (current.key(key) === "handled") { claim(); return; }

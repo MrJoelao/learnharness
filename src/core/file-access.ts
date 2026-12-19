@@ -8,7 +8,9 @@ export interface FileAccessSettings {
 /** Portable syntax for the editor/parser. The server additionally checks
  * whether a path is absolute on ITS filesystem before enforcing it. */
 export function isFileAccessFolder(folder: string): boolean {
-	return !folder.includes("\0") && (folder === "~" || folder.startsWith("~/") || folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\"));
+	const home = folder === "~" || folder.startsWith("~/");
+	const absolute = folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\");
+	return !folder.includes("\0") && (home || absolute);
 }
 
 export type FileAccessSettingsResult =
@@ -20,15 +22,8 @@ export type FileAccessSettingsResult =
 export function parseFileAccessSettings(raw: unknown): FileAccessSettingsResult {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "fileAccess must be an object" };
 	const value = raw as Record<string, unknown>;
-	if (Object.keys(value).some((key) => key !== "restricted" && key !== "folders")) {
-		return { ok: false, error: "fileAccess contains unsupported fields" };
-	}
-	if (value.restricted !== undefined && typeof value.restricted !== "boolean") {
-		return { ok: false, error: "fileAccess.restricted must be a boolean" };
-	}
-	if (value.folders !== undefined && !Array.isArray(value.folders)) {
-		return { ok: false, error: "fileAccess.folders must be an array" };
-	}
+	const error = fileAccessError(value);
+	if (error) return { ok: false, error };
 	const folders: string[] = [];
 	for (const entry of (value.folders ?? []) as unknown[]) {
 		if (typeof entry !== "string" || !isFileAccessFolder(entry.trim())) {
@@ -38,4 +33,11 @@ export function parseFileAccessSettings(raw: unknown): FileAccessSettingsResult 
 		if (!folders.includes(folder)) folders.push(folder);
 	}
 	return { ok: true, settings: { restricted: value.restricted === true, folders } };
+}
+
+function fileAccessError(value: Record<string, unknown>): string | undefined {
+	if (Object.keys(value).some((key) => key !== "restricted" && key !== "folders")) return "fileAccess contains unsupported fields";
+	if (value.restricted !== undefined && typeof value.restricted !== "boolean") return "fileAccess.restricted must be a boolean";
+	if (value.folders !== undefined && !Array.isArray(value.folders)) return "fileAccess.folders must be an array";
+	return undefined;
 }

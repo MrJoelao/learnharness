@@ -52,16 +52,20 @@ function specStrings(value: unknown): string[] {
 
 /** The widget authoring contract of a `problem` call, enforced at the call boundary. */
 export function practiceProblemWidgetProblems(input: Pick<NativeProblemInput, "widget" | "answerFormat" | "modelSolution">): string[] {
+	if (input.widget === undefined && input.answerFormat === undefined) return [];
+	const problem = widgetContractProblem(input);
+	return problem === undefined ? [] : [problem];
+}
+
+function widgetContractProblem(input: Pick<NativeProblemInput, "widget" | "answerFormat" | "modelSolution">): string | undefined {
 	const { widget, answerFormat } = input;
-	if (widget === undefined && answerFormat === undefined) return [];
-	if (widget === undefined) return ["answerFormat requires a widget; pass both or neither."];
-	if (answerFormat === undefined || answerFormat.trim().length === 0) return ["widget requires a non-empty answerFormat; pass both or neither."];
-	const specText = widgetCheckSpecText({ widget, answerFormat });
-	const spec = parseWidgetSpec(specText);
-	if (!spec.ok) return [spec.error];
+	if (widget === undefined) return "answerFormat requires a widget; pass both or neither.";
+	if (answerFormat === undefined || answerFormat.trim().length === 0) return "widget requires a non-empty answerFormat; pass both or neither.";
+	const spec = parseWidgetSpec(widgetCheckSpecText({ widget, answerFormat }));
+	if (!spec.ok) return spec.error;
 	const solution = normalizeSpace(input.modelSolution);
 	if (solution.length >= MIN_LEAK_CHECK_LENGTH && [...specStrings(spec.spec), JSON.stringify(spec.spec)].some((text) => normalizeSpace(text).includes(solution))) {
-		return ["the widget spec contains the modelSolution verbatim; the widget must not reveal or hint the solution."];
+		return "the widget spec contains the modelSolution verbatim; the widget must not reveal or hint the solution.";
 	}
-	return [];
+	return undefined;
 }

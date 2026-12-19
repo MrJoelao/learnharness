@@ -112,10 +112,11 @@ export function estimateMessageTokens(message: LhMessage | AgentMessage, model?:
 		// Same-model Responses replay includes opaque reasoning. Charge the response's
 		// output once, not its ciphertext length or its context-wide input/total usage.
 		// ponytail: output usage is a replay-size proxy; exact sizing needs provider counts.
-		if (model?.api === "openai-responses" && assistant.api === model.api &&
-			assistant.provider === model.provider && assistant.model === model.id && hasSignedThinking &&
-			assistant.stopReason !== "error" && assistant.stopReason !== "aborted" &&
-			typeof output === "number" && Number.isSafeInteger(output) && output > 0) {
+		const sameModel = model?.api === "openai-responses" && assistant.api === model.api &&
+			assistant.provider === model.provider && assistant.model === model.id;
+		const completed = assistant.stopReason !== "error" && assistant.stopReason !== "aborted";
+		const countable = typeof output === "number" && Number.isSafeInteger(output) && output > 0;
+		if (sameModel && hasSignedThinking && completed && countable) {
 			return Math.max(Math.ceil(chars / 4), output);
 		}
 	} else {

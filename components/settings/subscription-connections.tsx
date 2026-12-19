@@ -45,6 +45,22 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 		? status.accounts.find((a) => a.id === managedAccountId) ?? status.accounts.find((a) => a.id === (status.activeAccountId ?? status.activeId)) ?? status.accounts[0]
 		: undefined;
 	const managedPresent = !!managed && !!status?.accounts?.some((a) => a.id === managed.id);
+	const pending = !!status?.pending;
+	const unavailable = !status?.available;
+	const operationBusy = busy || !!operation;
+	const inputLocked = operationBusy || pending || unavailable;
+	const busyOrPending = busy || pending;
+	const addLocked = busy || pending || unavailable;
+	const submitLocked = busy || (prompt?.type === "select" && !promptValue);
+	const noActiveAccount = !status?.activeAccountId && !status?.activeId;
+	const manageable = !confirm && management && !!(status?.connectionId || (isAntigravity && managed));
+	const disconnectable = manageable && !pending;
+	const failedConnection = !status?.connected && !!status?.error && !pending;
+	const retryable = manageable && status?.available && failedConnection;
+	const reauthView = !confirm && management && isAntigravity;
+	const reauthTarget = managedPresent && !!managed && !managed.connected && managed.canSignInAgain === true;
+	const antigravityReauth = reauthView && reauthTarget && status?.available;
+	const connectReady = view === "connection" && !interaction && !pending && operation !== "login";
 	async function refresh() {
 		const request = ++sequence.current;
 		try {
@@ -179,7 +195,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 					<div className="mt-4 space-y-2 text-xs" data-testid="antigravity-accounts-manager">
 						<div className="flex items-center justify-between">
 							<span className="font-semibold text-foreground">Saved accounts</span>
-							<Button variant="outline" size="xs" data-testid="antigravity-add-account" className="cursor-pointer gap-1.5 text-xs text-foreground hover:bg-muted" onClick={() => { setRegistration(""); setView("notice"); setError(null); }} disabled={busy || status.pending || !status.available}>
+							<Button variant="outline" size="xs" data-testid="antigravity-add-account" className="cursor-pointer gap-1.5 text-xs text-foreground hover:bg-muted" onClick={() => { setRegistration(""); setView("notice"); setError(null); }} disabled={addLocked}>
 								{/* eslint-disable-next-line @next/next/no-img-element */}
 								<img src="/siwc/google-logo.svg" width="13" height="13" alt="" aria-hidden="true" className="shrink-0" />
 								Add account
@@ -187,7 +203,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 						</div>
 						<div className="divide-y divide-border rounded-md border border-border lh-field overflow-hidden">
 							{status.accounts!.map((a) => {
-								const isActive = a.id === (status.activeAccountId ?? status.activeId) || (!status.activeAccountId && !status.activeId && a.active);
+								const isActive = a.id === (status.activeAccountId ?? status.activeId) || (noActiveAccount && a.active);
 								return <div key={a.id} className="flex items-center justify-between px-3 py-2.5 hover:bg-muted/30 transition-colors">
 									<div className="flex min-w-0 items-center gap-2.5">
 										{/* eslint-disable-next-line @next/next/no-img-element */}
@@ -199,9 +215,9 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 									</div>
 									<div className="flex shrink-0 items-center gap-1.5">
 										{!isActive && (
-											<Button variant="outline" size="xs" className="cursor-pointer text-xs" disabled={busy || status.pending} onClick={() => select(dialog, a.id)} data-testid={`antigravity-switch-${a.id}`}>Switch</Button>
+											<Button variant="outline" size="xs" className="cursor-pointer text-xs" disabled={busyOrPending} onClick={() => select(dialog, a.id)} data-testid={`antigravity-switch-${a.id}`}>Switch</Button>
 										)}
-										<Button variant="ghost" size="xs" className="cursor-pointer text-xs text-error hover:bg-error/10 hover:text-error" disabled={busy || status.pending} onClick={() => removeAccount(a.id)} data-testid={`antigravity-remove-${a.id}`}>Remove</Button>
+										<Button variant="ghost" size="xs" className="cursor-pointer text-xs text-error hover:bg-error/10 hover:text-error" disabled={busyOrPending} onClick={() => removeAccount(a.id)} data-testid={`antigravity-remove-${a.id}`}>Remove</Button>
 									</div>
 								</div>;
 							})}
@@ -209,19 +225,19 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 					</div>
 				)}
 				<div className="mt-4 flex items-center gap-3 text-xs text-foreground">
-					<Toggle label="Allow background use" checked={status.allowBackgroundUse} disabled={busy || !!operation || status.pending || !status.available} onChange={(enabled) => { setBackground(enabled); if (bridge) void control(() => bridge.consent(dialog, enabled)); }} />
+					<Toggle label="Allow background use" checked={status.allowBackgroundUse} disabled={inputLocked} onChange={(enabled) => { setBackground(enabled); if (bridge) void control(() => bridge.consent(dialog, enabled)); }} />
 					<span>Allow background use<span className="mt-1 block leading-relaxed text-muted-foreground">{SUBSCRIPTION_BACKGROUND_HINT}</span></span>
 				</div>
 			</> : <>
 				<div className="mt-4 flex items-center gap-3 text-xs text-foreground">
-					<Toggle label="Allow background use" checked={management ? status.allowBackgroundUse : background} disabled={busy || !!operation || status.pending || !status.available} onChange={(enabled) => { setBackground(enabled); if (management && bridge) void control(() => bridge.consent(dialog, enabled)); else setBackgroundDirty(true); }} />
+					<Toggle label="Allow background use" checked={management ? status.allowBackgroundUse : background} disabled={inputLocked} onChange={(enabled) => { setBackground(enabled); if (management && bridge) void control(() => bridge.consent(dialog, enabled)); else setBackgroundDirty(true); }} />
 					<span>Allow background use<span className="mt-1 block leading-relaxed text-muted-foreground">{SUBSCRIPTION_BACKGROUND_HINT}</span></span>
 				</div>
 				{!status.available && <p className="mt-3 text-xs text-muted-foreground">Subscription sign-in requires the desktop app's private server connection. API-key connections remain available here.</p>}
 				{view === "connection" && interaction && <div className="mt-3 space-y-3 text-xs" data-testid="subscription-login-interaction">
 					{interaction.progress && <p role="status" className="text-muted-foreground">{interaction.progress}</p>}
 					{interaction.userCode && <p>Device code: <code className="select-text font-mono rounded bg-muted px-1.5 py-0.5">{interaction.userCode}</code></p>}
-					{interaction.browser && <Button variant="outline" size="sm" disabled={busy} className="inline-flex items-center gap-2 cursor-pointer bg-background hover:bg-muted" onClick={() => bridge && void bridge.open(dialog, interaction.attemptId, interaction.browser!.id).catch(() => setError("The browser could not be opened. Try again."))}>
+					{interaction.browser && <Button variant="outline" size="sm" disabled={busy} className="inline-flex items-center gap-2 cursor-pointer bg-background hover:bg-muted" onClick={() => { if (bridge) void bridge.open(dialog, interaction.attemptId, interaction.browser!.id).catch(() => setError("The browser could not be opened. Try again.")); }}>
 						{isAntigravity && (
 							/* eslint-disable-next-line @next/next/no-img-element */
 							<img src="/siwc/google-logo.svg" width="16" height="16" alt="" aria-hidden="true" className="shrink-0" />
@@ -231,18 +247,18 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 					{prompt && <form className="space-y-2 pt-2 border-t border-border" onSubmit={(event) => { event.preventDefault(); if (bridge) void bridge.respond(dialog, interaction.attemptId, prompt.id, promptValue).catch(() => setError(CONTROL_ERROR)); }}>
 						<label className="block text-muted-foreground" htmlFor="subscription-auth-prompt">{prompt.message}</label>
 						{prompt.type === "select" ? <ThinSelect id="subscription-auth-prompt" ariaLabel={prompt.message} value={promptValue} onChange={setPromptValue} disabled={busy} className="w-full" options={[{ value: "", label: "Select…", disabled: true }, ...(prompt.options ?? []).map(option => ({ value: option.id, label: option.label }))]} /> : <input id="subscription-auth-prompt" type={prompt.type === "secret" ? "password" : "text"} autoComplete="off" value={promptValue} placeholder={prompt.placeholder} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2.5 py-1.5 text-foreground placeholder:text-muted-foreground/60 font-mono text-[11px]" />}
-						<Button type="submit" variant="outline" size="sm" disabled={busy || (prompt.type === "select" && !promptValue)}>Continue</Button>
+						<Button type="submit" variant="outline" size="sm" disabled={submitLocked}>Continue</Button>
 					</form>}
 				</div>}
 			</>}
 			{(error || status.error) && <p role="alert" className="mt-3 text-xs text-error">{error || status.error}</p>}
-			<ConnectionFooter testid="subscription-connection-footer" leading={!confirm && management && (status.connectionId || (isAntigravity && managed)) && !status.pending && <Button variant="ghost" size="sm" className="cursor-pointer text-error hover:bg-error/10 hover:text-error" data-testid={isAntigravity ? "antigravity-disconnect" : undefined} disabled={busy || !!operation} onClick={() => setConfirm(true)}>Disconnect</Button>}>
-				{!confirm && management && (status.connectionId || (isAntigravity && managed)) && status.available && !status.connected && !!status.error && !status.pending && <>
-					{status.error && <Button variant="outline" size="sm" disabled={busy || !!operation} onClick={() => bridge && void control(() => bridge.retry(dialog))}>Retry</Button>}
-					<Button variant="outline" size="sm" disabled={!status.available || busy || !!operation} onClick={() => beginSignIn()}>Sign in again</Button>
+			<ConnectionFooter testid="subscription-connection-footer" leading={disconnectable && <Button variant="ghost" size="sm" className="cursor-pointer text-error hover:bg-error/10 hover:text-error" data-testid={isAntigravity ? "antigravity-disconnect" : undefined} disabled={operationBusy} onClick={() => setConfirm(true)}>Disconnect</Button>}>
+				{retryable && <>
+					{status.error && <Button variant="outline" size="sm" disabled={operationBusy} onClick={() => { if (bridge) void control(() => bridge.retry(dialog)); }}>Retry</Button>}
+					<Button variant="outline" size="sm" disabled={unavailable || operationBusy} onClick={() => beginSignIn()}>Sign in again</Button>
 				</>}
-				{!confirm && management && isAntigravity && managedPresent && managed && !managed.connected && managed.canSignInAgain === true && status.available && (
-					<Button variant="outline" size="sm" disabled={busy || !!operation} onClick={() => beginSignIn(managed.id)}>Sign in again</Button>
+				{antigravityReauth && (
+					<Button variant="outline" size="sm" disabled={operationBusy} onClick={() => beginSignIn(managed?.id)}>Sign in again</Button>
 				)}
 				<Button variant={!confirm && management ? "outline" : "ghost"} size="sm" disabled={busy} onClick={handleCancel}>{confirm || !management ? "Cancel" : "Close"}</Button>
 				{confirm ? (
@@ -255,7 +271,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 						)}
 						Continue
 					</Button>
-				) : view === "connection" && !interaction && !status.pending && operation !== "login" ? (
+				) : connectReady ? (
 					<Button variant="outline" size="sm" disabled={!status.available || !!operation || status.pending} className={isAntigravity ? "cursor-pointer inline-flex items-center gap-2" : undefined} onClick={() => void login()}>
 						{isAntigravity && (
 							/* eslint-disable-next-line @next/next/no-img-element */

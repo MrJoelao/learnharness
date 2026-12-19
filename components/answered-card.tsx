@@ -58,8 +58,9 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const questionTextRef = useRef<HTMLDivElement>(null);
 	const detailsRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
-	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed
-		&& (answer.kind === "quiz" || answer.kind === "ask") && (answer.options?.length ?? 0) > 0;
+	const askable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed;
+	const choice = (answer.kind === "quiz" || answer.kind === "ask") && (answer.options?.length ?? 0) > 0;
+	const adaptable = askable && choice;
 	const [near, setNear] = useState(false);
 	const [cardInner, setCardInner] = useState(0);
 	const [rem, setRem] = useState(16);
