@@ -342,6 +342,7 @@ describe("workflow action versions", () => {
 		it(`${filename} uses supported Action runtimes without changing the app's Node 26`, () => {
 			const workflow = yaml.load(readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8"));
 			const expected = ["actions/checkout", "actions/setup-node"];
+			if (filename === "ci.yml") expected.push("actions/upload-artifact");
 			if (filename === "release.yml") {
 				expected.push("actions/github-script", "actions/upload-artifact", "maxim-lobanov/setup-xcode");
 			}
@@ -349,6 +350,7 @@ describe("workflow action versions", () => {
 			for (const job of Object.values(workflow.jobs)) {
 				for (const step of job.steps) {
 					if (!step.uses) continue;
+					assert.match(step.uses, /@([0-9a-f]{40})(?:\s|$)/, `Action must be pinned to a commit SHA: ${step.uses}`);
 					const action = step.uses.split("@")[0]!;
 					assert.ok(expected.includes(action), `unexpected Action reference: ${step.uses}`);
 					observed.add(action);
