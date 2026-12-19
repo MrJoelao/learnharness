@@ -9,6 +9,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isolatedEnv } from "../isolated-env.mjs";
+import { buildEvidence, redact, redactLog, scratchName, writeEvidence } from "./evidence.mjs";
 import { DEFAULT_SCENARIO, loadScenario, prepareScenario, readScenarioRecord } from "./scenario-registry.mjs";
 import { installBundles, planBundles, stageBundles } from "./local-plugins.mjs";
 import { SAMPLE_MODES, seedSampleModes } from "./sample-modes.mjs";
@@ -590,10 +591,12 @@ export function logTail(file, lines = 30) {
 const EVIDENCE_LOG_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
- * Copy the end of server.log (at most 2 MB) and scenario.json from `scratch` into `dir`. Never throws.
+ * Copy the end of server.log (at most 2 MB, redacted line by line) and scenario.json from `scratch` into `dir`. Never throws.
+ * Returns whether a server.log was copied.
  * @param {string} scratch @param {string} dir
  */
 export function copyServerEvidence(scratch, dir) {
+	let copiedLog = false;
 	try {
 		fs.mkdirSync(dir, { recursive: true });
 		const log = path.join(scratch, "server.log");
@@ -604,35 +607,47 @@ export function copyServerEvidence(scratch, dir) {
 				const length = Math.min(size, EVIDENCE_LOG_MAX_BYTES);
 				const buffer = Buffer.alloc(length);
 				fs.readSync(fd, buffer, 0, length, size - length);
-				fs.writeFileSync(path.join(dir, "server.log"), buffer);
+				fs.writeFileSync(path.join(dir, "server.log"), redactLog(buffer.toString("utf8")));
+				copiedLog = true;
 			} finally {
 				fs.closeSync(fd);
 			}
 		}
 		const scenario = path.join(scratch, "scenario.json");
-		if (fs.existsSync(scenario)) fs.copyFileSync(scenario, path.join(dir, "scenario.json"));
+		if (fs.existsSync(scenario)) fs.writeFileSync(path.join(dir, "scenario.json"), redactLog(fs.readFileSync(scenario, "utf8")));
 	} catch {
 		/* best effort */
 	}
+	return copiedLog;
 }
 
 /**
- * Failure report that survives scratch cleanup: stderr plus `dir` (default artifacts/ui/launcher/<ts>/) with report.json,
- * server.log and scenario.json.
+ * Failure report that survives scratch cleanup: stderr plus `dir` (default artifacts/ui/launcher/<ts>/) with evidence.json
+ * (kind boot-failure), server.log and scenario.json.
  * @param {{ url?: string, scratch: string, plugins?: string[] }} instance @param {{ exitCode?: number, message: string }} error
  * @param {{ kept: boolean, dir?: string }} options
  */
 export function writeFailureReport(instance, error, { kept, dir = path.join(ROOT, "artifacts", "ui", "launcher", new Date().toISOString().replace(/[:.]/g, "-")) }) {
-	const report = { exitCode: error.exitCode ?? 1, error: error.message, url: instance.url ?? null, scratch: instance.scratch, scratchKept: kept, plugins: instance.plugins ?? [], serverLogTail: logTail(path.join(instance.scratch, "server.log"), 60) };
+	const tail = logTail(path.join(instance.scratch, "server.log"), 60);
+	const lock = readLock(lockPath());
+	const scenario = readScenarioRecord(instance.scratch);
 	try {
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(path.join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-		copyServerEvidence(instance.scratch, dir);
+		const copiedLog = copyServerEvidence(instance.scratch, dir);
+		const record = buildEvidence({
+			kind: "boot-failure",
+			name: `launcher: exit ${error.exitCode ?? 1}`,
+			status: "failed",
+			scenario: scenario && { name: scenario.name, testProvider: scenario.testProvider },
+			lifecycle: { state: kept ? "kept" : "cleaned-up", port: lockOwnsScratch(lock, instance.scratch) ? lock?.port ?? null : null, scratchName: scratchName(instance.scratch) },
+			files: { screenshots: [], ...(copiedLog && { serverLog: "server.log" }) },
+			notes: [`exitCode: ${error.exitCode ?? 1}`, `error: ${error.message}`, `scratchKept: ${kept}`, ...(instance.plugins ?? []).map((p) => `plugin: ${p}`), `serverLogTail:\n${tail}`],
+		});
+		writeEvidence(dir, record);
 		console.error(`failure report: ${dir}`);
 	} catch {
 		/* best effort */
 	}
-	console.error(JSON.stringify(report));
+	console.error(JSON.stringify(redact({ exitCode: error.exitCode ?? 1, error: error.message, url: instance.url ?? null, scratch: instance.scratch, scratchKept: kept, plugins: instance.plugins ?? [], serverLogTail: tail })));
 }
 
 /** Resolve and validate that `scratch` is one of ours: a direct child of the tmp dir named lh-run.*. */

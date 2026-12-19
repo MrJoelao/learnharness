@@ -67,11 +67,11 @@ The hook names and ctx fields follow the plugin harness scenarios (`setup`, `tea
 4. Reproduce the bug or the new state. Take screenshots and read them.
 5. Fix the code. App code under `app/`, `components/` and `src/` hot-reloads. Plugin code does not: stop and start the instance again after editing `plugins/` or `examples/plugins/`.
 6. Re-check the same steps. Confirm the end state (text present, spinner gone), not a loading frame.
-7. While the instance is still up, run the headless route check: `npm run ui:check -- --url http://localhost:PORT --out "$OUT" / /activities`. It writes `artifacts/ui/<timestamp>-<id>/` (git-ignored) unless `--out` is given, and exits 1 on any recorded error outside the known noise. Add `--steps <file>` to drive an interaction first, or `--ignore REGEX` for known noise.
+7. While the instance is still up, run the headless route check: `npm run ui:check -- --url http://localhost:PORT --out "$OUT" / /activities`. It writes `artifacts/ui/<timestamp>-<id>/` (git-ignored) unless `--out` is given, with the screenshots and one `<route>/evidence.json` per route, and exits 1 on any recorded error outside the known noise. Add `--steps <file>` to drive an interaction first, or `--ignore REGEX` for known noise.
 8. Stop your instance with Ctrl-C in its terminal. This stops only that instance.
 9. Run the remaining checks:
-   - `npm run test:ui:a11y`: axe-core in report-only mode. JSON report at `artifacts/ui/a11y/<run-id>/report.json`.
-   - `npm run test:e2e` only after stopping your instance: e2e boots through the same launcher and takes the per-checkout lock, so a running `ui:dev` makes it fail at once with the lock message. It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/` (with `server.log` and `scenario.json`); a failed boot writes `artifacts/ui/e2e/<run-id>/boot-failure-<scenario>/`. It is not part of `verify`.
+   - `npm run test:ui:a11y`: axe-core in report-only mode. Standard evidence at `artifacts/ui/a11y/<run-id>/evidence.json` (full per-scan data in `axe.json`).
+   - `npm run test:e2e` only after stopping your instance: e2e boots through the same launcher and takes the per-checkout lock, so a running `ui:dev` makes it fail at once with the lock message. It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/` (`evidence.json`, screenshot, a11y snapshot, `server.log`, `scenario.json`); a failed boot writes `artifacts/ui/e2e/<run-id>/boot-failure-<scenario>/`. It is not part of `verify`.
    - `npm run verify`: the definition of done for the code change.
 
 Keep `--steps` modules in the scratch directory or `$OUT`, not in the repo, so they are never committed. Routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.
@@ -91,11 +91,15 @@ node scripts/ui/cli.mjs restart SCRATCH [--plugin /abs/path ...] [--json]
   `{"url","port","scratch","pid","plugins":[{"id","status","error"?,"modes":[{"modeId","name"}],"workspaces":[{"modeId","id","url"}]}]}`
 - Readiness: after the server answers, `GET /api/plugins` is polled until every requested plugin is `active`.
 - Exit codes: `0` ok, `1` boot failure, `2` usage, `3` invalid bundle or install (before boot), `4` plugin activation error (the host's error text is in the message), `5` plugins not active before the timeout (60s after the server is up).
-- After a failure past boot (4, 5), the instance is stopped and the scratch deleted. A report (`report.json` with the server log tail, plus `server.log`) is written to `artifacts/ui/launcher/<timestamp>/` (git-ignored) and printed to stderr.
+- After a failure past boot (4, 5), the instance is stopped and the scratch deleted. A standard evidence record (`evidence.json`, kind `boot-failure`, with the server log tail in `notes`, plus `server.log`) is written to `artifacts/ui/launcher/<timestamp>/` (git-ignored) and printed to stderr.
 - Rebuilt a plugin? There is no hot reload. `restart SCRATCH --plugin DIR` stops only the owned server, keeps the scratch (workspaces, plugin storage), re-validates and re-trusts the bundles (the revision changes after a rebuild) and boots again on the same port. It uses the same lock and ownership checks as `stop`. `--json` lists the plugins' existing workspaces. If the restart fails, the server is stopped and the scratch is kept; fix and run `restart` again, or `stop`. `stop` still deletes the scratch.
 - Proof: `npm run test:ui:plugin-launcher` (starts with a bundle, opens a workspace, loads it in Chrome, restarts, checks persistence, stops).
 
 Security: plugins are trusted local code, not a sandbox. The scratch dir isolates app data only; a loaded plugin can still reach the filesystem and network like any process of yours. Load only bundles you built or reviewed.
+
+## Stable contract for other tools
+
+The plugin harness and other external consumers import `scripts/ui/qa-kit.mjs` and read the evidence schema; see [`docs/qa-kit.md`](qa-kit.md).
 
 ## Safety rules
 
@@ -134,7 +138,7 @@ Security: plugins are trusted local code, not a sandbox. The scratch dir isolate
 
 ## Evidence in reports
 
-Attach or cite:
+Attach or cite (all evidence is `evidence.json`, schema in `docs/qa-kit.md`; strings are redacted of secrets and the home dir):
 
 - screenshot paths (under `artifacts/ui/` or the scratch directory);
 - the a11y report path;

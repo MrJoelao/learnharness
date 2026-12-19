@@ -3,7 +3,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { findChrome } from "../../scripts/isolated-env.mjs";
-import { runScenarioHook } from "../../scripts/ui/scenario-registry.mjs";
+import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
+import { readScenarioRecord, runScenarioHook } from "../../scripts/ui/scenario-registry.mjs";
 import { copyServerEvidence, startInstance, stopInstance, writeFailureReport } from "../../scripts/ui/instance.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -11,6 +12,7 @@ const CAPTURE_TIMEOUT_MS = 10_000;
 
 export type E2EContext = {
 	baseUrl: string;
+	scenario: string;
 	dataDir: string;
 	/** Scratch dir of the instance (server.log, scenario.json); deleted by `stop`. */
 	scratch: string;
@@ -73,6 +75,13 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 	}
 }
 
+const portOf = (baseUrl: string): number | null => Number(new URL(baseUrl).port) || null;
+
+function scenarioRecord(scratch: string, fallback: string) {
+	const record = readScenarioRecord(scratch);
+	return { name: record?.name ?? fallback, testProvider: record?.testProvider ?? false };
+}
+
 export async function startContext(scenarioName = "empty"): Promise<E2EContext> {
 	const chromePath = findChrome();
 	const bootFailureDir = path.join(ROOT, "artifacts", "ui", "e2e", RUN_ID, `boot-failure-${scenarioName}`);
@@ -131,11 +140,23 @@ export async function startContext(scenarioName = "empty"): Promise<E2EContext> 
 		});
 		await warmUp(browser, baseUrl);
 	} catch (error) {
-		copyServerEvidence(scratch, bootFailureDir);
+		const copiedLog = copyServerEvidence(scratch, bootFailureDir);
+		writeEvidence(
+			bootFailureDir,
+			buildEvidence({
+				kind: "boot-failure",
+				name: `e2e boot: ${scenarioName}`,
+				status: "failed",
+				scenario: scenarioRecord(scratch, scenarioName),
+				lifecycle: { state: "boot-failed", port: portOf(baseUrl), scratchName: scratchName(scratch) },
+				files: { screenshots: [], ...(copiedLog && { serverLog: "server.log" }) },
+				notes: [`error: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`],
+			}),
+		);
 		await stop();
 		throw error;
 	}
-	return { baseUrl, dataDir: path.join(scratch, "data"), scratch, chromePath, browser, stop };
+	return { baseUrl, scenario: scenarioName, dataDir: path.join(scratch, "data"), scratch, chromePath, browser, stop };
 }
 
 /**
@@ -151,8 +172,8 @@ export type PageWatch = {
 	page: Page;
 	problems: string[];
 	assertClean: () => void;
-	/** Every console error/pageerror text and every >=400 same-origin response (status + path), expected or not. */
-	evidence: { console: string[]; failedResponses: string[] };
+	/** Console errors, uncaught page errors and every >=400 same-origin response (status + path), expected or not. */
+	evidence: { console: string[]; httpErrors: string[]; jsErrors: string[] };
 	/** Same-origin requests started and not yet finished or failed (method + path only). */
 	pendingRequests: () => string[];
 };
@@ -164,15 +185,16 @@ function slug(name: string): string {
 }
 
 /**
- * Write failure evidence to artifacts/ui/e2e/<run-id>/<test-name>/. Never throws: the original test error stays the reported one.
- * Captures no request bodies, cookies or storage.
+ * Write failure evidence (standard evidence.json plus screenshot, a11y snapshot, server.log) to artifacts/ui/e2e/<run-id>/<test-name>/.
+ * Never throws: the original test error stays the reported one. Captures no request bodies, cookies or storage.
  */
-export async function captureEvidence(watch: PageWatch, testName: string, error: unknown, scratch?: string): Promise<string | null> {
+export async function captureEvidence(ctx: E2EContext, watch: PageWatch, testName: string, error: unknown, startedAt: string): Promise<string | null> {
 	const dir = path.join(ROOT, "artifacts", "ui", "e2e", RUN_ID, slug(testName));
 	try {
 		fs.mkdirSync(dir, { recursive: true });
-		if (scratch) copyServerEvidence(scratch, dir);
+		const copiedLog = copyServerEvidence(ctx.scratch, dir);
 		const { page } = watch;
+		const files: { screenshots: string[]; a11ySnapshot?: string; serverLog?: string } = { screenshots: [], ...(copiedLog && { serverLog: "server.log" }) };
 		const step = async (fn: () => Promise<void>) => {
 			try {
 				await fn();
@@ -180,26 +202,42 @@ export async function captureEvidence(watch: PageWatch, testName: string, error:
 				fs.appendFileSync(path.join(dir, "capture-errors.txt"), `${String(error)}\n`);
 			}
 		};
-		await step(async () => {
-			const viewport = page.viewport();
-			fs.writeFileSync(
-				path.join(dir, "evidence.json"),
-				JSON.stringify(
-					{ test: testName, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error), url: page.url(), viewport, problems: watch.problems, ...watch.evidence, pendingRequests: watch.pendingRequests() },
-					null,
-					2,
-				),
-			);
-		});
 		// A hung page must not turn the original failure into a suite timeout.
 		const capture = (what: string, fn: () => Promise<void>) =>
 			step(() => Promise.race([fn(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} timed out after ${CAPTURE_TIMEOUT_MS}ms`)), CAPTURE_TIMEOUT_MS).unref())]));
 		await capture("screenshot", async () => {
 			await page.screenshot({ path: path.join(dir, "screenshot.png"), fullPage: true });
+			files.screenshots.push("screenshot.png");
 		});
 		await capture("a11y snapshot", async () => {
 			const snapshot = await page.accessibility.snapshot({ interestingOnly: false });
 			fs.writeFileSync(path.join(dir, "a11y-snapshot.json"), JSON.stringify(snapshot, null, 2));
+			files.a11ySnapshot = "a11y-snapshot.json";
+		});
+		const viewport = page.viewport();
+		await step(async () => {
+			writeEvidence(
+				dir,
+				buildEvidence({
+					kind: "e2e-test",
+					name: testName,
+					status: "failed",
+					startedAt,
+					scenario: scenarioRecord(ctx.scratch, ctx.scenario),
+					viewport: viewport && { width: viewport.width, height: viewport.height },
+					lifecycle: { state: "ready", port: portOf(ctx.baseUrl), scratchName: scratchName(ctx.scratch) },
+					files,
+					console: watch.evidence.console,
+					httpErrors: watch.evidence.httpErrors,
+					jsErrors: watch.evidence.jsErrors,
+					notes: [
+						`error: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+						`url: ${page.url()}`,
+						...watch.problems.map((p) => `problem: ${p}`),
+						...watch.pendingRequests().map((r) => `pending: ${r}`),
+					],
+				}),
+			);
 		});
 		return dir;
 	} catch {
@@ -214,11 +252,12 @@ export async function withEvidence(
 	fn: (page: Page, watch: PageWatch) => Promise<void>,
 ): Promise<void> {
 	const watch = await openWatchedPage(ctx);
+	const startedAt = new Date().toISOString();
 	try {
 		await fn(watch.page, watch);
 		watch.assertClean();
 	} catch (error) {
-		const dir = await captureEvidence(watch, testName, error, ctx.scratch);
+		const dir = await captureEvidence(ctx, watch, testName, error, startedAt);
 		if (dir) console.error(`[e2e] failure evidence: ${dir}`);
 		throw error;
 	} finally {
@@ -230,11 +269,11 @@ export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
 	const page = await ctx.browser.newPage();
 	await page.setViewport({ width: 1280, height: 900 });
 	const problems: string[] = [];
-	const evidence = { console: [] as string[], failedResponses: [] as string[] };
+	const evidence = { console: [] as string[], httpErrors: [] as string[], jsErrors: [] as string[] };
 	const origin = new URL(ctx.baseUrl).origin;
 	page.on("pageerror", (err) => {
 		const text = err instanceof Error ? err.message : String(err);
-		evidence.console.push(`uncaught: ${text}`);
+		evidence.jsErrors.push(text);
 		problems.push(`uncaught: ${text}`);
 	});
 	page.on("console", (msg) => {
@@ -261,7 +300,7 @@ export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
 	page.on("response", (res) => {
 		const url = new URL(res.url());
 		if (url.origin !== origin || res.status() < 400) return;
-		evidence.failedResponses.push(`${res.status()} ${url.pathname}`);
+		evidence.httpErrors.push(`${res.status()} ${url.pathname}`);
 		if (EXPECTED_HTTP_FAILURES.some((e) => e.status === res.status() && e.pathname === url.pathname)) return;
 		problems.push(`HTTP ${res.status()}: ${url.pathname}`);
 	});
