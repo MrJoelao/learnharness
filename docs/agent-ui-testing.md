@@ -1,32 +1,35 @@
 # Agent UI testing
 
-Single source for checking a UI change in a real browser on an isolated LearnHarness instance. The skills `ui-review` and `run` point here.
+Single entry point for checking a UI change in a real browser on an isolated LearnHarness instance. The skills `ui-review` and `run` point to the [Agent procedure](#agent-procedure) below. T3 Code actions for the same steps are in `t3.json` (Setup, Doctor, Preview empty/demo/streaming AI, UI tests, Accessibility, Visual regression, Verify).
 
 ## Prerequisites (fresh clone)
 
-- Node 26 (`engines.node` in `package.json`; `ui:doctor` reports a mismatch).
-- `npm ci`
-- `npm run plugins:setup`
-- `npm run ui:doctor`: read-only check of Node, `node_modules`, plugins, Chrome and the local `agent-browser`. Exit 1 when a required check fails.
-- Optional: `npm run ui:browser:setup`. It reuses a detected Chrome and prints the `AGENT_BROWSER_EXECUTABLE_PATH` export. If no Chrome is found it runs `agent-browser install`, which downloads a browser into `~/.agent-browser`.
-- Linux only, when Chrome cannot start its sandbox (restricted unprivileged user namespaces): `export AGENT_BROWSER_ARGS=--no-sandbox`. `ui:check` already passes `--no-sandbox` on Linux.
+- Node 26 (`engines.node`; `ui:doctor` reports a mismatch), then `npm ci` and `npm run plugins:setup`.
+- `npm run ui:browser:setup`: finds Chrome (system install, else the project cache `.cache/ui-browser`) or downloads Chrome for Testing there. `ui:doctor`, `ui:check`, `agent-browser` and `test:e2e` all resolve it the same way; no manual export is needed. `CHROME_PATH` overrides it.
+- `npm run ui:doctor`: read-only check of Node, `node_modules`, plugins, Chrome, agent-browser and the instance lock. Exit 1 when a required check fails.
+- Linux, when Chrome cannot start its sandbox: `AGENT_BROWSER_ARGS=--no-sandbox` (the launcher already passes `--no-sandbox` where needed).
 
-## Scenarios
+Platforms: Linux is verified; macOS and Linux arm64 are pending CI. See [`platform-support.md`](platform-support.md).
 
-`npm run ui:dev -- --scenario <name>` (or `node scripts/ui/cli.mjs dev|start --scenario <name>`) picks the data and, for some, a scripted AI provider. `--profile <name>` is an alias. The scenario name is printed (`SCENARIO=`), added to `--json` as `scenario`, and recorded in `<scratch>/scenario.json`.
+## Agent procedure
 
-| Scenario | Data | Test provider |
-| --- | --- | --- |
-| `empty` (default) | none | no |
-| `demo` | chat "Learning about plants", workspace "Plant study", topic "Plants", two graph nodes and a chain | no |
-| `populated` | 40 chats of 12 messages, 120 graph nodes with chains, 12 topics, 5 workspaces | no |
-| `long-content` | huge messages and code lines, unbroken tokens, very long chat/topic/workspace titles and graph labels (overflow checks) | no |
-| `streaming` | demo data | slow progressive long markdown reply (about 60 tokens/s) |
-| `error` | none | first turn fails with `rate_limit`, the next answers "Recovered after the scripted error." |
+1. Prerequisites: `npm run ui:doctor`; fix required failures first.
+2. Pick a scenario (table below). Default `empty`; use `streaming` or `error` for AI flows, `long-content` or `populated` for layout work.
+3. Start the isolated instance and read the real URL from the JSON, never assume a port:
+   `node scripts/ui/cli.mjs start --scenario <name> --json` (stdout ends with `{"url","port","scratch","pid","scenario",...}`). Keep `scratch`. For a foreground instance use `npm run ui:dev -- --scenario <name>` and wait for `UI ready: <url>`.
+4. Navigate and reproduce, with the first browser available:
+   - T3 browser preview tools: `preview_status`, `preview_open` or `preview_navigate`, `preview_snapshot`. Close tabs you opened.
+   - agent-browser from a terminal: `npm run ui:browser -- open <url>`, `snapshot -i`, `screenshot artifacts/ui/<name>.png`, `close` ([`agent-browser.md`](agent-browser.md)). Use your own `--session`.
+   - Puppeteer for automated tests (`npm run ui:check`, `tests/e2e/`).
+5. Capture initial evidence (screenshot or `ui:check` output) before editing.
+6. Edit the code. `app/`, `components/` and `src/` hot-reload; plugin code does not (`restart <scratch> --plugin DIR`).
+7. Re-run the same steps in the running app and confirm the end state (text present, spinner gone). Run `npm run ui:check -- --url <url> --out <dir> / /activities` for console, network and in-app errors.
+8. Run the relevant tests: the area script from `AGENTS.md`; for UI changes `npm run test:ui:a11y` ([`a11y.md`](a11y.md)) and, for visual changes, `npm run test:ui:visual` ([`visual-regression.md`](visual-regression.md)); `npm run test:e2e` for routing, layout or flow changes. E2E boots its own instance and takes the checkout lock, so stop yours first.
+9. Stop everything you started: `node scripts/ui/cli.mjs stop <scratch>` (or Ctrl-C for `dev`), close browser sessions, then `npm run ui:doctor` must show no lock.
+10. `npm run verify` is the definition of done.
+11. Report: screenshot and report paths, each command with its exit code, and what you could not check. Never claim a check you did not run; without a browser say the UI was not visually verified.
 
-All scenarios use a scratch directory, an empty auth file and no provider keys. Without a test provider, agent turns cannot run. Scenarios with a test provider run turns against `lh-test/scripted` (see `docs/test-provider.md`); `--test-provider-script <file>` replaces their script. The launcher enables the provider only for those scenarios and writes the model slots into the scratch settings, never the real data dir; `LH_ENABLE_TEST_PROVIDER` and `LH_TEST_PROVIDER_SCRIPT` from the parent shell are stripped. `restart` keeps the scenario's env.
-
-Driving a turn over HTTP (new chat, send, read the stream):
+Driving a chat turn over HTTP (scenarios with a test provider; `$URL` from step 3):
 
 ```sh
 C=$(curl -s -X POST $URL/api/chats -H 'content-type: application/json' -d '{"title":"t"}' | jq -r .id)
@@ -37,44 +40,51 @@ curl -s $URL/api/chats/$C            # final record; turnInFlight false when don
 
 Script progress is per chat: each new chat starts the script over.
 
-### Adding a scenario
+## Scenarios
 
-Drop `scripts/ui/scenarios/<name>.mjs` (name = file name; discovery is a readdir, the launcher is not edited). Default export:
+`--scenario <name>` picks the data and, for some, a scripted AI provider. `--profile` is a legacy alias. The name is printed (`SCENARIO=`), added to `--json` as `scenario` and recorded in `<scratch>/scenario.json`.
+
+| Scenario | Data | Test provider |
+| --- | --- | --- |
+| `empty` (default) | none | no |
+| `demo` | chat "Learning about plants", workspace "Plant study", topic "Plants", two graph nodes and a chain | no |
+| `populated` | 40 chats of 12 messages, 120 graph nodes with chains, 12 topics, 5 workspaces | no |
+| `long-content` | huge messages and code lines, unbroken tokens, very long titles and graph labels (overflow checks) | no |
+| `streaming` | demo data | slow progressive long markdown reply (about 60 tokens/s) |
+| `error` | none | first turn fails with `rate_limit`, the next answers "Recovered after the scripted error." |
+
+Every scenario uses a scratch directory, an empty auth file and no provider keys. Scenarios with a test provider run AI turns against `lh-test/scripted` ([`test-provider.md`](test-provider.md)); `--test-provider-script <file>` replaces the script. The provider is enabled only for those scenarios, with model slots written to the scratch settings; `LH_ENABLE_TEST_PROVIDER` and `LH_TEST_PROVIDER_SCRIPT` from the parent shell are stripped. Without a test provider, AI turns cannot run. `restart` keeps the scenario's env. `--sample-modes` adds four example study modes.
+
+Adding a scenario: drop `scripts/ui/scenarios/<name>.mjs` (discovery is a readdir). Default export:
 
 ```ts
 {
   name: string; description: string;
-  seed?(ctx): void | Promise<void>;       // before boot: fill ctx.dataDir (use runSeedScript(file, ctx) with a tsx script in scripts/ui/seeds/ to write through the real stores)
+  seed?(ctx): void | Promise<void>;       // before boot: fill ctx.dataDir (runSeedScript(file, ctx) writes through the real stores)
   env?(ctx): Record<string, string>;      // extra dev-server env (isolation and test-provider vars are refused)
   testProvider?: { script: string | object };  // path (relative to scenarios/) or inline script; enables lh-test
   setup?(ctx): void | Promise<void>;      // after boot
-  teardown?(ctx): void | Promise<void>;   // on stop, server still up, best effort
+  teardown?(ctx): void | Promise<void>;   // on stop, best effort
 }
 // ctx = { name, scratch, dataDir, env, log, baseUrl?, api? }; api = { get, post, put, del } limited to same-origin /api/*
 ```
 
-The hook names and ctx fields follow the plugin harness scenarios (`setup`, `teardown`, `ctx.api`, `ctx.baseUrl`, `ctx.scratch`, `ctx.dataDir`). Modules are validated when loaded; `tests/ui-scenarios.test.ts` covers the shipped list.
+Hooks and ctx follow the plugin harness scenarios. `tests/ui-scenarios.test.ts` covers the shipped list.
 
-`--sample-modes` (on `dev` and `start`) adds four example study modes. Use it for Activities or plugin-view work.
+## Evidence and checks
 
-## The loop
+All evidence is one `evidence.json` per directory (schema v1, [`qa-kit.md`](qa-kit.md)), with strings redacted of secrets and the home dir.
 
-1. Doctor: `npm run ui:doctor`.
-2. Start the instance in the foreground: `npm run ui:dev -- --scenario demo`. Wait for the line `UI ready: http://localhost:PORT`. Keep this process running.
-3. Choose the browser:
-   - If the T3 Code preview tools are available in the session, open the printed URL: `preview_status`, then `preview_open` (or `preview_navigate`), then `preview_snapshot`.
-   - Otherwise use the local CLI: `npx --no-install agent-browser --session <name>`. Use a session name unique to this worktree or thread, for example `lh-<worktree>`. Run `agent-browser skills get core` first. For UX audits, also run `agent-browser skills get dogfood`.
-4. Reproduce the bug or the new state. Take screenshots and read them.
-5. Fix the code. App code under `app/`, `components/` and `src/` hot-reloads. Plugin code does not: stop and start the instance again after editing `plugins/` or `examples/plugins/`.
-6. Re-check the same steps. Confirm the end state (text present, spinner gone), not a loading frame.
-7. While the instance is still up, run the headless route check: `npm run ui:check -- --url http://localhost:PORT --out "$OUT" / /activities`. It writes `artifacts/ui/<timestamp>-<id>/` (git-ignored) unless `--out` is given, with the screenshots and one `<route>/evidence.json` per route, and exits 1 on any recorded error outside the known noise. Add `--steps <file>` to drive an interaction first, or `--ignore REGEX` for known noise.
-8. Stop your instance with Ctrl-C in its terminal. This stops only that instance.
-9. Run the remaining checks:
-   - `npm run test:ui:a11y`: axe-core regression gate in light and dark theme; fails only on violations not in `tests/e2e/a11y-baseline.json`. Read `artifacts/ui/a11y/<run-id>/summary.md` first; standard evidence at `evidence.json` (`axe.newViolations`), full data in `axe.json`. Baseline update and the list of pre-existing issues: [`a11y.md`](a11y.md).
-   - `npm run test:e2e` only after stopping your instance: e2e boots through the same launcher and takes the per-checkout lock, so a running `ui:dev` makes it fail at once with the lock message. It needs Chrome; set `CHROME_PATH` if it is not found. The first run compiles, so use a long timeout. E2E failure evidence goes to `artifacts/ui/e2e/<run-id>/<test>/` (`evidence.json`, screenshot, a11y snapshot, `server.log`, `scenario.json`); a failed boot writes `artifacts/ui/e2e/<run-id>/boot-failure-<scenario>/`. It is not part of `verify`.
-   - `npm run verify`: the definition of done for the code change.
+| Check | Command | Evidence |
+| --- | --- | --- |
+| Route check | `npm run ui:check` | `artifacts/ui/<timestamp>-<id>/<route>/` (kind `ui-check`) |
+| Accessibility | `npm run test:ui:a11y` | `artifacts/ui/a11y/<run-id>/summary.md`; fails only on violations not in `tests/e2e/a11y-baseline.json` |
+| Visual (opt-in) | `npm run test:ui:visual` | `artifacts/ui/visual/<run-id>/` |
+| Layout (in e2e) | `npm run test:e2e` | `artifacts/ui/e2e/<run-id>/layout/`; pre-existing findings in [`known-ui-issues.md`](known-ui-issues.md) |
+| E2E failures | `npm run test:e2e` | `artifacts/ui/e2e/<run-id>/<test>/` (`evidence.json`, screenshot, a11y snapshot, `server.log`, `scenario.json`); boot failures in `boot-failure-<scenario>/` |
+| Launcher failures | `cli.mjs start` | `artifacts/ui/launcher/<timestamp>/` |
 
-Keep `--steps` modules in the scratch directory or `$OUT`, not in the repo, so they are never committed. Routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; do not use it to target an instance you did not start.
+`test:e2e` needs Chrome, compiles on first run (use a long timeout) and is not part of `verify`. Keep `--steps` modules for `ui:check` outside the repo; routes must be same-origin as `--url`. `--allow-unregistered` skips the lock check; never use it to target an instance you did not start.
 
 ## Loading external plugin bundles
 
@@ -99,51 +109,25 @@ Security: plugins are trusted local code, not a sandbox. The scratch dir isolate
 
 ## Stable contract for other tools
 
-The plugin harness and other external consumers import `scripts/ui/qa-kit.mjs` and read the evidence schema; see [`docs/qa-kit.md`](qa-kit.md).
-
-Optional screenshot regression (`npm run test:ui:visual`): [`docs/visual-regression.md`](visual-regression.md).
+The plugin harness and other external consumers import `scripts/ui/qa-kit.mjs` and read the evidence schema; see [`qa-kit.md`](qa-kit.md) (exports, CLI and `--json` contract, lock record, migration table). The harness should reuse the host launcher, lock, scenarios and evidence instead of keeping its own.
 
 ## Safety rules
 
 - Loopback only (`localhost`, `127.0.0.1`, `[::1]`). `target-guard.mjs` refuses other hosts and any port other than the instance recorded in the lock.
 - Never use a personal Chrome profile, cookies or logins, and never auto-connect to a running browser. Use a fresh browser session.
-- Ports 3000–3004 are reserved for the user's standing instances. The helper starts at 3105.
-- Never kill processes you did not start. Do not `pkill next` and do not kill by port. Stop with Ctrl-C or `node scripts/ui/cli.mjs stop SCRATCH`; `stop` refuses a scratch that this checkout's lock does not record, and cleans up one whose server already died.
-- Plugin code has no hot reload: restart after plugin edits (`restart SCRATCH --plugin DIR` keeps the data).
-- Wait on ready conditions (a visible element, a text, an end state), not fixed sleeps.
-- `/api/events` is a persistent SSE stream. A browser that waits for zero open connections never sees the page go idle; wait for a ready element instead.
-- Use synthetic data only. Never import real chats, notes or keys into an instance.
+- Ports 3000-3004 are reserved for the user's standing instances. The helper starts at 3105.
+- Never kill processes you did not start. Do not `pkill next` and do not kill by port. `stop` refuses a scratch that this checkout's lock does not record, and cleans up one whose server already died.
+- Wait on ready conditions (a visible element, a text, an end state), not fixed sleeps. `/api/events` is a persistent SSE stream, so waiting for zero open connections never finishes.
+- Use synthetic data only. Never import real chats, notes or keys.
 
-## Parallel use
+## Parallel use and lifecycle
 
-- One instance per checkout. A second `ui:dev` in the same checkout is refused by the lock.
-- The lock (`lh-ui-instance.json` in the git dir) is a v2 record: `token`, `createdAt`, `pid`/`owner` (pid plus its process start id, so a reused pid does not keep a dead lock alive or get signalled), `state` (`booting`, `ready`, `restarting`, `stopping`), `scratch`, `port`. Acquire and stale takeover run under a `mkdir` mutex (`<lock>.d`); updates are write-temp-then-rename. An unparseable lock is never treated as free. `ui:doctor` shows state, token prefix and owner liveness.
+- One instance per checkout; a second `ui:dev` is refused by the lock. Separate git worktrees get separate ports. Give each browser session its own `--session` name.
+- The lock (`lh-ui-instance.json` in the git dir) is a v2 record: `token`, `createdAt`, `pid`/`owner` (pid plus process start id, so a reused pid is not mistaken for a live owner), `state` (`booting`, `ready`, `restarting`, `stopping`), `scratch`, `port`. Acquire and stale takeover run under a `mkdir` mutex; updates are write-temp-then-rename; an unparseable lock is never treated as free. `ui:doctor` shows state, token prefix and owner liveness.
 - `stop` is refused (exit 2) while another live process holds the lock in `booting` or `restarting`; `stop SCRATCH --force` overrides.
-- Every scratch gets an `lh-owner.json` marker. On start, scratches of this checkout whose creator and server are dead (for example a launcher killed with SIGKILL) are swept; other checkouts, live owners and restarted (`kept`) scratches are never touched. A kept scratch can still be stopped after another `start` replaced the lock.
-- Separate git worktrees get separate ports, so they can run side by side.
-- Give each browser session its own `--session` name.
+- Every scratch has an `lh-owner.json` marker. On start, scratches of this checkout whose creator and server are dead are swept; other checkouts, live owners and `kept` (restarted) scratches are never touched.
 
-## T3 Code setup
+## T3 Code and Electron
 
-- Settings → Browser → Agent browser access: enable it and use a fresh session. Do not import personal cookies or sign-ins.
-- The `t3.json` actions at the repo root (Setup, Start isolated UI, UI smoke tests, UI accessibility, Verify) appear in the T3 scripts menu. Import them in T3 so they are recognised.
-
-## Web preview vs Electron
-
-- The web preview runs the Next dev server in a browser. Use it for almost all UI work.
-- The Electron app is needed only for changes under `electron/` (see `docs/electron-security.md`). Attach it to an isolated instance with `LH_DEV_URL`; see `.claude/skills/run/SKILL.md`.
-
-## Platforms
-
-- Linux: verified.
-- macOS and Windows: not tested. The launcher is Node-first. Native Windows is not verified.
-
-## Evidence in reports
-
-Attach or cite (all evidence is `evidence.json`, schema in `docs/qa-kit.md`; strings are redacted of secrets and the home dir):
-
-- screenshot paths (under `artifacts/ui/` or the scratch directory);
-- the a11y report path;
-- each command run, with its exit code.
-
-Never claim a check you did not run. If the browser tools were unavailable, say the UI was not visually verified.
+- T3 Code: Settings, Browser, Agent browser access: enable it and use a fresh session; do not import personal cookies. Import `t3.json` so its actions appear in the scripts menu.
+- The web preview covers almost all UI work. Electron is needed only for changes under `electron/` (see `docs/electron-security.md`); attach it to an isolated instance with `LH_DEV_URL` as described in `.claude/skills/run/SKILL.md`.

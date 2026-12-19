@@ -60,7 +60,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Graph, topics, chains, layout | `npm run test:graph` |
 
 - `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
-- To see a UI change in the running app, use the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)) and the project skill in `.claude/skills/run/` for starting and stopping instances. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+- To see a UI change in the running app, follow the "Agent procedure" in [`docs/agent-ui-testing.md`](docs/agent-ui-testing.md): scenarios (`empty`, `demo`, `populated`, `long-content`, `streaming`, `error`), browsers, evidence and cleanup. The `ui-review` skill (`.claude/skills/ui-review/`, `.agents/skills/ui-review/`) points to it; `.claude/skills/run/SKILL.md` is the launcher reference. Never run against the user's real data or profile.
 
 ## Test runner guards
 

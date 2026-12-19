@@ -9,7 +9,7 @@ Tests prove contracts; they do not prove the screen works. After a UI change, st
 
 Paths below are relative to the repo root. The instance lifecycle lives in `scripts/ui/` (`cli.mjs`); the browser driver is `scripts/ui/check.mjs` (`npm run ui:check`).
 
-For the full UI-QA workflow (scenarios, browser choice, a11y and E2E evidence), use the `ui-review` skill and `docs/agent-ui-testing.md`. This skill covers starting and stopping instances.
+The full procedure (prerequisites, scenarios, browser choice, evidence, tests, cleanup, report) is the "Agent procedure" in `docs/agent-ui-testing.md`; the `ui-review` skill points there. This skill is the reference for the launcher and `ui:check`.
 
 ## Rules
 
@@ -31,7 +31,7 @@ npm run plugins:setup     # fresh checkout, or after plugin API/lockfile changes
 ## Start
 
 ```sh
-node scripts/ui/cli.mjs start                 # empty scenario, detached; --scenario demo|populated|long-content|streaming|error (--profile is an alias)
+node scripts/ui/cli.mjs start --json          # empty scenario, detached; --scenario empty|demo|populated|long-content|streaming|error (--profile is a legacy alias); --json prints the real URL
 node scripts/ui/cli.mjs start --sample-modes  # + four example study modes
 node scripts/ui/cli.mjs start --port 3110     # fixed port
 ```
@@ -68,7 +68,7 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 
 ## Drive and inspect
 
-`npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For `agent-browser` (local devDependency, `node_modules/.bin/agent-browser`), run `npm run ui:browser:setup` to get the `AGENT_BROWSER_EXECUTABLE_PATH` to export (when it downloads a browser it also prints the `CHROME_PATH` line for `ui:check`, `ui:doctor` and `test:e2e`), and always pass your own `--session NAME`.
+`npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For agent-browser use `npm run ui:browser -- open <url>` (pinned local binary, guarded to the QA instance; see `docs/agent-browser.md`). `npm run ui:browser:setup` finds or downloads Chrome into `.cache/ui-browser`, which every tool picks up without exports.
 
 Use `ui:check` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 
@@ -113,7 +113,7 @@ It sends SIGTERM to the server's process group (npm, next, next-server), escalat
 
 ## Models and credentials
 
-No key is needed to open the UI, navigate, open Settings, browse Activities or exercise purely client-side behavior. The scratch profile has no keys, connections or Strong/Cheap/Vision models, so agent turns (teaching, practice, extraction, research, widget builds) cannot run. Do not add real keys to make them run. Without credentials you can verify layout, navigation, dialogs, empty/zero-key states, client-side validation, and anything served from local data. You cannot verify model output, streaming turns, or provider/subscription sign-in. Say so explicitly in your report instead of claiming it works; cover model-driven paths with the fake-transport tests (`npm test`).
+The scratch profile has no keys. Use a scenario with a test provider (`streaming`, `error`; `docs/test-provider.md`) to run AI turns against a scripted model, and the HTTP recipe in `docs/agent-ui-testing.md`. Never add real keys. Real model output and provider sign-in cannot be verified here; say so in the report.
 
 ## Desktop (Electron)
 

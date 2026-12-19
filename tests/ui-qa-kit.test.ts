@@ -12,6 +12,7 @@ const FUNCTIONS = [
 	"loadScenario", "loadAllScenarios", "scenarioNames", "isolatedEnv", "resolveChrome", "findChrome", "needsNoSandbox",
 	"runAgentBrowser", "closeAgentBrowserSession", "checkBrowserArgs", "sessionName", "buildAgentEnv",
 	"assertAllowedTarget", "assertLoopbackUrl", "assertQaInstance", "collectPageIssues", "findInAppErrors", "describeInAppError", "runAxe", "writeEvidence", "redact", "captureStable", "prepareStablePage", "compareToBaseline", "visualFailed", "visualEvidence", "platformKey", "baselineStem",
+	"runLayoutChecks", "findHorizontalOverflow", "findClippedText", "findOverlappingControls", "findUnreachableControls", "layoutKey",
 ] as const;
 
 test("qa-kit exports the documented surface", () => {
@@ -20,6 +21,7 @@ test("qa-kit exports the documented surface", () => {
 	for (const name of FUNCTIONS) assert.equal(typeof (kit as Record<string, unknown>)[name], "function", name);
 	assert.equal(typeof kit.DEFAULT_SCENARIO, "string");
 	assert.equal(typeof kit.IN_APP_ERROR_TEXT, "string");
+	assert.ok(Array.isArray(kit.LAYOUT_KINDS) && kit.LAYOUT_KINDS.length > 0);
 	assert.ok(kit.AMBIENT_SECRET_ENV instanceof RegExp);
 	assert.ok(Array.isArray(kit.KNOWN_NOISE) && kit.KNOWN_NOISE.every((re: unknown) => re instanceof RegExp));
 });
