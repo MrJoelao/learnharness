@@ -49,6 +49,7 @@
 		"ui:dev": "node scripts/ui/cli.mjs dev",
 		"ui:check": "node scripts/ui/check.mjs",
 		"ui:doctor": "node scripts/ui/doctor.mjs",
+		"ui:browser": "node scripts/ui/agent-browser.mjs",
 		"ui:browser:setup": "node scripts/ui/browser-setup.mjs",
 		"verify": "node scripts/verify.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",

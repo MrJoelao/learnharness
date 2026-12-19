@@ -39,3 +39,6 @@ xai-credentials.json*
 # UI testing: screenshots/reports from `npm run ui:check`, agent-browser local state
 artifacts/
 .agent-browser/
+
+# UI testing: project-local browser download (npm run ui:browser:setup) and agent-browser config
+.cache/
