@@ -77,10 +77,10 @@ export function assertMayUpdateBaseline(env) {
 
 const line = (e) => `${e.surface} [${e.theme}] ${e.rule} (${e.impact}) ${e.target}`;
 
-export function renderSummary({ runId, scans, failed, diff, baselineCount, updated, focusResults }) {
+export function renderSummary({ runId, scans, failed, diff, baselineCount, updated, focusResults, notScannedCount = 0 }) {
 	const out = [`# a11y run ${runId}`, ""];
 	out.push(`Result: ${diff.added.length === 0 && failed.length === 0 ? "PASS" : "FAIL"}`);
-	out.push(`- new violations (fail the run): ${diff.added.length}`, `- fixed since baseline (info): ${diff.fixed.length}`, `- known (in baseline): ${diff.unchanged}`, `- baseline entries: ${baselineCount}${updated ? " (rewritten by this run)" : ""}`, "");
+	out.push(`- new violations (fail the run): ${diff.added.length}`, `- fixed since baseline (info): ${diff.fixed.length}`, `- known (in baseline): ${diff.unchanged}`, ...(notScannedCount ? [`- not scanned (errored scans, baseline entries not compared): ${notScannedCount}`] : []), `- baseline entries: ${baselineCount}${updated ? " (rewritten by this run)" : ""}`, "");
 	out.push("## New violations", "", ...(diff.added.length ? diff.added.map((e) => `- ${line(e)}`) : ["none"]), "");
 	out.push("## Fixed (remove with npm run test:ui:a11y:update-baseline)", "", ...(diff.fixed.length ? diff.fixed.map((e) => `- ${line(e)}`) : ["none"]), "");
 	out.push("## Scans", "", ...scans.map((s) => `- ${s.surface} [${s.theme}]: ${s.violations.length} nodes, ${s.incompleteCount} incomplete, ${s.passesCount} passes`), "");

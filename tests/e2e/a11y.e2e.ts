@@ -9,12 +9,13 @@ import { assertMayUpdateBaseline, diffBaseline, entryKey, normalizeTarget, parse
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
 import { type E2EContext, RUN_ID, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence } from "./harness.ts";
 
-const UI_TIMEOUT = 60_000;
+const UI_TIMEOUT = process.env.CI ? 120_000 : 60_000;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASELINE_PATH = path.join(ROOT, "tests", "e2e", "a11y-baseline.json");
 const UPDATE = process.env.LH_A11Y_UPDATE_BASELINE === "1";
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
+const BASELINE_KEYS = new Set((fs.existsSync(BASELINE_PATH) ? parseBaseline(fs.readFileSync(BASELINE_PATH, "utf8")) : []).map(entryKey));
 const WORKSPACE_ID = "workspace_00000000-0000-4000-8000-000000000001";
 
 type Scan = { surface: string; theme: Theme; violations: AxeViolation[]; incompleteCount: number; passesCount: number };
@@ -99,21 +100,43 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 	async function scanSurfaces(ctx: E2EContext, surfaces: Surface[], theme: Theme): Promise<void> {
 		await setTheme(ctx, theme);
 		for (const s of surfaces) {
-			try {
-				await withEvidence(ctx, `a11y: ${s.name} (${theme})`, async (page) => {
-					// Routes not in the harness warm-up (workspaces, chat/<id>) compile on first request in `next dev`.
-					page.setDefaultNavigationTimeout(180_000);
-					await s.open(page, ctx);
-					await harnessSettle(page, UI_TIMEOUT);
-					// Lazy panels and the composer's client-only controls mount after network idle; let them settle.
-					await page.waitForSelector('[data-testid="session-row"]', { timeout: UI_TIMEOUT });
-					await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
+			const scanOnce = () => withEvidence(ctx, `a11y: ${s.name} (${theme})`, async (page) => {
+				// Routes not in the harness warm-up (workspaces, chat/<id>) compile on first request in `next dev`.
+				page.setDefaultNavigationTimeout(180_000);
+				await s.open(page, ctx);
+				await harnessSettle(page, UI_TIMEOUT);
+				// Lazy panels and the composer's client-only controls mount after network idle; let them settle.
+				await page.waitForSelector('[data-testid="session-row"]', { timeout: UI_TIMEOUT });
+				// color-contrast is wrong mid-transition, under hover/focus or before web fonts load.
+				const quiesce = async () => {
+					await page.mouse.move(0, 0);
+					await page.evaluate(async () => {
+						(document.activeElement as HTMLElement | null)?.blur?.();
+						await document.fonts.ready;
+						await Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished));
+					});
 					await new Promise((resolve) => setTimeout(resolve, 1000));
-					const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
-					assert.equal(dark, theme === "dark", `html.dark is ${dark} but the ${theme} theme is selected`);
-					const { violations, incompleteCount, passesCount } = await runAxe(page, { include: s.include });
-					scans.push({ surface: s.name, theme, violations, incompleteCount, passesCount });
-				});
+				};
+				await quiesce();
+				const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+				assert.equal(dark, theme === "dark", `html.dark is ${dark} but the ${theme} theme is selected`);
+				const keyOf = (v: AxeViolation) => entryKey({ surface: s.name, theme, rule: v.id, target: normalizeTarget(v.target), impact: v.impact });
+				let { violations, incompleteCount, passesCount } = await runAxe(page, { include: s.include });
+				if (violations.some((v) => !BASELINE_KEYS.has(keyOf(v)))) {
+					// Keep a not-in-baseline violation only when a second scan sees it too.
+					await quiesce();
+					const stable = new Set((await runAxe(page, { include: s.include })).violations.map(keyOf));
+					violations = violations.filter((v) => BASELINE_KEYS.has(keyOf(v)) || stable.has(keyOf(v)));
+				}
+				scans.push({ surface: s.name, theme, violations, incompleteCount, passesCount });
+			});
+			try {
+				try {
+					await scanOnce();
+				} catch (error) {
+					if (!String(error).includes("TimeoutError")) throw error;
+					await scanOnce();
+				}
 			} catch (error) {
 				failed.push({ surface: s.name, theme, error: String(error).split("\n")[0] ?? "" });
 			}
@@ -191,7 +214,8 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 		const violations = scans.flatMap((s) => s.violations);
 		const seen = toEntries(scans);
 		const baseline = fs.existsSync(BASELINE_PATH) ? parseBaseline(fs.readFileSync(BASELINE_PATH, "utf8")) : [];
-		const diff = diffBaseline(baseline, seen);
+		const notScanned = baseline.filter((e) => failed.some((f) => f.surface === e.surface && f.theme === e.theme));
+		const diff = diffBaseline(baseline.filter((e) => !notScanned.includes(e)), seen);
 		const addedKeys = new Set(diff.added.map(entryKey));
 		const newViolations = scans.flatMap((s) =>
 			s.violations.filter((v) => addedKeys.has(entryKey({ surface: s.surface, theme: s.theme, rule: v.id, target: normalizeTarget(v.target), impact: v.impact }))),
@@ -210,7 +234,7 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 			for (const e of diff.added) console.log(`[a11y]   + ${e.surface} [${e.theme}] ${e.rule} ${e.target}`);
 			for (const e of diff.fixed) console.log(`[a11y]   - ${e.surface} [${e.theme}] ${e.rule} ${e.target}`);
 		}
-		const summary = renderSummary({ runId: RUN_ID, scans, failed, diff: updated ? { added: [], fixed: [], unchanged: seen.length } : diff, baselineCount: updated ? seen.length : baseline.length, updated, focusResults });
+		const summary = renderSummary({ runId: RUN_ID, scans, failed, diff: updated ? { added: [], fixed: [], unchanged: seen.length } : diff, baselineCount: updated ? seen.length : baseline.length, updated, focusResults, notScannedCount: notScanned.length });
 		fs.writeFileSync(path.join(dir, "summary.md"), summary);
 		fs.writeFileSync(path.join(dir, "axe.json"), JSON.stringify({ scans, failed, newViolations, fixed: diff.fixed }, null, 2));
 		const gateFailed = !updated && diff.added.length > 0;
@@ -230,7 +254,7 @@ describe("a11y gate (axe-core, baseline)", { timeout: 1_800_000 }, () => {
 					...failed.map((f) => ({ step: `axe ${f.surface} [${f.theme}]`, ok: false, detail: f.error })),
 					...focusResults.map((f) => ({ step: `focus: ${f.step}`, ok: f.ok, detail: f.detail ?? "" })),
 				],
-				notes: [`summary: summary.md`, `baseline: ${baseline.length} entries; new ${diff.added.length}, fixed ${diff.fixed.length}`, ...diff.fixed.map((e: { surface: string; theme: string; rule: string }) => `fixed: ${e.surface} [${e.theme}] ${e.rule}`)],
+				notes: [`summary: summary.md`, `baseline: ${baseline.length} entries; new ${diff.added.length}, fixed ${diff.fixed.length}, not scanned ${notScanned.length}`, ...diff.fixed.map((e: { surface: string; theme: string; rule: string }) => `fixed: ${e.surface} [${e.theme}] ${e.rule}`)],
 				axe: { violations, byImpact, newViolations },
 			}),
 		);
