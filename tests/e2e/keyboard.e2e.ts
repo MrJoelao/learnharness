@@ -110,12 +110,9 @@ describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }
 		await withEvidence(ctx, "keyboard: chat page", async (page) => {
 			await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: scaled(120_000) });
 			await page.waitForSelector('[data-testid="user-message"]', { timeout: UI_TIMEOUT });
-			await page.waitForSelector(COMPOSER, { timeout: UI_TIMEOUT });
 			await settle(page);
 			await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 			await page.keyboard.press("Tab");
-			// Slow runners apply the focus move a frame later: wait briefly, then assert with a clear message.
-			await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "textbox", { timeout: scaled(5_000) }).catch(() => undefined);
 			assert.equal((await active(page)).role, "textbox", "Tab from neutral focus did not enter the composer");
 			await page.keyboard.press("Escape");
 
