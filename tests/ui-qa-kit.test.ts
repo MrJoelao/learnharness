@@ -11,7 +11,7 @@ const FUNCTIONS = [
 	"startInstance", "restartInstance", "stopInstance", "readLock", "lockPath", "releaseLock", "isPidAlive", "isLockOwnerAlive", "sweepStaleScratches",
 	"loadScenario", "loadAllScenarios", "scenarioNames", "isolatedEnv", "resolveChrome", "findChrome", "needsNoSandbox",
 	"runAgentBrowser", "closeAgentBrowserSession", "checkBrowserArgs", "sessionName", "buildAgentEnv",
-	"assertAllowedTarget", "assertLoopbackUrl", "assertQaInstance", "collectPageIssues", "findInAppErrors", "describeInAppError", "runAxe", "writeEvidence", "redact",
+	"assertAllowedTarget", "assertLoopbackUrl", "assertQaInstance", "collectPageIssues", "findInAppErrors", "describeInAppError", "runAxe", "writeEvidence", "redact", "captureStable", "prepareStablePage", "compareToBaseline", "visualFailed", "visualEvidence", "platformKey", "baselineStem",
 ] as const;
 
 test("qa-kit exports the documented surface", () => {
