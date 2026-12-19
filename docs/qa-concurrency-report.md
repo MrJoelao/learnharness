@@ -49,3 +49,10 @@ Followed the agent procedure in `docs/agent-ui-testing.md` with the `streaming` 
 ## Pending
 
 Agent verification with Codex and Antigravity has not been run yet.
+
+## Review follow-up: restart of a foreground instance, lock updates, identity, hooks
+
+- Foreground `ui:dev` plus `restart` from another shell (reproduced): the monitor watched the first server pid, saw it die during the restart, deleted the scratch and exited 1; the restart then failed with `server exited before ready`. The monitor now follows the lock (`foregroundVerdict`), so a restart is invisible to it; `stop` from another shell still ends it. Re-run: restart exit 0, same port, new pid, foreground alive; `stop` exit 0, no leftover process, scratch or lock.
+- `updateLock` read and rewrote the lock outside the mutex (reproduced: 4 processes x 30 updates kept 33 of 120 fields). It now runs inside the mutex, and `stopping` is terminal, so a restart racing a stop errors instead of reviving the instance.
+- Readiness checks the `x-lh-instance` header against the lock token, not just `GET /` returning 200.
+- Scenario teardown runs once per instance from `stopInstance`, with the port saved in that instance's scratch.

@@ -146,11 +146,11 @@ export function readScenarioRecord(scratch) {
 }
 
 /** Run setup/teardown for the scenario recorded in `scratch`. Teardown never throws (returns the error). */
-export async function runScenarioHook(hook, { scratch, baseUrl, log = (message) => console.error(message) }) {
+export async function runScenarioHook(hook, { scratch, baseUrl, log = (message) => console.error(message), scenariosDir = SCENARIOS_DIR }) {
 	const record = readScenarioRecord(scratch);
 	if (!record) return null;
 	try {
-		const scenario = await loadScenario(record.name);
+		const scenario = await loadScenario(record.name, scenariosDir);
 		if (typeof scenario[hook] !== "function") return null;
 		await scenario[hook]({ name: scenario.name, scratch, dataDir: path.join(scratch, "data"), env: record.env, log, baseUrl, api: createApi(baseUrl) });
 		return null;

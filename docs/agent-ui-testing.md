@@ -66,7 +66,7 @@ Adding a scenario: drop `scripts/ui/scenarios/<name>.mjs` (discovery is a readdi
   env?(ctx): Record<string, string>;      // extra dev-server env (isolation and test-provider vars are refused)
   testProvider?: { script: string | object };  // path (relative to scenarios/) or inline script; enables lh-test
   setup?(ctx): void | Promise<void>;      // after boot
-  teardown?(ctx): void | Promise<void>;   // on stop, best effort
+  teardown?(ctx): void | Promise<void>;   // once per instance, when it ends (stop, foreground exit, harness teardown), best effort
 }
 // ctx = { name, scratch, dataDir, env, log, baseUrl?, api? }; api = { get, post, put, del } limited to same-origin /api/*
 ```
@@ -101,10 +101,10 @@ node scripts/ui/cli.mjs restart SCRATCH [--plugin /abs/path ...] [--json]
 - `--open MODE_ID` (repeatable, needs `--plugin`): after readiness, create a workspace with the real `POST /api/workspaces`. The mode id must belong to exactly one requested plugin.
 - `--json`: print one JSON line on stdout when ready (human output is unchanged without it):
   `{"url","port","scratch","pid","plugins":[{"id","status","error"?,"modes":[{"modeId","name"}],"workspaces":[{"modeId","id","url"}]}]}`
-- Readiness: after the server answers, `GET /api/plugins` is polled until every requested plugin is `active`.
+- Readiness: the server counts as up only when `GET /` answers with the `x-lh-instance` header equal to this instance's lock token (passed to the server as `LH_INSTANCE_ID`), so another server on the same port is never mistaken for it. Then `GET /api/plugins` is polled until every requested plugin is `active`.
 - Exit codes: `0` ok, `1` boot failure, `2` usage, `3` invalid bundle or install (before boot), `4` plugin activation error (the host's error text is in the message), `5` plugins not active before the timeout (60s after the server is up).
 - After a failure past boot (4, 5), the instance is stopped and the scratch deleted. A standard evidence record (`evidence.json`, kind `boot-failure`, with the server log tail in `notes`, plus `server.log`) is written to `artifacts/ui/launcher/<timestamp>/` (git-ignored) and printed to stderr.
-- Rebuilt a plugin? There is no hot reload. `restart SCRATCH --plugin DIR` stops only the owned server, keeps the scratch (workspaces, plugin storage), re-validates and re-trusts the bundles (the revision changes after a rebuild) and boots again on the same port. It uses the same lock and ownership checks as `stop`. `--json` lists the plugins' existing workspaces. If the restart fails, the server is stopped and the scratch is kept; fix and run `restart` again, or `stop`. `stop` still deletes the scratch.
+- Rebuilt a plugin? There is no hot reload. `restart SCRATCH --plugin DIR` stops only the owned server, keeps the scratch (workspaces, plugin storage), re-validates and re-trusts the bundles (the revision changes after a rebuild) and boots again on the same port. It uses the same lock and ownership checks as `stop`. A foreground `npm run ui:dev` keeps running through a `restart` from another shell: it follows the lock, not the first server pid, and only cleans up when the lock's holder is gone. `--json` lists the plugins' existing workspaces. If the restart fails, the server is stopped and the scratch is kept; fix and run `restart` again, or `stop`. `stop` still deletes the scratch.
 - Proof: `npm run test:ui:plugin-launcher` (starts with a bundle, opens a workspace, loads it in Chrome, restarts, checks persistence, stops).
 
 Security: plugins are trusted local code, not a sandbox. The scratch dir isolates app data only; a loaded plugin can still reach the filesystem and network like any process of yours. Load only bundles you built or reviewed.
@@ -126,7 +126,8 @@ The plugin harness and other external consumers import `scripts/ui/qa-kit.mjs` a
 
 - One instance per checkout; a second `ui:dev` is refused by the lock. Separate git worktrees get separate ports. Each instance gets its own browser session from the wrapper; never pass `--session`.
 - The lock (`lh-ui-instance.json` in the git dir) is a v2 record: `token`, `createdAt`, `pid`/`owner` (pid plus process start id, so a reused pid is not mistaken for a live owner), `state` (`booting`, `ready`, `restarting`, `stopping`), `scratch`, `port`. Acquire and stale takeover run under a `mkdir` mutex; updates are write-temp-then-rename; an unparseable lock is never treated as free. `ui:doctor` shows state, token prefix and owner liveness.
-- `stop` is refused (exit 2) while another live process holds the lock in `booting` or `restarting`; `stop SCRATCH --force` overrides.
+- `stop` is refused (exit 2) while another live process holds the lock in `booting` or `restarting`; `stop SCRATCH --force` overrides. Once `stop` has marked the lock `stopping`, no other update can change it, so a racing `restart` fails instead of reviving the instance; lock updates are read-modify-write under the same mutex.
+- Scenario `teardown` runs once per instance, from `stopInstance` (so from `stop`, a foreground exit, the harness and failed-boot cleanup), against the port saved in that instance's own scratch (`server.port`). It is skipped when `setup` never completed or the server is already gone (crash, stale sweep). `restart` is not an instance end and does not run it.
 - Every scratch has an `lh-owner.json` marker. On start, scratches of this checkout whose creator and server are dead are swept; other checkouts, live owners and `kept` (restarted) scratches are never touched.
 
 ## T3 Code and Electron

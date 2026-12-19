@@ -5,8 +5,8 @@ import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { findChrome } from "../../scripts/isolated-env.mjs";
 import { needsNoSandbox } from "../../scripts/ui/chrome.mjs";
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
-import { readScenarioRecord, runScenarioHook } from "../../scripts/ui/scenario-registry.mjs";
-import { copyServerEvidence, startInstance, stopInstance, writeFailureReport } from "../../scripts/ui/instance.mjs";
+import { readScenarioRecord } from "../../scripts/ui/scenario-registry.mjs";
+import { copyServerEvidence, setupScenario, startInstance, stopInstance, writeFailureReport } from "../../scripts/ui/instance.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -155,7 +155,6 @@ export async function startContext(scenarioName = "empty", options: { testProvid
 		process.off("SIGINT", onSigint);
 		process.off("SIGTERM", onSigterm);
 		await browser?.close().catch(() => undefined);
-		await runScenarioHook("teardown", { scratch, baseUrl });
 		await stopInstance(scratch);
 	};
 	// A synchronous exit cannot await stopInstance: kill the server group and leave the scratch to the next start's sweeper.
@@ -172,7 +171,7 @@ export async function startContext(scenarioName = "empty", options: { testProvid
 	process.once("SIGTERM", onSigterm);
 
 	try {
-		await runScenarioHook("setup", { scratch, baseUrl });
+		await setupScenario(scratch, baseUrl);
 		browser = await puppeteer.launch({
 			executablePath: chromePath,
 			headless: true,

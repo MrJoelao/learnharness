@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as http from "node:http";
 import test, { after } from "node:test";
 import {
 	acquireLock,
@@ -18,10 +19,15 @@ import {
 	releaseLock,
 	resolveScratch,
 	shouldRestoreNextEnv,
+	foregroundVerdict,
 	stopGroup,
 	stopInstance,
 	sweepStaleScratches,
 	startInstance,
+	teardownScenario,
+	updateLock,
+	waitReady,
+	INSTANCE_HEADER,
 } from "../scripts/ui/instance.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ui-instance-test-"));
@@ -268,4 +274,99 @@ test("acquireLock writes a v2 record with token, owner identity and booting stat
 
 test("startInstance rejects unknown options such as the legacy profile", async () => {
 	await assert.rejects(() => startInstance({ profile: "demo" } as never), /unknown startInstance option.*profile.*scenario/);
+});
+
+const lockRecord = (over: object = {}) => ({ version: 2, token: "t", createdAt: 0, pid: process.pid, owner: { pid: process.pid, start: null }, state: "ready", scratch: "/x/lh-run.a", port: 3105, ...over });
+
+test("concurrent updateLock calls from several processes never lose each other's fields", async () => {
+	const file = path.join(tmp, "race-update.json");
+	fs.writeFileSync(file, JSON.stringify(lockRecord()));
+	const go = Date.now() + 1500;
+	const script = `
+		const { updateLock } = await import(${JSON.stringify(INSTANCE)});
+		while (Date.now() < ${go}) {}
+		for (let i = 0; i < 30; i++) updateLock(${JSON.stringify(file)}, "t", { ["f" + process.pid + "_" + i]: i });`;
+	const children = Array.from({ length: 4 }, () => new Promise<number | null>((resolve) => spawn(process.execPath, ["--input-type=module", "-e", script]).on("close", resolve)));
+	assert.deepEqual(await Promise.all(children), [0, 0, 0, 0]);
+	const fields = Object.keys(readLock(file) as object).filter((k) => /^f\d+_\d+$/.test(k));
+	assert.equal(fields.length, 4 * 30);
+});
+
+test("a stopping lock cannot be moved back by a racing restart, and only stopping itself may be re-applied", () => {
+	const file = path.join(tmp, "stopping.json");
+	fs.writeFileSync(file, JSON.stringify(lockRecord()));
+	updateLock(file, "t", { state: "stopping" });
+	assert.throws(() => updateLock(file, "t", { state: "restarting" }), /being stopped/);
+	assert.throws(() => updateLock(file, "t", { state: "ready" }), /being stopped/);
+	updateLock(file, "t", { state: "stopping" });
+	assert.equal(readLock(file)?.state, "stopping");
+	assert.throws(() => updateLock(file, "other", { state: "ready" }), /replaced or released/);
+});
+
+test("foreground monitor follows the lock across a restart and only gives up when the holder is gone", () => {
+	const dead = deadPid();
+	const mine = { pid: process.pid, start: null };
+	assert.equal(foregroundVerdict(lockRecord({ state: "ready" }) as never, "/x/lh-run.a"), "up");
+	assert.equal(foregroundVerdict(lockRecord({ state: "restarting", owner: mine }) as never, "/x/lh-run.a"), "restarting");
+	assert.equal(foregroundVerdict(lockRecord({ state: "restarting", owner: { pid: dead, start: null } }) as never, "/x/lh-run.a"), "gone");
+	assert.equal(foregroundVerdict(lockRecord({ state: "ready", pid: dead, owner: { pid: dead, start: null } }) as never, "/x/lh-run.a"), "gone");
+	assert.equal(foregroundVerdict(lockRecord() as never, "/x/lh-run.other"), "gone");
+	assert.equal(foregroundVerdict(null, "/x/lh-run.a"), "gone");
+});
+
+function probeScenarios() {
+	const dir = fs.mkdtempSync(path.join(tmp, "scenarios-"));
+	fs.writeFileSync(
+		path.join(dir, "probe.mjs"),
+		`import fs from "node:fs"; import path from "node:path";
+export default { name: "probe", description: "records teardown calls", teardown(ctx) { fs.appendFileSync(path.join(ctx.scratch, "torn"), ctx.baseUrl + "\\n"); } };`,
+	);
+	return dir;
+}
+
+function hookScratch({ setup = true, port = 4242, server = process.pid }: { setup?: boolean; port?: number; server?: number } = {}) {
+	const scratch = fs.mkdtempSync(path.join(tmp, "lh-run."));
+	fs.writeFileSync(path.join(scratch, "scenario.json"), JSON.stringify({ name: "probe", description: "d", testProvider: false, env: {} }));
+	fs.writeFileSync(path.join(scratch, "server.pid"), String(server));
+	fs.writeFileSync(path.join(scratch, "server.port"), String(port));
+	if (setup) fs.writeFileSync(path.join(scratch, "setup.done"), "");
+	return scratch;
+}
+
+test("scenario teardown runs once, with the instance's own port, whichever path asks first", async () => {
+	const scenariosDir = probeScenarios();
+	const scratch = hookScratch({ port: 4242 });
+	await Promise.all([teardownScenario(scratch, { scenariosDir }), teardownScenario(scratch, { scenariosDir })]);
+	await teardownScenario(scratch, { scenariosDir });
+	assert.equal(fs.readFileSync(path.join(scratch, "torn"), "utf8"), "http://localhost:4242\n");
+});
+
+test("scenario teardown is skipped when setup never completed or the server is already gone", async () => {
+	const scenariosDir = probeScenarios();
+	const noSetup = hookScratch({ setup: false });
+	const deadServer = hookScratch({ server: deadPid() });
+	await teardownScenario(noSetup, { scenariosDir });
+	await teardownScenario(deadServer, { scenariosDir });
+	assert.equal(fs.existsSync(path.join(noSetup, "torn")), false);
+	assert.equal(fs.existsSync(path.join(deadServer, "torn")), false);
+});
+
+test("waitReady accepts only a server that echoes this instance's token", async () => {
+	const serve = (header?: string) =>
+		new Promise<http.Server>((resolve) => {
+			const server = http.createServer((_req, res) => res.writeHead(200, header ? { [INSTANCE_HEADER]: header } : {}).end("ok"));
+			server.listen(0, "127.0.0.1", () => resolve(server));
+		});
+	const url = (s: http.Server) => `http://127.0.0.1:${(s.address() as { port: number }).port}`;
+	const log = path.join(tmp, "wr.log");
+	const foreign = await serve();
+	const impostor = await serve("someone-else");
+	const ours = await serve("tok");
+	try {
+		await assert.rejects(() => waitReady(url(foreign), "tok", () => false, log, 1500), /not ready/);
+		await assert.rejects(() => waitReady(url(impostor), "tok", () => false, log, 1500), /not ready/);
+		await waitReady(url(ours), "tok", () => false, log, 5000);
+	} finally {
+		for (const s of [foreign, impostor, ours]) s.close();
+	}
 });

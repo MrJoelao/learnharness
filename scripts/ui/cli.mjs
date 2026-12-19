@@ -10,9 +10,9 @@
 // Exit codes: 0 ok, 1 boot failure, 2 usage (also: stop refused while booting/restarting), 3 invalid plugin bundle, 4 plugin activation error, 5 plugin readiness timeout.
 
 import path from "node:path";
-import { DEFAULT_SCENARIO, runScenarioHook, scenarioNames } from "./scenario-registry.mjs";
+import { DEFAULT_SCENARIO, scenarioNames } from "./scenario-registry.mjs";
 import { attachExistingWorkspaces, describePlugins, waitPluginsActive } from "./local-plugins.mjs";
-import { ROOT, assertOwnedScratch, assertStoppable, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, startInstance, stopInstance, stopServerOf, writeFailureReport } from "./instance.mjs";
+import { ROOT, assertOwnedScratch, assertStoppable, foregroundVerdict, isPidAlive, lockPath, logTail, readLock, resolveScratch, restartInstance, setupScenario, startInstance, stopInstance, stopServerOf, writeFailureReport } from "./instance.mjs";
 
 const USAGE = [
 	"usage: cli.mjs dev|start [--scenario NAME] [--test-provider-script FILE] [--port N] [--sample-modes] [--plugin DIR]... [--open MODE]... [--json]",
@@ -97,7 +97,7 @@ async function prepareInstance(instance, options, trap, { cleanup, kept, existin
 			described = await describePlugins(instance.url, instance.plugins, options.open, trap.signal);
 			if (existing) await attachExistingWorkspaces(instance.url, described, trap.signal);
 		}
-		if (!existing) await runScenarioHook("setup", { scratch: instance.scratch, baseUrl: instance.url });
+		if (!existing) await setupScenario(instance.scratch, instance.url);
 		return described;
 	} catch (error) {
 		const interrupted = trap.signal.aborted;
@@ -136,8 +136,9 @@ async function dev(args) {
 		process.exit(code);
 	};
 	// Il server puo' morire da solo: segnala e pulisci invece di restare appesi.
+	// Segue il lock, non il pid iniziale: `restart` sostituisce il server e il lock sempre nomina quello corrente.
 	const watch = setInterval(() => {
-		if (isPidAlive(instance.pid)) return;
+		if (foregroundVerdict(readLock(lockPath()), instance.scratch) !== "gone") return;
 		console.error(`error: dev server exited; tail of log:\n${logTail(`${instance.scratch}/server.log`)}`);
 		shutdown(1);
 	}, 2000);
@@ -196,7 +197,6 @@ async function stop(args) {
 	const lock = readLock(lockPath());
 	assertOwnedScratch(scratch, lock);
 	assertStoppable(lock, scratch, { force });
-	if (lock?.port) await runScenarioHook("teardown", { scratch, baseUrl: `http://localhost:${lock.port}` });
 	await stopInstance(scratch);
 	console.log(`stopped; removed ${scratch}`);
 }

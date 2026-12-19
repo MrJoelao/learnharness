@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isolatedEnv } from "../isolated-env.mjs";
 import { buildEvidence, redact, redactLog, scratchName, writeEvidence } from "./evidence.mjs";
-import { DEFAULT_SCENARIO, loadScenario, prepareScenario, readScenarioRecord } from "./scenario-registry.mjs";
+import { DEFAULT_SCENARIO, loadScenario, prepareScenario, readScenarioRecord, runScenarioHook } from "./scenario-registry.mjs";
 import { installBundles, planBundles, stageBundles } from "./local-plugins.mjs";
 import { SAMPLE_MODES, seedSampleModes } from "./sample-modes.mjs";
 
@@ -26,7 +26,13 @@ export const REFUSED_PORTS = new Set([
 export const SCRATCH_PREFIX = "lh-run.";
 const LOCK_NAME = "lh-ui-instance.json";
 const KEPT = "kept";
+const PORT_FILE = "server.port";
+const SETUP_DONE = "setup.done";
+const TEARDOWN_DONE = "teardown.done";
 const START_OPTIONS = new Set(["scenario", "testProviderScript", "port", "sampleModes", "plugins", "readyTimeoutMs", "signal", "onBootFailure"]);
+/** The launcher passes the lock token to the server in this env var; next.config.ts echoes it in the INSTANCE_HEADER response header. */
+export const INSTANCE_ENV = "LH_INSTANCE_ID";
+export const INSTANCE_HEADER = "x-lh-instance";
 const STOP_GRACE_MS = 10_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -255,15 +261,33 @@ export function acquireLock(file, record, alive = isLockOwnerAlive) {
 }
 
 /**
- * Change fields of the lock this caller owns (matched by token). Throws when the lock was replaced or released meanwhile.
+ * Change fields of the lock this caller owns (matched by token). The whole read-modify-write runs inside the mutex, so concurrent
+ * updaters (stop, restart, the booting launcher) never overwrite each other's fields.
+ * "stopping" is terminal: once a stop marked it, no other patch may change the lock (a racing restart gets an error instead of
+ * resurrecting the instance). Throws when the lock was replaced or released meanwhile.
  * @param {string} file @param {string} token @param {Partial<LockRecord>} patch
  */
 export function updateLock(file, token, patch) {
-	const current = readLock(file);
-	if (!current || current.corrupt || current.token !== token) throw new Error("the instance lock was replaced or released");
-	const next = { ...current, version: 2, ...patch };
-	writeLockAtomic(file, next);
-	return next;
+	return withMutex(file, () => {
+		const current = readLock(file);
+		if (!current || current.corrupt || current.token !== token) throw new Error("the instance lock was replaced or released");
+		if (current.state === "stopping" && patch.state !== "stopping") throw new Error("the instance is being stopped");
+		const next = { ...current, version: 2, ...patch };
+		writeLockAtomic(file, next);
+		return next;
+	});
+}
+
+/**
+ * What the foreground `dev` monitor should do given the lock: "up" (keep going), "restarting" (another process is swapping the
+ * server, so the watched pid is expected to change), or "gone" (the lock no longer names this scratch or its holder is dead).
+ * @param {LockRecord | null} lock @param {string} scratch @returns {"up" | "restarting" | "gone"}
+ */
+export function foregroundVerdict(lock, scratch) {
+	if (lock?.corrupt) return "restarting";
+	if (!lockOwnsScratch(lock, scratch) || !lock) return "gone";
+	if (!isLockOwnerAlive(lock)) return "gone";
+	return lock.state === "restarting" ? "restarting" : "up";
 }
 
 /** Release only the lock this caller owns: matched by `token` when given, else by `scratch`. Runs inside the mutex so a fresh lock is never removed. */
@@ -417,6 +441,34 @@ export async function stopServerOf(scratch) {
 	if (pid > 0) await stopGroup(pid, readOrNull(path.join(scratch, "server.start"))?.trim());
 }
 
+// ---- scenario hooks ----------------------------------------------------------------
+
+/**
+ * Run the scenario's setup against the booted instance and record that it ran (teardown only follows a completed setup).
+ * @param {string} scratch @param {string} baseUrl
+ */
+export async function setupScenario(scratch, baseUrl) {
+	await runScenarioHook("setup", { scratch, baseUrl });
+	fs.writeFileSync(path.join(scratch, SETUP_DONE), "");
+}
+
+/**
+ * Run the scenario's teardown at most once per instance, against that instance's own port (server.port in its scratch, not the
+ * current lock) and only while its server is still up. Every shutdown path goes through stopInstance, which calls this.
+ * A restart is not an instance end: the scenario keeps running, so teardown waits for the final stop.
+ * @param {string} scratch @param {{ scenariosDir?: string }} [options]
+ */
+export async function teardownScenario(scratch, { scenariosDir } = {}) {
+	if (!fs.existsSync(path.join(scratch, SETUP_DONE))) return;
+	try {
+		fs.writeFileSync(path.join(scratch, TEARDOWN_DONE), "", { flag: "wx" });
+	} catch {
+		return;
+	}
+	const port = Number(readOrNull(path.join(scratch, PORT_FILE)));
+	if (port > 0 && serverAlive(scratch)) await runScenarioHook("teardown", { scratch, baseUrl: `http://localhost:${port}`, scenariosDir });
+}
+
 // ---- start / stop -----------------------------------------------------------------
 
 /**
@@ -516,13 +568,14 @@ async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal,
 	// Loopback only: `npm run dev` passes -H localhost. detached = own process group, so stop reaches every worker.
 	const child = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
 		cwd: ROOT,
-		env: isolatedEnv({ dataDir, authFile, extra: scenarioEnv }),
+		env: { ...isolatedEnv({ dataDir, authFile, extra: scenarioEnv }), [INSTANCE_ENV]: token },
 		detached: true,
 		stdio: ["ignore", log, log],
 	});
 	fs.closeSync(log);
 	const pid = /** @type {number} */ (child.pid);
 	fs.writeFileSync(path.join(scratch, "server.pid"), String(pid));
+	fs.writeFileSync(path.join(scratch, PORT_FILE), String(port));
 	const start = processStartId(pid);
 	if (start) fs.writeFileSync(path.join(scratch, "server.start"), start);
 	updateLock(lock, token, { ...holder(pid), port, state: "booting" });
@@ -533,7 +586,7 @@ async function spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal,
 	child.unref();
 
 	const url = `http://localhost:${port}`;
-	await waitReady(url, () => exited, logPath, readyTimeoutMs, signal);
+	await waitReady(url, token, () => exited, logPath, readyTimeoutMs, signal);
 	updateLock(lock, token, { state: "ready" });
 	if (snapshot !== null) {
 		const written = readOrNull(nextEnv);
@@ -586,14 +639,16 @@ export async function restartInstance(scratchArg, { plugins = [], readyTimeoutMs
 }
 
 /**
- * Poll `GET /` (never the persistent SSE stream /api/events) until it answers ok.
+ * Poll `GET /` (never the persistent SSE stream /api/events) until it answers ok AND echoes this instance's token, so another
+ * server that happens to hold the port is never mistaken for ours.
  * @param {string} url
+ * @param {string} token
  * @param {() => boolean} hasExited
  * @param {string} logPath
  * @param {number} timeoutMs
  * @param {AbortSignal} [signal]
  */
-async function waitReady(url, hasExited, logPath, timeoutMs, signal) {
+export async function waitReady(url, token, hasExited, logPath, timeoutMs, signal) {
 	const deadline = Date.now() + timeoutMs;
 	const timeout = (/** @type {number} */ ms) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 	for (;;) {
@@ -603,7 +658,7 @@ async function waitReady(url, hasExited, logPath, timeoutMs, signal) {
 		try {
 			const res = await fetch(`${url}/`, { signal: timeout(60_000) });
 			await res.body?.cancel();
-			if (res.ok) {
+			if (res.ok && res.headers.get(INSTANCE_HEADER) === token) {
 				if (hasExited()) throw new Error(`our server exited but something else answers on ${url}; tail of ${logPath}:\n${logTail(logPath)}`);
 				return;
 			}
@@ -723,6 +778,7 @@ export async function stopInstance(scratch) {
 		} catch {
 			/* replaced meanwhile; nothing to mark */
 		}
+	await teardownScenario(scratch);
 	await stopServerOf(scratch);
 	try {
 		// Dynamic: agent-browser.mjs imports this module.
