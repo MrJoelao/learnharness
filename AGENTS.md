@@ -20,6 +20,13 @@ Concretely: first investigate and plan rigorously (asking the user design questi
 
 **Surfaces:** floating chrome, popovers, tinted cards, fields and scrims use the surface roles in [`docs/themes.md`](docs/themes.md#surface-roles) (`.lh-surface-floating`, `-raised`, `-subtle`, `.lh-field`, `.lh-scrim`), never hand-rolled translucent fills or backdrop blur. `lh/surface-roles` enforces it. Style values (radius, shadow, blur, motion) come from the `--lh-*` tokens through `styledThemeVars`, never a literal.
 
+# UI changes
+
+- A change that touches UI, routing or layout uses the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)).
+- Check it in a real browser on an isolated instance (`npm run ui:dev -- --profile demo`), plus targeted tests for the area.
+- Attach evidence to the report: screenshots, the a11y report, commands and exit codes. Make no claim about a check you did not run.
+- E2E (`npm run test:e2e`) is not part of the Stop gate or `verify`; run it separately.
+
 # Electron rules
 
 Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-security.md`](docs/electron-security.md) first. Skip it for any other change.
@@ -53,7 +60,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Graph, topics, chains, layout | `npm run test:graph` |
 
 - `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
-- To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+- To see a UI change in the running app, use the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)) and the project skill in `.claude/skills/run/` for starting and stopping instances. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
 
 ## Test runner guards
 

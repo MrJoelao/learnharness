@@ -1,0 +1,31 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    {
+      "name": "Setup",
+      "command": "npm ci && npm run plugins:setup",
+      "icon": "configure",
+      "runOnWorktreeCreate": false
+    },
+    {
+      "name": "Start isolated UI",
+      "command": "npm run ui:dev -- --profile demo",
+      "icon": "play"
+    },
+    {
+      "name": "UI smoke tests",
+      "command": "npm run test:e2e",
+      "icon": "test"
+    },
+    {
+      "name": "UI accessibility",
+      "command": "npm run test:ui:a11y",
+      "icon": "test"
+    },
+    {
+      "name": "Verify",
+      "command": "npm run verify",
+      "icon": "lint"
+    }
+  ]
+}
