@@ -32,6 +32,7 @@ import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
+import { createTestProvider, TEST_PROVIDER_ID, testProviderEnabled } from "./test-provider/provider.ts";
 
 const require = createRequire(import.meta.url);
 const createAntigravityProvider = require("./antigravity-provider.cjs").createProvider as (sdk: object, core: object, options: { authEnabled: boolean }) => Provider<Api>;
@@ -131,6 +132,10 @@ export function piModels() {
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 		collection.setProvider(createAntigravityProvider({ ...piAi, createAssistantMessageEventStream }, antigravityCore, { authEnabled: false }));
 	}
+	// Opt-in QA provider: present only while the flag is on, absent from every catalog otherwise.
+	const hasTestProvider = collection.getProviders().some((p) => p.id === TEST_PROVIDER_ID);
+	if (testProviderEnabled() && !hasTestProvider) collection.setProvider(createTestProvider());
+	else if (!testProviderEnabled() && hasTestProvider) collection.deleteProvider(TEST_PROVIDER_ID);
 	providerSource?.sync(collection);
 	return collection;
 }
