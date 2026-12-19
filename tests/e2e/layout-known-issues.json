@@ -5,6 +5,18 @@
 			"note": "KUI-4: the very long session title intersects the Close sidebar button in the geometric scan."
 		},
 		{
+			"key": "chat @compact | overlapping-controls | button[aria:Send] x button[branch-session-button]",
+			"note": "KUI-1: on macOS font metrics the clipped Branch/Side conversation actions of the very long user message land under the composer buttons at 1024x700"
+		},
+		{
+			"key": "chat @compact | overlapping-controls | button[aria:Send] x button[side-conversation-button]",
+			"note": "KUI-1: on macOS font metrics the clipped Branch/Side conversation actions of the very long user message land under the composer buttons at 1024x700"
+		},
+		{
+			"key": "chat @compact | overlapping-controls | button[attach-files] x button[branch-session-button]",
+			"note": "KUI-1: on macOS font metrics the clipped Branch/Side conversation actions of the very long user message land under the composer buttons at 1024x700"
+		},
+		{
 			"key": "chat @compact | unreachable-control | button[branch-session-button]",
 			"note": "KUI-1: Branch/side-conversation message actions sit below the clipped box of the very long user message and cannot be reached"
 		},
