@@ -17,6 +17,12 @@ import { SAMPLE_MODES, seedSampleModes } from "./sample-modes.mjs";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const RESERVED_PORTS = [3000, 3001, 3002, 3003, 3004];
 export const FIRST_PORT = 3105;
+/** Ports `next dev` refuses ("reserved-port"): the Fetch spec "bad ports" list, copied from KNOWN_RESERVED_PORTS in next@16.4.6 (node_modules/next/dist/lib/helpers/get-reserved-port.js). */
+export const REFUSED_PORTS = new Set([
+	1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135,
+	137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719,
+	1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080,
+]);
 export const SCRATCH_PREFIX = "lh-run.";
 const LOCK_NAME = "lh-ui-instance.json";
 const KEPT = "kept";
@@ -52,13 +58,13 @@ export async function isPortBusy(port) {
 }
 
 /**
- * First usable port at or after `start`, skipping reserved and busy ones.
+ * First usable port at or after `start`, skipping reserved, Next-refused and busy ones.
  * @param {{ start?: number, isBusy?: (port: number) => Promise<boolean>, reserved?: number[] }} [options]
  * @returns {Promise<number>}
  */
 export async function pickFreePort({ start = FIRST_PORT, isBusy = isPortBusy, reserved = RESERVED_PORTS } = {}) {
 	for (let port = start; port <= 65535; port++) {
-		if (!reserved.includes(port) && !(await isBusy(port))) return port;
+		if (!reserved.includes(port) && !REFUSED_PORTS.has(port) && !(await isBusy(port))) return port;
 	}
 	throw new Error(`no free port from ${start}`);
 }
@@ -71,6 +77,7 @@ export async function pickFreePort({ start = FIRST_PORT, isBusy = isPortBusy, re
 export async function assertPortUsable(port, { isBusy = isPortBusy, reserved = RESERVED_PORTS } = {}) {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`invalid port ${port}`);
 	if (reserved.includes(port)) throw new Error(`port ${port} is reserved (3000-3004 belong to standing instances)`);
+	if (REFUSED_PORTS.has(port)) throw new Error(`port ${port} is refused by Next.js and browsers (reserved-port); pick another`);
 	if (await isBusy(port)) throw new Error(`port ${port} is already in use`);
 }
 
@@ -489,7 +496,7 @@ async function boot({ scratch, lock, token, scenario, testProviderScript, port, 
 		try {
 			return await spawnServer({ scratch, lock, token, port, readyTimeoutMs, signal, plugins, scenarioEnv, scenario: scenario.name });
 		} catch (error) {
-			if (!autoPort || attempt >= 3 || signal?.aborted || !logTail(path.join(scratch, "server.log"), 200).includes("EADDRINUSE")) throw error;
+			if (!autoPort || attempt >= 3 || signal?.aborted || !/EADDRINUSE|reserved-port/.test(logTail(path.join(scratch, "server.log"), 200))) throw error;
 			await stopServerOf(scratch);
 			fs.truncateSync(path.join(scratch, "server.log"));
 			port = await pickFreePort({ start: FIRST_PORT + Math.floor(Math.random() * 1000) });

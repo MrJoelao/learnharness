@@ -35,8 +35,14 @@ test("pickFreePort skips reserved 3000-3004 and busy ports", async () => {
 	assert.equal(await pickFreePort({ start: 3105, isBusy: async (p: number) => busy.has(p) }), 3107);
 });
 
+test("pickFreePort never returns a port Next.js refuses", async () => {
+	assert.equal(await pickFreePort({ start: 3659, isBusy: never }), 3660);
+	assert.equal(await pickFreePort({ start: 6000, isBusy: never }), 6001);
+});
+
 test("assertPortUsable rejects reserved, busy and invalid ports", async () => {
 	await assert.rejects(assertPortUsable(3002, { isBusy: never }), /reserved/);
+	await assert.rejects(assertPortUsable(3659, { isBusy: never }), /refused by Next\.js/);
 	await assert.rejects(assertPortUsable(3200, { isBusy: async () => true }), /already in use/);
 	await assert.rejects(assertPortUsable(0, { isBusy: never }), /invalid port/);
 	await assertPortUsable(3200, { isBusy: never });
