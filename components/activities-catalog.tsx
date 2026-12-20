@@ -140,6 +140,7 @@ export function ActivitiesCatalog({
 
 	const hasActiveFilters = searchQuery.trim() !== "" || selectedCategory !== "all" || selectedDifficulty !== "all";
 	const hasContent = activeModes.length > 0 || pluginCards.length > 0;
+	const showEmpty = !isLoading && !hasContent && !errorMessage;
 
 	const renderEntry = (entry: CatalogEntry, index: number) => {
 		const style = { animationDelay: `${Math.min(index * 40, 240)}ms` };
@@ -172,9 +173,7 @@ export function ActivitiesCatalog({
 
 	const renderBody = () => {
 		if (isLoading) return <LoadingGrid />;
-		if (!hasContent) {
-			return errorMessage ? null : <EmptyState onBrowsePlugins={() => openSettings("plugins:available")} />;
-		}
+		if (!hasContent) return null;
 		if (filteredEntries.length === 0) return <NoResults onReset={clearFilters} />;
 		return (
 			<div className="space-y-3">
@@ -204,7 +203,7 @@ export function ActivitiesCatalog({
 			<div
 				ref={pull.scrollContainerRef}
 				{...pull.handlers}
-				className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-6 pb-48 max-w-6xl w-full mx-auto overscroll-y-contain"
+				className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-6 pb-48 max-w-6xl w-full mx-auto overscroll-y-contain"
 			>
 				<PullIndicator
 					pullDistance={pull.pullDistance}
@@ -212,7 +211,9 @@ export function ActivitiesCatalog({
 					refreshing={isRetrying || pull.isPullRefreshing}
 				/>
 
-				<p className="mb-4 text-sm text-foreground">Launch an activity to create a workspace where you can continue later.</p>
+				{!showEmpty && (
+					<p className="mb-4 text-sm text-foreground">Launch an activity to create a workspace where you can continue later.</p>
+				)}
 
 				<div className="space-y-6">
 					{errorMessage && <ErrorBanner message={errorMessage} onRetry={handleRetry} />}
@@ -221,6 +222,7 @@ export function ActivitiesCatalog({
 					)}
 					{renderBody()}
 				</div>
+				{showEmpty && <EmptyState onBrowsePlugins={() => openSettings("plugins:available")} />}
 			</div>
 
 			{hasContent && (

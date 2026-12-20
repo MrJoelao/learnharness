@@ -204,17 +204,29 @@ function MessageCard({
 	);
 }
 
+/** 0 activities: open centered layout like the empty archive, no card. */
 export function EmptyState({ onBrowsePlugins }: { onBrowsePlugins: () => void }) {
 	return (
-		<MessageCard
-			testId="activities-empty"
-			icon={<LayoutGridIcon className="size-6 stroke-[1.5]" />}
-			title="No activities available"
-			body="Install or enable a plugin in Settings to use activities. Existing workspaces need their original plugin."
-			actionTestId="activities-browse-plugins"
-			actionLabel="Browse Community Plugins"
-			onAction={onBrowsePlugins}
-		/>
+		<div
+			data-testid="activities-empty"
+			className="flex flex-1 flex-col items-center justify-center text-center"
+		>
+			<div className="flex size-12 items-center justify-center rounded-full bg-muted/40 text-muted-foreground mb-4">
+				<LayoutGridIcon className="size-6" />
+			</div>
+			<h2 className="text-base font-semibold text-foreground">No activities available</h2>
+			<p className="mt-1.5 max-w-md text-sm text-muted-foreground leading-relaxed">
+				Install or enable a plugin in Settings to use activities. Existing workspaces need their original plugin.
+			</p>
+			<button
+				type="button"
+				data-testid="activities-browse-plugins"
+				onClick={onBrowsePlugins}
+				className="mt-4 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+			>
+				Browse Community Plugins
+			</button>
+		</div>
 	);
 }
 
