@@ -37,11 +37,28 @@ The `verdict` job runs with `always()` and writes a table to the step summary. S
 | SKIPPED | Not required by the tier; the reason is shown (`tier=fast`, `docs-only`, `label event not ci:deep`). |
 | NOT_RUN | Required but did not run: cancelled after starting, skipped because a dependency failed, or `plan` failed. |
 | BLOCKED | Required but cancelled with no executed step and no runner (GitHub could not provide a hosted runner). Found through `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs`; the job has `actions: read`. |
-| REUSED | Reserved for a result reused from an earlier run. Nothing produces it yet. |
+| REUSED | The check was not run again: its result comes from the release run that verified the identical commit (see Release dedup). The reason names the attestation and the run attempt. |
 
-The job fails on any FAIL, NOT_RUN or BLOCKED. PASS, SKIPPED and REUSED are green. Unless the run was cancelled or was a no-op, it uploads the `ci-verdict` artifact (14 days) with `{sha, tier, change_class, workflow_sha, ratchet_base, checks: [{name, status, reason}], run_id, run_attempt}`. `workflow_sha` is `git hash-object .github/workflows/ci.yml` at the checked-out ref and `ratchet_base` is the base `quality` compared against.
+The job fails on any FAIL, NOT_RUN or BLOCKED. PASS, SKIPPED and REUSED are green. Unless the run was cancelled or was a no-op, it uploads the `ci-verdict` artifact (14 days) with `{sha, tier, change_class, reused_from, workflow_sha, ratchet_base, checks: [{name, status, reason}], run_id, run_attempt}`. `workflow_sha` is `git hash-object .github/workflows/ci.yml` at the checked-out ref and `ratchet_base` is the base `quality` compared against.
 
 The repository has no branch protection today. If it is added, require only `CI verdict`: it already accounts for every tier.
+
+## Release dedup
+
+Prepare release runs `ci.yml` on the release commit, then pushes that same commit to `main` (`promote`) and usually to `dev` (`sync-dev`) with `RELEASE_TOKEN`, which starts the push CI twice more for an identical SHA. Those push runs reuse the release run's result instead.
+
+How it works:
+
+1. `attest` in `prepare-release.yml` runs only when the called `ci` job (which includes `CI verdict`) succeeded, and before `promote`. With `GITHUB_TOKEN` (`statuses: write`) it posts a `success` commit status on the release SHA: context `learnharness/ci-attested/deep/<git blob sha of .github/workflows/ci.yml at that SHA>`, target URL `.../actions/runs/<id>/attempts/<n>`. It never posts anything else.
+2. On a push to `main` or `dev`, `plan` runs `scripts/ci/reuse.mjs`. It reuses only if all of these hold: the newest status of that exact context is `success`; its creator is `github-actions[bot]`; its target URL is a run attempt of this repository; that run's workflow path is `.github/workflows/prepare-release.yml`; and that attempt's jobs include `<caller job> / CI verdict` with conclusion `success`. Any API error or missing item means no reuse: CI runs normally.
+3. The same SHA has the same code and workflow files; the `ci.yml` blob in the context guards against tier or config drift; the context carries `deep` because push CI is deep.
+4. Reused: `qa-platforms`, `standalone` and `windows-scripts` do not run, and `quality` skips everything but the ratchet. All are reported `REUSED` with the run attempt, and count as passing.
+
+The ratchet is recomputed because its base is not guaranteed to match: the release run compares against the merged ref's tip, while a push to `main` compares against `origin/dev` as it is then, and a push to `dev` against the commit before the push. In the common case these merge-bases are identical, but dev can move during the release (a fast-forwarded dev makes the diff empty). It needs `npm ci` (TypeScript parser) and nothing else, so it stays cheap and is reported as a normal `PASS` or `FAIL` row.
+
+Never reused: pull requests, `workflow_dispatch`, called runs, other branches, and any commit without the attestation. The dev sync that creates a merge commit has a new SHA, so it gets a full CI run.
+
+Force a full run: start CI manually with `workflow_dispatch` and `tier=deep` (dispatch never reuses), or re-run after changing `ci.yml` (the blob no longer matches).
 
 ## Concurrency
 

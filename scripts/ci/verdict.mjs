@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CI verdict: one row per check with PASS | FAIL | SKIPPED | NOT_RUN | BLOCKED (| REUSED, reserved).
+ * CI verdict: one row per check with PASS | FAIL | SKIPPED | NOT_RUN | BLOCKED (REUSED for a result carried over from the release run).
  * Pure `buildVerdict` plus a thin CLI that reads the workflow's `needs` context and the run's job list.
  * Statuses and exit rules: docs/ci.md.
  */
@@ -60,6 +60,16 @@ export function buildVerdict({ plan, needs, jobs = [] }) {
 			for (const job of check.jobs) checks.push({ name: job, status: "SKIPPED", reason });
 			continue;
 		}
+		if (plan.reused === "true") {
+			const reused = `${plan.reuse_reason}; ${plan.reused_from}`;
+			for (const name of check.jobs) checks.push({ name, status: "REUSED", reason: check.name === "quality" ? `all but the ratchet: ${reused}` : reused });
+			if (check.name === "quality") {
+				const job = findJob(jobs, check.jobs[0] ?? "");
+				const [status, reason] = statusOf(job?.conclusion ?? needs.quality?.result ?? "skipped", job);
+				checks.push({ name: "Ratchet (recomputed on this push)", status, reason });
+			}
+			continue;
+		}
 		const note = check.name === "quality" && plan.verify_args ? "tests skipped (docs-only)" : "";
 		const result = needs[check.need]?.result ?? "skipped";
 		for (const name of check.jobs) {
@@ -117,7 +127,7 @@ async function main() {
 	} catch { /* no checkout: leave empty */ }
 	const out = env.VERDICT_FILE ?? "ci-verdict.json";
 	fs.writeFileSync(out, `${JSON.stringify({
-		sha, tier: plan.tier ?? "", change_class: plan.change_class ?? "", workflow_sha: workflowSha,
+		sha, tier: plan.tier ?? "", change_class: plan.change_class ?? "", reused_from: plan.reused === "true" ? plan.reused_from ?? "" : "", workflow_sha: workflowSha,
 		ratchet_base: needs.quality?.outputs?.ratchet_base ?? "", checks, run_id: env.GITHUB_RUN_ID ?? "", run_attempt: env.GITHUB_RUN_ATTEMPT ?? "",
 	}, null, 2)}\n`);
 	process.exit(ok ? 0 : 1);

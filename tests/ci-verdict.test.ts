@@ -84,6 +84,21 @@ test("called runs match job names prefixed with the caller job", () => {
 	assert.equal(buildVerdict({ plan: deep, needs: needsOk, jobs }).ok, true);
 });
 
+test("a reused push marks the heavy checks REUSED and recomputes only the ratchet", () => {
+	const reused = { ...deep, reused: "true", reused_from: "https://github.com/o/r/actions/runs/1/attempts/2", reuse_reason: "ctx, verdict job success" };
+	const reusedNeeds = { ...needsOk, "qa-platforms": { result: "skipped" }, standalone: { result: "skipped" }, "windows-scripts": { result: "skipped" } };
+	const result = buildVerdict({ plan: reused, needs: reusedNeeds, jobs: [green(at(0))] });
+	assert.equal(result.ok, true);
+	assert.equal(status(result.checks, at(0)), "REUSED");
+	assert.equal(status(result.checks, "Ratchet (recomputed on this push)"), "PASS");
+	for (const name of allJobs.slice(1)) assert.equal(status(result.checks, name), "REUSED");
+	assert.match(result.checks[2]?.reason ?? "", /runs\/1\/attempts\/2/);
+
+	const failed = buildVerdict({ plan: reused, needs: { ...reusedNeeds, quality: { result: "failure" } }, jobs: [] });
+	assert.equal(failed.ok, false);
+	assert.equal(status(failed.checks, "Ratchet (recomputed on this push)"), "FAIL");
+});
+
 test("CLI writes the verdict JSON and exits non-zero on failure", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-verdict-"));
 	const file = path.join(dir, "v.json");
@@ -94,7 +109,7 @@ test("CLI writes the verdict JSON and exits non-zero on failure", () => {
 	});
 	assert.throws(run, (error: { status: number }) => error.status === 1);
 	const verdict = JSON.parse(fs.readFileSync(file, "utf8"));
-	assert.deepEqual(Object.keys(verdict), ["sha", "tier", "change_class", "workflow_sha", "ratchet_base", "checks", "run_id", "run_attempt"]);
+	assert.deepEqual(Object.keys(verdict), ["sha", "tier", "change_class", "reused_from", "workflow_sha", "ratchet_base", "checks", "run_id", "run_attempt"]);
 	assert.equal(verdict.ratchet_base, "origin/dev");
 	assert.equal(verdict.tier, "deep");
 	assert.match(verdict.workflow_sha, /^[0-9a-f]{40}$/);

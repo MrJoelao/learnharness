@@ -190,18 +190,50 @@ jobs:
   ci:
     name: CI on the release commit
     needs: prepare
+    # The called workflow's jobs cannot hold more than this: plan reads statuses, verdict reads the run's jobs.
     permissions:
       contents: read
+      actions: read
+      statuses: read
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
+      tier: deep
       # The release commit merges this SHA, so the ratchet measures only what the release adds.
       base: ${{ needs.prepare.outputs.ref_sha }}
+
+  # Attests that CI (including its verdict job) passed on the release commit, so the push CI runs that
+  # promote and sync-dev trigger for the same commit can reuse it (docs/ci.md, Release dedup). Runs only
+  # when `ci` succeeded and posts only success. GITHUB_TOKEN on purpose: the creator must be github-actions[bot].
+  attest:
+    name: Attest CI on the release commit
+    needs: [prepare, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Post the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          BASE_SHA: ${{ needs.prepare.outputs.ref_sha }}
+          TIER: deep
+        run: |
+          set -euo pipefail
+          blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/ci.yml?ref=$SHA" --jq .sha)
+          [[ "$blob" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no blob sha for ci.yml at $SHA"; exit 1; }
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state=success \
+            -f "context=learnharness/ci-attested/$TIER/$blob" \
+            -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+            -f "description=CI $TIER passed, ratchet base ${BASE_SHA:0:12}"
 
   # Fast-forwards main to the release commit and tags it.
   promote:
     name: Promote to main and tag
-    needs: [prepare, ci]
+    needs: [prepare, ci, attest]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

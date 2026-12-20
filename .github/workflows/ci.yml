@@ -57,6 +57,11 @@ jobs:
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    # Release dedup (scripts/ci/reuse.mjs) reads commit statuses and the attesting run's jobs.
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       change_class: ${{ steps.plan.outputs.change_class }}
@@ -67,6 +72,9 @@ jobs:
       run_qa: ${{ steps.plan.outputs.run_qa }}
       run_standalone: ${{ steps.plan.outputs.run_standalone }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
+      reused: ${{ steps.reuse.outputs.reused }}
+      reused_from: ${{ steps.reuse.outputs.reused_from }}
+      reuse_reason: ${{ steps.reuse.outputs.reuse_reason }}
     steps:
       # Two commits are enough: on a pull request HEAD is the merge commit and HEAD^1 the base tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -83,6 +91,17 @@ jobs:
           PR_DRAFT: ${{ github.event.pull_request.draft }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           TIER_INPUT: ${{ inputs.tier }}
+      # Push to main or dev of a commit the release run already verified: reuse its result (docs/ci.md, Release dedup).
+      - id: reuse
+        run: |
+          export BLOB=$(git rev-parse HEAD:.github/workflows/ci.yml)
+          node scripts/ci/reuse.mjs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          CALL_REF: ${{ inputs.ref }}
+          TIER: ${{ steps.plan.outputs.tier }}
+          GH_TOKEN: ${{ github.token }}
 
   quality:
     name: Verify (typecheck, lint, generated, ratchet, plugins, tests)
@@ -117,7 +136,8 @@ jobs:
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
       - run: npm ci
       # Installs each plugins/* package's own dependencies; typecheck and check:plugins need them.
-      - run: npm run plugins:setup
+      - if: needs.plan.outputs.reused != 'true'
+        run: npm run plugins:setup
       # The ratchet, check:plugins and test:changed compare HEAD with this base (scripts/lib/base-ref.mjs).
       # Pull requests: the PR's own base branch, so stacked PRs are compared with the PR below them.
       # Push to main: origin/dev. Every change in a release was already ratcheted on dev, so comparing with the
@@ -165,15 +185,21 @@ jobs:
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
       # verify_args is empty, or --skip=tests for a docs-only pull request.
-      - run: npm run verify -- --full --stream $VERIFY_ARGS
+      - if: needs.plan.outputs.reused != 'true'
+        run: npm run verify -- --full --stream $VERIFY_ARGS
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
           VERIFY_ARGS: ${{ needs.plan.outputs.verify_args }}
+      # Reused run: only the ratchet is recomputed, because this push can have a different base (origin/dev or the pushed branch's previous tip) than the release run.
+      - if: needs.plan.outputs.reused == 'true'
+        run: npm run check:ratchet
+        env:
+          LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
 
   windows-scripts:
     name: Verify scripts on Windows
     needs: plan
-    if: needs.plan.outputs.run_windows == 'true'
+    if: needs.plan.outputs.run_windows == 'true' && needs.plan.outputs.reused != 'true'
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -206,7 +232,7 @@ jobs:
   qa-platforms:
     name: QA (${{ matrix.label }})
     needs: plan
-    if: needs.plan.outputs.run_qa == 'true'
+    if: needs.plan.outputs.run_qa == 'true' && needs.plan.outputs.reused != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -323,7 +349,7 @@ jobs:
   standalone:
     name: Standalone (${{ matrix.platform }})
     needs: plan
-    if: needs.plan.outputs.run_standalone == 'true'
+    if: needs.plan.outputs.run_standalone == 'true' && needs.plan.outputs.reused != 'true'
     strategy:
       fail-fast: false
       matrix:
