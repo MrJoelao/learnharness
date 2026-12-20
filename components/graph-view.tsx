@@ -353,7 +353,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 		<div ref={rootRef} className="relative">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
-				label="Graph costs — click for details"
+				label="Graph cost — click for details"
 				side="bottom"
 			>
 				<button
@@ -364,7 +364,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
-				{graphUsageLabel(costs)}
+				Graph cost {graphUsageLabel(costs)}
 			</button>
 			</Hint>
 			{open && (

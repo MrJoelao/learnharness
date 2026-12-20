@@ -18,6 +18,7 @@ import { AppearanceSection, GraphSection } from "../components/settings/appearan
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { BUILTIN_THEMES, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
+import { TeachingStylePicker } from "../components/teaching-style-picker.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 
 function renderToStaticMarkup(node: React.ReactNode) {
@@ -152,6 +153,12 @@ function renderAppearance(appearance: AppearanceSettings | undefined, customs: T
 }
 
 describe("AppearanceSection (thin SSR)", () => {
+	it("keeps advanced appearance controls collapsed by default", () => {
+		const html = renderAppearance(undefined);
+		const advanced = tagOf(html, "appearance-advanced");
+		assert.ok(!advanced.includes(" open"));
+		assert.match(html, /<summary[^>]*>Advanced<\/summary>/);
+	});
 	it("the theme grid lists every preset; the stored theme is pressed", () => {
 		const html = renderAppearance({ theme: "catppuccin-latte" });
 		for (const t of BUILTIN_THEMES) assert.ok(html.includes(`data-testid="theme-card-${t.id}"`), t.id);
@@ -213,6 +220,17 @@ describe("AppearanceSection (thin SSR)", () => {
 	});
 
 
+});
+
+describe("TeachingStylePicker descriptions", () => {
+	it("renders each teaching style description inline", () => {
+		const html = renderToStaticMarkup(<TeachingStylePicker
+			styles={[{ id: "custom", name: "Custom", description: "Explain, then ask.", icon: "BookOpen", builtin: false }]}
+			selectedId="custom" onSelect={() => {}} reload={async () => []}
+		/>);
+		assert.match(html, /Explain, then ask\./);
+		assert.ok(html.includes(">Explain, then ask.</span>"), "description appears in the option's visible content");
+	});
 });
 
 describe("KeyboardSection (thin SSR)", () => {

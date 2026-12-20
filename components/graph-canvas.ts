@@ -904,7 +904,7 @@ export class GraphCanvasRenderer {
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
 		if (w < 10 || h < 10) return; // layout not ready yet; the ResizeObserver retries
-		const t = fitTransform(this.worldBBox, w, h, 40);
+		const t = fitTransform(this.worldBBox, w, h, 16);
 		this.kFit = t.k;
 		this.hasFit = true;
 		select(this.canvas).call(
@@ -920,7 +920,7 @@ export class GraphCanvasRenderer {
 		if (!this.worldBBox) return;
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
-		if (w >= 10 && h >= 10) this.kFit = fitTransform(this.worldBBox, w, h, 40).k;
+		if (w >= 10 && h >= 10) this.kFit = fitTransform(this.worldBBox, w, h, 16).k;
 	}
 
 	destroy(): void {
@@ -1662,7 +1662,7 @@ export class GraphCanvasRenderer {
 		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
 		const ratio = zoomRatioOf(this.kFit, k);
-		const nodeAlpha = labelAlpha(ratio, settings.labelZoom);
+		const nodeAlpha = ratio <= 1 ? 1 : labelAlpha(ratio, settings.labelZoom);
 		const regionAlpha = 1 - nodeAlpha;
 		const { nodeR, glowOuter } = this.world;
 
@@ -1700,11 +1700,33 @@ export class GraphCanvasRenderer {
 		if (nodeAlpha > 0.01) {
 			ctx.save();
 			ctx.globalAlpha = nodeAlpha;
-			ctx.font = this.worldLabelFont;
-			for (const [id, lines] of this.labelLines) {
+			const labelWorld = ratio <= 1
+				? { ...this.world, labelSize: 12 / k, labelGap: 4 / k }
+				: this.world;
+			ctx.font = ratio <= 1 ? `${LABEL_WEIGHT} ${12 / k}px ${data.fontFamily}` : this.worldLabelFont;
+			const labels = [...this.labelLines];
+			if (ratio <= 1) {
+				labels.sort(([a], [b]) => Number(b === this.hoverNode?.id) - Number(a === this.hoverNode?.id));
+				const occupied: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+				const accepted: typeof labels = [];
+				for (const entry of labels) {
+					const n = this.nodeById.get(entry[0]);
+					if (!n) continue;
+					const width = Math.max(...entry[1].map((line) => ctx.measureText(line).width)) * k;
+					const left = tx + n.x * k - width / 2;
+					const right = left + width;
+					const top = ty + (n.y + labelWorld.nodeR + labelWorld.labelGap) * k;
+					const bottom = top + entry[1].length * labelWorld.labelSize * LABEL_LINE_HEIGHT * k;
+					if (occupied.some((box) => left < box.right && right > box.left && top < box.bottom && bottom > box.top)) continue;
+					occupied.push({ left, right, top, bottom });
+					accepted.push(entry);
+				}
+				labels.splice(0, labels.length, ...accepted);
+			}
+			for (const [id, lines] of labels) {
 				const n = this.nodeById.get(id);
 				if (!n) continue;
-				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
+				drawNameLines(ctx, n.x, n.y, lines, labelWorld, data.colors.label);
 			}
 			ctx.restore();
 		}
@@ -1728,8 +1750,11 @@ export class GraphCanvasRenderer {
 				ctx.fill("evenodd");
 				ctx.save();
 				ctx.globalAlpha = this.hoverFade;
-				ctx.font = this.worldLabelFont;
-				drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], this.world, data.colors.hoverText);
+				const labelWorld = ratio <= 1
+					? { ...this.world, labelSize: 12 / k, labelGap: 4 / k }
+					: this.world;
+				ctx.font = ratio <= 1 ? `${LABEL_WEIGHT} ${12 / k}px ${data.fontFamily}` : this.worldLabelFont;
+				drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], labelWorld, data.colors.hoverText);
 				ctx.restore();
 			}
 		}

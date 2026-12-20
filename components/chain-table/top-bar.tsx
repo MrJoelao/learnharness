@@ -24,7 +24,7 @@ function StatusText({ refreshing, message, chainCount, nodeCount }: { refreshing
 			</span>
 		);
 	}
-	return <>{chainCount} {chainCount === 1 ? "chain" : "chains"} · {nodeCount} {nodeCount === 1 ? "node" : "nodes"}</>;
+	return <>Chains {chainCount} · Nodes {nodeCount}</>;
 }
 
 function TopicTools({ refreshing, onAdd, onAutoOrganize, onSettings }: { refreshing: boolean; onAdd: () => void; onAutoOrganize: () => void; onSettings: () => void }) {
