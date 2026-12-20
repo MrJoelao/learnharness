@@ -74,6 +74,16 @@ export interface SessionRecordReadOptions {
 	tolerateHttpFailure?: boolean;
 }
 export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
+/** An assistant message event with no visible reply yet: only empty text or
+ * thinking blocks. It must not release the "Preparing reply…" placeholder. */
+function isHiddenAssistantProgress(event: Record<string, unknown>): boolean {
+	if (event.type !== "message_start" && event.type !== "message_update") return false;
+	const message = event.message as { role?: string; content?: unknown } | undefined;
+	if (message?.role !== "assistant" || !Array.isArray(message.content)) return false;
+	return message.content.every((block: { type?: string; text?: string }) =>
+		block.type === "thinking" || (block.type === "text" && !block.text?.trim()));
+}
+
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
@@ -801,7 +811,7 @@ export class SessionModel {
 					return;
 				}
 				const acted = this.applyWireEvent(event);
-				if (!sawEvent && acted) {
+				if (!sawEvent && acted && !isHiddenAssistantProgress(event)) {
 					sawEvent = true;
 					if (this.statusValue !== "error") this.setStatus("streaming");
 				}

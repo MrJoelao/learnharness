@@ -1247,6 +1247,10 @@ describe("resumeStream (the reattach path)", () => {
 		let releaseRest!: () => void;
 		const protocolGate = new Promise<void>((res) => (releaseProtocol = res));
 		const restGate = new Promise<void>((res) => (releaseRest = res));
+		let releaseText!: () => void;
+		const textGate = new Promise<void>((res) => (releaseText = res));
+		let releaseEnd!: () => void;
+		const endGate = new Promise<void>((res) => (releaseEnd = res));
 		const body = new ReadableStream<Uint8Array>({
 			async start(c) {
 				const enc = new TextEncoder();
@@ -1259,6 +1263,9 @@ describe("resumeStream (the reattach path)", () => {
 						sse({ type: "message_update", message: { role: "assistant", content: [{ type: "thinking", thinking: "pondering" }] } }),
 					),
 				);
+				await textGate;
+				c.enqueue(enc.encode(sse({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "Hello" }] } })));
+				await endGate;
 				c.enqueue(enc.encode(sse({ type: "agent_end", messages: [] }, "[DONE]")));
 				c.close();
 			},
@@ -1274,9 +1281,15 @@ describe("resumeStream (the reattach path)", () => {
 			"protocol events apply NOTHING — the placeholder holds through the connect gap",
 		);
 		releaseProtocol();
-		await new Promise((r) => setTimeout(r, 25)); // message_start consumed
-		assert.equal(m.getState().status, "streaming", "the first APPLIED event flips streaming — the thinking row renders");
+		await new Promise((r) => setTimeout(r, 25)); // empty message_start consumed
+		assert.equal(m.getState().status, "submitted", "an empty assistant message keeps Preparing reply…");
 		releaseRest();
+		await new Promise((r) => setTimeout(r, 25)); // thinking-only update consumed
+		assert.equal(m.getState().status, "submitted", "hidden thinking is not a visible reply");
+		releaseText();
+		await new Promise((r) => setTimeout(r, 25));
+		assert.equal(m.getState().status, "streaming", "the first non-empty text releases the placeholder");
+		releaseEnd();
 		await p;
 		assert.equal(m.getState().status, "ready");
 	});
