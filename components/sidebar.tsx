@@ -604,17 +604,27 @@ export function SessionsSidebar({
 /** Scrim + Escape ownership while the narrow sidebar overlay is open. */
 export function SidebarOverlayLayer({ rootRef, close }: { rootRef: React.RefObject<HTMLElement | null>; close: () => void }) {
 	useInteractionLayer({ kind: "view", enabled: true, rootRef, onClose: () => { close(); return "closed"; } });
+	const opener = useRef<HTMLElement | null>(null);
+	const live = useRef(false);
 	useLayoutEffect(() => {
 		const aside = rootRef.current;
 		if (!aside?.parentElement) return;
-		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		live.current = true;
+		opener.current ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		const behind = [...aside.parentElement.children].filter((el) => el !== aside && el.getAttribute("data-testid") !== "sidebar-backdrop" && !el.hasAttribute("inert"));
 		for (const el of behind) el.setAttribute("inert", "");
 		aside.querySelector<HTMLElement>("button, a[href], input, [tabindex]:not([tabindex='-1'])")?.focus();
 		return () => {
+			live.current = false;
 			for (const el of behind) el.removeAttribute("inert");
-			// After the commit: React restores its own pre-commit focus at the end of it.
-			queueMicrotask(() => { if (opener?.isConnected && opener !== document.body) opener.focus(); });
+			// After the commit (React restores its own pre-commit focus at the end
+			// of it) and only on a real unmount, not a Strict Mode effect replay.
+			queueMicrotask(() => {
+				if (live.current) return;
+				const target = opener.current;
+				opener.current = null;
+				if (target?.isConnected && target !== document.body) target.focus();
+			});
 		};
 	}, [rootRef]);
 	return <div data-testid="sidebar-backdrop" aria-hidden="true" className="lh-scrim fixed inset-0 z-30" onClick={close} />;
