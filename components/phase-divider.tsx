@@ -26,8 +26,8 @@ import type { Phase3 } from "@/src/core";
 
 /** Header-chip labels: the phases as the learner thinks of them. */
 const CHIP_LABEL: Record<Phase3, string> = {
-	probe: "Checking what you know",
-	plan: "Planning the lesson",
+	probe: "Probing",
+	plan: "Planning",
 	teach: "Teaching",
 };
 
