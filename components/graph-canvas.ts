@@ -565,6 +565,41 @@ interface WorldSizes {
  *  identical geometry at rest and on hover, so hover only changes the
  *  color, nothing jumps. Lines are wrapped once per geometry build, never
  *  per frame. */
+/** The label pass for a frame. Only the untouched initial fit draws
+ *  fixed-size, collision-culled labels; any zoom afterwards restores the
+ *  world-size labels with the label-size and label-zoom settings. */
+export function labelPassOf(fitLabels: boolean, ratio: number, labelZoom: number): { nodeAlpha: number; screenSized: boolean } {
+	const screenSized = fitLabels && Math.abs(ratio - 1) < 0.01;
+	return { nodeAlpha: screenSized ? 1 : labelAlpha(ratio, labelZoom), screenSized };
+}
+
+export interface FitLabelBox {
+	id: string;
+	/** Node centre in world units. */
+	x: number;
+	y: number;
+	/** Label width in screen px and its line count. */
+	width: number;
+	lineCount: number;
+}
+
+/** Ids of the labels that fit without overlapping, in input order priority.
+ *  Pure screen-space box test at camera scale `k`; sizes in screen px. */
+export function selectFitLabels(boxes: readonly FitLabelBox[], k: number, firstTopPx: number, lineHeightPx: number): Set<string> {
+	const accepted = new Set<string>();
+	const occupied: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+	for (const b of boxes) {
+		const left = b.x * k - b.width / 2;
+		const right = left + b.width;
+		const top = b.y * k + firstTopPx;
+		const bottom = top + b.lineCount * lineHeightPx;
+		if (occupied.some((o) => left < o.right && right > o.left && top < o.bottom && bottom > o.top)) continue;
+		occupied.push({ left, right, top, bottom });
+		accepted.add(b.id);
+	}
+	return accepted;
+}
+
 function drawNameLines(
 	context: CanvasRenderingContext2D,
 	x: number,
@@ -599,6 +634,10 @@ export class GraphCanvasRenderer {
 	private viewH = 0;
 	/** The k that frames the whole graph — the label-gate's "1×". */
 	private kFit = 1;
+	/** True from fit() until the first zoom away from it. */
+	private fitLabels = false;
+	/** Overlap-checked label ids, computed once per (geometry, zoom). */
+	private fitLabelIds: { key: string; ids: Set<string> } | null = null;
 	/** World-space bounds of the current nodes — fit() and the resize-time
 	 *  kFit refresh share it (computed once per setData, not per resize). */
 	private worldBBox: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
@@ -699,6 +738,7 @@ export class GraphCanvasRenderer {
 			.scaleExtent([0.02, 40])
 			.on("zoom", ({ transform }) => {
 				this.transform = transform;
+				if (this.fitLabels && Math.abs(transform.k - this.kFit) > this.kFit * 1e-3) this.fitLabels = false;
 				this.markDirty();
 				// The transform doubles as the persistence payload (view state).
 				this.callbacks.onCameraMove(transform);
@@ -907,6 +947,7 @@ export class GraphCanvasRenderer {
 		const t = fitTransform(this.worldBBox, w, h, 16);
 		this.kFit = t.k;
 		this.hasFit = true;
+		this.fitLabels = true;
 		select(this.canvas).call(
 			this.zoomBehavior.transform,
 			zoomIdentity.translate(t.x, t.y).scale(t.k),
@@ -1249,6 +1290,21 @@ export class GraphCanvasRenderer {
 	 *  change. Zoom/pan pay zero geometry math, only rasterization. Sizes
 	 *  are WORLD UNITS straight from the settings (the 2026-09-15 pivot —
 	 *  no ÷kFit: the world scale is canonical, viewport-independent). */
+	/** The non-overlapping fixed-size labels at the current fit, measured and
+	 *  checked once per geometry version and zoom, not per frame. */
+	private fitLabelSet(ctx: CanvasRenderingContext2D, k: number): Set<string> {
+		const key = `${this.geoVersion}|${k}`;
+		if (this.fitLabelIds?.key === key) return this.fitLabelIds.ids;
+		const boxes: FitLabelBox[] = [];
+		for (const [id, lines] of this.labelLines) {
+			const n = this.nodeById.get(id);
+			if (n) boxes.push({ id, x: n.x, y: n.y, width: Math.max(...lines.map((line) => ctx.measureText(line).width)) * k, lineCount: lines.length });
+		}
+		const ids = selectFitLabels(boxes, k, (this.world.nodeR + 4 / k) * k, 12 * LABEL_LINE_HEIGHT);
+		this.fitLabelIds = { key, ids };
+		return ids;
+	}
+
 	private buildGeometry(): void {
 		this.builtVersion = this.geoVersion;
 		const data = this.data;
@@ -1662,7 +1718,7 @@ export class GraphCanvasRenderer {
 		ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
 
 		const ratio = zoomRatioOf(this.kFit, k);
-		const nodeAlpha = ratio <= 1 ? 1 : labelAlpha(ratio, settings.labelZoom);
+		const { nodeAlpha, screenSized } = labelPassOf(this.fitLabels, ratio, settings.labelZoom);
 		const regionAlpha = 1 - nodeAlpha;
 		const { nodeR, glowOuter } = this.world;
 
@@ -1700,30 +1756,11 @@ export class GraphCanvasRenderer {
 		if (nodeAlpha > 0.01) {
 			ctx.save();
 			ctx.globalAlpha = nodeAlpha;
-			const labelWorld = ratio <= 1
-				? { ...this.world, labelSize: 12 / k, labelGap: 4 / k }
-				: this.world;
-			ctx.font = ratio <= 1 ? `${LABEL_WEIGHT} ${12 / k}px ${data.fontFamily}` : this.worldLabelFont;
-			const labels = [...this.labelLines];
-			if (ratio <= 1) {
-				labels.sort(([a], [b]) => Number(b === this.hoverNode?.id) - Number(a === this.hoverNode?.id));
-				const occupied: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-				const accepted: typeof labels = [];
-				for (const entry of labels) {
-					const n = this.nodeById.get(entry[0]);
-					if (!n) continue;
-					const width = Math.max(...entry[1].map((line) => ctx.measureText(line).width)) * k;
-					const left = tx + n.x * k - width / 2;
-					const right = left + width;
-					const top = ty + (n.y + labelWorld.nodeR + labelWorld.labelGap) * k;
-					const bottom = top + entry[1].length * labelWorld.labelSize * LABEL_LINE_HEIGHT * k;
-					if (occupied.some((box) => left < box.right && right > box.left && top < box.bottom && bottom > box.top)) continue;
-					occupied.push({ left, right, top, bottom });
-					accepted.push(entry);
-				}
-				labels.splice(0, labels.length, ...accepted);
-			}
-			for (const [id, lines] of labels) {
+			const labelWorld = screenSized ? { ...this.world, labelSize: 12 / k, labelGap: 4 / k } : this.world;
+			ctx.font = screenSized ? `${LABEL_WEIGHT} ${12 / k}px ${data.fontFamily}` : this.worldLabelFont;
+			const fitIds = screenSized ? this.fitLabelSet(ctx, k) : null;
+			for (const [id, lines] of this.labelLines) {
+				if (fitIds && !fitIds.has(id)) continue;
 				const n = this.nodeById.get(id);
 				if (!n) continue;
 				drawNameLines(ctx, n.x, n.y, lines, labelWorld, data.colors.label);
@@ -1750,10 +1787,8 @@ export class GraphCanvasRenderer {
 				ctx.fill("evenodd");
 				ctx.save();
 				ctx.globalAlpha = this.hoverFade;
-				const labelWorld = ratio <= 1
-					? { ...this.world, labelSize: 12 / k, labelGap: 4 / k }
-					: this.world;
-				ctx.font = ratio <= 1 ? `${LABEL_WEIGHT} ${12 / k}px ${data.fontFamily}` : this.worldLabelFont;
+				const labelWorld = screenSized ? { ...this.world, labelSize: 12 / k, labelGap: 4 / k } : this.world;
+				ctx.font = screenSized ? `${LABEL_WEIGHT} ${12 / k}px ${data.fontFamily}` : this.worldLabelFont;
 				drawNameLines(ctx, n.x, n.y, this.labelLines.get(n.id) ?? [], labelWorld, data.colors.hoverText);
 				ctx.restore();
 			}
