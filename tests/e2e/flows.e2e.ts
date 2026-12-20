@@ -50,7 +50,7 @@ describe("e2e flows (demo profile)", { timeout: scaled(600_000) }, () => {
 			const open = await page.waitForSelector('[data-testid="open-chain-table"]', { timeout: UI_TIMEOUT });
 			await open?.click();
 			await page.waitForFunction(
-				() => /1 chain\D+2 nodes/.test(document.body.innerText) && document.body.innerText.includes("Learning about plants"),
+				() => /Chains 1\D+Nodes 2/.test(document.body.innerText) && document.body.innerText.includes("Learning about plants"),
 				{ timeout: UI_TIMEOUT },
 			);
 			// The first chain-table open compiles its topics and sources routes.

@@ -54,7 +54,7 @@ const DEMO_SURFACES: Surface[] = [
 	{ name: "graph-chain-table", open: async (page, ctx) => {
 		await page.goto(`${ctx.baseUrl}/`);
 		await click(page, '[data-testid="open-chain-table"]');
-		await page.waitForFunction(() => /1 chain\D+2 nodes/.test(document.body.innerText), { timeout: UI_TIMEOUT });
+		await page.waitForFunction(() => /Chains 1\D+Nodes 2/.test(document.body.innerText), { timeout: UI_TIMEOUT });
 	} },
 	{ name: "graph-topics", open: async (page, ctx) => {
 		await page.goto(`${ctx.baseUrl}/`);
