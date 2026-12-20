@@ -38,7 +38,7 @@ export type TurnErrorView =
 export type TurnErrorKind = TurnErrorView["kind"];
 
 const NOTICE_LEAD = String.raw`(?:⚠️?\s*)?`;
-const NOTICE_BODY = String.raw`(?:individual\s+)?quota\s+reached\.?(?:\s+please\s+upgrade\s+your\s+subscription\s+to\s+increase\s+your\s+limits\.?)?`;
+const NOTICE_BODY = String.raw`(?:individual\s+)?quota\s+reached\.?\s+please\s+upgrade\s+your\s+subscription\s+to\s+increase\s+your\s+limits\.?`;
 const NOTICE_RESET = String.raw`(?:\s+resets\s+in\s+(?:\d+\s*[dhms]\s*)+)?`;
 const ANTIGRAVITY_QUOTA_NOTICE = new RegExp(`^\\s*${NOTICE_LEAD}${NOTICE_BODY}${NOTICE_RESET}\\s*$`, "i");
 
@@ -48,14 +48,14 @@ export function isAntigravityQuotaNotice(text: string): boolean {
 	return ANTIGRAVITY_QUOTA_NOTICE.test(text);
 }
 
-const PATTERNS: ReadonlyArray<readonly [Exclude<TurnErrorKind, "other">, RegExp]> = [
-	["quota", /quota|usage limit|insufficient_quota|billing|credit balance|exceeded your current/i],
-	["auth", /\b40[13]\b|unauthori[sz]ed|forbidden|invalid[ _-]?api[ _-]?key|incorrect api key|api[ _-]?key|authenticat|authori[sz]ation|invalid_grant|token (?:has )?expired|expired token|not connected/i],
-	["rateLimit", /\b429\b|\b529\b|rate[ _-]?limit|too many requests|overloaded|throttl/i],
-	["network", /econn|enotfound|etimedout|eai_again|fetch failed|network|socket|timed? ?out|\b50[234]\b|unreachable|disconnect|connection (?:closed|reset|refused)|closed/i],
-];
+const OVERSIZED = /\b413\b|payload too large|request too large|entity too large|body too large|request_too_large|context[ _-]?length|maximum context|exceeded the size limit/i;
+const QUOTA = /quota|usage limit|insufficient_quota|billing|credit balance|exceeded your current/i;
+const RATE_LIMIT = /\b429\b|rate[ _-]?limit|too many requests|overloaded|throttl/i;
+const NETWORK = /\beconn|enotfound|etimedout|eai_again|fetch failed|network|socket|timed? ?out|unreachable|disconnect|connection (?:is )?(?:closed|reset|refused)/i;
+const AUTH = /unauthori[sz]ed|forbidden|invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|authenticat|authori[sz]ation|invalid_grant|(?:token|session) (?:has )?expired|expired token|reconnect in providers|permission is missing/i;
+const FALLBACK_NOTE = /\s*no api-key fallback was used\.?/gi;
 
-const ACCOUNT_CONNECTION = /refresh|authori[sz]ation|oauth|account|subscription|sign.?in|connection/i;
+const ACCOUNT_CONNECTION = /refresh|session|reconnect|authori[sz]ation|oauth|account|subscription|sign.?in|connection/i;
 
 const KNOWN_PROVIDER_NAMES: Record<string, string> = {
 	antigravity: "Google Antigravity",
@@ -72,11 +72,34 @@ function providerName(provider: string | undefined): string {
 	return provider.split(/[-_:/\s]+/).filter(Boolean).map((part) => part[0]!.toUpperCase() + part.slice(1)).join(" ") || "Your provider";
 }
 
+/** Start of an embedded JSON or HTML response body, if any. */
+function bodyStart(text: string): number {
+	const at = text.search(/[{]|<(?:!doctype|html|body|\w+[\s>])|\[\s*\{/i);
+	return at < 0 ? text.length : at;
+}
+
+function statusOf(head: string): number | undefined {
+	const code = /\b(?:status|code|http)\D{0,4}([1-5]\d\d)\b/i.exec(head)?.[1] ?? /^\s*([1-5]\d\d)\b/.exec(head)?.[1] ?? /\b(40[13]|413|429|5\d\d)\b/.exec(head)?.[1];
+	return code ? Number(code) : undefined;
+}
+
 function classify(message: string): TurnErrorKind {
-	return PATTERNS.find(([, pattern]) => pattern.test(message))?.[0] ?? "other";
+	const text = message.replace(FALLBACK_NOTE, "");
+	const status = statusOf(text.slice(0, bodyStart(text)));
+	if (status === 413 || OVERSIZED.test(text)) return "other";
+	if (status === 401 || status === 403) return "auth";
+	if (status === 429 || status === 529) return QUOTA.test(text) ? "quota" : "rateLimit";
+	if (status === 502 || status === 503 || status === 504) return "network";
+	if (QUOTA.test(text)) return "quota";
+	if (RATE_LIMIT.test(text)) return "rateLimit";
+	if (NETWORK.test(text)) return "network";
+	if (AUTH.test(text)) return "auth";
+	return "other";
 }
 
 const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
+	/\bAIza[A-Za-z0-9_-]{20,}/g,
+	/\b(?:key|apikey|api_key|access_token|token)=[^\s&"']+/gi,
 	/\b(?:sk|pk|rk|key|ghp|gho|xox[a-z])[-_][A-Za-z0-9_-]{8,}/g,
 	/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
 	/\b(?:authorization|x-api-key|api[_-]?key|token|secret|password)\s*[:=]\s*\S+/gi,
@@ -85,18 +108,20 @@ const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
 
 const MAX_DIAGNOSTIC = 300;
 
-/** One-line diagnostic with credentials, stack frames and raw bodies removed. */
+/** One-line diagnostic: credentials and stack frames removed, cut where an
+ * embedded JSON/HTML response body starts. */
 export function sanitizeDiagnostic(raw: string): string | undefined {
 	const lines = raw.split(/\r?\n/).filter((line) => !/^\s*at\s+\S/.test(line));
 	let text = lines.join(" ").replace(/\s+/g, " ").trim();
-	if (!text || /^[{[<]/.test(text)) return undefined;
 	for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, "[redacted]");
+	text = text.slice(0, bodyStart(text)).replace(FALLBACK_NOTE, "").trim();
+	if (!text || /^[1-5]\d\d$/.test(text)) return undefined;
 	return text.length > MAX_DIAGNOSTIC ? `${text.slice(0, MAX_DIAGNOSTIC - 1)}…` : text;
 }
 
 function detailsOf(input: TurnErrorInput): TurnErrorDetail[] {
 	const { message } = input;
-	const status = /\b(?:status|code|http)\D{0,4}([1-5]\d\d)\b/i.exec(message)?.[1] ?? /\b(40[13]|429|5\d\d)\b/.exec(message)?.[1];
+	const status = statusOf(message.slice(0, bodyStart(message)))?.toString();
 	const requestId = /request[ _-]?id\W{0,3}([A-Za-z0-9_-]{6,})/i.exec(message)?.[1];
 	const reset = /resets?\s+in\s+((?:\d+\s*[dhms]\s*)+)/i.exec(message)?.[1]?.trim();
 	const diagnostic = sanitizeDiagnostic(message);
@@ -122,7 +147,7 @@ export function classifyTurnError(input: TurnErrorInput): TurnErrorView {
 		case "auth":
 			return {
 				kind,
-				message: ACCOUNT_CONNECTION.test(input.message) && !/api[ _-]?key/i.test(input.message)
+				message: ACCOUNT_CONNECTION.test(input.message) && !/api[ _-]?key/i.test(input.message.replace(FALLBACK_NOTE, ""))
 					? `${name} couldn't verify your account connection.`
 					: `${name} rejected your API key.`,
 				actions: ["openProviders"],
