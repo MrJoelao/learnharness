@@ -12,7 +12,7 @@ type KindFilter = "all" | "teach" | "practice";
 
 const KIND_FILTERS: { value: KindFilter; label: string }[] = [
 	{ value: "all", label: "All" },
-	{ value: "teach", label: "Teaching" },
+	{ value: "teach", label: "Teach" },
 	{ value: "practice", label: "Practice" },
 ];
 
@@ -73,9 +73,9 @@ function SearchField({
 				value={query}
 				onChange={(e) => onQueryChange(e.target.value)}
 				onKeyDown={onKeyDown}
-				placeholder="Search items…"
+				placeholder="Search titles…"
 				data-glass="field"
-				aria-label="Search items"
+				aria-label="Search titles"
 				className="h-7 w-full rounded-md border-border bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
 			/>
 			<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
@@ -97,7 +97,7 @@ function SearchField({
 	);
 }
 
-/** Compact Filters: All / Teaching / Practice */
+/** Compact Filters: All / Teach / Practice */
 function KindFilterBar({ kindFilter, setFilter }: { kindFilter: KindFilter; setFilter: (f: KindFilter) => void }) {
 	return (
 		<div

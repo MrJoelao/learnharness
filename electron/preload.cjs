@@ -7,9 +7,8 @@
  *   window.lh.platform — read-only OS identity for native window-control
  *   gutters (darwin: left traffic lights; win32/linux: right overlay).
  *
- *   window.lh.expandWindow() — widen to the sidebar auto-close threshold
- *   (928px); an optional minimumCssWidth instead requests a zoom-adjusted
- *   companion minimum, capped to the display. Neither form shrinks.
+ *   window.lh.expandWindow(minimumCssWidth) — request a zoom-adjusted
+ *   companion minimum, capped to the display. It never shrinks.
  *
  *   window.lh.onZoom(cb) / window.lh.getZoom() — the zoom truth (owner
  *   round 7, 2026-10-05): every ⌘±/⌘0 change arrives as "lh:zoom" with

@@ -18,6 +18,8 @@ import {
 	boxBlurRound,
 	fitTransform,
 	labelAlpha,
+	labelPassOf,
+	selectFitLabels,
 	pickNearest,
 	wrapRegionLabel,
 	zoomRatioOf,
@@ -489,5 +491,31 @@ describe("layout physics enhancements (forceCollide & cluster-aware layout)", ()
 		// They should be spaced apart by > 200 world units from the very first tick!
 		const dist = Math.hypot(p0_1.x - p1_1.x, p0_1.y - p1_1.y);
 		assert.ok(dist > 200, `Bootstrap clusters must seed apart, got distance ${dist}`);
+	});
+});
+
+describe("fit-only fixed-size labels", () => {
+	it("the label pass follows the camera ratio (restored cameras included) and crossfades", () => {
+		// A camera restored at the fit zoom shows fit-size labels, no flag needed.
+		assert.deepEqual(labelPassOf(1, 0.5), { fitAlpha: 1, worldAlpha: 0, nodeAlpha: 1 });
+		// Fully zoomed in: world-size labels, the label-size/zoom settings apply.
+		assert.deepEqual(labelPassOf(0.25, 0.5), { fitAlpha: 0, worldAlpha: 1, nodeAlpha: 1 });
+		// A small zoom in never makes the labels vanish: fit labels hold until world labels come in.
+		const near = labelPassOf(0.95, 0.5);
+		assert.ok(near.nodeAlpha > 0.5 && near.fitAlpha > 0.5, "labels stay visible after a small zoom in");
+		// Mid crossfade: the two passes sum to full opacity.
+		const mid = labelPassOf(0.25, 0.2);
+		assert.ok(mid.worldAlpha > 0 && mid.fitAlpha > 0);
+		assert.ok(Math.abs(mid.fitAlpha + mid.worldAlpha - 1) < 1e-9);
+		// Zoomed out past fit the fixed labels fade over a small range, then are gone.
+		const out = labelPassOf(1.08, 0.5);
+		assert.ok(out.fitAlpha > 0 && out.fitAlpha < 1);
+		assert.deepEqual(labelPassOf(1.5, 0.5), { fitAlpha: 0, worldAlpha: 0, nodeAlpha: 0 });
+	});
+
+	it("selectFitLabels keeps the first of two overlapping labels", () => {
+		const box = (id: string, x: number) => ({ id, x, y: 0, width: 60, lineCount: 1 });
+		const ids = selectFitLabels([box("a", 0), box("b", 20), box("c", 100)], 1, 8, 15);
+		assert.deepEqual([...ids], ["a", "c"]);
 	});
 });

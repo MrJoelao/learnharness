@@ -163,6 +163,7 @@ export function ChainTableBody({
 	}, [selection, byId, storedChains]);
 
 	const noSourceMatches = groupBy === "sources" && groups.length === 0 && (directory?.organization.folders.length ?? 0) === 0;
+	const noChains = chains.length === 0 && !searching;
 	const noTopicMatches = groupBy === "topics" && topicGroups.length === 0 && searching;
 	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
 	const isOpen = (key: string) => searching ? !foldedClusters.has(key) : expandedClusters.has(key);
@@ -216,7 +217,12 @@ export function ChainTableBody({
 							setCreatingTopic(false);
 						}} />
 				)}
-				{(noSourceMatches || noTopicMatches) && (
+				{noChains ? (
+					<div data-testid="chain-table-empty" className="px-4 pt-3 text-sm text-muted-foreground">
+						<p className="font-medium text-foreground">No chains yet</p>
+						<p className="mt-1">Start a teaching session or import notes to build your knowledge graph.</p>
+					</div>
+				) : (noSourceMatches || noTopicMatches) && (
 					<div data-testid="chain-table-nomatch" className="px-4 pt-3 text-xs text-muted-foreground">
 						No matching chains.
 					</div>

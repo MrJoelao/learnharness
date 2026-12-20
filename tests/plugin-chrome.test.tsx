@@ -93,6 +93,7 @@ describe("explicit plugin chrome", () => {
 				ctx.placeAction({ id: "first", actionId: "run", location: "graph" });
 				ctx.placeAction({ id: "second", actionId: "run", location: "graph" });
 			} }, <SidebarProvider><GraphRail /></SidebarProvider>);
+			await f.resize(1200);
 			const rail = () => f!.document.querySelector('[data-testid="plugin-graph-actions"]')!;
 			assert.ok(rail().classList.contains("top-0"), "open sidebar leaves the first row free");
 			assert.ok(!rail().classList.contains("lh-plugin-graph-closed"));

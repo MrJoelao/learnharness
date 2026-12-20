@@ -40,7 +40,7 @@ import {
 	type SessionPricing,
 } from "../src/core";
 
-import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
+import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf, SEND_TO_USER_TOOL } from "../src/core/index.ts";
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
@@ -74,6 +74,25 @@ export interface SessionRecordReadOptions {
 	tolerateHttpFailure?: boolean;
 }
 export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
+/** True while a message carries nothing the learner can see: empty text,
+ * thinking blocks, or a `send_to_user` call without prose yet. The one
+ * predicate behind both the "Preparing reply…" placeholder (status stays
+ * `submitted`) and the hidden transcript row (see getState). */
+function hasOnlyHiddenContent(message: { role?: string; content?: unknown; stopReason?: string } | undefined): boolean {
+	if (message?.role !== "assistant" || !Array.isArray(message.content)) return false;
+	if (message.stopReason === "error" || message.stopReason === "aborted") return false;
+	return message.content.every((block: { type?: string; text?: string; name?: string }) =>
+		block.type === "thinking" || (block.type === "text" && !block.text?.trim())
+		|| (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL && callProse(block) === undefined));
+}
+
+/** An assistant message event with no visible reply yet. It must not release
+ * the "Preparing reply…" placeholder. */
+function isHiddenAssistantProgress(event: Record<string, unknown>): boolean {
+	if (event.type !== "message_start" && event.type !== "message_update" && event.type !== "message_end") return false;
+	return hasOnlyHiddenContent(event.message as Parameters<typeof hasOnlyHiddenContent>[0]);
+}
+
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
@@ -253,8 +272,6 @@ export interface SessionState {
 	/** Completed conversation usage; null after compaction or before first usage. */
 	contextTokens: number | null;
 	status: SessionStatus;
-	/** Local submission with optional grading/processing, awaiting its POST response. */
-	evaluating: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	error: { message: string } | null;
@@ -345,7 +362,6 @@ export class SessionModel {
 	private streamingMessageId: string | null = null;
 	private statusValue: SessionStatus = "ready";
 	/** Presentation only; never changes admission, persistence or turn ownership. */
-	private evaluationOwner: AbortController | null = null;
 	/** Request/loop failures are transient; provider failures derive from messages. */
 	private errorValue: { message: string } | null = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
@@ -402,6 +418,11 @@ export class SessionModel {
 				: undefined;
 		const messages = this.nativeHistory();
 		const latest = failedResponseAtEnd(messages);
+		// While submitted the placeholder is the one running label: the
+		// in-flight message holds only hidden content, so it is not projected.
+		const turnStart = messages.findLastIndex(m => (m as { role?: string }).role === "user") + 1;
+		const shown = this.statusValue === "submitted"
+			? messages.filter((m, i) => i < turnStart || !hasOnlyHiddenContent(m)) : messages;
 		// Presentation/compaction markers do not resolve a failure. While
 		// trying again, hide the old banner from the first Thinking frame,
 		// but show a new completed failure from this consume immediately.
@@ -410,7 +431,7 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = projectView(shown, live);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
@@ -421,7 +442,6 @@ export class SessionModel {
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
 			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
 			status: this.statusValue,
-			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
 			pluginQuestionAvailability: this.pluginQuestionAvailability,
 			pluginProblemAvailability: this.pluginProblemAvailability,
@@ -801,7 +821,7 @@ export class SessionModel {
 					return;
 				}
 				const acted = this.applyWireEvent(event);
-				if (!sawEvent && acted) {
+				if (!sawEvent && acted && !isHiddenAssistantProgress(event)) {
 					sawEvent = true;
 					if (this.statusValue !== "error") this.setStatus("streaming");
 				}
@@ -958,8 +978,6 @@ export class SessionModel {
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
-		this.evaluationOwner = (input.type === "plugin-question-answer" && pluginPending?.requiresGrading) ||
-			(input.type === "plugin-problem-submission" && activeProblemOf(this.base)?.pluginProblem?.requiresProcessing) ? controller : null;
 		this.setError(null);
 		this.setStatus("submitted");
 		if (recovering && input.type === "answer") {
@@ -1028,14 +1046,7 @@ export class SessionModel {
 			// contention), but still must not inherit view teardown. The
 			// STREAM consume stays on the controller — releasing that held
 			// connection is Diet A's whole job.
-			let res: Response;
-			try {
-				res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
-			} finally {
-				// The response follows optional processing and save. A detached or
-				// superseded request must never clear its successor's label.
-				if (this.evaluationOwner === controller) this.mutate(() => { this.evaluationOwner = null; });
-			}
+			const res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
 			if (res.status === 409) {
 				settleDelivery();
 				throw new Error("A turn is already running — try again in a moment.");

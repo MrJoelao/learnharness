@@ -1,1 +1,1 @@
-export default function activate() {}
+export function activate() {}

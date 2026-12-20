@@ -1,15 +1,17 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
+import { BrailleSpinner } from "@/components/braille-spinner";
 import { Clock3Icon, CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, selectedModelUnavailable, openModelPicker } from "@/components/setup-cta";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -64,7 +66,7 @@ export function Home({
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
 	// a topic opens the setup dialog WITH THE DRAFT PRESERVED (Save
 	// stores slots only; the learner sends the message themselves).
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const { catalog, configured, zeroKeys, providerNeeded } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
@@ -264,6 +266,12 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
+					{providerNeeded && (
+						<div data-testid="provider-needed-notice" className="lh-surface-subtle mb-2 rounded-lg p-3 text-sm text-foreground">
+							<p>Connect an AI provider to start a session. Some providers require an API key.</p>
+							<button type="button" data-testid="setup-cta" onClick={() => setSetupOpen(true)} className="mt-2 cursor-pointer text-sm font-medium underline underline-offset-2">Set up your models</button>
+						</div>
+					)}
 					<ComposerActions
 						picker={
 							<div className="flex flex-wrap items-center gap-2">
@@ -276,20 +284,16 @@ export function Home({
 								</button>
 							</div>
 						}
-						setup={zeroKeys ? (
-							<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-											<button
-									type="button"
-									data-testid="setup-cta"
-									onClick={() => setSetupOpen(true)}
-									data-glass="control" className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-								>
-									Set up your models
-								</button>
-							)
-						)}
+						setup={!configured && !providerNeeded ? (
+							<button
+								type="button"
+								data-testid="setup-cta"
+								onClick={() => setSetupOpen(true)}
+								data-glass="control" className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+							>
+								Set up your models
+							</button>
+						) : null}
 					/>
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
@@ -340,12 +344,13 @@ export function Home({
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button
 						type="submit"
-						aria-label="Start session"
+						aria-label={busy ? "Starting…" : "Start session"}
+						aria-busy={busy}
 						data-glass="primary"
 						disabled={(!topic.trim() && !dictation.active) || busy}
-						className="flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
+						className={"flex h-10 shrink-0 items-center justify-center gap-2 rounded-(--lh-radius-2xl-in6) bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40 " + (busy ? "px-4 font-ui text-xs font-medium uppercase tracking-wide" : "w-10")}
 					>
-						<CornerDownLeftIcon className="size-5" />
+						{busy ? <><BrailleSpinner />Starting…</> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 					</form>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
@@ -360,9 +365,9 @@ export function Home({
 								<span ref={modeHighlight} data-home-mode-highlight="" aria-hidden="true" className="pointer-events-none absolute inset-y-0.5 left-0 rounded-(--lh-radius-pill) bg-accent shadow-xs transition-[transform,width] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none" />
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
-									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
+									return <Hint key={m} label={m === "teach" ? "Learn a topic with a teacher." : "Work through practice problems."} side="top"><button type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
-									</button>;
+									</button></Hint>;
 								})}
 							</div>
 						}

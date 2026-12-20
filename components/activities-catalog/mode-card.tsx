@@ -1,7 +1,8 @@
 import type { PluginModeMetadata } from "@/src/core";
 import { AlertCircleIcon, BookOpenIcon } from "lucide-react";
 import { CARD_BUSY_CLASS, CARD_IDLE_CLASS, CardArtwork, CardBusyBar, CardFooter, CardShell } from "./card-parts";
-import { isPluginErrored, modeHasRenderer, modeStatusNotice, resolveModeImageUrl, type StatusNotice } from "./mode-status";
+import { useSettingsDialog } from "@/components/settings/settings-dialog";
+import { isPluginErrored, modeHasRenderer, modeStatusNotice, pluginErrorDetail, resolveModeImageUrl, type StatusNotice } from "./mode-status";
 import { DifficultyDots, getModeIcon, getModeKey, ModeImage } from "./mode-visuals";
 import type { ActivePluginState, ModeRendererRef, RendererLookup } from "./types";
 
@@ -16,14 +17,16 @@ interface ActivitiesModeCardProps {
 	style?: React.CSSProperties;
 }
 
+const OVERLAY_ACTION_CLASS = "mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-muted-foreground/80 hover:text-foreground bg-muted/40 hover:bg-muted/70 border border-border rounded-md transition-colors cursor-pointer";
+
 function UnavailableOverlay({
 	notice,
 	isPluginError,
-	onReadme,
+	children,
 }: {
 	notice: StatusNotice | null;
 	isPluginError: boolean;
-	onReadme: () => void;
+	children: React.ReactNode;
 }) {
 	return (
 		<div
@@ -39,21 +42,43 @@ function UnavailableOverlay({
 			>
 				{notice?.text}
 			</p>
-			<p className="text-[11px] text-muted-foreground/80 mt-1 max-w-[208px] line-clamp-2 leading-relaxed">
-				{notice?.title}
-			</p>
+			{notice?.title && (
+				<p className="text-[11px] text-muted-foreground/80 mt-1 max-w-[208px] line-clamp-2 leading-relaxed">
+					{notice.title}
+				</p>
+			)}
+			{children}
+		</div>
+	);
+}
+
+/** A failed activation: one recovery action into Settings, the plain-text cause collapsed. */
+function PluginErrorActions({ pluginId, detail }: { pluginId: string; detail: string | null }) {
+	const { open: openSettings } = useSettingsDialog();
+	return (
+		<>
 			<button
 				type="button"
+				data-testid="activities-card-open-plugin-settings"
 				onClick={(e) => {
 					e.stopPropagation();
-					onReadme();
+					openSettings(`plugin:${pluginId}`);
 				}}
-				className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-muted-foreground/80 hover:text-foreground bg-muted/40 hover:bg-muted/70 border border-border rounded-md transition-colors cursor-pointer"
+				className={OVERLAY_ACTION_CLASS}
 			>
-				<BookOpenIcon className="size-3 text-muted-foreground/70" />
-				<span>Readme</span>
+				<span>Open plugin settings</span>
 			</button>
-		</div>
+			{detail && (
+				<details
+					data-testid="activities-card-error-details"
+					onClick={(e) => e.stopPropagation()}
+					className="mt-2 max-w-[208px] text-[11px] text-muted-foreground"
+				>
+					<summary className="cursor-pointer select-none">Details</summary>
+					<p className="mt-1 break-words text-left">{detail}</p>
+				</details>
+			)}
+		</>
 	);
 }
 
@@ -117,6 +142,7 @@ export function ActivitiesModeCard({
 	const statusNotice = modeStatusNotice(plugin, hasRenderer);
 	const isUnavailable = statusNotice !== null;
 	const openReadme = () => handleOpenReadme(mode);
+	const errored = isPluginErrored(plugin);
 
 	return (
 		<CardShell
@@ -130,7 +156,23 @@ export function ActivitiesModeCard({
 			stateClassName={modeCardStateClass(isUnavailable, isLaunching)}
 		>
 			{isUnavailable && (
-				<UnavailableOverlay notice={statusNotice} isPluginError={isPluginErrored(plugin)} onReadme={openReadme} />
+				<UnavailableOverlay notice={statusNotice} isPluginError={errored}>
+					{errored ? (
+						<PluginErrorActions pluginId={mode.pluginId} detail={pluginErrorDetail(plugin)} />
+					) : (
+						<button
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								openReadme();
+							}}
+							className={OVERLAY_ACTION_CLASS}
+						>
+							<BookOpenIcon className="size-3 text-muted-foreground/70" />
+							<span>Readme</span>
+						</button>
+					)}
+				</UnavailableOverlay>
 			)}
 
 			{isLaunching && <CardBusyBar />}

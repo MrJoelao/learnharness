@@ -328,8 +328,8 @@ export function SearchBar({
 				onChange={e => onQueryChange(e.target.value)}
 				onFocus={() => onFocusChange(true)}
 				onBlur={() => onFocusChange(false)}
-				placeholder="Search study modes by name, topic, or tags…"
-				aria-label="Search study modes"
+				placeholder="Search activities by name, topic, or tags…"
+				aria-label="Search activities"
 				data-testid="activities-search-input"
 				className="h-8 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground text-foreground"
 			/>

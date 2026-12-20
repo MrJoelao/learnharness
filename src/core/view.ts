@@ -322,6 +322,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				}
 			}
 			const parts: LhViewPart[] = [...reasoning, ...rest];
+			const stopped = assistant.stopReason === "aborted" && !live?.streamingIds.has(m.id);
+			if (stopped) parts.push({ type: "data-stopped", id: `${m.id}-stopped` });
 			if (parts.length === 0) {
 				// An arrived-but-silent STREAMING message (owner, optimistic
 				// round 3, 2026-10-02): the turn's first applied event can

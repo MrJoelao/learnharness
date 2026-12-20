@@ -47,9 +47,11 @@ test("empty writes nothing, demo and populated and long-content seed the real st
 		await prepareScenario(await loadScenario("demo"), demo);
 		const d = readStores(demo.dataDir);
 		assert.deepEqual([d.chats, d.messages, d.nodes, d.workspaces, d.topics], [1, 2, 2, 1, 1]);
+		assert.equal(JSON.parse(readFileSync(join(demo.dataDir, "plugins-state.json"), "utf8")).enabled.flashcards, true);
 		await prepareScenario(await loadScenario("populated"), populated);
 		const p = readStores(populated.dataDir);
 		assert.deepEqual([p.chats, p.messages, p.nodes, p.workspaces, p.topics], [40, 12, 120, 5, 12]);
+		assert.equal(JSON.parse(readFileSync(join(populated.dataDir, "plugins-state.json"), "utf8")).enabled.flashcards, true);
 		assert.ok(p.chains > 30);
 		await prepareScenario(await loadScenario("long-content"), long);
 		const l = readStores(long.dataDir);
@@ -69,6 +71,16 @@ test("a testProvider scenario writes the script and slots into the scratch only 
 		const settings = JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"));
 		for (const slot of ["strong", "cheap", "vision"]) assert.deepEqual(settings.models[slot].model, { provider: "lh-test", id: "scripted" });
 		assert.equal(JSON.parse(readFileSync(join(scratch, "scenario.json"), "utf8")).name, "error");
+	} finally { done(); }
+});
+
+test("streaming scenario supplies a progressive reply for multiple turns", async () => {
+	const { scratch, dataDir, done } = scratchDirs();
+	try {
+		const { env } = await prepareScenario(await loadScenario("streaming"), { scratch, dataDir });
+		const steps = JSON.parse(readFileSync(env.LH_TEST_PROVIDER_SCRIPT!, "utf8")).steps;
+		assert.equal(steps.length, 20);
+		assert.ok(steps.every((step: { kind: string; pacing?: unknown }) => step.kind === "longText" && step.pacing));
 	} finally { done(); }
 });
 

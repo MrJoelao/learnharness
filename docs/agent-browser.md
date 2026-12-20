@@ -6,6 +6,7 @@
 node scripts/ui/cli.mjs start --json
 npm run ui:browser -- open http://localhost:<port>/
 npm run ui:browser -- snapshot -i
+npm run ui:browser -- set viewport 390 844
 npm run ui:browser -- screenshot artifacts/ui/home.png
 npm run ui:browser -- close
 node scripts/ui/cli.mjs stop <scratch>
@@ -31,6 +32,8 @@ The wrapper stops accidental navigation and accidental reuse of your own browser
 | Commands | Allowlist (`checkBrowserArgs`): no auth, connect, network, storage, upload, record, batch, plugin, tab, state |
 | Chrome | `CHROME_PATH`, then a system install, then the project cache `.cache/ui-browser` (gitignored). `ui:doctor` prints path and source |
 | `--no-sandbox` | Added on Linux only when Chrome cannot create a user-namespace sandbox: running as root, or `apparmor_restrict_unprivileged_userns=1`, `unprivileged_userns_clone=0`, `max_user_namespaces=0` (`needsNoSandbox`). Never on macOS |
+
+`set viewport <width> <height>` changes the current browser viewport (for example, `390 844` or `1440 900`). Other `set` options are refused.
 
 ## Setup
 

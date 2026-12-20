@@ -50,7 +50,15 @@ export function useModelSetup(initialConfigured: boolean) {
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
-	return { catalog, configured, zeroKeys: catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false };
+	const zeroKeys = catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false;
+	return { catalog, configured, zeroKeys, providerNeeded: providerNeeded(catalog !== undefined, configured, zeroKeys) };
+}
+
+/** Home's provider-needed notice: only once the catalog read has loaded (no
+ * flash while pending), and whenever it confirms no usable connection: no
+ * keys, or no saved model slots (e.g. an unusable Antigravity credential). */
+export function providerNeeded(catalogLoaded: boolean, configured: boolean, zeroKeys: boolean): boolean {
+	return catalogLoaded && (zeroKeys || !configured);
 }
 
 /** A known unavailable route needs an explicit replacement, never an

@@ -152,6 +152,12 @@ function renderAppearance(appearance: AppearanceSettings | undefined, customs: T
 }
 
 describe("AppearanceSection (thin SSR)", () => {
+	it("keeps advanced appearance controls collapsed by default", () => {
+		const html = renderAppearance(undefined);
+		const advanced = tagOf(html, "appearance-advanced");
+		assert.ok(!advanced.includes(" open"));
+		assert.match(html, /<summary[^>]*>Advanced<\/summary>/);
+	});
 	it("the theme grid lists every preset; the stored theme is pressed", () => {
 		const html = renderAppearance({ theme: "catppuccin-latte" });
 		for (const t of BUILTIN_THEMES) assert.ok(html.includes(`data-testid="theme-card-${t.id}"`), t.id);

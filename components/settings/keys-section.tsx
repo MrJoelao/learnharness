@@ -154,13 +154,13 @@ export function providerKeyLabel(id: string, providers: readonly ProviderKeyInfo
 	return matches?.[0]?.label;
 }
 
-/** The minimal status line, e.g. "…ab12 · 64 chars" (" · env" marks an
+/** The minimal status line, e.g. "…ab12 · 64 characters" (" · env" marks an
  *  environment-owned value — the row itself is read-only then). Pure. */
 export function keyStatusLine(status: AuthKeyStatus): string {
 	if (!status.present || !status.masked) return "not set";
 	const tail = status.masked.replace(/ \((\d+) chars\)$/, "");
 	const chars = status.masked.match(/\((\d+) chars\)$/)?.[1] ?? "?";
-	return `${tail} · ${chars}${status.source === "env" ? " · env" : ""}`;
+	return `${tail} · ${chars} ${chars === "1" ? "character" : "characters"}${status.source === "env" ? " · env" : ""}`;
 }
 
 /** One table row: label left, tiny docs link + status right. Writable
@@ -306,7 +306,7 @@ function KeyTableRow({
 							key ↗
 						</a>
 					)}
-					<span data-testid={`${testid}-status`} className="font-mono text-[11px] text-muted-foreground">
+					<span data-testid={`${testid}-status`} title="Masked API key and total key length." className="font-mono text-[11px] text-muted-foreground">
 						{keyStatusLine(status)}
 					</span>
 				</span>
@@ -356,7 +356,7 @@ function AddProviderRow({
 				className="flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left font-ui text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
 			>
 				<span>+ Add a provider</span>
-				{addable.length > 0 && <span className="font-mono text-[11px]">{addable.length}</span>}
+				{addable.length > 0 && <span className="font-mono text-[11px]" title="Number of providers or connection options you can add.">{addable.length} {addable.length === 1 ? "provider option" : "provider options"}</span>}
 			</button>
 			{open && (
 				<MenuShell

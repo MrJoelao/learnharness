@@ -12,7 +12,7 @@ import { firstSourceTextParts, messageAnchorId, sideEntryPoints, stepBefore, tex
 import { PlanBlock } from "@/components/plan-block";
 import { WidgetSourceContext } from "@/components/widgets/inline-widget";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { ArrowRightIcon, GitBranchIcon, MessageCircleQuestionIcon } from "lucide-react";
+import { ArrowRightIcon, CopyIcon, GitBranchIcon, MessageCircleQuestionIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
@@ -26,6 +26,7 @@ import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerDa
 import { Button } from "@/components/ui/button";
 import { pendingQuestionOf, malformedQuestionsOf, phaseTimeline, teachStepIndex } from "@/src/core";
 import type { useChatSession } from "@/components/session";
+import { rawMessageMarkdown } from "@/components/chat-draft";
 
 /** A wake-pipeline steer message: user-role delivery whose metadata marks it
  * as a sub-agent result — rendered as an artifact card, never a bubble. */
@@ -50,9 +51,10 @@ export function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
 type Session = ReturnType<typeof useChatSession>;
 type MalformedQuestion = ReturnType<typeof malformedQuestionsOf>[number];
 
-/** The step-end buttons: branch into a new session, open or start the side conversation. */
-export function SideEntryButtons({ sourceMessageId, stepId, hasHistory, canBranch, branchDisabled, onBranch, onOpen }: {
-	sourceMessageId: string;
+/** The step-end buttons: copy the message (message end only), branch into a new session, open or start the side conversation. */
+export function SideEntryButtons({ sourceMessageId, stepId, copyText, hasHistory, canBranch, branchDisabled, onBranch, onOpen }: {
+	sourceMessageId: string | undefined;
+	copyText: string | undefined;
 	stepId: string | undefined;
 	hasHistory: boolean;
 	canBranch: boolean;
@@ -62,18 +64,22 @@ export function SideEntryButtons({ sourceMessageId, stepId, hasHistory, canBranc
 }) {
 	return (
 		<div className="mt-1 flex justify-end gap-1">
-					{stepId && canBranch && <Button type="button" variant="ghost" size="icon-xs" data-testid="branch-session-button"
+					{copyText && <Button type="button" variant="ghost" size="icon-xs" data-testid="copy-message-button" aria-label="Copy message" title="Copy message"
+						className="text-muted-foreground/40 hover:text-muted-foreground" onClick={() => { void navigator.clipboard?.writeText(copyText); }}>
+						<CopyIcon aria-hidden className="size-3.5" />
+					</Button>}
+					{sourceMessageId && stepId && canBranch && <Button type="button" variant="ghost" size="icon-xs" data-testid="branch-session-button"
 						aria-label="Branch into a new session from here" title="Branch into a new session" disabled={branchDisabled}
 						className="text-muted-foreground/40 hover:text-muted-foreground" onClick={() => onBranch(stepId)}>
 						<GitBranchIcon aria-hidden className="size-3.5" />
 					</Button>}
-					<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+					{sourceMessageId && <Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 						data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 						title={hasHistory ? "Open side conversation" : "Ask a side question"}
 						className={hasHistory ? "border border-border text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
 						onClick={(event) => onOpen(event.currentTarget)}>
 						<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-					</Button>
+					</Button>}
 				</div>
 	);
 }
@@ -98,7 +104,7 @@ export function ChatMessages({
 	compacting: boolean;
 	cutLocked: boolean;
 	userActions: (message: Session["messages"][number]) => React.ComponentProps<typeof UserMessage>["actions"];
-	renderSideEntry: (sourceMessageId?: string, stepId?: string) => React.ReactNode;
+	renderSideEntry: (sourceMessageId?: string, stepId?: string, copyText?: string) => React.ReactNode;
 	onRetryQuestion: (call: MalformedQuestion) => void;
 	setPlanOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
@@ -259,6 +265,8 @@ export function ChatMessages({
 											{renderSideEntry(sideEntries.get(m.id)?.get(pi), stepBefore(m.parts, pi))}
 											{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 										</Fragment>;
+									case "data-stopped":
+										return <p key={pi} data-testid="stopped-marker" className="mt-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">Stopped</p>;
 									case "data-plan-block":
 										// The plan in the chat (wave 4): a frozen snapshot
 										// block — rendered as carried, never re-derived.
@@ -299,7 +307,8 @@ export function ChatMessages({
 								}
 							})}
 						</MessageContent>
-						{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length), stepBefore(m.parts, m.parts.length))}
+						{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length), stepBefore(m.parts, m.parts.length),
+							rawMessageMarkdown(m.parts.filter((part) => part.type === "text").map((part) => part.text)))}
 					</Message>
 					)}
 				</Fragment>

@@ -7,6 +7,7 @@ import type { Api, AssistantMessage, Model, StopReason, ToolCall, ToolResultMess
 
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { isAntigravityQuotaNotice } from "../../core/turn-error.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
@@ -212,6 +213,19 @@ export class AcpRun {
 		if (block?.type === "text") await this.emit({ type: "message_update", message: this.current, assistantMessageEvent: { type: "text_end", contentIndex: this.blockIndex, content: block.text, partial: this.current } });
 		if (block?.type === "thinking") await this.emit({ type: "message_update", message: this.current, assistantMessageEvent: { type: "thinking_end", contentIndex: this.blockIndex, content: block.thinking, partial: this.current } });
 		this.blockIndex = undefined;
+	}
+
+	/** The CLI reports an exhausted quota as ordinary reply text. When the
+	 * whole turn is exactly that notice, drop it from the reply and return
+	 * it as the failure message instead. */
+	private takeQuotaNotice(): string | undefined {
+		const assistant = this.current;
+		if (this.toolStarts || !assistant || !assistant.content.length || assistant.content.some((block) => block.type === "toolCall")) return;
+		const text = assistant.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("").trim();
+		if (!isAntigravityQuotaNotice(text)) return;
+		assistant.content = [];
+		this.blockIndex = undefined;
+		return text;
 	}
 
 	private async flushAssistant(reason: StopReason, error?: string, usage?: AcpUsage) {
@@ -726,13 +740,15 @@ export class AcpRun {
 			// A successful close/retirement is necessary, not sufficient. Any
 			// known work outside the synchronized transcript forbids success.
 			if (reason === "stop") requireSynchronizedEnd();
+			const quotaNotice = reason === "stop" ? this.takeQuotaNotice() : undefined;
+			if (quotaNotice) reason = "error";
 			const silentReply = reason === "stop" && this.opts.requireVisibleReply && !this.toolStarts && ![...this.state.messages.slice(this.initialCount), this.current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
 			if (silentReply) reason = "error";
 			const noAssistantOutput = !this.state.messages.slice(this.initialCount).some(message => message.role === "assistant");
 			const failedReason = !this.appStopped && (reason === "error" || reason === "aborted" || reason === "length");
 			const silentOrEmpty = silentReply || this.current || noAssistantOutput;
 			if (silentOrEmpty || failedReason || (chatId && reason === "aborted")) {
-				await this.finishTurn(await this.flushAssistant(reason, terminalError(reason, silentReply), result?.usage));
+				await this.finishTurn(await this.flushAssistant(reason, quotaNotice ?? terminalError(reason, silentReply), result?.usage));
 			} else {
 				const assistant = this.state.messages.slice(this.initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");
 				if (assistant) {

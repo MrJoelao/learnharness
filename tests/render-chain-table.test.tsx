@@ -96,6 +96,13 @@ function render(props: Partial<React.ComponentProps<typeof ChainTableBody>> = {}
 }
 
 describe("ChainTableBody — clusters (the outermost layer)", () => {
+	it("shows the first-run chains empty state when no chains are stored", () => {
+		const html = render({ chains: [], nodes: [] });
+		assert.match(html, /No chains yet/);
+		assert.match(html, /Start a teaching session or import notes to build your knowledge graph\./);
+		assert.doesNotMatch(html, /No matching chains\./);
+	});
+
 	it("collapsed by default: cluster rows render, chain rows do not", () => {
 		const html = render();
 		assert.ok(html.includes('data-testid="cluster-group-chat1"'), "the chat cluster");

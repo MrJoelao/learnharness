@@ -193,8 +193,8 @@ describe("LH-BUG-01: Keyboard navigation and workspace routing in Sidebar", () =
 				);
 			});
 
-			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search items…"]');
-			assert.ok(searchInput, "Search items input should be rendered");
+			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search titles…"]');
+			assert.ok(searchInput, "Search titles input should be rendered");
 
 			// Step 1: Press ArrowDown to select first item (sampleChat)
 			await act(async () => {
@@ -333,8 +333,8 @@ describe("LH-BUG-01: Keyboard navigation and workspace routing in Sidebar", () =
 				);
 			});
 
-			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search items…"]');
-			assert.ok(searchInput, "Search items input should be rendered");
+			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search titles…"]');
+			assert.ok(searchInput, "Search titles input should be rendered");
 
 			// Press ArrowDown to select sampleChat
 			await act(async () => {
@@ -451,8 +451,8 @@ describe("LH-BUG-01: Keyboard navigation and workspace routing in Sidebar", () =
 				);
 			});
 
-			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search items…"]');
-			assert.ok(searchInput, "Search items input should be rendered");
+			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search titles…"]');
+			assert.ok(searchInput, "Search titles input should be rendered");
 
 			// Press ArrowUp: when kbdIndex is null, dir is -1, so (n - 1) is selected (index 1 = sampleWorkspace)
 			await act(async () => {
@@ -562,8 +562,8 @@ describe("LH-BUG-01: Keyboard navigation and workspace routing in Sidebar", () =
 				);
 			});
 
-			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search items…"]');
-			assert.ok(searchInput, "Search items input should be rendered");
+			const searchInput = dom.document.querySelector<HTMLInputElement>('input[placeholder="Search titles…"]');
+			assert.ok(searchInput, "Search titles input should be rendered");
 
 			// Press Enter directly without any arrow keys (kbdIndex is null -> falls back to index 0)
 			await act(async () => {

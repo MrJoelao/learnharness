@@ -365,6 +365,10 @@ const SETTINGS_ENTRY = '[data-testid="settings-entry"]';
 /** Open settings from the sidebar entry and wait for the dialog. The entry is server-rendered before hydration, so retry the click. */
 export async function openSettingsFromSidebar(page: Page, timeout: number) {
 	await settle(page, timeout);
+	// Below 928px the sidebar is a closed overlay (inert): open it first.
+	await page.evaluate(() => {
+		if (window.innerWidth < 928 && document.querySelector('aside[aria-hidden="true"]')) document.querySelector<HTMLElement>('button[aria-label="Open sidebar"]')?.click();
+	});
 	for (let attempt = 0; attempt < 5; attempt++) {
 		// The Next dev indicator badge sits over the bottom-left entry, so a pointer click lands on it; focus + Enter does not.
 		await page.$eval(SETTINGS_ENTRY, (el) => (el as HTMLElement).focus());

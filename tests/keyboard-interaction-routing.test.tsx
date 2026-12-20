@@ -85,15 +85,29 @@ function Shortcuts() {
 	return <AppRouterContext.Provider value={router}><KeyboardShortcuts /></AppRouterContext.Provider>;
 }
 
+it("Mod+K dispatches the model selector shortcut", async () => {
+	const f = fixture();
+	await f.render(<Shortcuts />);
+	let opened = 0;
+	const onOpen = () => { opened++; };
+	window.addEventListener("lh:kbd-open-model-picker", onOpen);
+	try {
+		await f.key(document.body, "k", { ctrlKey: true });
+		assert.equal(opened, 1);
+	} finally { window.removeEventListener("lh:kbd-open-model-picker", onOpen); }
+});
+
 it("one Escape closes only the cheat sheet's original owner and cannot reach abort fallback until the next event", async () => {
 	const f = fixture(); let aborts = 0;
 	await f.render(<Shortcuts />);
 	const onAbort = () => { aborts++; }; window.addEventListener("lh:kbd-abort-turn", onAbort);
 	try {
-		await f.key(document.body, "?", { code: "Slash" });
+		const question = await f.key(document.body, "?", { code: "Slash" });
+		assert.equal(question.defaultPrevented, true, "the shortcut claims the opening keydown synchronously");
 		assert.ok(get("cheat-sheet"));
 		const heading = document.querySelector<HTMLElement>("[role='heading']")!;
 		assert.ok(heading); assert.equal(document.querySelector("[role='dialog']")?.getAttribute("aria-labelledby"), heading.id);
+		assert.equal(f.focus(), heading, "opening the shortcut sheet moves focus into it");
 		await f.key(heading, "Escape");
 		assert.equal(document.querySelector("[data-testid='cheat-sheet']"), null);
 		assert.equal(aborts, 0, "closing the top layer never aborts the turn underneath");

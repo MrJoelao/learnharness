@@ -914,9 +914,9 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 			// 1. Empty state is shown when there are no registered modes
 			const emptyContainer = dom.document.querySelector('[data-testid="activities-empty"]');
 			assert.ok(emptyContainer, "Empty state container rendered when no modes are registered");
-			assert.ok(emptyContainer.textContent?.includes("No Learning Modes Available"), "Displays correct title");
+			assert.ok(emptyContainer.textContent?.includes("No activities available"), "Displays correct title");
 			assert.ok(
-				emptyContainer.textContent?.includes("Activities is ready, but no installed plugins currently provide interactive learning modes"),
+				emptyContainer.textContent?.includes("Install or enable a plugin in Settings to use activities"),
 				"Displays correct description explaining Activities is ready but needs plugins",
 			);
 
@@ -1289,7 +1289,7 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 			root.render(
 				<ActivitiesCatalog
 					modes={[sampleMode]}
-					plugins={[{ info: { id: "quiz-plugin", enabled: true }, phase: "error" }]}
+					plugins={[{ info: { id: "quiz-plugin", enabled: true }, phase: "error", error: "Plugin frontend must export activate(context)" }]}
 					modeRenderers={[{ pluginId: "quiz-plugin", modeId: "interactive-quiz" }]}
 					isLoading={false}
 				/>
@@ -1311,7 +1311,10 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 
 		const errorPill = dom.document.querySelector('[data-testid="mode-plugin-error"]');
 		assert.ok(errorPill, "Plugin error message rendered in central overlay");
-		assert.match(errorPill?.textContent || "", /Plugin error/i, "Plugin error text rendered");
+		assert.equal(errorPill?.textContent, "This activity could not load.", "Plugin error sentence rendered");
+		assert.equal(overlay.querySelector('button')?.textContent, "Open plugin settings", "the one recovery action opens Settings, not Readme");
+		assert.equal(overlay.textContent?.includes("Readme"), false, "no Readme action on an activation failure");
+		assert.equal(overlay.querySelector('[data-testid="activities-card-error-details"]')?.textContent, "DetailsPlugin frontend must export activate(context)", "the sanitized cause sits in a collapsed Details disclosure");
 
 		const launchBtn = dom.document.querySelector('[data-testid="launch-mode-quiz-plugin:interactive-quiz"]') as HTMLButtonElement;
 		assert.ok(launchBtn, "Launch button exists underneath");

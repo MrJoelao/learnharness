@@ -1,4 +1,6 @@
-import { assistantMessage, chatStore, createWorkspace, seedGraph, seedTopics, tick, userMessage, type NodeSeed } from "./common.ts";
+import { assistantMessage, chatStore, createWorkspace, enableFlashcards, seedGraph, seedTopics, tick, userMessage, type NodeSeed } from "./common.ts";
+
+enableFlashcards();
 
 const SUBJECTS = ["Photosynthesis", "Cell biology", "Linear algebra", "Thermodynamics", "Roman history", "Compilers", "Probability", "Organic chemistry", "Macroeconomics", "Music theory", "Plate tectonics", "Graph theory"];
 const CHATS = 40;

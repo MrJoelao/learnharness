@@ -51,6 +51,10 @@ export { kbdEventForAction };
 export function KeyboardShortcuts() {
 	const router = useRouter();
 	const [cheatOpen, setCheatOpen] = useState(false);
+	useEffect(() => {
+		if (!cheatOpen) return;
+		document.querySelector<HTMLElement>('[data-testid="keyboard-shortcuts-heading"]')?.focus();
+	}, [cheatOpen]);
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
@@ -148,7 +152,10 @@ export function KeyboardShortcuts() {
 					handlersRef.current.router.push("/");
 					break;
 				case "cheat-sheet":
-					handlersRef.current.setCheatOpen(true);
+					if (!isInteractionScopeEligible(document.body, controller)) break;
+					e.preventDefault();
+					e.stopPropagation();
+					if (!e.repeat) handlersRef.current.setCheatOpen(true);
 					break;
 				case "toggle-sidebar":
 				case "sessions-search":
@@ -210,7 +217,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			/>}
 		>
 				<div className="mb-4 flex items-baseline justify-between">
-					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
+					<span id={headingId} role="heading" aria-level={2} tabIndex={-1} data-testid="keyboard-shortcuts-heading" className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
 					<span className="text-xs text-muted-foreground">Esc to close</span>
 				</div>
 				{scopes.map((scope) => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { BrailleSpinner } from "@/components/braille-spinner";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -122,12 +123,18 @@ export function Composer({
 	onEscape,
 	placeholder = "Ask, answer, or steer the lesson…",
 	nextProblem = false,
+	starting = false,
+	submitLabel = "Send",
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
 	clipboard,
 }: {
 	busy: boolean;
+	/** A session start is in flight: the submit button disables and reads Starting…. */
+	starting?: boolean;
+	/** Accessible name of the idle submit button. */
+	submitLabel?: string;
 	value: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
@@ -225,7 +232,18 @@ export function Composer({
 				 (click and Enter share one lane), and typing anything
 				 returns the regular send. The green is the app's correct-
 				 answer register (answered-card's success token). */}
-				{nextProblem && !busy && !canSend ? (
+				{starting ? (
+					<button
+						type="submit"
+						aria-label="Starting…"
+						aria-busy="true"
+						disabled
+						className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-(--lh-radius-2xl-in6) bg-primary px-4 font-ui text-xs font-medium uppercase tracking-wide text-primary-foreground opacity-60"
+					>
+						<BrailleSpinner />
+						Starting…
+					</button>
+				) : nextProblem && !busy && !canSend ? (
 					<button
 						type="submit"
 						data-testid="next-problem-button"
@@ -238,7 +256,7 @@ export function Composer({
 				) : (
 					<button
 						type="submit"
-						aria-label={busy && !canSend ? "Stop" : "Send"}
+						aria-label={busy && !canSend ? "Stop" : submitLabel}
 						data-glass={busy && !canSend ? undefined : "primary"}
 						disabled={!busy && !canSend}
 						className={cn(
