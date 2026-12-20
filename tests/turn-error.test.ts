@@ -147,3 +147,38 @@ test("#51: a bare 'Quota reached.' sentence is not the provider notice", () => {
 	assert.equal(isAntigravityQuotaNotice("Individual quota reached"), false);
 	assert.equal(isAntigravityQuotaNotice("Quota reached. Resets in 3h"), false);
 });
+
+test("classification: Gemini's 400 invalid-key wording is auth, not a retryable failure", () => {
+	const view = classifyTurnError(input('400 {"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}', { provider: "google" }));
+	assert.equal(view.kind, "auth");
+	assert.equal(view.message, "Google rejected your API key.");
+	assert.deepEqual(view.actions, ["openProviders"]);
+	assert.equal(classifyTurnError(input("API key not valid. Please pass a valid API key.", { provider: "google" })).kind, "auth");
+});
+
+test("classification: a 429 is a rate limit unless the provider says account quota; echoed body text never decides", () => {
+	assert.equal(classifyTurnError(input("429 Quota exceeded for requests per minute. Try again shortly.")).kind, "rateLimit");
+	assert.equal(classifyTurnError(input('429 {"error":{"type":"rate_limit_error","message":"my essay about the quota and billing and 413"}}')).kind, "rateLimit");
+	assert.equal(classifyTurnError(input('429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}')).kind, "quota");
+});
+
+test("details never show a JSON array of strings from the body", () => {
+	const view = classifyTurnError(input('400 ["explain my secret essay about photosynthesis"]'));
+	assert.doesNotMatch(rendered(view), /photosynthesis|essay|\[/);
+	assert.equal(view.details.find((d) => d.label === "Status")?.value, "400");
+});
+
+test("details cut only real bodies and keep a readable size message", () => {
+	assert.equal(sanitizeDiagnostic("Expected Array<string> got undefined"), "Expected Array<string> got undefined");
+	assert.equal(sanitizeDiagnostic("Unhandled at <anonymous> in render"), "Unhandled at <anonymous> in render");
+	const view = classifyTurnError(input('400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}'));
+	assert.equal(view.details.find((d) => d.label === "Message")?.value, "prompt is too long: 250000 tokens > 200000 maximum");
+	assert.doesNotMatch(rendered(view), /[{}]/);
+});
+
+test("details Status comes only from a leading HTTP status or a structured code", () => {
+	const view = classifyTurnError(input("The model returned 500 tokens over the limit"));
+	assert.equal(view.details.find((d) => d.label === "Status"), undefined);
+	assert.equal(classifyTurnError(input("status 503 upstream")).details.find((d) => d.label === "Status")?.value, "503");
+	assert.equal(classifyTurnError(input("503 Service Unavailable")).details.find((d) => d.label === "Status")?.value, "503");
+});

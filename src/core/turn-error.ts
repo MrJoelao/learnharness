@@ -52,7 +52,7 @@ const OVERSIZED = /\b413\b|payload too large|request too large|entity too large|
 const QUOTA = /quota|usage limit|insufficient_quota|billing|credit balance|exceeded your current/i;
 const RATE_LIMIT = /\b429\b|rate[ _-]?limit|too many requests|overloaded|throttl/i;
 const NETWORK = /\beconn|enotfound|etimedout|eai_again|fetch failed|network|socket|timed? ?out|unreachable|disconnect|connection (?:is )?(?:closed|reset|refused)/i;
-const AUTH = /unauthori[sz]ed|forbidden|invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|authenticat|authori[sz]ation|invalid_grant|(?:token|session) (?:has )?expired|expired token|reconnect in providers|permission is missing/i;
+const AUTH = /unauthori[sz]ed|forbidden|invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|authenticat|authori[sz]ation|invalid_grant|(?:token|session) (?:has )?expired|expired token|reconnect in providers|permission is missing|api[ _-]?key (?:is )?(?:not valid|invalid|incorrect|missing)|api_key_invalid/i;
 const FALLBACK_NOTE = /\s*no api-key fallback was used\.?/gi;
 
 const ACCOUNT_CONNECTION = /refresh|session|reconnect|authori[sz]ation|oauth|account|subscription|sign.?in|connection/i;
@@ -72,28 +72,43 @@ function providerName(provider: string | undefined): string {
 	return provider.split(/[-_:/\s]+/).filter(Boolean).map((part) => part[0]!.toUpperCase() + part.slice(1)).join(" ") || "Your provider";
 }
 
-/** Start of an embedded JSON or HTML response body, if any. */
+/** Start of an embedded JSON object/array or HTML document body, if any. */
 function bodyStart(text: string): number {
-	const at = text.search(/[{]|<(?:!doctype|html|body|\w+[\s>])|\[\s*\{/i);
+	const at = text.search(/\{|\[\s*["{]|<(?:!doctype|html|head|body|\?xml)\b/i);
 	return at < 0 ? text.length : at;
 }
 
+/** A leading HTTP status ("401 ...", "Error: 503 ...") or a structured one
+ * ("status 429", "HTTP 413", "code: 500"); numbers in prose never count. */
 function statusOf(head: string): number | undefined {
-	const code = /\b(?:status|code|http)\D{0,4}([1-5]\d\d)\b/i.exec(head)?.[1] ?? /^\s*([1-5]\d\d)\b/.exec(head)?.[1] ?? /\b(40[13]|413|429|5\d\d)\b/.exec(head)?.[1];
+	const code = /^\s*(?:\w*error:?\s*)?(?:http\s*)?([1-5]\d\d)\b/i.exec(head)?.[1] ?? /\b(?:status|code|http)\D{0,4}([1-5]\d\d)\b/i.exec(head)?.[1];
 	return code ? Number(code) : undefined;
 }
 
+/** What the classifier may read: the text before a response body plus the
+ * body's structured code/type/status/reason values. Free text inside a body
+ * (message, echoed prompts) never decides a kind. */
+function signalOf(text: string): string {
+	const at = bodyStart(text);
+	if (at === text.length) return text;
+	const codes = [...text.slice(at).matchAll(/"(?:code|type|status|reason)"\s*:\s*"([^"]{1,80})"/g)].map((m) => m[1]);
+	return `${text.slice(0, at)} ${codes.join(" ")}`;
+}
+
+const PER_WINDOW = /per[ -]?(?:minute|second|min)\b|requests? per|tokens? per/i;
+
 function classify(message: string): TurnErrorKind {
 	const text = message.replace(FALLBACK_NOTE, "");
+	const signal = signalOf(text);
 	const status = statusOf(text.slice(0, bodyStart(text)));
-	if (status === 413 || OVERSIZED.test(text)) return "other";
+	if (status === 413 || OVERSIZED.test(signal)) return "other";
 	if (status === 401 || status === 403) return "auth";
-	if (status === 429 || status === 529) return QUOTA.test(text) ? "quota" : "rateLimit";
+	if (status === 429 || status === 529) return QUOTA.test(signal) && !PER_WINDOW.test(signal) ? "quota" : "rateLimit";
 	if (status === 502 || status === 503 || status === 504) return "network";
-	if (QUOTA.test(text)) return "quota";
-	if (RATE_LIMIT.test(text)) return "rateLimit";
-	if (NETWORK.test(text)) return "network";
-	if (AUTH.test(text)) return "auth";
+	if (QUOTA.test(signal)) return "quota";
+	if (RATE_LIMIT.test(signal)) return "rateLimit";
+	if (NETWORK.test(signal)) return "network";
+	if (AUTH.test(signal)) return "auth";
 	return "other";
 }
 
@@ -107,6 +122,8 @@ const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 const MAX_DIAGNOSTIC = 300;
+/** The one provider message safe to quote from a body: size limits carry numbers, never learner text. */
+const SIZE_MESSAGE = /"message"\s*:\s*"((?:prompt|input) is too long[^"]{0,120})"/i;
 
 /** One-line diagnostic: credentials and stack frames removed, cut where an
  * embedded JSON/HTML response body starts. */
@@ -114,7 +131,8 @@ export function sanitizeDiagnostic(raw: string): string | undefined {
 	const lines = raw.split(/\r?\n/).filter((line) => !/^\s*at\s+\S/.test(line));
 	let text = lines.join(" ").replace(/\s+/g, " ").trim();
 	for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, "[redacted]");
-	text = text.slice(0, bodyStart(text)).replace(FALLBACK_NOTE, "").trim();
+	const sizeMessage = SIZE_MESSAGE.exec(text.slice(bodyStart(text)))?.[1];
+	text = (sizeMessage ?? text.slice(0, bodyStart(text))).replace(FALLBACK_NOTE, "").trim();
 	if (!text || /^[1-5]\d\d$/.test(text)) return undefined;
 	return text.length > MAX_DIAGNOSTIC ? `${text.slice(0, MAX_DIAGNOSTIC - 1)}…` : text;
 }
