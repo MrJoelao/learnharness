@@ -224,7 +224,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex min-h-16 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card py-2 pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
@@ -232,7 +232,6 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					<Icon aria-hidden="true" className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
 					<span className="truncate">{style.name}</span>
 				</span>
-				<span className="mt-1 text-[11px] leading-snug text-muted-foreground">{style.description}</span>
 			</button>
 			<button
 				ref={triggerRef}
