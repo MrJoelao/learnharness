@@ -531,7 +531,7 @@ export function SessionsSidebar({
 							searchQuery={query}
 							unorganizedExpanded={unorganizedExpanded}
 							onToggleUnorganized={() => setUnorganizedExpanded((v) => !v)}
-							emptyMessage={query.trim() ? "No items match." : "No items yet."}
+							emptyMessage={query.trim() ? "No titles match." : "No items yet."}
 						/>
 					)}
 				</div>

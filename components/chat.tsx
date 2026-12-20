@@ -78,6 +78,7 @@ import { useChatSideThread } from "./use-chat-side-thread";
 import { useChatRewind } from "./use-chat-rewind";
 import { useChatAbort } from "./use-chat-abort";
 import { useChatDictation, useComposerFocusAfterDictation } from "./use-chat-dictation";
+import { chatDraftKey, readChatDraft } from "./chat-draft";
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
@@ -434,12 +435,27 @@ export function Chat({
 	 * resets still bump a revision so the local field can sync. */
 	const textRef = useRef("");
 	const composerEditRevision = useRef(0);
+	const draftStorageKey = chatDraftKey(chatId);
+	const draftStorageKeyRef = useRef(draftStorageKey);
+	draftStorageKeyRef.current = draftStorageKey;
+	useEffect(() => {
+		textRef.current = "";
+		try {
+			const saved = readChatDraft(window.localStorage, chatId);
+			if (saved !== null && !textRef.current) {
+				textRef.current = saved;
+				setComposerDraftRevision((revision) => revision + 1);
+			}
+		} catch { /* Draft storage is best effort; the in-memory composer remains available. */ }
+	}, [chatId]);
 	const applyText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
+		try { const key = draftStorageKeyRef.current; if (v) window.localStorage.setItem(key, v); else window.localStorage.removeItem(key); } catch { /* Keep the in-memory draft working. */ }
 		setComposerDraftRevision((revision) => revision + 1);
 	}, []);
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
+		try { const key = draftStorageKeyRef.current; if (v) window.localStorage.setItem(key, v); else window.localStorage.removeItem(key); } catch { /* Keep the in-memory draft working. */ }
 	}, []);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.

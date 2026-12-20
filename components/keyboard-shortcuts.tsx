@@ -51,6 +51,10 @@ export { kbdEventForAction };
 export function KeyboardShortcuts() {
 	const router = useRouter();
 	const [cheatOpen, setCheatOpen] = useState(false);
+	useEffect(() => {
+		if (!cheatOpen) return;
+		document.querySelector<HTMLElement>('[data-testid="keyboard-shortcuts-heading"]')?.focus();
+	}, [cheatOpen]);
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
@@ -65,7 +69,16 @@ export function KeyboardShortcuts() {
 	handlersRef.current = { router, setCheatOpen, openSettings };
 
 	useEffect(() => {
+		const openFromFooter = () => setCheatOpen(true);
+		window.addEventListener("lh:kbd-open-cheat-sheet", openFromFooter);
 		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "?" && !isTypingSurface(e)) {
+				e.preventDefault();
+				e.stopPropagation();
+				if (e.repeat) return;
+				setCheatOpen(true);
+				return;
+			}
 			if (pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
 			const panel = rightPanelOrigin(e.target);
 			if (panel && (panel.hidden || (e.target as Element).closest?.("[data-right-panel-entry][hidden]"))) return;
@@ -180,7 +193,10 @@ export function KeyboardShortcuts() {
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("lh:kbd-open-cheat-sheet", openFromFooter);
+		};
 	}, [controller, manager]);
 
 	return <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
@@ -210,7 +226,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			/>}
 		>
 				<div className="mb-4 flex items-baseline justify-between">
-					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
+					<span id={headingId} role="heading" aria-level={2} tabIndex={-1} data-testid="keyboard-shortcuts-heading" className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
 					<span className="text-xs text-muted-foreground">Esc to close</span>
 				</div>
 				{scopes.map((scope) => {

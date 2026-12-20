@@ -12,7 +12,7 @@ import { firstSourceTextParts, messageAnchorId, sideEntryPoints, stepBefore, tex
 import { PlanBlock } from "@/components/plan-block";
 import { WidgetSourceContext } from "@/components/widgets/inline-widget";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { ArrowRightIcon, GitBranchIcon, MessageCircleQuestionIcon } from "lucide-react";
+import { ArrowRightIcon, CopyIcon, GitBranchIcon, MessageCircleQuestionIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
@@ -26,6 +26,7 @@ import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerDa
 import { Button } from "@/components/ui/button";
 import { pendingQuestionOf, malformedQuestionsOf, phaseTimeline, teachStepIndex } from "@/src/core";
 import type { useChatSession } from "@/components/session";
+import { rawMessageMarkdown } from "@/components/chat-draft";
 
 /** A wake-pipeline steer message: user-role delivery whose metadata marks it
  * as a sub-agent result — rendered as an artifact card, never a bubble. */
@@ -73,6 +74,7 @@ export function SideEntryButtons({ sourceMessageId, stepId, hasHistory, canBranc
 						className={hasHistory ? "border border-border text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
 						onClick={(event) => onOpen(event.currentTarget)}>
 						<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+						<span className="text-xs">{hasHistory ? "Open side conversation" : "Ask a side question"}</span>
 					</Button>
 				</div>
 	);
@@ -301,6 +303,13 @@ export function ChatMessages({
 								}
 							})}
 						</MessageContent>
+						{m.role === "assistant" && (() => {
+							const rawMarkdown = rawMessageMarkdown(m.parts.filter((part) => part.type === "text").map((part) => part.text));
+							return rawMarkdown ? <Button type="button" variant="ghost" size="xs" aria-label="Copy message" title="Copy message"
+								className="mt-1 text-muted-foreground" onClick={() => { void navigator.clipboard?.writeText(rawMarkdown); }}>
+								<CopyIcon aria-hidden="true" className="size-3.5" /> Copy message
+							</Button> : null;
+						})()}
 						{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length), stepBefore(m.parts, m.parts.length))}
 					</Message>
 					)}

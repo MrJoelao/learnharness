@@ -29,17 +29,9 @@ export function useSidebarShortcuts({
 				searchRef.current?.select();
 			});
 		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-				e.preventDefault();
-				onFocusSearch();
-			}
-		};
 		window.addEventListener("lh:kbd-sessions-search", onFocusSearch);
-		window.addEventListener("keydown", onKeyDown);
 		return () => {
 			window.removeEventListener("lh:kbd-sessions-search", onFocusSearch);
-			window.removeEventListener("keydown", onKeyDown);
 		};
 	}, [open, toggle, searchRef]);
 

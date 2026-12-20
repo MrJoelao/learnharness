@@ -85,7 +85,7 @@ export function NotesPanel() {
 			/>
 			<div ref={innerRef} style={{ width }} className="flex h-full flex-col border-l bg-background">
 				<div className="lh-drag lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-2 border-b border-border px-3">
-					<span className="flex-1 text-sm font-medium">Notes</span>
+					<span className="flex-1 text-sm font-medium">Session notes</span>
 					{saveError && <span role="status" className="text-xs text-destructive">{saveError}</span>}
 					<Button variant="ghost" size="icon" aria-label="Fold notes" onClick={() => controller.setOpen(false)} className="lh-no-drag">
 						<PanelRightCloseIcon className="size-4" />
