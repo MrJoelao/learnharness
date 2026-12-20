@@ -11,7 +11,7 @@ import { NotesChip } from "@/components/notes-panel";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { PhaseChip } from "@/components/phase-divider";
-import { GraphCoverageButton } from "@/components/extraction-coverage";
+import { CoverageRing } from "@/components/extraction-coverage";
 import { phaseTimeline } from "@/src/core";
 import type { useChatTitle } from "./use-chat-title";
 import type { usePageSurfaceBoundary } from "./plugin-surfaces";
@@ -168,13 +168,14 @@ export function ChatTopBar({
 					</button>
 	</Hint>
 				)}
-				{/* Graph coverage text control (decision #11): click → the exact
-				    numbers. Vanishes when the graph is off. Before the phase label
-				    — the chips cluster right. */}
+				{/* The extraction-coverage ring: how close this session is to its
+				    next extraction run. Pulses while a run is in flight, vanishes
+				    when the graph is off. Click → the exact numbers. Before the
+				    phase label — the chips cluster right. */}
 				{/* Practice (owner, 2026-10-04): the coverage ring hides —
 			    practice never extracts, so an ever-filling ring with no
 			    run behind it would lie. */}
-				{kind !== "practice" && <GraphCoverageButton chatId={chatId} refreshKey={coverageTick} />}
+				{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 				{/* Practice sessions: no phase arc — a quiet Practice tag
 				    instead of the phase chip. */}
 				{kind === "practice" ? (

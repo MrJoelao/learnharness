@@ -66,7 +66,7 @@ export interface GraphRead {
 	chunkTokens: number;
 }
 
-/** Exported for the render pin (the static-render pin): resolves the
+/** Exported for the render pin (the ringFill precedent): resolves the
  *  raw settings delta to the factory-true graph section. */
 export async function fetchGraphRead(): Promise<GraphRead | null> {
 	try {
@@ -208,7 +208,7 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 
 	// While a run is in flight the block polls at 2s (the old panel's
 	// open-only cadence, bounded to the running state) — the numbers
-	// settle live and the block ends in "fully processed".
+	// settle live and the block ends in "fully extracted".
 	// ACCEPTED BY DESIGN (owner, 2026-10-02): the ring drains per fold,
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
@@ -281,10 +281,10 @@ export function CoverageMenuBody({
 			) : (
 				<span className="flex flex-col">
 					<span className="tabular-nums text-foreground">
-						{formatTokens(coverage.uncoveredTokens)} tokens not yet processed
+						{formatTokens(coverage.uncoveredTokens)} tok uncovered
 					</span>
 					<span className="tabular-nums text-muted-foreground">
-						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} not yet processed
+						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} unextracted
 					</span>
 				</span>
 			)}
@@ -309,23 +309,34 @@ export function CoverageMenuBody({
 	);
 }
 
-// ─── The chat top bar's graph coverage button ───────────────────────────────
+// ─── The chat top bar's ring meter ──────────────────────────────────────────
+
+/** The donut's geometry (pure, exported for tests): the fill fraction
+ *  uncovered/chunk, clamped to [0,1] — at 1 the next run fires. */
+export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
+	if (!(chunkTokens > 0)) return 0;
+	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
+}
 
 /**
- * The top bar's "Graph coverage" text control (decision #11 of the alone twin
- * log: the donut read as a busy spinner). Click → the exact numbers. Vanishes
- * entirely while the graph is disabled or before the first successful read.
+ * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
+ * close this session is to its next extraction run. Click → the exact
+ * numbers (covered/uncovered tokens, messages, the threshold, the last
+ * fold). Vanishes entirely while the graph is disabled or before the
+ * first successful read. While a run is in flight the ring PULSES (the
+ * implementer's visual call per the dispatch — motion is the honest
+ * state signal in this app's quiet register; no new chrome).
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running
- * (keeps the popover's numbers live as the fold drains coverage) + the
- * settings signal (the threshold/kill-switch re-read live).
+ * (resets as the fold drains coverage) + the settings signal (the
+ * threshold/kill-switch re-read live).
  */
-export function GraphCoverageButton({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
-	return <GraphCoverageControl key={chatId} chatId={chatId} refreshKey={refreshKey} />;
+export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
+	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
 }
 
-function GraphCoverageControl({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
+function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [open, setOpen] = useState(false);
@@ -373,77 +384,115 @@ function GraphCoverageControl({ chatId, refreshKey }: { chatId: string; refreshK
 	// read (no fake zeros — the doctrine).
 	if (graph === null || !graph.enabled || coverage === null) return null;
 
+	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
-			<Hint label="See how much of this session's teaching text has been processed for the knowledge graph." side="bottom">
+			<Hint
+				// Trimmed (owner, subtlety round 2026-09-25).
+				label="How much of this session isn't mapped yet"
+				side="bottom"
+			>
 				<button
 					ref={anchorRef}
 					type="button"
-					data-testid="graph-coverage-button"
+					data-testid="coverage-ring"
+					aria-label="How much of this session isn't mapped yet"
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
-					className="lh-pill inline-flex shrink-0 cursor-pointer items-center border border-border text-xs text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
 				>
-					Graph coverage
+					{/* The donut: track + fill. The whole ring pulses while a run
+					    is in flight (motion = the working-state signal). */}
+					<CoverageRingGlyph fill={fill} running={coverage.running} />
 				</button>
 			</Hint>
 			{open && (
-				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Graph coverage" role="region"
-					followAnchor focus="none" gap={6} testid="graph-coverage-popover" onClose={() => { setOpen(false); return "closed"; }}
+				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Extraction coverage" role="region"
+					followAnchor focus="none" gap={6} testid="coverage-ring-popover" onClose={() => { setOpen(false); return "closed"; }}
 					className="w-64 rounded-xl border lh-surface-raised p-3 text-xs">
-					<GraphCoverageDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
+					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
 				</AnchoredPopover>
 			)}
 		</div>
 	);
 }
 
+/** The donut itself (exported for static-render tests): a hairline track
+ *  plus the fill arc — uncovered/chunk of the circumference, starting at
+ *  12 o'clock. The whole ring pulses while a run is in flight. */
+export function CoverageRingGlyph({ fill, running }: { fill: number; running: boolean }) {
+	const C = 2 * Math.PI * 6; // r=6 in the 16px viewBox
+	return (
+		<svg
+			viewBox="0 0 16 16"
+			className={running ? "size-full animate-pulse" : "size-full"}
+			aria-hidden="true"
+		>
+			<circle cx="8" cy="8" r="6" fill="none" strokeWidth="2.5" className="stroke-border" />
+			<circle
+				cx="8"
+				cy="8"
+				r="6"
+				fill="none"
+				strokeWidth="2.5"
+				className="stroke-foreground/70"
+				strokeDasharray={`${fill * C} ${C}`}
+				strokeLinecap="round"
+				transform="rotate(-90 8 8)"
+			/>
+		</svg>
+	);
+}
+
 /** The popover body (exported for static-render tests): the exact numbers —
  *  covered/uncovered tokens, message coverage, the threshold, the last
  *  fold's age. */
-export function GraphCoverageDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Graph coverage
+				Extraction coverage
 			</div>
 			<div className="flex flex-col gap-1 text-muted-foreground">
 				<div className="flex justify-between gap-2">
-					<span>Not yet processed</span>
+					<span>Uncovered</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(coverage.uncoveredTokens)} tokens
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Processed</span>
+					<span>Covered</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(coverage.coveredTokens)} tokens
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Teaching messages processed</span>
+					<span>Messages</span>
 					<span className="tabular-nums text-card-foreground">
 						{coverage.coveredCount} / {coverage.totalMessages}
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Automatic update threshold</span>
+					<span>Chunk threshold</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(chunkTokens)} tokens
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Last graph update</span>
+					<span>Last extraction</span>
 					<span className="tabular-nums text-card-foreground">
 						{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}
 					</span>
 				</div>
 				{coverage.running && (
-					<div className="text-card-foreground" data-testid="graph-coverage-running">Updating knowledge graph…</div>
+					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
+						<span>Status</span>
+						<span className="text-card-foreground">extracting…</span>
+					</div>
 				)}
 				{!coverage.running && coverage.lastError && (
 					<div
-						data-testid="graph-coverage-error"
+						data-testid="coverage-ring-error"
 						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
 					>
 						{coverage.lastError}
