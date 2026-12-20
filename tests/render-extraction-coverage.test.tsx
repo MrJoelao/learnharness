@@ -138,7 +138,7 @@ describe("GraphCoverageDetail — the popover's exact numbers", () => {
 		);
 		assert.ok(html.includes('data-testid="graph-coverage-running"'));
 		assert.match(html, /Updating knowledge graph…/);
-		assert.match(html, /Knowledge graph coverage/);
+		assert.match(html, /Graph coverage/);
 		assert.ok(!html.includes('data-testid="graph-coverage-error"'), "running hides stale errors");
 	});
 
@@ -437,7 +437,7 @@ describe("GraphCoverageButton — the top bar's Graph coverage button", () => {
 			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><GraphCoverageButton chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
 			const ring = dom.document.querySelector('[data-testid="graph-coverage-button"]');
 			assert.ok(ring, "the button renders once graph settings and coverage load");
-			assert.equal(ring.textContent, "Knowledge graph coverage");
+			assert.equal(ring.textContent, "Graph coverage");
 			assert.equal(ring.getAttribute("aria-label"), null, "the visible text is the name");
 		} finally {
 			await act(async () => root.unmount());

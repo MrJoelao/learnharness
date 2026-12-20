@@ -384,11 +384,11 @@ function GraphCoverageControl({ chatId, refreshKey }: { chatId: string; refreshK
 					aria-expanded={open}
 					className="lh-pill inline-flex shrink-0 cursor-pointer items-center border border-border text-xs text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 				>
-					Knowledge graph coverage
+					Graph coverage
 				</button>
 			</Hint>
 			{open && (
-				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Knowledge graph coverage" role="region"
+				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Graph coverage" role="region"
 					followAnchor focus="none" gap={6} testid="graph-coverage-popover" onClose={() => { setOpen(false); return "closed"; }}
 					className="w-64 rounded-xl border lh-surface-raised p-3 text-xs">
 					<GraphCoverageDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
@@ -405,7 +405,7 @@ export function GraphCoverageDetail({ coverage, chunkTokens }: { coverage: Sessi
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Knowledge graph coverage
+				Graph coverage
 			</div>
 			<div className="flex flex-col gap-1 text-muted-foreground">
 				<div className="flex justify-between gap-2">
