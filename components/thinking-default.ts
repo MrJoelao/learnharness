@@ -16,17 +16,18 @@ import { DEFAULT_THINKING_ORDER } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 /** Display labels for the levels (shared by every trigger that shows
- *  one). Capitalized, always: the composer pill, the
- *  thinking menus and the setup dialog all render these, never the raw
- *  level strings. */
+ *  one). Lowercase, always (owner refinement round, 2026-09-24): the
+ *  level strings ARE the display form — the settings menus render them
+ *  raw, so the composer pill and setup dialog must match, never Title
+ *  Case. */
 export const THINKING_LABEL: Record<string, string> = {
-	off: "Off",
-	minimal: "Minimal",
-	low: "Low",
-	medium: "Medium",
-	high: "High",
-	xhigh: "Xhigh",
-	max: "Max",
+	off: "off",
+	minimal: "minimal",
+	low: "low",
+	medium: "medium",
+	high: "high",
+	xhigh: "xhigh",
+	max: "max",
 };
 
 /** The level a fresh pick of `supported` populates with. Empty support
