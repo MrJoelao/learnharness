@@ -212,7 +212,7 @@ export function ActivitiesCatalog({
 					refreshing={isRetrying || pull.isPullRefreshing}
 				/>
 
-				<p className="mb-4 text-sm text-foreground/80">Launch an activity to create a workspace where you can continue later.</p>
+				<p className="mb-4 text-sm text-foreground">Launch an activity to create a workspace where you can continue later.</p>
 
 				<div className="space-y-6">
 					{errorMessage && <ErrorBanner message={errorMessage} onRetry={handleRetry} />}

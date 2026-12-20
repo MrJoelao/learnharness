@@ -117,20 +117,6 @@
 			"surface": "activities",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": ".mb-4",
-			"impact": "serious"
-		},
-		{
-			"surface": "activities",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "activities",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
@@ -320,13 +306,6 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
@@ -510,13 +489,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "delete-session-dialog",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
@@ -733,13 +705,6 @@
 			"surface": "graph",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
 			"impact": "serious"
 		},
@@ -1034,13 +999,6 @@
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph-chain-table",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
@@ -1321,13 +1279,6 @@
 			"surface": "graph-topics",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph-topics",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
@@ -1538,13 +1489,6 @@
 			"surface": "long-content-chat",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
@@ -1762,13 +1706,6 @@
 			"surface": "long-content-graph",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
@@ -1959,13 +1896,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
@@ -2162,13 +2092,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "settings-dialog",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
@@ -2462,13 +2385,6 @@
 			"surface": "sidebar",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "sidebar",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
 			"impact": "serious"
 		},
@@ -2666,13 +2582,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": ".w-fit > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "workspace",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
