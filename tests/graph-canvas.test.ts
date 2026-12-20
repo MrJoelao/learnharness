@@ -18,6 +18,8 @@ import {
 	boxBlurRound,
 	fitTransform,
 	labelAlpha,
+	labelPassOf,
+	selectFitLabels,
 	pickNearest,
 	wrapRegionLabel,
 	zoomRatioOf,
@@ -489,5 +491,24 @@ describe("layout physics enhancements (forceCollide & cluster-aware layout)", ()
 		// They should be spaced apart by > 200 world units from the very first tick!
 		const dist = Math.hypot(p0_1.x - p1_1.x, p0_1.y - p1_1.y);
 		assert.ok(dist > 200, `Bootstrap clusters must seed apart, got distance ${dist}`);
+	});
+});
+
+describe("fit-only fixed-size labels", () => {
+	it("zoomed in or after the first zoom, the label-zoom setting and world-size labels apply", () => {
+		assert.deepEqual(labelPassOf(true, 1, 0.5), { nodeAlpha: 1, screenSized: true });
+		// After the first user zoom the fit flag is cleared: no screen-size labels, even at ratio 1.
+		assert.deepEqual(labelPassOf(false, 1, 0.5), { nodeAlpha: labelAlpha(1, 0.5), screenSized: false });
+		// Zoomed in: world-size labels (the label-size setting scales them), fully visible.
+		assert.deepEqual(labelPassOf(false, 0.25, 0.5), { nodeAlpha: 1, screenSized: false });
+		// Zoomed out past fit the node labels fade out through the settings gate.
+		assert.deepEqual(labelPassOf(false, 0.75, 0.5), { nodeAlpha: 0, screenSized: false });
+		assert.equal(labelPassOf(true, 0.5, 0.5).screenSized, false);
+	});
+
+	it("selectFitLabels keeps the first of two overlapping labels", () => {
+		const box = (id: string, x: number) => ({ id, x, y: 0, width: 60, lineCount: 1 });
+		const ids = selectFitLabels([box("a", 0), box("b", 20), box("c", 100)], 1, 8, 15);
+		assert.deepEqual([...ids], ["a", "c"]);
 	});
 });
