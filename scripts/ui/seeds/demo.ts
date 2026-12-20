@@ -24,4 +24,5 @@ for (const [id, name, statement] of [
 graphStore.appendChain({ id: "arg_demo", premises: ["n_demo_sunlight"], conclusion: "n_demo_photosynthesis", createdAt: date, provenance });
 topicOrganizationStore.write({ version: 1, topics: [{ id: "tp_demo0001", label: "Plants", members: ["n_demo_photosynthesis", "n_demo_sunlight"], overriddenAt: null, createdAt: date, updatedAt: date }], unassigned: [], lastAutoRunAt: null });
 workspaceStore.create({ version: 1, id: parseWorkspaceId("workspace_00000000-0000-4000-8000-000000000001"), pluginId: "flashcards", modeId: "flashcards", title: "Plant study", createdAt: date, updatedAt: date });
+workspaceStore.create({ version: 1, id: parseWorkspaceId("workspace_00000000-0000-4000-8000-000000000002"), pluginId: "uninstalled-plugin", modeId: "uninstalled-mode", title: "Unavailable activity (demo)", createdAt: date, updatedAt: date });
 studyStore.appendIntervals([{ v: 1, chatId: chat.id, start: date, end: "2026-01-01T00:10:00.000Z", endReason: "stop" }]);
