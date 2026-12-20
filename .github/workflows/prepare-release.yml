@@ -195,6 +195,7 @@ jobs:
       contents: read
       actions: read
       statuses: read
+    # qlty-ignore: zizmor:zizmor/self-repository (GitHub rejects the $/ form for reusable workflows; ./ is required)
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
@@ -443,6 +444,7 @@ jobs:
       contents: write
       # The called workflow's gate job requests actions: read.
       actions: read
+    # qlty-ignore: zizmor:zizmor/self-repository (GitHub rejects the $/ form for reusable workflows; ./ is required)
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
