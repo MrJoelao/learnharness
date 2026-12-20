@@ -80,7 +80,7 @@ export function ChatTopBar({
 						data-plugin-chrome-title
 						aria-label="Session title"
 						title="Rename this session"
-						className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
+						className="lh-no-drag min-w-30! max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
 					/>
 					{/* flex-1 spacer during rename too, so the chips stay at
 					    the right edge; clicks here commit via the header
@@ -102,7 +102,7 @@ export function ChatTopBar({
 						setRenaming(true);
 					}}
 					data-plugin-chrome-title
-					className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+					className="lh-no-drag -mx-1.5 min-w-30! shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
 				>
 					{titleText}
 					</button>
@@ -112,53 +112,57 @@ export function ChatTopBar({
 					<div className="min-w-4 flex-1" aria-hidden="true" />
 			</>
 			)}
-			{/* The plan chip (owner, plan-placement round): session-level
-			    structure beside the phase chip — access to the full-DAG popup
-			    at every width; the marginalia is the wide-screen glance view. */}
-			{planTree && (
-				<Hint label={planOpen ? "Close plan" : "Open the full plan"} side="bottom">
-<button
-					type="button"
-					data-testid="plan-chip"
-					aria-haspopup="dialog"
-					aria-expanded={planOpen}
-					onClick={(e) => {
-						blurAfterPointerClick(e);
-						setPlanOpen((open) => !open);
-					}}
-					data-icon="start"
-					className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/30")}
-				>
-					<WaypointsIcon className="text-primary" aria-hidden />
-					Plan
-				</button>
-</Hint>
-			)}
-			{/* Graph coverage text control (decision #11): click → the exact
-			    numbers. Vanishes when the graph is off. Before the phase label
-			    — the chips cluster right. */}
-			{/* Practice (owner, 2026-10-04): the coverage ring hides —
-		    practice never extracts, so an ever-filling ring with no
-		    run behind it would lie. */}
-			{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-			{/* Practice sessions: no phase arc — a quiet Practice tag
-			    instead of the phase chip. */}
-			{kind === "practice" ? (
-				<span
-					data-testid="phase-chip"
-					data-phase="practice"
-					title="Session phase: Practice"
-					aria-label="Session phase: Practice"
-					className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground font-mono"
-				>
-					<DumbbellIcon className="size-3" aria-hidden="true" />
-					Practice
-				</span>
-			) : (
-				<PhaseChip phase={phases.at(-1) ?? "probe"} />
-			)}
-			<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} disabled={isArchived} />
-			{notesEnabled && <NotesChip />}
+			{/* The chip cluster scrolls sideways when the bar is too narrow
+			    (390px); the title keeps its 120px floor. */}
+			<div data-testid="top-bar-chips" className="flex min-w-28 shrink items-center gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
+				{/* The plan chip (owner, plan-placement round): session-level
+				    structure beside the phase chip — access to the full-DAG popup
+				    at every width; the marginalia is the wide-screen glance view. */}
+				{planTree && (
+					<Hint label={planOpen ? "Close plan" : "Open the full plan"} side="bottom">
+	<button
+						type="button"
+						data-testid="plan-chip"
+						aria-haspopup="dialog"
+						aria-expanded={planOpen}
+						onClick={(e) => {
+							blurAfterPointerClick(e);
+							setPlanOpen((open) => !open);
+						}}
+						data-icon="start"
+						className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/30")}
+					>
+						<WaypointsIcon className="text-primary" aria-hidden />
+						Plan
+					</button>
+	</Hint>
+				)}
+				{/* Graph coverage text control (decision #11): click → the exact
+				    numbers. Vanishes when the graph is off. Before the phase label
+				    — the chips cluster right. */}
+				{/* Practice (owner, 2026-10-04): the coverage ring hides —
+			    practice never extracts, so an ever-filling ring with no
+			    run behind it would lie. */}
+				{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+				{/* Practice sessions: no phase arc — a quiet Practice tag
+				    instead of the phase chip. */}
+				{kind === "practice" ? (
+					<span
+						data-testid="phase-chip"
+						data-phase="practice"
+						title="Session phase: Practice"
+						aria-label="Session phase: Practice"
+						className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground font-mono"
+					>
+						<DumbbellIcon className="size-3" aria-hidden="true" />
+						Practice
+					</span>
+				) : (
+					<PhaseChip phase={phases.at(-1) ?? "probe"} />
+				)}
+				<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} disabled={isArchived} />
+				{notesEnabled && <NotesChip />}
+			</div>
 			<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 		</TopBar>
 	);

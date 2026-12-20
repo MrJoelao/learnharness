@@ -57,30 +57,23 @@ import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
-import { InteractionLayersProvider } from "@/components/interaction-layers";
+import { InteractionLayersProvider, useInteractionLayer } from "@/components/interaction-layers";
 
 /**
- * Toggleable sidebar — NOT a modal drawer: no backdrop, no focus theft. It
- * sits inline next to the content and can stay open while working in a
- * session. Open state persists across pages (provider lives in the root
- * layout) and across reloads (localStorage).
+ * Toggleable sidebar. At SIDEBAR_AUTOCLOSE and above it sits inline next to
+ * the content (no backdrop, no focus theft) and its open state persists
+ * across pages (provider lives in the root layout) and reloads
+ * (localStorage). Below it the sidebar is a left overlay with a scrim.
  */
 
 const STORAGE_KEY = "lh:sidebar-open";
 
 /*
- * Narrow-window behavior (owner, 2026-09-17): below SIDEBAR_AUTOCLOSE the
- * sidebar would squeeze the page below the 640px window floor (the two
- * numbers compose: 640 + 288 sidebar = 928), so it auto-closes — and
- * auto-RESTORES when the window widens again (owner choice: the sidebar
- * pops back, not a manual re-open). The whole behavior is one expression:
- * rendered = pref && !narrow, where pref is the persisted user choice.
- * Manual closes persist and stay closed; auto-close does not touch the
- * preference. Opening the sidebar while narrow asks the Electron shell to
- * widen the window to the threshold (window.lh.expandWindow, IPC in
- * electron/main.cjs) — the resize listener flips `narrow` and the sidebar
- * appears. In the plain browser there is no window to widen and no
- * suppression — a narrow tab opens the sidebar if the user says so.
+ * Narrow-window behavior: below SIDEBAR_AUTOCLOSE (640px content floor +
+ * 288px sidebar) the sidebar is a closed-by-default overlay (up to 288px,
+ * scrim behind) instead of a docked column. Its open state lives in memory
+ * only and the window is never resized. The saved desktop preference is
+ * untouched and applies again at SIDEBAR_AUTOCLOSE and above.
  *
  * Mirrors SIDEBAR_AUTOCLOSE in electron/main.cjs — keep in sync.
  */
@@ -131,10 +124,12 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; requestedOpen: boolean; toggle: () => void }>({
+const SidebarContext = createContext<{ open: boolean; narrow: boolean; requestedOpen: boolean; toggle: () => void; close: () => void }>({
 	open: false,
+	narrow: false,
 	requestedOpen: false,
 	toggle: () => {},
+	close: () => {},
 });
 
 export function useSidebar() {
@@ -155,6 +150,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	// mismatch); the stored value is applied after mount.
 	const [open, setOpen] = useState(false);
 	const [narrow, setNarrow] = useState(false);
+	const [overlayOpen, setOverlayOpen] = useState(false);
 	const [mounted, setMounted] = useState(false);
 
 	useEffect(() => {
@@ -185,12 +181,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		return () => off?.();
 	}, []);
 
-	// Narrow-window auto-close/auto-restore (see SIDEBAR_AUTOCLOSE note):
-	// fires only on actual resizes — a boolean compare, no layout work.
-	// Both this and the mount effect land before the first paint, so a
-	// narrow window never flashes the open sidebar on load.
+	// Fires only on actual resizes — a boolean compare, no layout work.
 	useEffect(() => {
-		if (!IS_ELECTRON) return; // plain-browser tabs open freely
 		const onResize = () => setNarrow(window.innerWidth < SIDEBAR_AUTOCLOSE);
 		onResize();
 		window.addEventListener("resize", onResize);
@@ -198,22 +190,16 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, []);
 
 	const toggle = useCallback(() => {
-		// Opening while narrow (auto-closed, or the user's own closed-at-
-		// narrow): ask the shell to widen to the threshold — the resize
-		// listener flips `narrow` and the sidebar appears. The preference
-		// persists like any other open, so a restart at a narrow width
-		// still auto-restores when widened.
-		if (narrow && !open) {
-			localStorage.setItem(STORAGE_KEY, "0");
-			setOpen(true);
-			window.lh?.expandWindow();
+		if (narrow) {
+			setOverlayOpen((v) => !v);
 			return;
 		}
 		setOpen((v) => {
 			localStorage.setItem(STORAGE_KEY, v ? "0" : "1");
 			return !v;
 		});
-	}, [narrow, open]);
+	}, [narrow]);
+	const close = useCallback(() => setOverlayOpen(false), []);
 
 	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
 	// and the context answers on exactly that name — the shared spelling
@@ -229,7 +215,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, requestedOpen: open, toggle }}>
+		<SidebarContext.Provider value={{ open: narrow ? overlayOpen : open, narrow, requestedOpen: open, toggle, close }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
@@ -249,12 +235,13 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
  *  The icon fades with the slot and is clipped by it as it collapses —
  *  no popping in either direction. */
 export function SidebarToggle() {
-	const { open, toggle } = useSidebar();
+	const { open, narrow, toggle } = useSidebar();
+	const docked = open && !narrow;
 	return (
 		<span
 			className={cn(
 				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-(--lh-duration-200)",
-				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
+				docked ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
 			)}
 		>
 			<Hint label="Open sidebar" action="toggle-sidebar">
@@ -262,10 +249,10 @@ export function SidebarToggle() {
 				variant="ghost"
 				size="icon"
 				aria-label="Open sidebar"
-				aria-hidden={open}
-				tabIndex={open ? -1 : 0}
+				aria-hidden={docked}
+				tabIndex={docked ? -1 : 0}
 				onClick={toggle}
-				className={cn("sidebar-motion duration-(--lh-duration-200)", open ? "pointer-events-none opacity-0" : "opacity-100")}
+				className={cn("sidebar-motion duration-(--lh-duration-200)", docked ? "pointer-events-none opacity-0" : "opacity-100")}
 			>
 				{/* Owner, round 6: size-4, SAME as the close glyph — the toggle
 				    must not grow when the sidebar is closed (it did: size-5 here).
@@ -317,7 +304,8 @@ export function SessionsSidebar({
 	initialChats?: SidebarItem[];
 	initialFolders?: ChatFolder[];
 } = {}) {
-	const { open, toggle } = useSidebar();
+	const { open, narrow, toggle, close } = useSidebar();
+	const asideRef = useRef<HTMLElement>(null);
 	const { activities: activitiesEnabled } = useGeneralSettings();
 	const { feed: activityFeed } = useActivity();
 	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
@@ -441,10 +429,18 @@ export function SessionsSidebar({
 		void refresh();
 	}, [open, pathname, refresh]);
 
+	// Successful navigation (links, Back/Forward) closes the narrow overlay.
+	const navigationKey = `${pathname}?${searchParams?.toString() ?? ""}`;
+	useEffect(() => { close(); }, [navigationKey, close]);
+
 	return (
+		<>
+		{narrow && open && <SidebarOverlayLayer rootRef={asideRef} close={close} />}
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-(--lh-duration-200)", open ? "w-72" : "w-0")}
+			ref={asideRef}
+			className={cn("sidebar-motion overflow-hidden duration-(--lh-duration-200)", narrow ? "fixed inset-y-0 left-0 z-40 max-w-full" : "shrink-0", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
+			inert={narrow && !open}
 		>
 			<div data-glass="sidebar" className="flex h-full w-72 flex-col border-r bg-background">
 				<SidebarTopBar onClose={toggle} />
@@ -597,7 +593,14 @@ export function SessionsSidebar({
 				setDeletingWorkspace={setDeletingWorkspace}
 			/>
 		</aside>
+		</>
 	);
+}
+
+/** Scrim + Escape ownership while the narrow sidebar overlay is open. */
+export function SidebarOverlayLayer({ rootRef, close }: { rootRef: React.RefObject<HTMLElement | null>; close: () => void }) {
+	useInteractionLayer({ kind: "view", enabled: true, rootRef, onClose: () => { close(); return "closed"; } });
+	return <div data-testid="sidebar-backdrop" aria-hidden="true" className="lh-scrim fixed inset-0 z-30" onClick={close} />;
 }
 
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
