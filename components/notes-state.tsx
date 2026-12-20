@@ -20,13 +20,11 @@ export interface NotesSnapshot {
 	/** `open`, unless auto-folded for a narrow window. */
 	visible: boolean;
 	saveError: string | null;
-	/** The text has no non-whitespace content. */
-	empty: boolean;
 }
 
 type NotesStorage = Pick<Storage, "getItem" | "setItem">;
 
-const CLOSED: NotesSnapshot = { open: false, width: NOTES_DEFAULT_WIDTH, visible: false, saveError: null, empty: true };
+const CLOSED: NotesSnapshot = { open: false, width: NOTES_DEFAULT_WIDTH, visible: false, saveError: null };
 
 export class NotesController {
 	private current: string;
@@ -59,7 +57,7 @@ export class NotesController {
 			const raw = this.storage?.getItem(NOTES_WIDTH_KEY);
 			if (raw != null) width = clampNotesWidth(Number(raw));
 		} catch {}
-		this.snapshot = { open, width, visible: open, saveError: null, empty: !initialText.trim() };
+		this.snapshot = { open, width, visible: open, saveError: null };
 	}
 
 	subscribe(listener: () => void): () => void {
@@ -108,7 +106,6 @@ export class NotesController {
 	onEdit(text: string): void {
 		if (text === this.current) return;
 		this.current = text;
-		this.update({ empty: !text.trim() });
 		this.version++;
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = setTimeout(() => void this.flush(), this.delay);
@@ -128,7 +125,6 @@ export class NotesController {
 		}
 		if (typeof text !== "string" || this.dirty() || this.version !== version || text === this.current) return;
 		this.current = text;
-		this.update({ empty: !text.trim() });
 		this.port?.reset(text);
 	}
 
@@ -187,7 +183,7 @@ export class NotesController {
 		const next = { ...this.snapshot, ...patch };
 		next.visible = next.open && (!this.narrow || this.openedWhileNarrow);
 		const prev = this.snapshot;
-		if (next.open === prev.open && next.width === prev.width && next.visible === prev.visible && next.saveError === prev.saveError && next.empty === prev.empty) return;
+		if (next.open === prev.open && next.width === prev.width && next.visible === prev.visible && next.saveError === prev.saveError) return;
 		this.snapshot = next;
 		for (const l of [...this.listeners]) l();
 	}
