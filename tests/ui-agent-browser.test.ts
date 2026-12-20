@@ -83,7 +83,7 @@ test("ui:browser close with no running instance is a successful no-op", async ()
 	const dir = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "lh-nobrowser-"));
 	spawnSync("git", ["init", "-q", dir]);
 	const script = (await import("node:path")).resolve("scripts/ui/agent-browser.mjs");
-	const res = spawnSync(process.execPath, [script, "close"], { cwd: dir, encoding: "utf8" });
+	const res = spawnSync(process.execPath, [script, "close"], { cwd: dir, encoding: "utf8", env: { ...process.env, LH_UI_ROOT: dir } });
 	assert.equal(res.status, 0, res.stderr);
 	assert.match(res.stdout, /nothing to close/);
 });

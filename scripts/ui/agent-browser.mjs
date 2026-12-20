@@ -163,7 +163,7 @@ export function closeAgentBrowserSession(scratch, root = ROOT) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	try {
-		process.exit(await runAgentBrowser(process.argv.slice(2)));
+		process.exit(await runAgentBrowser(process.argv.slice(2), { root: process.env.LH_UI_ROOT || ROOT }));
 	} catch (error) {
 		if (process.argv[2] === "close" && /^no running QA instance/.test(error.message)) {
 			console.log("ui:browser: no running QA instance; nothing to close (`stop` already closes its browser session)");
