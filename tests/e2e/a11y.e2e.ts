@@ -25,11 +25,12 @@ const click = async (page: Page, selector: string) => {
 	const el = await page.waitForSelector(selector, { timeout: UI_TIMEOUT });
 	await el?.evaluate((node) => (node as HTMLElement).click());
 };
-// Chats seeded on the same date list in no fixed order, so pick by title prefix (empty: the only chat).
-const sessionIdByTitle = async (page: Page, titlePrefix: string) => {
-	await page.waitForSelector("[data-session-id]", { timeout: UI_TIMEOUT });
-	const id = await page.evaluate((prefix) => [...document.querySelectorAll("[data-session-id]")].find((el) => el.textContent?.startsWith(prefix))?.getAttribute("data-session-id") ?? "", titlePrefix);
-	assert.ok(id, `no chat starting with "${titlePrefix}" in the sidebar`);
+// Chats seeded on the same date list in no fixed order, so pick by title prefix. Read from the API, not by loading a page first:
+// requests of a page that is navigated away while loading stay counted as in flight by Puppeteer, so the next settle() never idles.
+const sessionIdByTitle = async (ctx: E2EContext, titlePrefix: string) => {
+	const { chats } = (await (await fetch(`${ctx.baseUrl}/api/chats`)).json()) as { chats: Array<{ id: string; title?: string }> };
+	const id = chats.find((c) => c.title?.startsWith(titlePrefix))?.id ?? "";
+	assert.ok(id, `no chat starting with "${titlePrefix}"`);
 	return id;
 };
 const openDeleteDialog = async (page: Page, ctx: E2EContext) => {
@@ -44,8 +45,7 @@ const DEMO_SURFACES: Surface[] = [
 	{ name: "new-chat", open: async (page, ctx) => { await page.goto(`${ctx.baseUrl}/chat/new`); await page.waitForSelector('[data-testid="composer"]', { timeout: UI_TIMEOUT }); } },
 	{ name: "sidebar", include: ["aside"], open: async (page, ctx) => { await page.goto(`${ctx.baseUrl}/chat/new`); await page.waitForSelector('[data-testid="session-row"]', { timeout: UI_TIMEOUT }); } },
 	{ name: "chat-with-messages", open: async (page, ctx) => {
-		await page.goto(`${ctx.baseUrl}/chat/new`);
-		await page.goto(`${ctx.baseUrl}/chat/${await sessionIdByTitle(page, "Learning about plants")}`);
+		await page.goto(`${ctx.baseUrl}/chat/${await sessionIdByTitle(ctx, "Learning about plants")}`);
 		await page.waitForFunction(() => document.body.innerText.includes("How do plants make food?"), { timeout: UI_TIMEOUT });
 	} },
 	{ name: "activities", open: async (page, ctx) => { await page.goto(`${ctx.baseUrl}/activities`); await page.waitForFunction(() => document.body.innerText.includes("Plant study"), { timeout: UI_TIMEOUT }); } },
@@ -68,8 +68,7 @@ const DEMO_SURFACES: Surface[] = [
 
 const LONG_SURFACES: Surface[] = [
 	{ name: "long-content-chat", open: async (page, ctx) => {
-		await page.goto(`${ctx.baseUrl}/chat/new`);
-		await page.goto(`${ctx.baseUrl}/chat/${await sessionIdByTitle(page, "A very long chat title")}`);
+		await page.goto(`${ctx.baseUrl}/chat/${await sessionIdByTitle(ctx, "A very long chat title")}`);
 		await page.waitForSelector('[data-testid="composer"]', { timeout: UI_TIMEOUT });
 		// The long code lines render late; the scrollable code region must be in the DOM before the scan.
 		await page.waitForSelector(".overflow-x-auto", { timeout: UI_TIMEOUT });
