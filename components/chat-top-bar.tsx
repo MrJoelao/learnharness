@@ -114,7 +114,7 @@ export function ChatTopBar({
 			)}
 			{/* The chip cluster scrolls sideways when the bar is too narrow
 			    (390px); the title keeps its 120px floor. */}
-			<div data-testid="top-bar-chips" className="flex min-w-28 shrink items-center gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+			<div data-testid="top-bar-chips" className="flex min-w-28 shrink items-center gap-3 overflow-x-auto overscroll-x-contain max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-1rem),transparent)] [scrollbar-width:none]">
 				{/* The plan chip (owner, plan-placement round): session-level
 				    structure beside the phase chip — access to the full-DAG popup
 				    at every width; the marginalia is the wide-screen glance view. */}
