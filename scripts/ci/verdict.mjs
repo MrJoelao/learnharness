@@ -43,6 +43,18 @@ function statusOf(result, job) {
 }
 
 /**
+ * The `needs` result is authoritative: a job that succeeded there is PASS whatever the API rows say, and
+ * anything else never ends up PASS. The API rows only refine a non-success: BLOCKED, and which matrix legs failed.
+ * @param {string} result needs.<job>.result @param {(ApiJob | undefined)[]} legs one per leg
+ * @returns {(readonly [Status, string])[]}
+ */
+function legStatuses(result, legs) {
+	if (result === "success") return legs.map(() => ["PASS", ""]);
+	const refined = legs.map((job) => statusOf(job?.conclusion ?? result, job));
+	return refined.every(([status]) => status === "PASS") ? legs.map(() => statusOf(result, undefined)) : refined;
+}
+
+/**
  * @param {{ plan: Record<string, string>, needs: Needs, jobs?: ApiJob[] }} input
  * @returns {{ checks: Check[], ok: boolean }}
  */
@@ -55,28 +67,28 @@ export function buildVerdict({ plan, needs, jobs = [] }) {
 			for (const job of check.jobs) checks.push({ name: job, status: "NOT_RUN", reason: "plan did not succeed" });
 			continue;
 		}
-		if (plan[check.flag] !== "true") {
-			const reason = plan.noop === "true" ? plan.reason : plan.change_class === "docs" ? "docs-only" : `tier=${plan.tier}`;
+		// Only an explicit "false" skips a check: a missing or malformed flag means required.
+		if (plan[check.flag] === "false") {
+			const reason = plan.change_class === "docs" ? "docs-only" : `tier=${plan.tier}`;
 			for (const job of check.jobs) checks.push({ name: job, status: "SKIPPED", reason });
 			continue;
 		}
+		const result = needs[check.need]?.result ?? "skipped";
 		if (plan.reused === "true") {
 			const reused = `${plan.reuse_reason}; ${plan.reused_from}`;
-			for (const name of check.jobs) checks.push({ name, status: "REUSED", reason: check.name === "quality" ? `all but the ratchet: ${reused}` : reused });
+			for (const name of check.jobs) checks.push({ name, status: "REUSED", reason: check.name === "quality" ? `all but the ratchet and plugins: ${reused}` : reused });
 			if (check.name === "quality") {
-				const job = findJob(jobs, check.jobs[0] ?? "");
-				const [status, reason] = statusOf(job?.conclusion ?? needs.quality?.result ?? "skipped", job);
-				checks.push({ name: "Ratchet (recomputed on this push)", status, reason });
+				const [[status, reason] = /** @type {const} */ (["NOT_RUN", ""])] = legStatuses(result, [findJob(jobs, check.jobs[0] ?? "")]);
+				checks.push({ name: "Ratchet and plugins (recomputed on this push)", status, reason });
 			}
 			continue;
 		}
 		const note = check.name === "quality" && plan.verify_args ? "tests skipped (docs-only)" : "";
-		const result = needs[check.need]?.result ?? "skipped";
-		for (const name of check.jobs) {
-			const job = findJob(jobs, name);
-			const [status, reason] = statusOf(job?.conclusion ?? result, job);
+		const statuses = legStatuses(result, check.jobs.map((name) => findJob(jobs, name)));
+		check.jobs.forEach((name, i) => {
+			const [status, reason] = statuses[i] ?? ["NOT_RUN", ""];
 			checks.push({ name, status, reason: reason || (status === "PASS" ? note : "") });
-		}
+		});
 	}
 	const ok = checks.every((check) => check.status === "PASS" || check.status === "SKIPPED" || check.status === "REUSED");
 	return { checks, ok };
@@ -111,6 +123,25 @@ async function listJobs() {
 	}
 }
 
+/**
+ * Blob sha of the ci.yml this run executed. A called run executes the caller's commit (github.workflow_sha), not
+ * the checked-out ref, so it is read from the API at that commit; empty when it cannot be read.
+ */
+async function workflowBlob() {
+	const { GITHUB_REPOSITORY: repo, WORKFLOW_SHA: ref, GH_TOKEN: token, GITHUB_API_URL: api = "https://api.github.com" } = process.env;
+	if (!ref) return execFileSync("git", ["hash-object", ".github/workflows/ci.yml"], { encoding: "utf8" }).trim();
+	try {
+		const response = await fetch(`${api}/repos/${repo}/contents/.github/workflows/ci.yml?ref=${ref}`, {
+			headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
+		});
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		return String((await response.json()).sha ?? "");
+	} catch (error) {
+		console.log(`::warning::could not read ci.yml at the workflow commit: ${/** @type {Error} */ (error).message}`);
+		return "";
+	}
+}
+
 async function main() {
 	const env = process.env;
 	/** @type {Needs} */
@@ -121,10 +152,7 @@ async function main() {
 	console.log(summary);
 	if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
 	const sha = env.SHA ?? "";
-	let workflowSha = "";
-	try {
-		workflowSha = execFileSync("git", ["hash-object", ".github/workflows/ci.yml"], { encoding: "utf8" }).trim();
-	} catch { /* no checkout: leave empty */ }
+	const workflowSha = await workflowBlob();
 	const out = env.VERDICT_FILE ?? "ci-verdict.json";
 	fs.writeFileSync(out, `${JSON.stringify({
 		sha, tier: plan.tier ?? "", change_class: plan.change_class ?? "", reused_from: plan.reused === "true" ? plan.reused_from ?? "" : "", workflow_sha: workflowSha,

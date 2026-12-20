@@ -8,9 +8,10 @@ import * as fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
 /** @typedef {"fast" | "standard" | "deep"} Tier */
-/** @typedef {{ eventName: string, action?: string, label?: string, draft?: boolean, labels?: string[], tierInput?: string, files?: string[] | null }} PlanInput */
+/** @typedef {{ eventName: string, draft?: boolean, labels?: string[], tierInput?: string, files?: string[] | null }} PlanInput */
 
 export const TIERS = /** @type {const} */ (["fast", "standard", "deep"]);
+/** Read on every pull request run, so it applies from the next push; workflow_dispatch tier=deep runs immediately. */
 export const DEEP_LABEL = "ci:deep";
 
 // Anything that is documentation but still read at build, test, packaging or by agents at runtime.
@@ -31,8 +32,7 @@ export function classifyChange(files) {
 }
 
 /** @param {PlanInput} input */
-export function planCi({ eventName, action = "", label = "", draft = false, labels = [], tierInput = "", files = null }) {
-	const noop = eventName === "pull_request" && action === "labeled" && label !== DEEP_LABEL;
+export function planCi({ eventName, draft = false, labels = [], tierInput = "", files = null }) {
 	const explicit = /** @type {Tier | undefined} */ (TIERS.find((tier) => tier === tierInput));
 	if (tierInput && !explicit) throw new Error(`unknown tier: ${tierInput} (valid: ${TIERS.join(", ")})`);
 	const isPr = eventName === "pull_request" && !explicit;
@@ -41,23 +41,21 @@ export function planCi({ eventName, action = "", label = "", draft = false, labe
 	const tier = explicit ?? (isPr ? (wantsDeep ? "deep" : draft ? "fast" : "standard") : "deep");
 	// Only PRs can be docs-only, and an explicit request (label, dispatch, call) always gets what it asked for.
 	const changeClass = isPr && !wantsDeep ? classifyChange(files) : "code";
-	const heavy = !noop && changeClass === "code";
+	const heavy = changeClass === "code";
 	return {
 		tier,
 		change_class: changeClass,
-		noop,
-		run_quality: !noop,
-		verify_args: changeClass === "docs" && !noop ? "--skip=tests" : "",
+		run_quality: true,
+		verify_args: changeClass === "docs" ? "--skip=tests" : "",
 		run_qa: heavy && tier !== "fast",
 		run_standalone: heavy && tier === "deep",
 		run_windows: heavy && tier === "deep",
-		reason: noop ? `label event not ${DEEP_LABEL}` : "",
 	};
 }
 
-/** Files a PR brings in: the checked-out merge commit against its first parent (the base tip). */
-function prFiles() {
-	const out = execFileSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], { encoding: "utf8" });
+/** Files a PR brings in: the checked-out merge commit against its first parent (the base tip). No rename detection, so both paths of a move are listed. */
+export function prFiles(cwd = process.cwd()) {
+	const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"], { encoding: "utf8", cwd });
 	return out.split("\n").filter(Boolean);
 }
 
@@ -74,10 +72,8 @@ function main() {
 	}
 	const plan = planCi({
 		eventName,
-		action: env.EVENT_ACTION,
-		label: env.EVENT_LABEL,
 		draft: env.PR_DRAFT === "true",
-		labels: JSON.parse(env.PR_LABELS || "[]"),
+		labels: JSON.parse(env.PR_LABELS || "[]") ?? [],
 		tierInput: env.TIER_INPUT,
 		files,
 	});

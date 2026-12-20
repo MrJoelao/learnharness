@@ -9,14 +9,16 @@ import { attestContext, evaluateReuse, parseRunUrl, reuseEligible } from "../scr
 const repo = "MrJoelao/learnharness";
 const blob = "a".repeat(40);
 const url = `https://github.com/${repo}/actions/runs/49818209915/attempts/4`;
-const expected = { blob, tier: "deep", repo };
+const sha = "c".repeat(40);
+const expected = { blob, tier: "deep", repo, sha };
 const status = (over = {}) => ({ context: attestContext("deep", blob), state: "success", creator: { login: "github-actions[bot]" }, target_url: url, created_at: "2026-12-16T10:00:00Z", ...over });
 const run = { path: ".github/workflows/prepare-release.yml", repository: { full_name: repo } };
 const jobs = [
 	{ name: "Build release commit", conclusion: "success" },
 	{ name: "CI on the release commit / CI verdict", conclusion: "success" },
 ];
-const check = (over: Record<string, unknown> = {}) => evaluateReuse({ statuses: [status()], run, jobs, expected, ...over } as Parameters<typeof evaluateReuse>[0]);
+const verdict = { sha, tier: "deep", workflow_sha: blob, run_id: "49818209915", run_attempt: "4", checks: [{ status: "PASS" }, { status: "SKIPPED" }, { status: "REUSED" }] };
+const check = (over: Record<string, unknown> = {}) => evaluateReuse({ statuses: [status()], run, jobs, verdict, expected, ...over } as Parameters<typeof evaluateReuse>[0]);
 
 test("a complete attestation is reused and points at the run attempt", () => {
 	const result = check();
@@ -41,6 +43,17 @@ test("every missing or mismatched condition prevents reuse", () => {
 		["no verdict job", { jobs: [jobs[0]] }],
 		["verdict failed", { jobs: [{ name: "CI on the release commit / CI verdict", conclusion: "failure" }] }],
 		["verdict unfinished", { jobs: [{ name: "x / CI verdict", conclusion: null }] }],
+		["no artifact", { verdict: null }],
+		["artifact for another sha", { verdict: { ...verdict, sha: "d".repeat(40) } }],
+		["artifact not deep", { verdict: { ...verdict, tier: "standard" } }],
+		["artifact ran another ci.yml", { verdict: { ...verdict, workflow_sha: "b".repeat(40) } }],
+		["artifact from another attempt", { verdict: { ...verdict, run_attempt: "3" } }],
+		["artifact from another run", { verdict: { ...verdict, run_id: "1" } }],
+		["artifact without checks", { verdict: { ...verdict, checks: [] } }],
+		["artifact with FAIL", { verdict: { ...verdict, checks: [{ status: "PASS" }, { status: "FAIL" }] } }],
+		["artifact with NOT_RUN", { verdict: { ...verdict, checks: [{ status: "NOT_RUN" }] } }],
+		["artifact with BLOCKED", { verdict: { ...verdict, checks: [{ status: "BLOCKED" }] } }],
+		["artifact with a row without status", { verdict: { ...verdict, checks: [{}] } }],
 	];
 	for (const [label, over] of cases) assert.equal(check(over).reuse, false, label);
 });

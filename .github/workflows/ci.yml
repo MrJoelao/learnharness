@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, dev]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       tier:
@@ -36,14 +36,12 @@ permissions:
 # In a called run the github context is the caller's, so key the group on the
 # SHA input and never cancel: a called run must not cancel or be cancelled by
 # the caller's run or by normal CI runs.
-# Pull requests share one group per PR number. A label event other than ci:deep gets its own group
-# so that adding a label never cancels the run in progress (plan turns it into a no-op).
+# Pull requests share one group per PR number.
 # Manual runs of the same ref and tier replace each other.
 concurrency:
   group: >-
     ${{ inputs.ref && format('ci-call-{0}', inputs.ref)
-    || github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'ci:deep') && format('ci-pr-{0}', github.event.pull_request.number)
-    || github.event_name == 'pull_request' && format('ci-pr-label-{0}', github.run_id)
+    || github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number)
     || github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}-{1}', github.ref, inputs.tier)
     || format('ci-{0}', github.ref) }}
   cancel-in-progress: ${{ !inputs.ref }}
@@ -65,7 +63,6 @@ jobs:
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       change_class: ${{ steps.plan.outputs.change_class }}
-      noop: ${{ steps.plan.outputs.noop }}
       reason: ${{ steps.plan.outputs.reason }}
       verify_args: ${{ steps.plan.outputs.verify_args }}
       run_quality: ${{ steps.plan.outputs.run_quality }}
@@ -86,8 +83,6 @@ jobs:
         run: node scripts/ci/plan.mjs
         env:
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_ACTION: ${{ github.event.action }}
-          EVENT_LABEL: ${{ github.event.label.name }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           TIER_INPUT: ${{ inputs.tier }}
@@ -125,7 +120,6 @@ jobs:
         shell: bash
         run: |
           echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
-          echo "browsers=$(node -p "require('./package-lock.json').packages['node_modules/@puppeteer/browsers'].version")" >> "$GITHUB_OUTPUT"
       - name: Cache Electron download
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -136,8 +130,7 @@ jobs:
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
       - run: npm ci
       # Installs each plugins/* package's own dependencies; typecheck and check:plugins need them.
-      - if: needs.plan.outputs.reused != 'true'
-        run: npm run plugins:setup
+      - run: npm run plugins:setup
       # The ratchet, check:plugins and test:changed compare HEAD with this base (scripts/lib/base-ref.mjs).
       # Pull requests: the PR's own base branch, so stacked PRs are compared with the PR below them.
       # Push to main: origin/dev. Every change in a release was already ratcheted on dev, so comparing with the
@@ -190,9 +183,10 @@ jobs:
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
           VERIFY_ARGS: ${{ needs.plan.outputs.verify_args }}
-      # Reused run: only the ratchet is recomputed, because this push can have a different base (origin/dev or the pushed branch's previous tip) than the release run.
+      # Reused run: only the ratchet and the plugin validation are recomputed, because both compare with a base
+      # that can differ for this push (origin/dev or the pushed branch's previous tip) from the release run's.
       - if: needs.plan.outputs.reused == 'true'
-        run: npm run check:ratchet
+        run: npm run verify -- --skip=typecheck,lint,generated,tests --stream
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
 
@@ -216,7 +210,6 @@ jobs:
         shell: bash
         run: |
           echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
-          echo "browsers=$(node -p "require('./package-lock.json').packages['node_modules/@puppeteer/browsers'].version")" >> "$GITHUB_OUTPUT"
       - name: Cache Electron download
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -262,7 +255,6 @@ jobs:
         shell: bash
         run: |
           echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
-          echo "browsers=$(node -p "require('./package-lock.json').packages['node_modules/@puppeteer/browsers'].version")" >> "$GITHUB_OUTPUT"
       - name: Cache Electron download
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -274,19 +266,15 @@ jobs:
       # 1. Setup and doctor
       - run: npm ci
       - run: npm run plugins:setup
-      # Chrome for Testing resolves "stable" once and is then reused from .cache/ui-browser until the key changes.
-      - name: Cache Chrome for Testing
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/ui-browser
-          key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ui/browser-setup.mjs', 'scripts/ui/chrome.mjs') }}-${{ steps.versions.outputs.browsers }}
       - name: Browser (project-local Chrome for Testing)
         run: npm run ui:browser:setup
       - name: Doctor
         run: npm run ui:doctor
       # 2. Build. Typecheck is not repeated here: quality always runs it, and qa-platforms runs in no tier without quality.
-      - name: Cache Next build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
           key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
@@ -297,6 +285,12 @@ jobs:
         run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+      - name: Save Next build cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
       # 3. Unit tests (QA area)
       - name: Unit tests (QA tooling)
         run: node scripts/run-tests.mjs tests/ui-*.test.ts tests/provider-test-provider.test.ts
@@ -380,7 +374,6 @@ jobs:
         shell: bash
         run: |
           echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
-          echo "browsers=$(node -p "require('./package-lock.json').packages['node_modules/@puppeteer/browsers'].version")" >> "$GITHUB_OUTPUT"
       - name: Cache Electron download
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -396,8 +389,10 @@ jobs:
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
-      - name: Cache Next build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
           key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
@@ -408,6 +403,12 @@ jobs:
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+      - name: Save Next build cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
@@ -433,9 +434,10 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           SHA: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
           GH_TOKEN: ${{ github.token }}
       - name: Upload verdict
-        if: ${{ !cancelled() && needs.plan.outputs.noop != 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-verdict

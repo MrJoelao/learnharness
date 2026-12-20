@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { classifyChange } from "../scripts/ci/plan.mjs";
 import { selectTests } from "../scripts/lib/select-tests.mjs";
 
 type Decision = { kind: "none" | "selected" | "full"; tests: string[]; reason: string };
@@ -14,7 +15,21 @@ const ctx: Ctx = {
 
 test("nothing changed or only docs: none", () => {
 	assert.equal(select([], ctx).kind, "none");
-	assert.equal(select(["README.md", "docs/ci.md", "tests/e2e/flows.e2e.ts"], ctx).kind, "none");
+	assert.equal(select(["CHANGELOG.md", "docs/ci.md", "tests/e2e/flows.e2e.ts"], ctx).kind, "none");
+});
+
+test("documentation read at runtime selects the full suite, and agrees with the CI docs-only denylist", () => {
+	const runtimeDocs = [
+		"README.md", "THIRD-PARTY.md", "skills/learnharness-plugins/SKILL.md", "src/agent/system-prompt.md", "docs/plugin-authoring.md",
+		"docs/plugin-api/README.md", "docs/dialog-overlay-contract.md", "docs/pill-buttons.md", "docs/compaction-accounting.md",
+		"docs/parakeet-model.md", "docs/licenses/onnxruntime.txt",
+	];
+	for (const file of runtimeDocs) {
+		assert.equal(select([file], ctx).kind, "full", file);
+		assert.equal(classifyChange([file]), "code", file);
+	}
+	assert.equal(select(["docs/ci.md"], ctx).kind, "none");
+	assert.equal(classifyChange(["docs/ci.md"]), "docs");
 });
 
 test("sources with matching tests select those tests", () => {

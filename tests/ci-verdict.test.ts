@@ -29,7 +29,7 @@ test("everything green passes", () => {
 test("a failed leg fails the verdict", () => {
 	const jobs = allJobs.map(green);
 	jobs[2] = { ...green(at(2)), conclusion: "failure" };
-	const { ok, checks } = buildVerdict({ plan: deep, needs: needsOk, jobs });
+	const { ok, checks } = buildVerdict({ plan: deep, needs: { ...needsOk, "qa-platforms": { result: "failure" } }, jobs });
 	assert.equal(ok, false);
 	assert.equal(status(checks, at(2)), "FAIL");
 });
@@ -38,7 +38,7 @@ test("cancelled job with no steps and no runner is BLOCKED, one that ran is NOT_
 	const jobs = allJobs.map(green);
 	jobs[1] = { name: at(1), conclusion: "cancelled", runner_name: "", steps: [] };
 	jobs[3] = { name: at(3), conclusion: "cancelled", runner_name: "r", steps: [{ conclusion: "success" }, { conclusion: "cancelled" }] };
-	const { ok, checks } = buildVerdict({ plan: deep, needs: needsOk, jobs });
+	const { ok, checks } = buildVerdict({ plan: deep, needs: { ...needsOk, "qa-platforms": { result: "cancelled" }, standalone: { result: "cancelled" } }, jobs });
 	assert.equal(ok, false);
 	assert.equal(status(checks, at(1)), "BLOCKED");
 	assert.equal(status(checks, at(3)), "NOT_RUN");
@@ -53,6 +53,35 @@ test("a required job skipped because a dependency failed is NOT_RUN", () => {
 	assert.equal(status(skipped.checks, at(0)), "NOT_RUN");
 });
 
+test("a failed needs result is never PASS, even when every API row looks successful", () => {
+	for (const result of ["failure", "cancelled", "skipped"]) {
+		const { ok, checks } = buildVerdict({ plan: deep, needs: { ...needsOk, standalone: { result } }, jobs: allJobs.map(green) });
+		assert.equal(ok, false, result);
+		for (const name of CHECKS.find((check) => check.need === "standalone")?.jobs ?? []) assert.notEqual(status(checks, name), "PASS", `${result} ${name}`);
+	}
+});
+
+test("per-leg rows still tell which matrix leg failed", () => {
+	const jobs = allJobs.map(green);
+	jobs[2] = { ...green(at(2)), conclusion: "failure" };
+	const { checks } = buildVerdict({ plan: deep, needs: { ...needsOk, "qa-platforms": { result: "failure" } }, jobs });
+	assert.equal(status(checks, at(2)), "FAIL");
+	assert.equal(status(checks, at(1)), "PASS");
+});
+
+test("a missing or malformed planner flag is treated as required", () => {
+	for (const value of [undefined, "", "yes"]) {
+		const plan: Plan = { ...deep };
+		if (value === undefined) delete plan.run_standalone; else plan.run_standalone = value;
+		const { ok, checks } = buildVerdict({ plan, needs: { ...needsOk, standalone: { result: "skipped" } }, jobs: [] });
+		assert.equal(ok, false, String(value));
+		assert.equal(status(checks, "Standalone (windows-x64)"), "NOT_RUN");
+	}
+	const empty = buildVerdict({ plan: {}, needs: needsOk, jobs: allJobs.map(green) });
+	assert.equal(empty.ok, true);
+	assert.ok(empty.checks.every((check) => check.status === "PASS"));
+});
+
 test("without the jobs API, job results decide", () => {
 	const { ok, checks } = buildVerdict({ plan: deep, needs: { ...needsOk, standalone: { result: "failure" } }, jobs: [] });
 	assert.equal(ok, false);
@@ -61,22 +90,18 @@ test("without the jobs API, job results decide", () => {
 });
 
 test("skipped checks carry the rule that skipped them and do not fail the run", () => {
-	const fast = asOutputs(planCi({ eventName: "pull_request", action: "opened", draft: true, files: ["src/a.ts"] }));
+	const fast = asOutputs(planCi({ eventName: "pull_request", draft: true, files: ["src/a.ts"] }));
 	const result = buildVerdict({ plan: fast, needs: { plan: { result: "success" }, quality: { result: "success" } }, jobs: [] });
 	assert.equal(result.ok, true);
 	assert.equal(result.checks.find((check) => check.name.startsWith("QA"))?.reason, "tier=fast");
 
-	const docs = asOutputs(planCi({ eventName: "pull_request", action: "opened", files: ["docs/a.md"] }));
+	const docs = asOutputs(planCi({ eventName: "pull_request", files: ["docs/a.md"] }));
 	const docsResult = buildVerdict({ plan: docs, needs: { plan: { result: "success" }, quality: { result: "success" } }, jobs: [] });
 	assert.equal(docsResult.ok, true);
 	assert.equal(docsResult.checks.find((check) => check.name.startsWith("QA"))?.reason, "docs-only");
 	assert.equal(docsResult.checks[0]?.reason, "tests skipped (docs-only)");
 
-	const noop = asOutputs(planCi({ eventName: "pull_request", action: "labeled", label: "bug", files: ["src/a.ts"] }));
-	const noopResult = buildVerdict({ plan: noop, needs: { plan: { result: "success" } }, jobs: [] });
-	assert.equal(noopResult.ok, true);
-	assert.ok(noopResult.checks.every((check) => check.status === "SKIPPED" && check.reason === "label event not ci:deep"));
-	assert.match(renderSummary(noopResult.checks, noop), /\| SKIPPED \| label event not ci:deep \|/);
+	assert.match(renderSummary(docsResult.checks, docs), /\| SKIPPED \| docs-only \|/);
 });
 
 test("called runs match job names prefixed with the caller job", () => {
@@ -90,13 +115,13 @@ test("a reused push marks the heavy checks REUSED and recomputes only the ratche
 	const result = buildVerdict({ plan: reused, needs: reusedNeeds, jobs: [green(at(0))] });
 	assert.equal(result.ok, true);
 	assert.equal(status(result.checks, at(0)), "REUSED");
-	assert.equal(status(result.checks, "Ratchet (recomputed on this push)"), "PASS");
+	assert.equal(status(result.checks, "Ratchet and plugins (recomputed on this push)"), "PASS");
 	for (const name of allJobs.slice(1)) assert.equal(status(result.checks, name), "REUSED");
 	assert.match(result.checks[2]?.reason ?? "", /runs\/1\/attempts\/2/);
 
 	const failed = buildVerdict({ plan: reused, needs: { ...reusedNeeds, quality: { result: "failure" } }, jobs: [] });
 	assert.equal(failed.ok, false);
-	assert.equal(status(failed.checks, "Ratchet (recomputed on this push)"), "FAIL");
+	assert.equal(status(failed.checks, "Ratchet and plugins (recomputed on this push)"), "FAIL");
 });
 
 test("CLI writes the verdict JSON and exits non-zero on failure", () => {

@@ -222,8 +222,15 @@ jobs:
           TIER: deep
         run: |
           set -euo pipefail
-          blob=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/ci.yml?ref=$SHA" --jq .sha)
+          blob_at() { gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/ci.yml?ref=$1" --jq .sha; }
+          blob=$(blob_at "$SHA")
           [[ "$blob" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no blob sha for ci.yml at $SHA"; exit 1; }
+          # A local `uses: ./.github/workflows/ci.yml` runs the ci.yml of the commit this run started on, not the release commit's.
+          ran=$(blob_at "$GITHUB_SHA")
+          if [ "$ran" != "$blob" ]; then
+            echo "Attestation skipped: the CI that ran (ci.yml $ran at ${GITHUB_SHA:0:12}) differs from ci.yml at the release commit ($blob). Push CI runs in full." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
             -f state=success \
             -f "context=learnharness/ci-attested/$TIER/$blob" \
