@@ -92,8 +92,8 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 		return () => { off?.(); if (commandRef) commandRef.current = null; };
 	});
 	return <div ref={root} className="relative inline-flex" data-plugin-thinking-picker="">
-		<ModelPickerPill disabled={disabled || !model} aria-label="Thinking" aria-expanded={open} onClick={() => setOpen(!open)}>
-			{value === undefined ? "—" : THINKING_LABEL[value] ?? value}
+		<ModelPickerPill disabled={disabled || !model} aria-label="Thinking level" aria-expanded={open} onClick={() => setOpen(!open)}>
+			Thinking: {value === undefined ? "—" : THINKING_LABEL[value] ?? value}
 		</ModelPickerPill>
 		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-thinking-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-44 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs">
 			<ThinkingMenuList levels={levels} effectiveLevel={value} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? "No thinking levels." : "Loading…"} />

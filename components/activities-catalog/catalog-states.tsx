@@ -81,7 +81,7 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry: ()
 		>
 			<AlertCircleIcon className="size-5 shrink-0 mt-0.5" />
 			<div className="flex-1 space-y-1">
-				<p className="font-medium text-sm">Failed to load study modes</p>
+				<p className="font-medium text-sm">Failed to load activities</p>
 				<p className="text-xs opacity-90">{message}</p>
 			</div>
 			<Button
@@ -209,8 +209,8 @@ export function EmptyState({ onBrowsePlugins }: { onBrowsePlugins: () => void })
 		<MessageCard
 			testId="activities-empty"
 			icon={<LayoutGridIcon className="size-6 stroke-[1.5]" />}
-			title="No Learning Modes Available"
-			body="Activities is ready, but no installed plugins currently provide interactive learning modes. Install or enable a plugin that includes study modes to get started."
+			title="No activities available"
+			body="Install or enable a plugin in Settings to use activities. Existing workspaces need their original plugin."
 			actionTestId="activities-browse-plugins"
 			actionLabel="Browse Community Plugins"
 			onAction={onBrowsePlugins}
@@ -224,8 +224,8 @@ export function NoResults({ onReset }: { onReset: () => void }) {
 			testId="activities-no-results"
 			extraClassName="activities-card-enter"
 			icon={<SearchIcon className="size-6 stroke-[1.5]" />}
-			title="No matching modes found"
-			body="No study modes match your search or filter criteria. Try adjusting your search query or removing active filters."
+			title="No matching activities found"
+			body="No activities match your search or filter criteria. Try adjusting your search query or removing active filters."
 			actionTestId="activities-reset-search"
 			actionLabel="Reset Filters"
 			onAction={onReset}

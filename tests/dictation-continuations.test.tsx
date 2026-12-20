@@ -119,7 +119,7 @@ test("DraftShell aborts pending send on provider failure and allows an explicit 
 	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }
 	const f = await fixture("/chat/new", <Draft />);
 	try {
-		await f.dictate(); const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+		await f.dictate(); const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Start session"]')!;
 		await submitForm(send()); assert.deepEqual(sent, []); await f.settle(); expectFailure();
 		assert.equal(field().textContent, "typed topic"); assert.deepEqual(sent, []);
 		await submitForm(send()); assert.deepEqual(sent, ["typed topic"]);

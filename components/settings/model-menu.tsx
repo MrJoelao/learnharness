@@ -24,6 +24,7 @@ import { RefreshCw } from "lucide-react";
 import type { ModelCatalogEntry } from "@/src/core";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
+import { THINKING_LABEL } from "@/components/thinking-default";
 import { CATALOG_REFRESH_MESSAGES, refreshRemoteModelCatalog } from "@/components/model-catalog";
 import { SearchMenuList } from "./search-menu-list";
 
@@ -148,6 +149,7 @@ export function ThinkingMenuList({
 }) {
 	return (
 		<>
+			{levels.length > 0 && <p className="px-2 pb-1 text-muted-foreground">Choose how much reasoning the model uses before it replies.</p>}
 			{levels.length === 0 ? (
 				<div className="px-2 py-3 text-center text-muted-foreground">{empty ?? "No thinking levels."}</div>
 			) : (
@@ -161,7 +163,7 @@ export function ThinkingMenuList({
 							level === effectiveLevel ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
 						}`}
 					>
-						<span>{level}</span>
+						<span>{THINKING_LABEL[level] ?? level}</span>
 						{level === effectiveLevel && <span aria-hidden>✓</span>}
 					</button>
 				))

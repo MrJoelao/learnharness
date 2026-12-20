@@ -796,7 +796,8 @@ export function Chat({
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
-									description="The teacher will open by probing what you already know."
+									icon={<span className="font-medium text-xs text-foreground">Teach</span>}
+									description="The teacher starts by checking what you already know."
 								/>
 							)}
 

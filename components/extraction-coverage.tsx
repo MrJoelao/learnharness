@@ -208,7 +208,7 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 
 	// While a run is in flight the block polls at 2s (the old panel's
 	// open-only cadence, bounded to the running state) — the numbers
-	// settle live and the block ends in "fully extracted".
+	// settle live and the block ends in "fully processed".
 	// ACCEPTED BY DESIGN (owner, 2026-10-02): the ring drains per fold,
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
@@ -281,10 +281,10 @@ export function CoverageMenuBody({
 			) : (
 				<span className="flex flex-col">
 					<span className="tabular-nums text-foreground">
-						{formatTokens(coverage.uncoveredTokens)} tok uncovered
+						{formatTokens(coverage.uncoveredTokens)} tokens not yet processed
 					</span>
 					<span className="tabular-nums text-muted-foreground">
-						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} unextracted
+						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} not yet processed
 					</span>
 				</span>
 			)}
@@ -384,7 +384,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 					aria-expanded={open}
 					className="lh-pill inline-flex shrink-0 cursor-pointer items-center border border-border text-xs text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 				>
-					Graph coverage
+					Knowledge graph coverage
 				</button>
 			</Hint>
 			{open && (
@@ -409,31 +409,31 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 			</div>
 			<div className="flex flex-col gap-1 text-muted-foreground">
 				<div className="flex justify-between gap-2">
-					<span>Uncovered</span>
+					<span>Not yet processed</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(coverage.uncoveredTokens)} tokens
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Covered</span>
+					<span>Processed</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(coverage.coveredTokens)} tokens
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Messages</span>
+					<span>Teaching messages processed</span>
 					<span className="tabular-nums text-card-foreground">
 						{coverage.coveredCount} / {coverage.totalMessages}
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Chunk threshold</span>
+					<span>Automatic update threshold</span>
 					<span className="tabular-nums text-card-foreground">
 						{formatTokens(chunkTokens)} tokens
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
-					<span>Last extraction</span>
+					<span>Last graph update</span>
 					<span className="tabular-nums text-card-foreground">
 						{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}
 					</span>

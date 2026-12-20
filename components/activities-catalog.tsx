@@ -127,7 +127,7 @@ export function ActivitiesCatalog({
 					await activeManager.reload();
 				}
 			} catch (err) {
-				setRetryError(err instanceof Error ? err.message : "Failed to refresh study modes");
+				setRetryError(err instanceof Error ? err.message : "Failed to refresh activities");
 			}
 		});
 	}
@@ -211,6 +211,8 @@ export function ActivitiesCatalog({
 					isPulling={pull.isPulling}
 					refreshing={isRetrying || pull.isPullRefreshing}
 				/>
+
+				<p className="mb-4 text-sm text-muted-foreground">Launch an activity to create a workspace where you can continue later.</p>
 
 				<div className="space-y-6">
 					{errorMessage && <ErrorBanner message={errorMessage} onRetry={handleRetry} />}

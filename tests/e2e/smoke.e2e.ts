@@ -46,7 +46,7 @@ describe("e2e smoke", { timeout: scaled(600_000) }, () => {
 			await page.waitForSelector("h1", { timeout: UI_TIMEOUT });
 			const heading = await page.$eval("h1", (el) => el.textContent?.trim());
 			assert.equal(heading, "Activities");
-			await page.waitForFunction(() => document.body.innerText.includes("No Learning Modes Available"), {
+			await page.waitForFunction(() => document.body.innerText.includes("No activities available"), {
 				timeout: UI_TIMEOUT,
 			});
 			await settle(page);

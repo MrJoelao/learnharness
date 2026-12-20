@@ -91,7 +91,7 @@ export function SidebarFooter({
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
-										<span className="font-medium text-foreground text-xs leading-none">New Teaching Session</span>
+										<span className="font-medium text-foreground text-xs leading-none">Teach</span>
 										<span className="text-xs text-muted-foreground/80 mt-1">Guided curriculum with interactive tutor</span>
 									</div>
 								</button>
@@ -109,7 +109,7 @@ export function SidebarFooter({
 										<DumbbellIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
-										<span className="font-medium text-foreground text-xs leading-none">New Practice Session</span>
+										<span className="font-medium text-foreground text-xs leading-none">Practice</span>
 										<span className="text-xs text-muted-foreground/80 mt-1">Review questions and active recall</span>
 									</div>
 								</button>

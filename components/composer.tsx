@@ -124,6 +124,7 @@ export function Composer({
 	placeholder = "Ask, answer, or steer the lesson…",
 	nextProblem = false,
 	starting = false,
+	submitLabel = "Send",
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
@@ -132,6 +133,8 @@ export function Composer({
 	busy: boolean;
 	/** A session start is in flight: the submit button disables and reads Starting…. */
 	starting?: boolean;
+	/** Accessible name of the idle submit button. */
+	submitLabel?: string;
 	value: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
@@ -253,7 +256,7 @@ export function Composer({
 				) : (
 					<button
 						type="submit"
-						aria-label={busy && !canSend ? "Stop" : "Send"}
+						aria-label={busy && !canSend ? "Stop" : submitLabel}
 						data-glass={busy && !canSend ? undefined : "primary"}
 						disabled={!busy && !canSend}
 						className={cn(

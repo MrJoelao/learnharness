@@ -12,7 +12,7 @@ type KindFilter = "all" | "teach" | "practice";
 
 const KIND_FILTERS: { value: KindFilter; label: string }[] = [
 	{ value: "all", label: "All" },
-	{ value: "teach", label: "Teaching" },
+	{ value: "teach", label: "Teach" },
 	{ value: "practice", label: "Practice" },
 ];
 
@@ -97,7 +97,7 @@ function SearchField({
 	);
 }
 
-/** Compact Filters: All / Teaching / Practice */
+/** Compact Filters: All / Teach / Practice */
 function KindFilterBar({ kindFilter, setFilter }: { kindFilter: KindFilter; setFilter: (f: KindFilter) => void }) {
 	return (
 		<div

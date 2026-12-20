@@ -191,11 +191,12 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title="New session"
+									icon={<span className="font-medium text-xs text-foreground">{mode === "practice" ? "Practice" : "Teach"}</span>}
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+											: "The teacher starts by checking what you already know."
 									}
 								/>
 							</ConversationContent>
@@ -216,6 +217,7 @@ export function DraftShell({
 									<Composer
 										busy={busy}
 										starting={busy}
+										submitLabel="Start session"
 										value={text}
 										onChange={onChange}
 										onSend={handleSend}

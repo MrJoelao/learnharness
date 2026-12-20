@@ -129,7 +129,7 @@ describe("CoverageMenuBody — the context-menu block", () => {
 describe("CoverageRingDetail — the popover's exact numbers", () => {
 	it("no fold yet renders '—' (never a fake timestamp)", () => {
 		const html = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} />);
-		assert.match(html, /Last extraction.*—/s);
+		assert.match(html, /Last graph update.*—/s);
 	});
 
 	it("running: the Updating knowledge graph… line", () => {
@@ -437,7 +437,7 @@ describe("CoverageRing — the top bar's Graph coverage button", () => {
 			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
 			const ring = dom.document.querySelector('[data-testid="graph-coverage-button"]');
 			assert.ok(ring, "the button renders once graph settings and coverage load");
-			assert.equal(ring.textContent, "Graph coverage");
+			assert.equal(ring.textContent, "Knowledge graph coverage");
 			assert.equal(ring.getAttribute("aria-label"), null, "the visible text is the name");
 		} finally {
 			await act(async () => root.unmount());

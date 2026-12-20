@@ -15,7 +15,7 @@ function isCliModel(model: string): boolean {
 }
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
-	const numerator = tokens === null ? "?" : formatTokens(tokens);
+	const numerator = tokens === null ? "—" : formatTokens(tokens);
 	return limit === null ? numerator : `${numerator} / ${formatTokens(limit)}`;
 }
 
@@ -108,7 +108,9 @@ export function StatsBar({
 	const pricedCount = turns.length - unpriced - subscription;
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
 	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`));
-	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
+	const planLabels = cliBilled ? [...providers, "CLI"] : providers;
+	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, planLabels);
+	const summaryCost = planLabels.length > 0 ? `Usage ${costLabel}` : `Cost ${costLabel}`;
 
 	return (
 		<div
@@ -134,13 +136,13 @@ export function StatsBar({
 			<div ref={barRef} style={{ anchorName }}>
 				{/* No tooltip — the numbers describe themselves and the popover
 			    speaks on click (owner, subtlety round 2026-09-25). */}
-				<Hint label="Session context and cost · click for details" side="top">
+				<Hint label="Tokens used on the last completed request, the selected model's context limit, and this session's cost or plan usage." side="top">
 				<button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog" aria-label="Session stats: context and cost" data-testid="stats-summary" className="flex h-7 items-center gap-1.5 rounded-md px-2 py-0.5 tabular-nums transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none cursor-pointer">
 				<span data-testid="stats-context">
-					{contextLabel}
+					Context tokens {contextLabel}
 				</span>
 				<span aria-hidden>·</span>
-				<span data-testid="stats-cost">{costLabel}</span>
+				<span data-testid="stats-cost">{summaryCost}</span>
 			</button>
 				</Hint>
 				{portal && createPortal(
@@ -155,7 +157,7 @@ export function StatsBar({
 						</div>
 						<div className="flex flex-col gap-1 text-muted-foreground">
 							<div className="flex justify-between gap-2">
-								<span>Context (last call)</span>
+								<span>Context tokens (last completed request)</span>
 								<span className="tabular-nums text-card-foreground">
 									{contextLabel}
 								</span>

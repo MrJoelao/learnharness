@@ -36,10 +36,10 @@ describe("stats bar", () => {
 		// live catalog's — and the bar doesn't hold the index yet (the
 		// catalog join lands with the UI chunk), so the meter renders
 		// USAGE-ONLY (owner amendment: never a fallback window).
-		assert.match(html, /data-testid="stats-context">11k</);
+		assert.match(html, /data-testid="stats-context">Context tokens 11k</);
 		// pi catalog price 0.105/0.34 per 1M (pi-ai 1.10.0):
 		// each turn 10k×0.105 + 1k×0.34 = $0.00139 → two = $0.00278 → $0.0028
-		assert.match(html, /data-testid="stats-cost">\$0\.0028</);
+		assert.match(html, /data-testid="stats-cost">Cost \$0\.0028</);
 		// model button label: SSR (record fetch not run yet) reads "—" —
 		// the strong slot arrives client-side via GET /api/settings; the
 		// turn log below still folds the ACTUAL models billed
@@ -51,22 +51,22 @@ describe("stats bar", () => {
 		const pricing = sessionCost({ turns });
 		assert.equal(pricing.unpriced, 1);
 		const html = renderToStaticMarkup(<StatsBar turns={turns} contextTokens={11_000} pricing={pricing} />);
-		assert.match(html, /data-testid="stats-cost">—</);
+		assert.match(html, /data-testid="stats-cost">Cost —</);
 		// unknown model: no catalog limit exists, but the footprint is
 		// still an honest reading — usage-only (never "—" theater over
 		// real data, never a fake window)
-		assert.match(html, /data-testid="stats-context">11k</);
+		assert.match(html, /data-testid="stats-context">Context tokens 11k</);
 	});
 
 	it("unknown context is explicit; changing the selected limit preserves the measurement", () => {
-		assert.equal(formatContextMeasurement(null, 100_000), "? / 100k");
+		assert.equal(formatContextMeasurement(null, 100_000), "— / 100k");
 		assert.equal(formatContextMeasurement(83_000, 100_000), "83k / 100k");
 		assert.equal(formatContextMeasurement(83_000, 200_000), "83k / 200k");
 		assert.equal(formatContextMeasurement(83_000, null), "83k");
 		const html = renderToStaticMarkup(<StatsBar chatId="fixture" turns={[turn()]} contextTokens={null} />);
-		assert.match(html, /data-testid="stats-context">\?</);
+		assert.match(html, /data-testid="stats-context">Context tokens —</);
 		const empty = renderToStaticMarkup(<StatsBar chatId="fixture" turns={[]} />);
-		assert.match(empty, /data-testid="stats-context">\?</);
+		assert.match(empty, /data-testid="stats-context">Context tokens —</);
 	});
 
 	it("prettyModel strips only the vendor path, preserving versions, dates and variants", () => {
