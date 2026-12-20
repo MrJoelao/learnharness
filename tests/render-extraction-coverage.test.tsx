@@ -15,7 +15,6 @@ import {
 	CoverageRingDetail,
 	fetchGraphRead,
 	requestExtract,
-	ringFill,
 	type SessionCoverage,
 } from "../components/extraction-coverage.tsx";
 
@@ -95,20 +94,6 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 	});
 });
 
-describe("ringFill (the donut's fold, pure)", () => {
-	it("fills uncovered/chunk, clamped to [0,1]", () => {
-		assert.equal(ringFill(0, 4096), 0);
-		assert.equal(ringFill(2048, 4096), 0.5);
-		assert.equal(ringFill(4096, 4096), 1);
-		assert.equal(ringFill(999_999, 4096), 1, "past the threshold reads full, never >1");
-	});
-
-	it("a non-positive threshold reads zero (never NaN, never a fake full)", () => {
-		assert.equal(ringFill(2048, 0), 0);
-		assert.equal(ringFill(2048, -5), 0);
-	});
-});
-
 describe("CoverageMenuBody — the context-menu block", () => {
 	it("fully extracted: the quiet line, Extract disabled (never a fake run)", () => {
 		const html = renderToStaticMarkup(
@@ -147,13 +132,14 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 		assert.match(html, /Last extraction.*—/s);
 	});
 
-	it("running: the extracting… status line", () => {
+	it("running: the Updating knowledge graph… line", () => {
 		const html = renderToStaticMarkup(
 			<CoverageRingDetail coverage={coverage({ running: true })} chunkTokens={4096} />,
 		);
-		assert.ok(html.includes('data-testid="coverage-ring-running"'));
-		assert.match(html, /extracting…/);
-		assert.ok(!html.includes('data-testid="coverage-ring-error"'), "running hides stale errors");
+		assert.ok(html.includes('data-testid="graph-coverage-running"'));
+		assert.match(html, /Updating knowledge graph…/);
+		assert.match(html, /Knowledge graph coverage/);
+		assert.ok(!html.includes('data-testid="graph-coverage-error"'), "running hides stale errors");
 	});
 
 	it("surfaces lastError when idle and hides it while running", () => {
@@ -163,7 +149,7 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 				chunkTokens={4096}
 			/>,
 		);
-		assert.ok(idleHtml.includes('data-testid="coverage-ring-error"'));
+		assert.ok(idleHtml.includes('data-testid="graph-coverage-error"'));
 		assert.match(idleHtml, /Extraction failed\. Check the server logs for details\./);
 
 		const busyHtml = renderToStaticMarkup(
@@ -172,7 +158,7 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 				chunkTokens={4096}
 			/>,
 		);
-		assert.ok(!busyHtml.includes('data-testid="coverage-ring-error"'));
+		assert.ok(!busyHtml.includes('data-testid="graph-coverage-error"'));
 	});
 });
 
@@ -423,7 +409,7 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 	});
 });
 
-describe("CoverageRing — the top bar's icon-only button", () => {
+describe("CoverageRing — the top bar's Graph coverage button", () => {
 	it("has an accessible name", async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 		const globals = {
@@ -449,9 +435,10 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
 		try {
 			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
-			const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
-			assert.ok(ring, "the ring renders once graph settings and coverage load");
-			assert.equal(ring.getAttribute("aria-label"), "How much of this session isn't mapped yet");
+			const ring = dom.document.querySelector('[data-testid="graph-coverage-button"]');
+			assert.ok(ring, "the button renders once graph settings and coverage load");
+			assert.equal(ring.textContent, "Graph coverage");
+			assert.equal(ring.getAttribute("aria-label"), null, "the visible text is the name");
 		} finally {
 			await act(async () => root.unmount());
 			for (const [k, desc] of saved) {

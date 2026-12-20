@@ -134,10 +134,9 @@ export function ChatTopBar({
 				</button>
 </Hint>
 			)}
-			{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
-			    with uncovered vs the chunk threshold, pulses while a run is in
-			    flight, vanishes when the graph is off. Click → the exact
-			    numbers. Before the phase label — the chips cluster right. */}
+			{/* Graph coverage text control (decision #11): click → the exact
+			    numbers. Vanishes when the graph is off. Before the phase label
+			    — the chips cluster right. */}
 			{/* Practice (owner, 2026-10-04): the coverage ring hides —
 		    practice never extracts, so an ever-filling ring with no
 		    run behind it would lie. */}

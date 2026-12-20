@@ -32,12 +32,18 @@ export function modeStatusNotice(
 		return { text: "Plugin Disabled", testId: "mode-plugin-disabled", title: "The plugin providing this mode is disabled" };
 	}
 	if (isPluginErrored(plugin)) {
-		return { text: "Plugin Error", testId: "mode-plugin-error", title: plugin?.error ?? "Plugin encountered an error" };
+		return { text: "This activity could not load.", testId: "mode-plugin-error" };
 	}
 	if (!hasRenderer) {
 		return { text: "Renderer Unavailable", testId: "mode-renderer-unavailable", title: "Frontend renderer is not registered in the browser" };
 	}
 	return null;
+}
+
+/** The first line of a plugin's activation error: the plain-text diagnostic behind "Details". */
+export function pluginErrorDetail(plugin: ActivePluginState | undefined): string | null {
+	const line = plugin?.error?.split("\n")[0]?.trim();
+	return line || null;
 }
 
 const ABSOLUTE_IMAGE = /^(https?:\/\/|data:)/;

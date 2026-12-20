@@ -66,7 +66,7 @@ export interface GraphRead {
 	chunkTokens: number;
 }
 
-/** Exported for the render pin (the ringFill precedent): resolves the
+/** Exported for the render pin (the static-render pin): resolves the
  *  raw settings delta to the factory-true graph section. */
 export async function fetchGraphRead(): Promise<GraphRead | null> {
 	try {
@@ -309,28 +309,17 @@ export function CoverageMenuBody({
 	);
 }
 
-// ─── The chat top bar's ring meter ──────────────────────────────────────────
-
-/** The donut's geometry (pure, exported for tests): the fill fraction
- *  uncovered/chunk, clamped to [0,1] — at 1 the next run fires. */
-export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
-	if (!(chunkTokens > 0)) return 0;
-	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
-}
+// ─── The chat top bar's graph coverage button ───────────────────────────────
 
 /**
- * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
- * close this session is to its next extraction run. Click → the exact
- * numbers (covered/uncovered tokens, messages, the threshold, the last
- * fold). Vanishes entirely while the graph is disabled or before the
- * first successful read. While a run is in flight the ring PULSES (the
- * implementer's visual call per the dispatch — motion is the honest
- * state signal in this app's quiet register; no new chrome).
+ * The top bar's "Graph coverage" text control (decision #11 of the alone twin
+ * log: the donut read as a busy spinner). Click → the exact numbers. Vanishes
+ * entirely while the graph is disabled or before the first successful read.
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running
- * (resets as the fold drains coverage) + the settings signal (the
- * threshold/kill-switch re-read live).
+ * (keeps the popover's numbers live as the fold drains coverage) + the
+ * settings signal (the threshold/kill-switch re-read live).
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
 	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
@@ -384,63 +373,28 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	// read (no fake zeros — the doctrine).
 	if (graph === null || !graph.enabled || coverage === null) return null;
 
-	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
-			<Hint
-				// Trimmed (owner, subtlety round 2026-09-25).
-				label="How much of this session isn't mapped yet"
-				side="bottom"
-			>
+			<Hint label="See how much of this session's teaching text has been processed for the knowledge graph." side="bottom">
 				<button
 					ref={anchorRef}
 					type="button"
-					data-testid="coverage-ring"
-					aria-label="How much of this session isn't mapped yet"
+					data-testid="graph-coverage-button"
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
-					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
+					className="lh-pill inline-flex shrink-0 cursor-pointer items-center border border-border text-xs text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 				>
-					{/* The donut: track + fill. The whole ring pulses while a run
-					    is in flight (motion = the working-state signal). */}
-					<CoverageRingGlyph fill={fill} running={coverage.running} />
+					Graph coverage
 				</button>
 			</Hint>
 			{open && (
-				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Extraction coverage" role="region"
-					followAnchor focus="none" gap={6} testid="coverage-ring-popover" onClose={() => { setOpen(false); return "closed"; }}
+				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Knowledge graph coverage" role="region"
+					followAnchor focus="none" gap={6} testid="graph-coverage-popover" onClose={() => { setOpen(false); return "closed"; }}
 					className="w-64 rounded-xl border lh-surface-raised p-3 text-xs">
 					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
 				</AnchoredPopover>
 			)}
 		</div>
-	);
-}
-
-/** The donut itself (exported for static-render tests): a hairline track
- *  plus the fill arc — uncovered/chunk of the circumference, starting at
- *  12 o'clock. The whole ring pulses while a run is in flight. */
-export function CoverageRingGlyph({ fill, running }: { fill: number; running: boolean }) {
-	const C = 2 * Math.PI * 6; // r=6 in the 16px viewBox
-	return (
-		<svg
-			viewBox="0 0 16 16"
-			className={running ? "size-full animate-pulse" : "size-full"}
-			aria-hidden="true"
-		>
-			<circle cx="8" cy="8" r="6" fill="none" strokeWidth="2.5" className="stroke-border" />
-			<circle
-				cx="8"
-				cy="8"
-				r="6"
-				fill="none"
-				strokeWidth="2.5"
-				className="stroke-foreground/70"
-				strokeDasharray={`${fill * C} ${C}`}
-				strokeLinecap="round"
-				transform="rotate(-90 8 8)"
-			/>
-		</svg>
 	);
 }
 
@@ -451,7 +405,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Extraction coverage
+				Knowledge graph coverage
 			</div>
 			<div className="flex flex-col gap-1 text-muted-foreground">
 				<div className="flex justify-between gap-2">
@@ -485,14 +439,11 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 					</span>
 				</div>
 				{coverage.running && (
-					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
-						<span>Status</span>
-						<span className="text-card-foreground">extracting…</span>
-					</div>
+					<div className="text-card-foreground" data-testid="graph-coverage-running">Updating knowledge graph…</div>
 				)}
 				{!coverage.running && coverage.lastError && (
 					<div
-						data-testid="coverage-ring-error"
+						data-testid="graph-coverage-error"
 						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
 					>
 						{coverage.lastError}
