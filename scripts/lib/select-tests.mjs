@@ -1,0 +1,60 @@
+import * as path from "node:path";
+
+const CODE_EXT = /\.(?:ts|tsx|js|mjs|cjs|jsx)$/;
+const TEST_FILE = /^tests\/[^/]+\.test\.tsx?$/;
+/** Files that cannot affect any test outcome. */
+const INERT = /\.(?:md|mdx|txt|png|jpe?g|gif|webp|ico|icns)$/i;
+/** Config or dependency files: any test may depend on them. */
+const SHARED_ROOT = /^(?:package\.json|package-lock\.json|tsconfig[^/]*\.json|eslint\.config\.\w+|next\.config\.\w+|postcss\.config\.\w+|\.nvmrc|\.node-version|electron-builder\.yml)$/;
+/** Shared infrastructure: a change here is exercised by many tests. */
+const SHARED_PATH = [/^scripts\/lib\//, /^scripts\/run-tests\.mjs$/, /^scripts\/test-changed\.mjs$/, /^src\/(?:.*\/)?lib\//, /^\.github\//, /^tests\/(?!e2e\/)(?:.*\/)?[^/]+$/];
+
+function matchByName(baseName, allTests, matched) {
+	for (const testFile of allTests) {
+		const testBase = path.posix.basename(testFile);
+		if (
+			testBase === `${baseName}.test.ts` ||
+			testBase === `${baseName}.test.tsx` ||
+			testBase.startsWith(`${baseName}-`) ||
+			testBase.startsWith(`${baseName}.`) ||
+			testBase.includes(`-${baseName}.test.`)
+		) {
+			matched.add(testFile);
+		}
+	}
+}
+
+/**
+ * Pure test selection. Conservative: any changed file that is shared infrastructure, or a source file
+ * with no matching test, selects the full suite.
+ * @param {string[]} changed repo-relative posix paths
+ * @param {{ allTests: string[], exists: (file: string) => boolean, hasIndex: (dir: string) => boolean, baseKnown?: boolean }} ctx
+ * @returns {{ kind: "none" | "selected" | "full", tests: string[], reason: string }}
+ */
+export function selectTests(changed, ctx) {
+	if (ctx.baseKnown === false) return { kind: "full", tests: [], reason: "no comparison base resolved, committed changes cannot be listed" };
+	const matched = new Set();
+	for (const file of changed) {
+		if (TEST_FILE.test(file)) {
+			if (ctx.exists(file)) matched.add(file);
+			continue;
+		}
+		if (file.startsWith("tests/e2e/") || INERT.test(file) || file.startsWith("docs/")) continue;
+		if (SHARED_ROOT.test(file)) return { kind: "full", tests: [], reason: `shared config changed: ${file}` };
+		const shared = SHARED_PATH.find((re) => re.test(file));
+		if (shared) return { kind: "full", tests: [], reason: `shared infrastructure changed: ${file}` };
+		const stem = path.posix.basename(file).replace(/\.(ts|tsx|js|mjs|cjs|jsx|json)$/, "");
+		if (stem === "index" && CODE_EXT.test(file)) return { kind: "full", tests: [], reason: `index/barrel changed: ${file}` };
+		const dir = path.posix.dirname(file);
+		const folderModule = path.posix.dirname(dir) !== "src" && ctx.hasIndex(dir);
+		const own = new Set();
+		for (const name of [stem, folderModule ? path.posix.basename(dir) : ""]) {
+			if (!name || name === "page" || name === "layout") continue;
+			matchByName(name, ctx.allTests, own);
+		}
+		if (own.size === 0) return { kind: "full", tests: [], reason: `no matching test for: ${file}` };
+		for (const t of own) matched.add(t);
+	}
+	if (matched.size === 0) return { kind: "none", tests: [], reason: "no changed file can affect unit tests" };
+	return { kind: "selected", tests: [...matched].sort(), reason: `${matched.size} test file(s) match the changed files` };
+}

@@ -37,6 +37,8 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 # Verify your work
 
+Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast` before every push (verify without tests, then `test:changed`, which runs the full suite when a changed file has no matching test or is shared infrastructure; `node scripts/test-changed.mjs --list` shows the decision); `npm run qa:verify` before marking a PR ready (setup, `verify --full`, build, UI tooling tests, e2e); `npm run qa:deep` for high-risk changes (adds the standalone smokes). Each prints a PASS/FAIL/NOT_RUN summary, and `--list` after `node scripts/qa.mjs <tier>` shows the plan. CI tiers: draft PR = fast, ready PR = standard, `ci:deep` label = deep.
+
 `npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
 - `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
@@ -45,7 +47,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 - `--skip=<step>[,<step>]` skips named steps.
 - Exit codes: `0` all steps passed, `1` a step failed, `2` bad argument or lock/IO error (verify did not run), `3` lock wait timed out, `130`/`143`/`129` interrupted by SIGINT/SIGTERM/SIGHUP. On interrupt, verify stops the running step's whole process tree before it releases the lock.
 - One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. The Stop hook waits only 5 seconds, then warns that another verify holds the lock (pid N) and does not block. A lock whose holder is dead, or older than 30 minutes, is taken over.
-- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. It prints `[test:changed] no matching tests for: ...` and exits 0 only when no changed file has a matching test. When at least one does, the other source files go untested with no warning. Green does not mean tested: run the area script for the code you touched.
+- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When any changed source file has no matching test, or a changed file is shared infrastructure (`package.json`, lockfile, tsconfig, `scripts/lib/**`, `src/**/lib/**`, index files, test helpers), or no comparison base resolves, it runs the full suite and prints why. `--list` prints the decision without running.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
 
 | Area | Script |
