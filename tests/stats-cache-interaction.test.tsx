@@ -53,8 +53,7 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 	try {
 		await act(async () => render([turn(900)]));
 		const collapsedSummary = summary().textContent;
-		assert.equal(host.querySelector('[data-testid="stats-context"]')?.textContent, "Context tokens 42k");
-		assert.equal(host.querySelector('[data-testid="stats-cost"]')?.textContent, "Cost —");
+		assert.equal(collapsedSummary, "42k·—");
 		assert.equal(cacheRow(), null);
 		assert(!host.textContent?.includes("Cache hit rate"), "no new chip in the collapsed bar");
 
@@ -66,7 +65,7 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		await act(async () => cacheRow()!.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
 		assert.equal(statsDetail(), detail, "pointerdown inside the portaled panel stays open");
 		const labels = [...detail.querySelectorAll(".flex.justify-between > span:first-child")].map((el) => el.textContent);
-		assert.deepEqual(labels.slice(0, 3), ["Context tokens (last completed request)", "Total cost", "Cache hit rate"]);
+		assert.deepEqual(labels.slice(0, 3), ["Context (last call)", "Total cost", "Cache hit rate"]);
 		assert.equal(summary().textContent, collapsedSummary);
 
 		// A view may open asynchronously with no outside pointerdown. It must
