@@ -165,7 +165,7 @@ export function SidebarFooter({
 			<div className="px-2 pb-2 pt-0.5">
 				<Hint label="Keyboard shortcuts" action="cheat-sheet" side="right">
 					<button type="button" aria-label="Keyboard shortcuts" onClick={() => window.dispatchEvent(new CustomEvent("lh:kbd-open-cheat-sheet"))}
-						className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/80 transition-colors hover:bg-accent hover:text-foreground cursor-pointer">
+						className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer">
 						<KeyboardIcon className="size-3" /><span>Keyboard shortcuts</span>
 					</button>
 				</Hint>
