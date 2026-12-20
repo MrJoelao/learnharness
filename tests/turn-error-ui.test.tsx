@@ -6,6 +6,8 @@ import { describe, it } from "node:test";
 import { renderWithInteractionLayers as render } from "./interaction-layer-render.tsx";
 import { TurnErrorNotice } from "../components/turn-error-notice.tsx";
 import { PendingTurnIndicator } from "../components/chat-transcript-tail.tsx";
+import { ChatMessages } from "../components/chat-messages.tsx";
+import { ChatTranscriptTail } from "../components/chat-transcript-tail.tsx";
 import { Composer } from "../components/composer.tsx";
 import { projectView } from "../src/core/view.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -37,6 +39,28 @@ describe("session status", () => {
 		const html = render(<PendingTurnIndicator />);
 		assert.match(html, /Preparing reply…/);
 		assert.doesNotMatch(html, /THINKING|EVALUATING|Probing/i);
+	});
+
+	it("exactly one running indicator per turn: submitted, thinking-only, first text", () => {
+		const live = (content: unknown[], status: "submitted" | "streaming") => {
+			const native = [
+				{ id: "u", role: "user", content: "q", timestamp: 1 },
+				{ id: "a", role: "assistant", content, timestamp: 2 },
+			] as unknown as LhMessage[];
+			const shown = status === "submitted" ? native.slice(0, 1) : native;
+			const messages = projectView(shown, { executions: new Map(), inFlight: true, streamingIds: new Set(status === "streaming" ? ["a"] : []) });
+			const last = messages.at(-1)!.parts.at(-1);
+			return render(<>
+				<ChatMessages chatId="c" messages={messages} nativeMessages={native} phases={[]} newestTurnFrom={0} sideEntries={new Map()} sourceTextParts={new Map()}
+					activeMarkdownPartId={status === "streaming" ? last?.id : undefined} pendingPluginQuestionId={undefined} pending={null as never} malformedQuestions={[]}
+					busy compacting={false} cutLocked={false} userActions={() => undefined} renderSideEntry={() => null} onRetryQuestion={() => {}} setPlanOpen={() => {}} />
+				<ChatTranscriptTail compacting={false} status={status} turnInFlight={false} openingError={false} error={null} failure={{}} retryable hasAlternativeModel={false} onRetry={() => {}} />
+			</>);
+		};
+		const running = (html: string) => (html.match(/Preparing reply…|Thinking\.\.\./g) ?? []).length;
+		assert.equal(running(live([{ type: "thinking", thinking: "" }], "submitted")), 1, "submitted: placeholder only");
+		assert.equal(running(live([{ type: "thinking", thinking: "pondering" }], "submitted")), 1, "thinking-only: placeholder only");
+		assert.equal(running(live([{ type: "text", text: "Hello" }], "streaming")), 0, "first text: no running label");
 	});
 
 	it("an interrupted reply projects a Stopped marker; a finished one does not", () => {

@@ -1294,6 +1294,54 @@ describe("resumeStream (the reattach path)", () => {
 		assert.equal(m.getState().status, "ready");
 	});
 
+	it("ONE RUNNING INDICATOR PER TURN: hidden progress keeps the placeholder and projects no Thinking row", async () => {
+		const gates: Array<() => void> = [];
+		const gate = () => new Promise<void>((res) => gates.push(res));
+		const g = [gate(), gate(), gate(), gate(), gate()];
+		const send = (c: ReadableStreamDefaultController<Uint8Array>, ...events: unknown[]) => c.enqueue(new TextEncoder().encode(sse(...(events as Parameters<typeof sse>))));
+		const body = new ReadableStream<Uint8Array>({
+			async start(c) {
+				const assistant = (content: unknown[]) => ({ role: "assistant", id: "a1", content });
+				send(c, { type: "message_start", message: assistant([]) });
+				await g[0];
+				send(c, { type: "message_update", message: assistant([{ type: "thinking", thinking: "pondering" }]) });
+				await g[1];
+				send(c, { type: "message_end", message: assistant([{ type: "thinking", thinking: "pondering" }]) });
+				await g[2];
+				send(c, { type: "message_update", message: assistant([{ type: "thinking", thinking: "x" }, { type: "toolCall", id: "c1", name: "send_to_user", arguments: {} }]) });
+				await g[3];
+				send(c, { type: "message_update", message: assistant([{ type: "text", text: "Hello" }]) });
+				await g[4];
+				send(c, { type: "agent_end", messages: [] }, "[DONE]");
+				c.close();
+			},
+		});
+		globalThis.fetch = dietFetch({ userText: "q", stream: () => new Response(body) });
+		const m = model();
+		const p = m.send({ type: "text", text: "q" });
+		const tick = () => new Promise((r) => setTimeout(r, 25));
+		const assertOne = (label: string) => {
+			const s = m.getState();
+			assert.equal(s.status, "submitted", label);
+			assert.equal(s.activeMarkdownPartId, undefined, `${label}: no streaming Thinking row`);
+			assert.ok(!s.messages.some((v) => v.role === "assistant"), `${label}: nothing projected next to the placeholder`);
+		};
+		await tick();
+		assertOne("empty start");
+		for (const [i, label] of [[0, "thinking-only update"], [1, "hidden message end"], [2, "incomplete send_to_user"]] as const) {
+			gates[i]!();
+			await tick();
+			assertOne(label);
+		}
+		gates[3]!();
+		await tick();
+		const visible = m.getState();
+		assert.equal(visible.status, "streaming");
+		assert.ok(visible.messages.some((v) => v.role === "assistant" && v.parts.some((part) => part.type === "text")), "first text: the reply takes over");
+		gates[4]!();
+		await p;
+	});
+
 	it("SESSION START SURVIVES A STOP() RACING THE SUBMIT (owner, 2026-10-10 — the dead-practice-start postmortem)", async () => {
 		// React StrictMode's simulated remount fires the unmount cleanup
 		// (~8ms in) while the ?prompt first send's POST is in flight — the

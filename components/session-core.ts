@@ -40,7 +40,7 @@ import {
 	type SessionPricing,
 } from "../src/core";
 
-import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
+import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf, SEND_TO_USER_TOOL } from "../src/core/index.ts";
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
@@ -74,14 +74,23 @@ export interface SessionRecordReadOptions {
 	tolerateHttpFailure?: boolean;
 }
 export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
-/** An assistant message event with no visible reply yet: only empty text or
- * thinking blocks. It must not release the "Preparing reply…" placeholder. */
-function isHiddenAssistantProgress(event: Record<string, unknown>): boolean {
-	if (event.type !== "message_start" && event.type !== "message_update") return false;
-	const message = event.message as { role?: string; content?: unknown } | undefined;
+/** True while a message carries nothing the learner can see: empty text,
+ * thinking blocks, or a `send_to_user` call without prose yet. The one
+ * predicate behind both the "Preparing reply…" placeholder (status stays
+ * `submitted`) and the hidden transcript row (see getState). */
+function hasOnlyHiddenContent(message: { role?: string; content?: unknown; stopReason?: string } | undefined): boolean {
 	if (message?.role !== "assistant" || !Array.isArray(message.content)) return false;
-	return message.content.every((block: { type?: string; text?: string }) =>
-		block.type === "thinking" || (block.type === "text" && !block.text?.trim()));
+	if (message.stopReason === "error" || message.stopReason === "aborted") return false;
+	return message.content.every((block: { type?: string; text?: string; name?: string }) =>
+		block.type === "thinking" || (block.type === "text" && !block.text?.trim())
+		|| (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL && callProse(block) === undefined));
+}
+
+/** An assistant message event with no visible reply yet. It must not release
+ * the "Preparing reply…" placeholder. */
+function isHiddenAssistantProgress(event: Record<string, unknown>): boolean {
+	if (event.type !== "message_start" && event.type !== "message_update" && event.type !== "message_end") return false;
+	return hasOnlyHiddenContent(event.message as Parameters<typeof hasOnlyHiddenContent>[0]);
 }
 
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
@@ -409,6 +418,11 @@ export class SessionModel {
 				: undefined;
 		const messages = this.nativeHistory();
 		const latest = failedResponseAtEnd(messages);
+		// While submitted the placeholder is the one running label: the
+		// in-flight message holds only hidden content, so it is not projected.
+		const turnStart = messages.findLastIndex(m => (m as { role?: string }).role === "user") + 1;
+		const shown = this.statusValue === "submitted"
+			? messages.filter((m, i) => i < turnStart || !hasOnlyHiddenContent(m)) : messages;
 		// Presentation/compaction markers do not resolve a failure. While
 		// trying again, hide the old banner from the first Thinking frame,
 		// but show a new completed failure from this consume immediately.
@@ -417,7 +431,7 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = projectView(shown, live);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
