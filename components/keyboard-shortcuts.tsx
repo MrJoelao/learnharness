@@ -155,7 +155,9 @@ export function KeyboardShortcuts() {
 					break;
 				case "cheat-sheet":
 					if (!isInteractionScopeEligible(document.body, controller)) break;
-					handlersRef.current.setCheatOpen(true);
+					e.preventDefault();
+					e.stopPropagation();
+					if (!e.repeat) handlersRef.current.setCheatOpen(true);
 					break;
 				case "toggle-sidebar":
 				case "sessions-search":
