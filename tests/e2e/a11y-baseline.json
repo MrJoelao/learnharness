@@ -46,13 +46,6 @@
 		{
 			"surface": "activities",
 			"theme": "dark",
-			"rule": "heading-order",
-			"target": "h3",
-			"impact": "moderate"
-		},
-		{
-			"surface": "activities",
-			"theme": "dark",
 			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
@@ -97,13 +90,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": ".gap-1 > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "activities",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": ".leading-relaxed",
 			"impact": "serious"
 		},
 		{
@@ -179,9 +165,9 @@
 		{
 			"surface": "activities",
 			"theme": "light",
-			"rule": "heading-order",
-			"target": "h3",
-			"impact": "moderate"
+			"rule": "color-contrast",
+			"target": "p",
+			"impact": "serious"
 		},
 		{
 			"surface": "activities",
