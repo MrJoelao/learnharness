@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSidebarArchive, type SidebarItem } from "@/components/use-sidebar-archive";
 import { SidebarArchiveNavigation } from "@/components/sidebar-archive-navigation";
@@ -183,7 +183,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
 	// Fires only on actual resizes — a boolean compare, no layout work.
 	useEffect(() => {
-		const onResize = () => setNarrow(window.innerWidth < SIDEBAR_AUTOCLOSE);
+		const onResize = () => {
+			const isNarrow = window.innerWidth < SIDEBAR_AUTOCLOSE;
+			setNarrow(isNarrow);
+			if (!isNarrow) setOverlayOpen(false);
+		};
 		onResize();
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
@@ -600,6 +604,19 @@ export function SessionsSidebar({
 /** Scrim + Escape ownership while the narrow sidebar overlay is open. */
 export function SidebarOverlayLayer({ rootRef, close }: { rootRef: React.RefObject<HTMLElement | null>; close: () => void }) {
 	useInteractionLayer({ kind: "view", enabled: true, rootRef, onClose: () => { close(); return "closed"; } });
+	useLayoutEffect(() => {
+		const aside = rootRef.current;
+		if (!aside?.parentElement) return;
+		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const behind = [...aside.parentElement.children].filter((el) => el !== aside && el.getAttribute("data-testid") !== "sidebar-backdrop" && !el.hasAttribute("inert"));
+		for (const el of behind) el.setAttribute("inert", "");
+		aside.querySelector<HTMLElement>("button, a[href], input, [tabindex]:not([tabindex='-1'])")?.focus();
+		return () => {
+			for (const el of behind) el.removeAttribute("inert");
+			// After the commit: React restores its own pre-commit focus at the end of it.
+			queueMicrotask(() => { if (opener?.isConnected && opener !== document.body) opener.focus(); });
+		};
+	}, [rootRef]);
 	return <div data-testid="sidebar-backdrop" aria-hidden="true" className="lh-scrim fixed inset-0 z-30" onClick={close} />;
 }
 

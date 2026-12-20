@@ -18,7 +18,9 @@ function Probe() {
 	const ref = useRef<HTMLElement>(null);
 	return (
 		<>
-			<aside ref={ref} data-testid="aside" />
+			<button data-testid="toggle" onClick={sidebar.toggle}>toggle</button>
+			<aside ref={ref} data-testid="aside"><button data-testid="inside">inside</button></aside>
+			<main data-testid="main"><button>page</button></main>
 			{sidebar.narrow && sidebar.open && <SidebarOverlayLayer rootRef={ref} close={sidebar.close} />}
 		</>
 	);
@@ -57,6 +59,9 @@ beforeEach(() => {
 			else Reflect.deleteProperty(globalThis, key);
 		}
 	};
+	let active: Element | null = dom.document.body;
+	Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => active });
+	dom.window.HTMLElement.prototype.focus = function () { active = this; };
 	root = createRoot(dom.document.querySelector("#root")!);
 });
 afterEach(async () => {
@@ -116,6 +121,34 @@ describe("narrow sidebar overlay", () => {
 			Object.assign(event, { key: "Escape" });
 			dom.document.dispatchEvent(event);
 		});
+		assert.equal(sidebar.open, false);
+	});
+
+	it("moves focus inside, makes the page behind inert, and restores focus to the toggle on close", async () => {
+		await mount(390);
+		const toggle = dom.document.querySelector<HTMLElement>('[data-testid="toggle"]')!;
+		toggle.focus();
+		await act(async () => toggle.click());
+		const main = dom.document.querySelector('[data-testid="main"]')!;
+		assert.equal(dom.document.activeElement, dom.document.querySelector('[data-testid="inside"]'));
+		assert.equal(main.hasAttribute("inert"), true);
+		assert.equal(dom.document.querySelector('[data-testid="sidebar-backdrop"]')?.hasAttribute("inert"), false);
+		await act(async () => {
+			const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+			Object.assign(event, { key: "Escape" });
+			dom.document.dispatchEvent(event);
+		});
+		assert.equal(main.hasAttribute("inert"), false);
+		assert.equal(dom.document.activeElement, toggle);
+	});
+
+	it("does not reopen a previously open overlay after resizing wide and back to narrow", async () => {
+		await mount(390);
+		await act(async () => sidebar.toggle());
+		assert.equal(sidebar.open, true);
+		await resizeTo(1440);
+		await resizeTo(390);
+		assert.equal(sidebar.narrow, true);
 		assert.equal(sidebar.open, false);
 	});
 });
