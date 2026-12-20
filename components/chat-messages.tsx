@@ -51,9 +51,10 @@ export function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
 type Session = ReturnType<typeof useChatSession>;
 type MalformedQuestion = ReturnType<typeof malformedQuestionsOf>[number];
 
-/** The step-end buttons: branch into a new session, open or start the side conversation. */
-export function SideEntryButtons({ sourceMessageId, stepId, hasHistory, canBranch, branchDisabled, onBranch, onOpen }: {
-	sourceMessageId: string;
+/** The step-end buttons: copy the message (message end only), branch into a new session, open or start the side conversation. */
+export function SideEntryButtons({ sourceMessageId, stepId, copyText, hasHistory, canBranch, branchDisabled, onBranch, onOpen }: {
+	sourceMessageId: string | undefined;
+	copyText: string | undefined;
 	stepId: string | undefined;
 	hasHistory: boolean;
 	canBranch: boolean;
@@ -63,19 +64,22 @@ export function SideEntryButtons({ sourceMessageId, stepId, hasHistory, canBranc
 }) {
 	return (
 		<div className="mt-1 flex justify-end gap-1">
-					{stepId && canBranch && <Button type="button" variant="ghost" size="icon-xs" data-testid="branch-session-button"
+					{copyText && <Button type="button" variant="ghost" size="icon-xs" data-testid="copy-message-button" aria-label="Copy message" title="Copy message"
+						className="text-muted-foreground/40 hover:text-muted-foreground" onClick={() => { void navigator.clipboard?.writeText(copyText); }}>
+						<CopyIcon aria-hidden className="size-3.5" />
+					</Button>}
+					{sourceMessageId && stepId && canBranch && <Button type="button" variant="ghost" size="icon-xs" data-testid="branch-session-button"
 						aria-label="Branch into a new session from here" title="Branch into a new session" disabled={branchDisabled}
 						className="text-muted-foreground/40 hover:text-muted-foreground" onClick={() => onBranch(stepId)}>
 						<GitBranchIcon aria-hidden className="size-3.5" />
 					</Button>}
-					<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+					{sourceMessageId && <Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 						data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 						title={hasHistory ? "Open side conversation" : "Ask a side question"}
 						className={hasHistory ? "border border-border text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
 						onClick={(event) => onOpen(event.currentTarget)}>
 						<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-						<span className="text-xs">{hasHistory ? "Open side conversation" : "Ask a side question"}</span>
-					</Button>
+					</Button>}
 				</div>
 	);
 }
@@ -100,7 +104,7 @@ export function ChatMessages({
 	compacting: boolean;
 	cutLocked: boolean;
 	userActions: (message: Session["messages"][number]) => React.ComponentProps<typeof UserMessage>["actions"];
-	renderSideEntry: (sourceMessageId?: string, stepId?: string) => React.ReactNode;
+	renderSideEntry: (sourceMessageId?: string, stepId?: string, copyText?: string) => React.ReactNode;
 	onRetryQuestion: (call: MalformedQuestion) => void;
 	setPlanOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
@@ -303,14 +307,8 @@ export function ChatMessages({
 								}
 							})}
 						</MessageContent>
-						{m.role === "assistant" && (() => {
-							const rawMarkdown = rawMessageMarkdown(m.parts.filter((part) => part.type === "text").map((part) => part.text));
-							return rawMarkdown ? <Button type="button" variant="ghost" size="xs" aria-label="Copy message" title="Copy message"
-								className="mt-1 text-muted-foreground" onClick={() => { void navigator.clipboard?.writeText(rawMarkdown); }}>
-								<CopyIcon aria-hidden="true" className="size-3.5" /> Copy message
-							</Button> : null;
-						})()}
-						{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length), stepBefore(m.parts, m.parts.length))}
+						{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length), stepBefore(m.parts, m.parts.length),
+							rawMessageMarkdown(m.parts.filter((part) => part.type === "text").map((part) => part.text)))}
 					</Message>
 					)}
 				</Fragment>

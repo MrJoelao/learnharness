@@ -610,11 +610,11 @@ export function Chat({
 		chatId, router, nativeMessages, canonicalMessages, rewind, send, sideThread, closeSideThread,
 		draftRef, textRef, applyText, submissionMounted, composerInputRef, setPreparationError,
 	});
-	const renderSideEntry = (sourceMessageId?: string, stepId?: string) => {
-		if (!sourceMessageId) return null;
+	const renderSideEntry = (sourceMessageId?: string, stepId?: string, copyText?: string) => {
+		if (!sourceMessageId && !copyText) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <SideEntryButtons sourceMessageId={sourceMessageId} stepId={stepId} hasHistory={hasHistory} canBranch={!isArchived} branchDisabled={cutLocked || branching}
-			onBranch={(id) => void branchFrom(id)} onOpen={(element) => openSideThread({ sourceMessageId, anchor: { kind: "element", element } })} />;
+		return <SideEntryButtons sourceMessageId={sourceMessageId} stepId={stepId} copyText={copyText || undefined} hasHistory={hasHistory} canBranch={!isArchived} branchDisabled={cutLocked || branching}
+			onBranch={(id) => void branchFrom(id)} onOpen={(element) => sourceMessageId && openSideThread({ sourceMessageId, anchor: { kind: "element", element } })} />;
 	};
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
