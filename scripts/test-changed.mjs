@@ -16,14 +16,10 @@ function getChangedFiles(base) {
 	const files = new Set();
 
 	// 1. Uncommitted changes (staged, unstaged, untracked); NUL-separated so paths are never quoted.
+	// --no-renames lists a move as its deleted source plus its new path, so both are selected.
 	try {
-		const tokens = git(["status", "--porcelain=v1", "-z"]).split("\0");
-		for (let i = 0; i < tokens.length; i++) {
-			const entry = tokens[i];
-			if (entry.length < 4) continue;
-			const xy = entry.slice(0, 2);
-			files.add(entry.slice(3));
-			if (xy.includes("R") || xy.includes("C")) i++;
+		for (const entry of git(["status", "--porcelain=v1", "-z", "--no-renames"]).split("\0")) {
+			if (entry.length >= 4) files.add(entry.slice(3));
 		}
 	} catch {
 		/* git status failed */
@@ -32,7 +28,7 @@ function getChangedFiles(base) {
 	// 2. Committed branch changes against the base
 	if (base) {
 		try {
-			for (const line of git(["diff", "--name-only", "-z", `${base.sha}...HEAD`]).split("\0")) {
+			for (const line of git(["diff", "--no-renames", "--name-only", "-z", `${base.sha}...HEAD`]).split("\0")) {
 				if (line) files.add(line);
 			}
 		} catch {

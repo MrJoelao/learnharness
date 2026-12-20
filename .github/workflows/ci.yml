@@ -63,7 +63,6 @@ jobs:
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       change_class: ${{ steps.plan.outputs.change_class }}
-      reason: ${{ steps.plan.outputs.reason }}
       verify_args: ${{ steps.plan.outputs.verify_args }}
       run_quality: ${{ steps.plan.outputs.run_quality }}
       run_qa: ${{ steps.plan.outputs.run_qa }}

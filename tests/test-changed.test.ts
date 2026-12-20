@@ -20,7 +20,7 @@ test("nothing changed or only docs: none", () => {
 
 test("documentation read at runtime selects the full suite, and agrees with the CI docs-only denylist", () => {
 	const runtimeDocs = [
-		"README.md", "THIRD-PARTY.md", "skills/learnharness-plugins/SKILL.md", "src/agent/system-prompt.md", "docs/plugin-authoring.md",
+		"README.md", "AGENTS.md", "CLAUDE.md", "THIRD-PARTY.md", "skills/learnharness-plugins/SKILL.md", "src/agent/system-prompt.md", "docs/plugin-authoring.md",
 		"docs/plugin-api/README.md", "docs/dialog-overlay-contract.md", "docs/pill-buttons.md", "docs/compaction-accounting.md",
 		"docs/parakeet-model.md", "docs/licenses/onnxruntime.txt",
 	];
@@ -30,6 +30,11 @@ test("documentation read at runtime selects the full suite, and agrees with the 
 	}
 	assert.equal(select(["docs/ci.md"], ctx).kind, "none");
 	assert.equal(classifyChange(["docs/ci.md"]), "docs");
+});
+
+test("moving a runtime doc out of the runtime set still selects the full suite", () => {
+	// Working-tree renames arrive as their source plus destination (--no-renames), so the source path is checked too.
+	assert.equal(select(["src/agent/system-prompt.md", "docs/x.md"], ctx).kind, "full");
 });
 
 test("sources with matching tests select those tests", () => {

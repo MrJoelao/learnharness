@@ -4,8 +4,8 @@ const CODE_EXT = /\.(?:ts|tsx|js|mjs|cjs|jsx)$/;
 const TEST_FILE = /^tests\/[^/]+\.test\.tsx?$/;
 /** Files that cannot affect any test outcome. */
 const INERT = /\.(?:md|mdx|txt|png|jpe?g|gif|webp|ico|icns)$/i;
-/** Documentation that tests, packaging or agents read at runtime; scripts/ci/plan.mjs keeps the same list as RUNTIME_DOCS. */
-export const RUNTIME_DOCS = [/^skills\//, /^src\/.*\.md$/, /^docs\/plugin-/, /^docs\/dialog-overlay-contract\.md$/, /^docs\/pill-buttons\.md$/, /^docs\/compaction-accounting\.md$/, /^docs\/parakeet-model\.md$/, /^docs\/licenses\//, /^(?:README|THIRD-PARTY)\.md$/];
+/** Documentation that tests, packaging or agents read at runtime. A subset of, not identical to, the RUNTIME_DOCS in scripts/ci/plan.mjs (which also covers code paths for docs-only PRs). */
+export const RUNTIME_DOCS = [/^skills\//, /^src\/.*\.md$/, /^docs\/plugin-/, /^docs\/dialog-overlay-contract\.md$/, /^docs\/pill-buttons\.md$/, /^docs\/compaction-accounting\.md$/, /^docs\/parakeet-model\.md$/, /^docs\/licenses\//, /^(?:AGENTS|CLAUDE|README|THIRD-PARTY)\.md$/];
 /** Config or dependency files: any test may depend on them. */
 const SHARED_ROOT = /^(?:package\.json|package-lock\.json|tsconfig[^/]*\.json|eslint\.config\.\w+|next\.config\.\w+|postcss\.config\.\w+|\.nvmrc|\.node-version|electron-builder\.yml)$/;
 /** Shared infrastructure: a change here is exercised by many tests. */
