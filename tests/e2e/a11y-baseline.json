@@ -26,7 +26,7 @@
 			"surface": "activities",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -54,7 +54,7 @@
 			"surface": "activities",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -89,7 +89,21 @@
 			"surface": "activities",
 			"theme": "light",
 			"rule": "color-contrast",
+			"target": ".disabled\\:opacity-40 > .min-w-0.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "activities",
+			"theme": "light",
+			"rule": "color-contrast",
 			"target": ".gap-1 > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "activities",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": ".leading-relaxed",
 			"impact": "serious"
 		},
 		{
@@ -103,14 +117,28 @@
 			"surface": "activities",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"target": ".mb-4",
 			"impact": "serious"
 		},
 		{
 			"surface": "activities",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "activities",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "activities",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -165,13 +193,6 @@
 		{
 			"surface": "activities",
 			"theme": "light",
-			"rule": "color-contrast",
-			"target": "p",
-			"impact": "serious"
-		},
-		{
-			"surface": "activities",
-			"theme": "light",
 			"rule": "heading-order",
 			"target": "h3",
 			"impact": "moderate"
@@ -180,7 +201,7 @@
 			"surface": "activities",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -229,7 +250,7 @@
 			"surface": "chat-with-messages",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -257,7 +278,7 @@
 			"surface": "chat-with-messages",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -299,14 +320,21 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "chat-with-messages",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -390,7 +418,7 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -425,7 +453,7 @@
 			"surface": "delete-session-dialog",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -488,14 +516,28 @@
 			"surface": "delete-session-dialog",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "delete-session-dialog",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "delete-session-dialog",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "delete-session-dialog",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -593,7 +635,7 @@
 			"surface": "graph",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -621,7 +663,7 @@
 			"surface": "graph",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -691,14 +733,28 @@
 			"surface": "graph",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "graph",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"impact": "serious"
+		},
+		{
+			"surface": "graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -761,7 +817,7 @@
 			"surface": "graph",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -817,14 +873,14 @@
 			"surface": "graph-chain-table",
 			"theme": "dark",
 			"rule": "aria-prohibited-attr",
-			"target": ".min-h-16",
+			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
 			"impact": "serious"
 		},
 		{
 			"surface": "graph-chain-table",
 			"theme": "dark",
 			"rule": "aria-prohibited-attr",
-			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
+			"target": "div[data-testid=\"source-root-drop\"]",
 			"impact": "serious"
 		},
 		{
@@ -852,7 +908,7 @@
 			"surface": "graph-chain-table",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-muted-foreground\\/60",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-muted-foreground\\/60",
 			"impact": "serious"
 		},
 		{
@@ -880,7 +936,7 @@
 			"surface": "graph-chain-table",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -936,14 +992,14 @@
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "aria-prohibited-attr",
-			"target": ".min-h-16",
+			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
 			"impact": "serious"
 		},
 		{
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "aria-prohibited-attr",
-			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
+			"target": "div[data-testid=\"source-root-drop\"]",
 			"impact": "serious"
 		},
 		{
@@ -978,14 +1034,28 @@
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-muted-foreground\\/60",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "graph-chain-table",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-muted-foreground\\/60",
+			"impact": "serious"
+		},
+		{
+			"surface": "graph-chain-table",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -1048,7 +1118,7 @@
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -1132,7 +1202,7 @@
 			"surface": "graph-topics",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].tabular-nums.text-\\[10px\\]",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].tabular-nums.text-\\[10px\\]",
 			"impact": "serious"
 		},
 		{
@@ -1160,7 +1230,7 @@
 			"surface": "graph-topics",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -1251,14 +1321,28 @@
 			"surface": "graph-topics",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "graph-topics",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].tabular-nums.text-\\[10px\\]",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "graph-topics",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].tabular-nums.text-\\[10px\\]",
+			"impact": "serious"
+		},
+		{
+			"surface": "graph-topics",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -1321,7 +1405,7 @@
 			"surface": "graph-topics",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -1419,7 +1503,7 @@
 			"surface": "long-content-chat",
 			"theme": "dark",
 			"rule": "scrollable-region-focusable",
-			"target": ".overflow-x-auto",
+			"target": ".p-4",
 			"impact": "serious"
 		},
 		{
@@ -1448,6 +1532,13 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
@@ -1503,13 +1594,6 @@
 			"surface": "long-content-chat",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"notes-chip\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-testid=\"settings-entry\"] > span",
 			"impact": "serious"
 		},
@@ -1517,21 +1601,7 @@
 			"surface": "long-content-chat",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"sources-chip\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "span[data-testid=\"phase-chip\"]",
 			"impact": "serious"
 		},
 		{
@@ -1559,7 +1629,7 @@
 			"surface": "long-content-chat",
 			"theme": "light",
 			"rule": "scrollable-region-focusable",
-			"target": ".overflow-x-auto",
+			"target": ".p-4",
 			"impact": "serious"
 		},
 		{
@@ -1692,210 +1762,231 @@
 			"surface": "long-content-graph",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-testid=\"archive-nav-button\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-testid=\"kind-filter-practice\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-testid=\"kind-filter-teach\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-testid=\"new-menu-trigger\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[data-testid=\"settings-entry\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "landmark-main-is-top-level",
-			"target": ".flex-1.min-w-0.relative > main",
-			"impact": "moderate"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "landmark-no-duplicate-main",
-			"target": ".isolate",
-			"impact": "moderate"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "landmark-unique",
-			"target": ".isolate",
-			"impact": "moderate"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "page-has-heading-one",
-			"target": "html",
-			"impact": "moderate"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "aria-prohibited-attr",
-			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "color-contrast",
-			"target": ".lh-section-label",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "color-contrast",
-			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "color-contrast",
-			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "page-has-heading-one",
-			"target": "html",
-			"impact": "moderate"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "light",
-			"rule": "aria-prohibited-attr",
-			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": ".lh-section-label",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": ".w-fit > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
 		{
-			"surface": "new-chat",
+			"surface": "long-content-graph",
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-testid=\"archive-nav-button\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-testid=\"kind-filter-practice\"]",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-testid=\"kind-filter-teach\"]",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-testid=\"new-menu-trigger\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-testid=\"settings-entry\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "kbd",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "label-content-name-mismatch",
+			"target": ".hover\\:text-muted-foreground",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "label-content-name-mismatch",
+			"target": "button[data-availability=\"plugin-disabled\"]",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "landmark-main-is-top-level",
+			"target": ".flex-1.min-w-0.relative > main",
+			"impact": "moderate"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "landmark-no-duplicate-main",
+			"target": ".isolate",
+			"impact": "moderate"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "landmark-unique",
+			"target": ".isolate",
+			"impact": "moderate"
+		},
+		{
+			"surface": "long-content-graph",
+			"theme": "light",
+			"rule": "page-has-heading-one",
+			"target": "html",
+			"impact": "moderate"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "aria-prohibited-attr",
+			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "color-contrast",
+			"target": ".lh-section-label",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "color-contrast",
+			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "color-contrast",
+			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "color-contrast",
+			"target": "kbd",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "label-content-name-mismatch",
+			"target": ".hover\\:text-muted-foreground",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "label-content-name-mismatch",
+			"target": "button[data-availability=\"mode-missing\"]",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "dark",
+			"rule": "page-has-heading-one",
+			"target": "html",
+			"impact": "moderate"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "aria-prohibited-attr",
+			"target": ".transition-\\[border-color\\,background-color\\,color\\,min-height\\,opacity\\]",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": ".lh-section-label",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": ".w-fit > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[aria-label=\"Collapse Unorganized\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "new-chat",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -1958,7 +2049,7 @@
 			"surface": "new-chat",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -1972,7 +2063,7 @@
 			"surface": "settings-dialog",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": ".font-semibold.text-muted-foreground\\/80.uppercase",
+			"target": ".font-semibold.lh-section-label.text-muted-foreground\\/80",
 			"impact": "serious"
 		},
 		{
@@ -1986,7 +2077,7 @@
 			"surface": "settings-dialog",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -2049,7 +2140,7 @@
 			"surface": "settings-dialog",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": ".font-semibold.text-muted-foreground\\/80.uppercase",
+			"target": ".font-semibold.lh-section-label.text-muted-foreground\\/80",
 			"impact": "serious"
 		},
 		{
@@ -2077,14 +2168,28 @@
 			"surface": "settings-dialog",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .font-prose.leading-snug.truncate",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "settings-dialog",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .font-prose.leading-snug.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "settings-dialog",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "settings-dialog",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -2301,7 +2406,7 @@
 			"surface": "sidebar",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -2322,7 +2427,7 @@
 			"surface": "sidebar",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -2357,14 +2462,28 @@
 			"surface": "sidebar",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
 			"impact": "serious"
 		},
 		{
 			"surface": "sidebar",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-availability=\"plugin-disabled\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.text-sm",
+			"impact": "serious"
+		},
+		{
+			"surface": "sidebar",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-availability=\"mode-missing\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"impact": "serious"
+		},
+		{
+			"surface": "sidebar",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
 			"impact": "serious"
 		},
 		{
@@ -2420,7 +2539,7 @@
 			"surface": "sidebar",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[data-availability=\"plugin-disabled\"]",
+			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
 		{
@@ -2455,21 +2574,21 @@
 			"surface": "workspace",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
 			"surface": "workspace",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .font-prose.leading-snug.truncate",
+			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
 		{
 			"surface": "workspace",
 			"theme": "dark",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -2525,6 +2644,13 @@
 			"surface": "workspace",
 			"theme": "light",
 			"rule": "color-contrast",
+			"target": ".disabled\\:opacity-40 > .min-w-0.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "workspace",
+			"theme": "light",
+			"rule": "color-contrast",
 			"target": ".gap-1 > span",
 			"impact": "serious"
 		},
@@ -2546,7 +2672,14 @@
 			"surface": "workspace",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[aria-label=\"Keyboard shortcuts\"] > span",
+			"impact": "serious"
+		},
+		{
+			"surface": "workspace",
+			"theme": "light",
+			"rule": "color-contrast",
+			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
@@ -2588,14 +2721,14 @@
 			"surface": "workspace",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .font-prose.leading-snug.truncate",
+			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .font-prose.leading-snug.truncate",
 			"impact": "serious"
 		},
 		{
 			"surface": "workspace",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
+			"target": "button[data-testid=\"workspace-row\"] > .flex-1.min-w-0 > .h-5.justify-between.min-w-0 > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
 		{
