@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
+import { BrailleSpinner } from "@/components/braille-spinner";
 import { Clock3Icon, CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
@@ -340,12 +341,13 @@ export function Home({
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button
 						type="submit"
-						aria-label="Start session"
+						aria-label={busy ? "Starting…" : "Start session"}
+						aria-busy={busy}
 						data-glass="primary"
 						disabled={(!topic.trim() && !dictation.active) || busy}
-						className="flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
+						className={"flex h-10 shrink-0 items-center justify-center gap-2 rounded-(--lh-radius-2xl-in6) bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40 " + (busy ? "px-4 font-ui text-xs font-medium uppercase tracking-wide" : "w-10")}
 					>
-						<CornerDownLeftIcon className="size-5" />
+						{busy ? <><BrailleSpinner />Starting…</> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 					</form>
 					{/* Same as the chat view's under-composer stats bar (owner) — no

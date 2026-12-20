@@ -66,7 +66,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { newestLearnerTurnFrom } from "./transcript-rows";
 import { Button } from "@/components/ui/button";
-import { activeProblemOf, lastWidgetAnswerOf, type WidgetAnswer, pendingQuestionOf, malformedQuestionsOf, endsInFailedTurn, findPendingToolCall, phaseAt3, phaseTimeline, questionNeedsReveal } from "@/src/core";
+import { activeProblemOf, lastWidgetAnswerOf, type WidgetAnswer, pendingQuestionOf, malformedQuestionsOf, endsInFailedTurn, failedResponseAtEnd, findPendingToolCall, phaseAt3, phaseTimeline, questionNeedsReveal } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 import { useArchivedChat } from "./use-archived-chat";
@@ -253,7 +253,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 	useStudyTracker(chatId, !isArchived && chatHasStarted(nativeMessages));
 
@@ -798,7 +798,7 @@ export function Chat({
 									void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 								}}
 							/>
-							<ChatTranscriptTail compacting={compacting} status={status} turnInFlight={turnInFlight} evaluating={evaluating} openingError={openingError} error={error} retryable={retryable} onRetry={retryFailedTurn} />
+							<ChatTranscriptTail compacting={compacting} status={status} turnInFlight={turnInFlight} openingError={openingError} error={error} failure={failedResponseAtEnd(nativeMessages) ?? {}} retryable={retryable} hasAlternativeModel={(catalog?.models.length ?? 0) > 1} onRetry={retryFailedTurn} />
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):

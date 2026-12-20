@@ -1,9 +1,10 @@
 "use client";
 
-import type { CSSProperties, MouseEvent } from "react";
+import { useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { BoxIcon } from "lucide-react";
 import type { WorkspaceDirectoryEntry } from "@/src/core";
 import { EntityRow, RenameEntityRow } from "@/components/sidebar-entity-row";
+import { WorkspaceUnavailablePopover } from "@/components/workspace-unavailable-popover";
 import { cn } from "@/lib/utils";
 
 export interface WorkspaceRowProps {
@@ -31,16 +32,24 @@ export function WorkspaceRow({
 	folderPath,
 	style,
 }: WorkspaceRowProps) {
-	const isUnavailable = workspace.availability && workspace.availability !== "available";
+	const { availability } = workspace;
+	const isUnavailable = availability !== "available";
+	const anchorRef = useRef<HTMLDivElement>(null);
+	const [explaining, setExplaining] = useState(false);
+	const close = (restoreFocus: boolean) => {
+		setExplaining(false);
+		if (restoreFocus) anchorRef.current?.querySelector("button")?.focus();
+	};
 
 	return (
+		<div ref={anchorRef}>
 		<EntityRow
 			title={workspace.title}
 			updatedAt={workspace.updatedAt}
 			availability={workspace.availability}
 			active={active}
 			kbdSelected={kbdSelected}
-			onOpen={onOpen}
+			onOpen={isUnavailable ? () => setExplaining((open) => !open) : onOpen}
 			onContextMenu={onContextMenu}
 			folderPath={folderPath}
 			style={style}
@@ -58,6 +67,8 @@ export function WorkspaceRow({
 				/>
 			}
 		/>
+		{explaining && isUnavailable && <WorkspaceUnavailablePopover workspace={workspace} availability={availability} anchorRef={anchorRef} onClose={close} />}
+		</div>
 	);
 }
 

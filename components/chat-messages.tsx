@@ -259,6 +259,8 @@ export function ChatMessages({
 											{renderSideEntry(sideEntries.get(m.id)?.get(pi), stepBefore(m.parts, pi))}
 											{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 										</Fragment>;
+									case "data-stopped":
+										return <p key={pi} data-testid="stopped-marker" className="mt-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">Stopped</p>;
 									case "data-plan-block":
 										// The plan in the chat (wave 4): a frozen snapshot
 										// block — rendered as carried, never re-derived.

@@ -53,6 +53,12 @@ rl.on('line', async line => {
      if (prompt.includes('Silent whitespace')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
+   if (prompt.includes('Quota notice fixture') || prompt.includes('Quoted notice fixture')) {
+     const notice = '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 142h32m';
+     const text = prompt.includes('Quoted notice fixture') ? 'The CLI printed "' + notice + '" so wait for the reset.' : notice;
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
+     return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   }
    if (prompt.includes('Plain answer')) {
      send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
@@ -404,6 +410,27 @@ test("a copied native ref never loads another main chat’s native session", { t
    finally { assert.doesNotMatch(readFileSync(log, "utf8").slice(before), /^session\/resume$/m); }
    assert.deepEqual(chatStore.getChat(source.id), prior);
  } finally { await closeLiveAcpSession(source.id); await closeLiveAcpSession(target.id); }
+});
+
+test("a standalone Antigravity quota notice becomes a failed turn, not teacher prose", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id, "Quota notice fixture");
+   const latest = chatStore.getChat(chat.id)!.messages.at(-1);
+   assert(latest?.role === "assistant" && latest.stopReason === "error");
+   assert.match(latest.errorMessage ?? "", /^⚠ Individual quota reached\..*Resets in 142h32m$/);
+   assert.equal(latest.content.some(block => block.type === "text"), false, "the notice is not saved as assistant prose");
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("the quota notice quoted inside a lesson stays a normal reply", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id, "Quoted notice fixture");
+   const latest = chatStore.getChat(chat.id)!.messages.at(-1);
+   assert(latest?.role === "assistant" && latest.stopReason !== "error");
+   assert(latest.content.some(block => block.type === "text" && block.text.includes("so wait for the reset")));
+ } finally { await closeLiveAcpSession(chat.id); }
 });
 
 for (const [text, kind] of [["Silent empty", undefined], ["Silent thinking", undefined], ["Silent whitespace", "practice"]] as const) test(`main native ${kind ?? "prober"} treats ${text} as a terminal reply error without native authority`, { timeout: 20_000 }, async () => {

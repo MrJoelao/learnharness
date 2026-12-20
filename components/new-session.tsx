@@ -215,6 +215,7 @@ export function DraftShell({
 								<div data-attachment-composer="" data-glass="panel" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
+										starting={busy}
 										value={text}
 										onChange={onChange}
 										onSend={handleSend}
