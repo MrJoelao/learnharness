@@ -80,7 +80,7 @@ export function ChatTopBar({
 						data-plugin-chrome-title
 						aria-label="Session title"
 						title="Rename this session"
-						className="lh-no-drag min-w-30! max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
+						className="lh-no-drag min-w-30! max-w-[70%] shrink bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
 					/>
 					{/* flex-1 spacer during rename too, so the chips stay at
 					    the right edge; clicks here commit via the header
@@ -114,7 +114,7 @@ export function ChatTopBar({
 			)}
 			{/* The chip cluster scrolls sideways when the bar is too narrow
 			    (390px); the title keeps its 120px floor. */}
-			<div data-testid="top-bar-chips" className="flex min-w-28 shrink items-center gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
+			<div data-testid="top-bar-chips" className="flex min-w-28 shrink items-center gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
 				{/* The plan chip (owner, plan-placement round): session-level
 				    structure beside the phase chip — access to the full-DAG popup
 				    at every width; the marginalia is the wide-screen glance view. */}
