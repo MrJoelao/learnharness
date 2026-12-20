@@ -72,13 +72,6 @@ export function KeyboardShortcuts() {
 		const openFromFooter = () => setCheatOpen(true);
 		window.addEventListener("lh:kbd-open-cheat-sheet", openFromFooter);
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "?" && !isTypingSurface(e)) {
-				e.preventDefault();
-				e.stopPropagation();
-				if (e.repeat) return;
-				setCheatOpen(true);
-				return;
-			}
 			if (pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
 			const panel = rightPanelOrigin(e.target);
 			if (panel && (panel.hidden || (e.target as Element).closest?.("[data-right-panel-entry][hidden]"))) return;
@@ -161,6 +154,7 @@ export function KeyboardShortcuts() {
 					handlersRef.current.router.push("/");
 					break;
 				case "cheat-sheet":
+					if (!isInteractionScopeEligible(document.body, controller)) break;
 					handlersRef.current.setCheatOpen(true);
 					break;
 				case "toggle-sidebar":

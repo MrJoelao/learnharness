@@ -78,7 +78,7 @@ import { useChatSideThread } from "./use-chat-side-thread";
 import { useChatRewind } from "./use-chat-rewind";
 import { useChatAbort } from "./use-chat-abort";
 import { useChatDictation, useComposerFocusAfterDictation } from "./use-chat-dictation";
-import { chatDraftKey, readChatDraft } from "./chat-draft";
+import { readChatDraft, writeChatDraft } from "./chat-draft";
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
@@ -435,11 +435,7 @@ export function Chat({
 	 * resets still bump a revision so the local field can sync. */
 	const textRef = useRef("");
 	const composerEditRevision = useRef(0);
-	const draftStorageKey = chatDraftKey(chatId);
-	const draftStorageKeyRef = useRef(draftStorageKey);
-	draftStorageKeyRef.current = draftStorageKey;
 	useEffect(() => {
-		textRef.current = "";
 		try {
 			const saved = readChatDraft(window.localStorage, chatId);
 			if (saved !== null && !textRef.current) {
@@ -450,13 +446,13 @@ export function Chat({
 	}, [chatId]);
 	const applyText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
-		try { const key = draftStorageKeyRef.current; if (v) window.localStorage.setItem(key, v); else window.localStorage.removeItem(key); } catch { /* Keep the in-memory draft working. */ }
+		writeChatDraft(window.localStorage, chatId, v);
 		setComposerDraftRevision((revision) => revision + 1);
-	}, []);
+	}, [chatId]);
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
-		try { const key = draftStorageKeyRef.current; if (v) window.localStorage.setItem(key, v); else window.localStorage.removeItem(key); } catch { /* Keep the in-memory draft working. */ }
-	}, []);
+		writeChatDraft(window.localStorage, chatId, v);
+	}, [chatId]);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
@@ -796,7 +792,7 @@ export function Chat({
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
-									icon={<span className="font-medium text-xs text-foreground">Teach</span>}
+									icon={<span className="font-medium text-xs text-foreground">{kind === "practice" ? "Practice" : "Teach"}</span>}
 									description="The teacher starts by checking what you already know."
 								/>
 							)}

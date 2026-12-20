@@ -60,6 +60,16 @@ describe("NotesController", () => {
 		c.onEdit("y"); assert.equal(await c.flush(), true); assert.equal(calls.length, 1);
 		c.dispose();
 	});
+	it("notifies subscribers when the text becomes empty or non-empty", () => {
+		const c = new NotesController("c1", "", { saveDelayMs: 10_000 });
+		let notified = 0;
+		c.subscribe(() => notified++);
+		assert.equal(c.getSnapshot().empty, true);
+		c.onEdit("a"); assert.equal(c.getSnapshot().empty, false); assert.equal(notified, 1);
+		c.onEdit("ab"); assert.equal(notified, 1);
+		c.onEdit("  \n"); assert.equal(c.getSnapshot().empty, true); assert.equal(notified, 2);
+		c.dispose();
+	});
 	it("dispose sends the pending text with keepalive", () => {
 		const c = new NotesController("c1", "", { saveDelayMs: 10_000 });
 		c.onEdit("last words"); c.dispose();

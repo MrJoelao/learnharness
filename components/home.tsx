@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
@@ -364,9 +365,9 @@ export function Home({
 								<span ref={modeHighlight} data-home-mode-highlight="" aria-hidden="true" className="pointer-events-none absolute inset-y-0.5 left-0 rounded-(--lh-radius-pill) bg-accent shadow-xs transition-[transform,width] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none" />
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
-									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
+									return <Hint key={m} label={m === "teach" ? "Learn a topic with a teacher." : "Work through practice problems."} side="top"><button type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
-									</button>;
+									</button></Hint>;
 								})}
 							</div>
 						}

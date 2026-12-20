@@ -19,7 +19,7 @@ import { useGeneralSettings } from "@/components/settings/general-settings";
 export function NotesPanel() {
 	const { notes: notesEnabled } = useGeneralSettings();
 	const controller = useNotesController();
-	const { visible, width: savedWidth, saveError } = useNotesSnapshot();
+	const { visible, width: savedWidth, saveError, empty } = useNotesSnapshot();
 	const [mounted, setMounted] = useState(false);
 	const asideRef = useRef<HTMLElement>(null);
 	const innerRef = useRef<HTMLDivElement>(null);
@@ -92,7 +92,7 @@ export function NotesPanel() {
 					</Button>
 				</div>
 				<div className="min-h-0 flex-1">
-					{!controller.text().trim() && (
+					{empty && (
 						<p data-testid="notes-empty-hint" className="px-3 pt-3 text-sm text-muted-foreground">
 							Save ideas, formulas, or quotes from this session.
 						</p>
