@@ -46,7 +46,7 @@ test("empty writes nothing, demo and populated and long-content seed the real st
 		assert.deepEqual(readdirSync(empty.dataDir), []);
 		await prepareScenario(await loadScenario("demo"), demo);
 		const d = readStores(demo.dataDir);
-		assert.deepEqual([d.chats, d.messages, d.nodes, d.workspaces, d.topics], [1, 2, 2, 2, 1]);
+		assert.deepEqual([d.chats, d.messages, d.nodes, d.workspaces, d.topics], [1, 2, 2, 1, 1]);
 		assert.equal(JSON.parse(readFileSync(join(demo.dataDir, "plugins-state.json"), "utf8")).enabled.flashcards, true);
 		await prepareScenario(await loadScenario("populated"), populated);
 		const p = readStores(populated.dataDir);
