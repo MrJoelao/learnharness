@@ -382,7 +382,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 					data-testid="graph-coverage-button"
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
-					className="lh-pill inline-flex shrink-0 cursor-pointer items-center border border-border text-xs text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+					className="lh-pill inline-flex shrink-0 cursor-pointer items-center border border-border text-xs text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 				>
 					Knowledge graph coverage
 				</button>

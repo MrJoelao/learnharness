@@ -137,7 +137,7 @@ export function StatsBar({
 				{/* No tooltip — the numbers describe themselves and the popover
 			    speaks on click (owner, subtlety round 2026-09-25). */}
 				<Hint label="Tokens used on the last completed request, the selected model's context limit, and this session's cost or plan usage." side="top">
-				<button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog" aria-label="Session stats: context and cost" data-testid="stats-summary" className="flex h-7 items-center gap-1.5 rounded-md px-2 py-0.5 tabular-nums transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none cursor-pointer">
+				<button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog" data-testid="stats-summary" className="flex h-7 items-center gap-1.5 rounded-md px-2 py-0.5 tabular-nums transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none cursor-pointer">
 				<span data-testid="stats-context">
 					Context tokens {contextLabel}
 				</span>
