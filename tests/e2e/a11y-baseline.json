@@ -1551,6 +1551,13 @@
 		{
 			"surface": "long-content-chat",
 			"theme": "light",
+			"rule": "color-contrast",
+			"target": "span[data-testid=\"phase-chip\"]",
+			"impact": "serious"
+		},
+		{
+			"surface": "long-content-chat",
+			"theme": "light",
 			"rule": "label-content-name-mismatch",
 			"target": "button[aria-label=\"Start dictation\"]",
 			"impact": "serious"
