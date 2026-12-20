@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArchiveIcon, DumbbellIcon, GraduationCapIcon, KeyboardIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
+import { ArchiveIcon, DumbbellIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ActivitySection } from "@/components/activity-dock";
 import { MenuShell } from "@/components/menu-shell";
@@ -163,12 +163,6 @@ export function SidebarFooter({
 			{hasActiveJobs && <ActivitySection />}
 
 			<div className="px-2 pb-2 pt-0.5">
-				<Hint label="Keyboard shortcuts" action="cheat-sheet" side="right">
-					<button type="button" aria-label="Keyboard shortcuts" onClick={() => window.dispatchEvent(new CustomEvent("lh:kbd-open-cheat-sheet"))}
-						className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer">
-						<KeyboardIcon className="size-3" /><span>Keyboard shortcuts</span>
-					</button>
-				</Hint>
 				<Hint label="Settings" action="open-settings" side="right">
 					<button
 						type="button"

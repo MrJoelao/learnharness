@@ -69,8 +69,6 @@ export function KeyboardShortcuts() {
 	handlersRef.current = { router, setCheatOpen, openSettings };
 
 	useEffect(() => {
-		const openFromFooter = () => setCheatOpen(true);
-		window.addEventListener("lh:kbd-open-cheat-sheet", openFromFooter);
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
 			const panel = rightPanelOrigin(e.target);
@@ -189,10 +187,7 @@ export function KeyboardShortcuts() {
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
-		return () => {
-			window.removeEventListener("keydown", onKeyDown);
-			window.removeEventListener("lh:kbd-open-cheat-sheet", openFromFooter);
-		};
+		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [controller, manager]);
 
 	return <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
