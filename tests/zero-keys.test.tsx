@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hasProviderKey, strongKeyless } from "../components/setup-cta.tsx";
+import { hasProviderKey, providerNeeded, strongKeyless } from "../components/setup-cta.tsx";
 import type { ModelCatalogResponse } from "../src/core/index.ts";
 import type { AuthKeyStatus } from "../src/core/auth-keys.ts";
 import type { ProviderKeyInfo } from "../components/settings/keys-section.tsx";
@@ -86,5 +86,14 @@ describe("strongKeyless — the pre-send guard's truth (owner interlude, no-orph
 	it("no strong pin (the models guard owns that case) or catalog not loaded: false — the server gate remains the belt", () => {
 		assert.equal(strongKeyless(catalog(null, "openrouter")), false);
 		assert.equal(strongKeyless(undefined), false);
+	});
+});
+
+describe("providerNeeded — Home's provider-needed notice", () => {
+	it("shows for no keys and for unconfigured slots with keys not at zero, never while the catalog loads", () => {
+		assert.equal(providerNeeded(true, false, true), true);
+		assert.equal(providerNeeded(true, false, false), true, "e.g. an unusable Antigravity credential: not zero keys, still not configured");
+		assert.equal(providerNeeded(true, true, false), false);
+		assert.equal(providerNeeded(false, false, false), false, "no flash while the catalog is loading");
 	});
 });

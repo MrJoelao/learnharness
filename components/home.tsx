@@ -66,7 +66,7 @@ export function Home({
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
 	// a topic opens the setup dialog WITH THE DRAFT PRESERVED (Save
 	// stores slots only; the learner sends the message themselves).
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const { catalog, configured, zeroKeys, providerNeeded } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
@@ -266,7 +266,7 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
-					{zeroKeys && (
+					{providerNeeded && (
 						<div data-testid="provider-needed-notice" className="lh-surface-subtle mb-2 rounded-lg p-3 text-sm text-foreground">
 							<p>Connect an AI provider to start a session. Some providers require an API key.</p>
 							<button type="button" data-testid="setup-cta" onClick={() => setSetupOpen(true)} className="mt-2 cursor-pointer text-sm font-medium underline underline-offset-2">Set up your models</button>
@@ -284,7 +284,7 @@ export function Home({
 								</button>
 							</div>
 						}
-						setup={!configured && !zeroKeys ? (
+						setup={!configured && !providerNeeded ? (
 							<button
 								type="button"
 								data-testid="setup-cta"
