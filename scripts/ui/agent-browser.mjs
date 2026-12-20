@@ -18,7 +18,7 @@ import { assertAllowedTarget } from "./target-guard.mjs";
 /** Commands the wrapper forwards. No auth, connect, network, storage, upload, record, batch, plugin, tab, profiles, state. */
 export const BROWSER_COMMANDS = new Set([
 	"open", "goto", "navigate", "back", "forward", "reload", "snapshot", "click", "dblclick", "type", "fill", "press", "keyboard", "hover",
-	"focus", "check", "uncheck", "select", "scroll", "scrollintoview", "wait", "screenshot", "get", "is", "find", "eval", "console", "errors", "close",
+	"focus", "check", "uncheck", "select", "scroll", "scrollintoview", "wait", "screenshot", "get", "is", "find", "eval", "console", "errors", "set", "close",
 ]);
 const NAVIGATING = new Set(["open", "goto", "navigate"]);
 const FLAGS = new Set(["--json", "-i", "--interactive", "-c", "--compact", "-d", "--depth", "-s", "--selector", "--annotate", "--by", "--full", "-f"]);
@@ -42,6 +42,9 @@ export function checkBrowserArgs(args) {
 	const [command] = positionals;
 	if (!command) return { ok: false, reason: "no agent-browser command given" };
 	if (!BROWSER_COMMANDS.has(command)) return { ok: false, reason: `command "${command}" is not allowed. Allowed: ${[...BROWSER_COMMANDS].join(", ")}` };
+	if (command === "set" && (positionals[1] !== "viewport" || positionals.length !== 4 || positionals.slice(2).some((size) => !/^[1-9]\d*$/.test(size)))) {
+		return { ok: false, reason: "only `set viewport <width> <height>` is allowed, with positive integer dimensions" };
+	}
 	return {
 		ok: true,
 		command,
@@ -131,8 +134,9 @@ export async function runAgentBrowser(args, { root = ROOT, stdio = "inherit" } =
 	}
 	const bin = agentBrowserBin(root);
 	if (!fs.existsSync(bin)) throw new Error("agent-browser is not installed; run npm ci");
-	const chrome = resolveChrome({ root });
-	const env = buildAgentEnv({ chrome: chrome.path, noSandbox: needsNoSandbox() });
+	const env = checked.command === "close"
+		? cleanAgentEnv()
+		: buildAgentEnv({ chrome: resolveChrome({ root }).path, noSandbox: needsNoSandbox() });
 	const forwarded = checked.screenshotPath ? args.map((arg, i) => (i === args.indexOf(checked.screenshotPath, args.indexOf("screenshot")) ? path.resolve(root, arg) : arg)) : args;
 	const argv = buildArgv({ args: forwarded, scratch: lock.scratch, configFile: ensureConfig(root) });
 	return new Promise((resolve, reject) => {

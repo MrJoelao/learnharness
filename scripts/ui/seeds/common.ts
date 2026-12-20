@@ -1,4 +1,5 @@
 import { mock } from "node:test";
+import { mergePluginsState } from "../plugin-install.mjs";
 
 // Freeze the clock before the stores load so seeded records are reproducible; `tick` spreads chat recency.
 mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
@@ -12,6 +13,9 @@ const { parseWorkspaceId } = await import("../../../src/core/workspaces.ts");
 export { chatStore, graphStore, workspaceStore, topicOrganizationStore };
 
 export const DATE = "2026-01-01T00:00:00.000Z";
+export function enableFlashcards(): void {
+	mergePluginsState(process.env.LH_DATA_DIR!, { flashcards: true });
+}
 const ZERO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 
 export function userMessage(id: string, text: string) {

@@ -1,6 +1,8 @@
 import { mock } from "node:test";
+import { mergePluginsState } from "../plugin-install.mjs";
 
 mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
+mergePluginsState(process.env.LH_DATA_DIR!, { flashcards: true });
 const { chatStore } = await import("../../../src/store/chats.ts");
 const { graphStore } = await import("../../../src/store/graph.ts");
 const { workspaceStore } = await import("../../../src/store/workspaces.ts");

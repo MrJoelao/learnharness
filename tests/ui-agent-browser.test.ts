@@ -11,6 +11,10 @@ test("checkBrowserArgs allows page commands and extracts the navigation target",
 	assert.deepEqual(snap.ok && snap.urls, []);
 	const shot = checkBrowserArgs(["screenshot", "artifacts/ui/a.png", "--full"]);
 	assert.equal(shot.ok && shot.screenshotPath, "artifacts/ui/a.png");
+	assert.equal(checkBrowserArgs(["set", "viewport", "390", "844"]).ok, true);
+	assert.equal(checkBrowserArgs(["set", "viewport", "1440", "900"]).ok, true);
+	assert.equal(checkBrowserArgs(["set", "offline", "on"]).ok, false);
+	assert.equal(checkBrowserArgs(["set", "viewport", "0", "844"]).ok, false);
 });
 
 test("checkBrowserArgs refuses owner flags and risky commands", () => {
