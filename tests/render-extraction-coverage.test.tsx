@@ -11,8 +11,8 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
-	CoverageRing,
-	CoverageRingDetail,
+	GraphCoverageButton,
+	GraphCoverageDetail,
 	fetchGraphRead,
 	requestExtract,
 	type SessionCoverage,
@@ -126,15 +126,15 @@ describe("CoverageMenuBody — the context-menu block", () => {
 	});
 });
 
-describe("CoverageRingDetail — the popover's exact numbers", () => {
+describe("GraphCoverageDetail — the popover's exact numbers", () => {
 	it("no fold yet renders '—' (never a fake timestamp)", () => {
-		const html = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} />);
+		const html = renderToStaticMarkup(<GraphCoverageDetail coverage={coverage()} chunkTokens={4096} />);
 		assert.match(html, /Last graph update.*—/s);
 	});
 
 	it("running: the Updating knowledge graph… line", () => {
 		const html = renderToStaticMarkup(
-			<CoverageRingDetail coverage={coverage({ running: true })} chunkTokens={4096} />,
+			<GraphCoverageDetail coverage={coverage({ running: true })} chunkTokens={4096} />,
 		);
 		assert.ok(html.includes('data-testid="graph-coverage-running"'));
 		assert.match(html, /Updating knowledge graph…/);
@@ -144,7 +144,7 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 
 	it("surfaces lastError when idle and hides it while running", () => {
 		const idleHtml = renderToStaticMarkup(
-			<CoverageRingDetail
+			<GraphCoverageDetail
 				coverage={coverage({ running: false, lastError: "Extraction failed. Check the server logs for details." })}
 				chunkTokens={4096}
 			/>,
@@ -153,7 +153,7 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 		assert.match(idleHtml, /Extraction failed\. Check the server logs for details\./);
 
 		const busyHtml = renderToStaticMarkup(
-			<CoverageRingDetail
+			<GraphCoverageDetail
 				coverage={coverage({ running: true, lastError: "Extraction failed. Check the server logs for details." })}
 				chunkTokens={4096}
 			/>,
@@ -409,7 +409,7 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 	});
 });
 
-describe("CoverageRing — the top bar's Graph coverage button", () => {
+describe("GraphCoverageButton — the top bar's Graph coverage button", () => {
 	it("has an accessible name", async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 		const globals = {
@@ -434,7 +434,7 @@ describe("CoverageRing — the top bar's Graph coverage button", () => {
 		const root = createRoot(dom.document.getElementById("root")!);
 		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
 		try {
-			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
+			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><GraphCoverageButton chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
 			const ring = dom.document.querySelector('[data-testid="graph-coverage-button"]');
 			assert.ok(ring, "the button renders once graph settings and coverage load");
 			assert.equal(ring.textContent, "Knowledge graph coverage");

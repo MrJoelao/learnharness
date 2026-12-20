@@ -321,11 +321,11 @@ export function CoverageMenuBody({
  * (keeps the popover's numbers live as the fold drains coverage) + the
  * settings signal (the threshold/kill-switch re-read live).
  */
-export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
-	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
+export function GraphCoverageButton({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
+	return <GraphCoverageControl key={chatId} chatId={chatId} refreshKey={refreshKey} />;
 }
 
-function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
+function GraphCoverageControl({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [open, setOpen] = useState(false);
@@ -391,7 +391,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Knowledge graph coverage" role="region"
 					followAnchor focus="none" gap={6} testid="graph-coverage-popover" onClose={() => { setOpen(false); return "closed"; }}
 					className="w-64 rounded-xl border lh-surface-raised p-3 text-xs">
-					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
+					<GraphCoverageDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
 				</AnchoredPopover>
 			)}
 		</div>
@@ -401,7 +401,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 /** The popover body (exported for static-render tests): the exact numbers —
  *  covered/uncovered tokens, message coverage, the threshold, the last
  *  fold's age. */
-export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+export function GraphCoverageDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">

@@ -10,7 +10,7 @@ import { NotesChip } from "@/components/notes-panel";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { PhaseChip } from "@/components/phase-divider";
-import { CoverageRing } from "@/components/extraction-coverage";
+import { GraphCoverageButton } from "@/components/extraction-coverage";
 import { phaseTimeline } from "@/src/core";
 import type { useChatTitle } from "./use-chat-title";
 import type { usePageSurfaceBoundary } from "./plugin-surfaces";
@@ -143,7 +143,7 @@ export function ChatTopBar({
 				{/* Practice (owner, 2026-10-04): the coverage ring hides —
 			    practice never extracts, so an ever-filling ring with no
 			    run behind it would lie. */}
-				{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+				{kind !== "practice" && <GraphCoverageButton chatId={chatId} refreshKey={coverageTick} />}
 				{/* Practice sessions: no phase arc — a quiet Practice tag
 				    instead of the phase chip. */}
 				{kind === "practice" ? (
