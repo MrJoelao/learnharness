@@ -1,7 +1,7 @@
 /** Platform window chrome + packaging policy, without launching Electron. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -342,7 +342,7 @@ describe("workflow action versions", () => {
 		it(`${filename} uses supported Action runtimes without changing the app's Node 26`, () => {
 			const workflow = yaml.load(readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8"));
 			const expected = ["actions/checkout", "actions/setup-node"];
-			if (filename === "ci.yml") expected.push("actions/upload-artifact");
+			if (filename === "ci.yml") expected.push("actions/cache", "actions/cache/restore", "actions/cache/save", "actions/upload-artifact");
 			if (filename === "release.yml") {
 				expected.push("actions/github-script", "actions/upload-artifact", "maxim-lobanov/setup-xcode");
 			}
@@ -398,7 +398,10 @@ describe("workflow action versions", () => {
 			const source = readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8");
 			const refs = [...source.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map(match => match[1]!);
 			for (const ref of refs) {
-				if (ref.startsWith("./") || ref.startsWith("$/")) continue;
+				if (ref.startsWith("./")) {
+					assert.ok(existsSync(new URL(`../${ref.slice(2)}`, import.meta.url)), `${filename}: missing local workflow ${ref}`);
+					continue;
+				}
 				assert.match(ref, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${filename}: ${ref}`);
 			}
 		}
@@ -744,10 +747,11 @@ describe("prepare release workflow", () => {
 	});
 
 	it("runs prepare -> ci -> promote -> {sync-dev, package} -> cleanup", () => {
-		assert.deepEqual(Object.keys(workflow.jobs), ["prepare", "ci", "promote", "sync-dev", "package", "cleanup"]);
+		assert.deepEqual(Object.keys(workflow.jobs), ["prepare", "ci", "attest", "promote", "sync-dev", "package", "cleanup"]);
 		assert.equal(workflow.jobs.prepare?.needs, undefined);
 		assert.equal(workflow.jobs.ci?.needs, "prepare");
-		assert.deepEqual(workflow.jobs.promote?.needs, ["prepare", "ci"]);
+		assert.deepEqual(workflow.jobs.attest?.needs, ["prepare", "ci"]);
+		assert.deepEqual(workflow.jobs.promote?.needs, ["prepare", "ci", "attest"]);
 		assert.deepEqual(workflow.jobs["sync-dev"]?.needs, ["prepare", "promote"]);
 		// Packaging never waits for the dev sync.
 		assert.deepEqual(workflow.jobs.package?.needs, ["prepare", "promote"]);
@@ -766,11 +770,14 @@ describe("prepare release workflow", () => {
 
 	it("runs CI on the release commit against the merged ref, not the old main", () => {
 		const ci = workflow.jobs.ci;
-		assert.equal(ci?.uses, "$/.github/workflows/ci.yml");
-		assert.deepEqual(ci?.with, { ref: "${{ needs.prepare.outputs.sha }}", base: "${{ needs.prepare.outputs.ref_sha }}" });
+		assert.equal(ci?.uses, "./.github/workflows/ci.yml");
+		assert.deepEqual(ci?.with, { ref: "${{ needs.prepare.outputs.sha }}", base: "${{ needs.prepare.outputs.ref_sha }}", tier: "deep" });
 		assert.equal(workflow.jobs.prepare?.outputs?.ref_sha, "${{ steps.merge.outputs.ref_sha }}");
 		assert.equal(workflow.jobs.prepare?.outputs?.base, "${{ steps.base.outputs.sha }}", "promote still checks that main did not move");
-		assert.deepEqual(ci?.permissions, { contents: "read" });
+		// Called jobs cannot hold more than the caller grants: plan reads statuses, verdict reads the run's jobs.
+		assert.deepEqual(ci?.permissions, { contents: "read", actions: "read", statuses: "read" });
+		assert.deepEqual(workflow.jobs.attest?.permissions, { contents: "read", statuses: "write" });
+		assert.match(run("attest"), /-f state=success/);
 	});
 
 	it("promotes main by fast-forward only, then tags", () => {
@@ -1026,7 +1033,7 @@ esac`,
 
 	it("packages through the release workflow with the tag, sha and previous tag", () => {
 		const pkg = workflow.jobs.package;
-		assert.equal(pkg?.uses, "$/.github/workflows/release.yml");
+		assert.equal(pkg?.uses, "./.github/workflows/release.yml");
 		assert.deepEqual(pkg?.with, {
 			tag: "${{ needs.prepare.outputs.tag }}",
 			sha: "${{ needs.prepare.outputs.sha }}",
@@ -1095,8 +1102,8 @@ describe("CI as a reusable workflow", () => {
 	it("checks out the called ref in every job and never shares a cancelling group", () => {
 		assert.equal(ci.on.workflow_call.inputs.ref?.required, true);
 		assert.equal(ci.on.workflow_call.inputs.base?.required, false);
-		assert.equal(ci.concurrency.group,
-			"${{ inputs.ref && format('ci-call-{0}', inputs.ref) || format('ci-{0}', github.ref) }}");
+		assert.match(ci.concurrency.group, /^\$\{\{ inputs\.ref && format\('ci-call-\{0\}', inputs\.ref\) \|\| /);
+		assert.match(ci.concurrency.group, /format\('ci-\{0\}', github\.ref\) \}\}$/);
 		assert.equal(ci.concurrency["cancel-in-progress"], "${{ !inputs.ref }}");
 		for (const [name, job] of Object.entries(ci.jobs)) {
 			const checkout = job.steps.find(step => step.uses?.startsWith("actions/checkout"));

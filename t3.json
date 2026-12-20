@@ -46,6 +46,21 @@
       "name": "Verify",
       "command": "npm run verify",
       "icon": "lint"
+    },
+    {
+      "name": "QA fast",
+      "command": "npm run qa:fast",
+      "icon": "lint"
+    },
+    {
+      "name": "QA verify",
+      "command": "npm run qa:verify",
+      "icon": "test"
+    },
+    {
+      "name": "QA deep",
+      "command": "npm run qa:deep",
+      "icon": "test"
     }
   ]
 }

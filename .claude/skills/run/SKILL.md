@@ -134,3 +134,5 @@ XDG_CONFIG_HOME="$SCRATCH/xdg" LH_DEV_URL="http://localhost:$PORT" npx electron 
 - Stale server after plugin edits: there is no plugin hot reload. Restart.
 - `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). `cli.mjs stop` (and `start` failure cleanup) restores it automatically, but only if it still holds what Next wrote during your run (a concurrent session's change is left alone); if running `next dev` manually, restore it with `git restore next-env.d.ts` before committing unless your change is about it.
 - Other external effects are not isolated by the scratch dir: file tools can read anything the user can, and Claude Code uses its native profile. Use synthetic fixtures, never personal files.
+
+Before every push run `npm run qa:fast`; before marking a PR ready run `npm run qa:verify`; for high-risk changes run `npm run qa:deep`. CI tiers: draft PR = fast, ready PR = standard, `ci:deep` label = deep (see `docs/ci.md`).

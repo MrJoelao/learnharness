@@ -1,6 +1,6 @@
 # Platform support
 
-CI job `qa-platforms` (`.github/workflows/ci.yml`) runs on every pull request and push. The existing `quality` job (`verify --full`, ubuntu) and `windows-scripts` are unchanged. `qa-platforms` replaces the old single `e2e` job.
+CI job `qa-platforms` (`.github/workflows/ci.yml`) runs on ready pull requests (standard tier), on pull requests labeled `ci:deep`, and on pushes to `dev` and `main`; draft pull requests and docs-only pull requests skip it (see [CI tiers](ci.md)). The existing `quality` job (`verify --full`, ubuntu) and `windows-scripts` are unchanged. `qa-platforms` replaces the old single `e2e` job.
 
 | OS (runner) | Arch | Browser | CI status |
 | --- | --- | --- | --- |
