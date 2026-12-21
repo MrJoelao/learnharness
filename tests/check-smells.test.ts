@@ -93,6 +93,43 @@ test("a renamed file is compared with its old content", () => {
 	assert.equal(result.code, 0, result.out);
 });
 
+test("splitting a file into new files and deleting it passes", () => {
+	if (!qltyPath()) return console.log("check-smells test: qlty not installed, skipping the real-binary check");
+	const dir = makeRepo({ "src/a.ts": `${branchy("first", 20)}${branchy("second", 20)}${branchy("third", 20)}` });
+	write(dir, { "src/one.ts": branchy("first", 20), "src/two.ts": branchy("second", 20), "src/three.ts": branchy("third", 20) });
+	git(dir, "rm", "-q", "src/a.ts");
+	const result = run(dir);
+	assert.equal(result.code, 0, result.out);
+});
+
+test("deleting a smelly file while adding a smaller smell elsewhere passes", () => {
+	if (!qltyPath()) return console.log("check-smells test: qlty not installed, skipping the real-binary check");
+	const dir = makeRepo({ "src/a.ts": branchy("big", 40), "src/b.ts": "export const b = 1;\n" });
+	git(dir, "rm", "-q", "src/a.ts");
+	write(dir, { "src/b.ts": branchy("small", 20) });
+	const result = run(dir);
+	assert.equal(result.code, 0, result.out);
+});
+
+test("loosening the head config does not hide a new smell", () => {
+	if (!qltyPath()) return console.log("check-smells test: qlty not installed, skipping the real-binary check");
+	const dir = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+	const config = fs.readFileSync(path.join(dir, ".qlty/qlty.toml"), "utf8");
+	write(dir, { "src/a.ts": branchy("tangled", 30), ".qlty/qlty.toml": `exclude_patterns = ["src/**"]\n${config}` });
+	const result = run(dir);
+	assert.equal(result.code, 1, result.out);
+});
+
+test("a failing qlty exits 2", () => {
+	const dir = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+	const fake = path.join(dir, "fake-qlty.sh");
+	fs.writeFileSync(fake, '#!/bin/sh\necho "{\\"runs\\":[]}"\necho boom >&2\nexit 99\n', { mode: 0o755 });
+	write(dir, { "src/a.ts": branchy("tangled", 30) });
+	const result = run(dir, { QLTY_BIN: fake });
+	assert.equal(result.code, 2, result.out);
+	assert.match(result.out, /boom/);
+});
+
 test("untracked files are included", () => {
 	if (!qltyPath()) return console.log("check-smells test: qlty not installed, skipping the real-binary check");
 	const dir = makeRepo({ "src/a.ts": "export const a = 1;\n" });

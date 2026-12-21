@@ -90,7 +90,7 @@ function prepare() {
 
 /** The changed code files as { base, head } maps (relative path to text) plus the base's qlty config. */
 function readSides({ root, base }) {
-	const changes = changedFiles(root, base.sha).filter((change) => change.status !== "D" && isCodeFile(change.path));
+	const changes = changedFiles(root, base.sha).filter((change) => isCodeFile(change.path));
 	const baseBlobs = readBaseBlobs(root, base.sha, [...new Set([...changes.filter((c) => c.oldPath).map((c) => c.oldPath), CONFIG])]);
 	const config = baseBlobs.get(CONFIG) ?? readWorkingFile(root, CONFIG);
 	if (config === null) throw new Stop(2, `no ${CONFIG} in the base or the working tree.`);
