@@ -15,17 +15,21 @@
  * Base and exit codes follow scripts/check-ratchet.mjs: exit 1 on growth, exit 2 on a bad argument,
  * an unresolvable explicit base or a qlty failure; warn and exit 0 when no default base exists.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import { resolveBase } from "./lib/base-ref.mjs";
 import { changedFiles, isCodeFile, readBaseBlobs, readWorkingFile, tryGit } from "./lib/changed-files.mjs";
+import { CONFIG, findQlty, measure } from "./lib/qlty.mjs";
 
-const QLTY_BATCH = 200;
-const CONFIG = ".qlty/qlty.toml";
 const COMPLEXITY_RULE = "function-complexity";
 const HINT = "hint: simplify the code; do not move smells, do not loosen .qlty/qlty.toml.";
+
+/** Thrown to stop with an exit code and a message; the only way out of `prepare`. */
+class Stop extends Error {
+	constructor(code, message, stream = "error") {
+		super(message);
+		this.code = code;
+		this.stream = stream;
+	}
+}
 
 function parseArgs(argv) {
 	let base = null;
@@ -33,76 +37,14 @@ function parseArgs(argv) {
 		const arg = argv[i];
 		if (arg === "--base") {
 			base = argv[++i];
-			if (!base) throw new Error("--base needs a ref");
+			if (!base) throw new Stop(2, "--base needs a ref");
 		} else if (arg.startsWith("--base=")) {
 			base = arg.slice("--base=".length);
 		} else {
-			throw new Error(`unknown argument: ${arg} (usage: check-smells.mjs [--base <ref>])`);
+			throw new Stop(2, `unknown argument: ${arg} (usage: check-smells.mjs [--base <ref>])`);
 		}
 	}
 	return { base };
-}
-
-function findQlty(env = process.env) {
-	if (env.QLTY_BIN) return fs.existsSync(env.QLTY_BIN) ? env.QLTY_BIN : null;
-	const name = process.platform === "win32" ? "qlty.exe" : "qlty";
-	const dirs = [...(env.PATH ?? "").split(path.delimiter), path.join(os.homedir(), ".qlty", "bin")];
-	for (const dir of dirs) {
-		const candidate = path.join(dir, name);
-		if (dir && fs.existsSync(candidate)) return candidate;
-	}
-	return null;
-}
-
-/** @typedef {{ file: string, rule: string, fn: string, actual: number }} Smell */
-
-/** Runs qlty on `files` (relative paths already written under `dir`) and returns its smells. */
-function runQlty(qlty, dir, files) {
-	/** @type {Smell[]} */
-	const smells = [];
-	for (let i = 0; i < files.length; i += QLTY_BATCH) {
-		const result = spawnSync(qlty, ["smells", "--sarif", "--no-duplication", "--no-upgrade-check", ...files.slice(i, i + QLTY_BATCH)], {
-			cwd: dir,
-			encoding: "utf8",
-			maxBuffer: 256 * 1024 * 1024,
-		});
-		if (result.error) throw new Error(`could not run qlty: ${result.error.message}`);
-		let sarif;
-		try {
-			sarif = JSON.parse(result.stdout);
-		} catch {
-			throw new Error(`qlty smells exited ${result.status} without SARIF output:\n${result.stderr.trim().split("\n").slice(-10).join("\n")}`);
-		}
-		for (const run of sarif.runs ?? []) {
-			for (const item of run.results ?? []) {
-				const count = /count = (\d+)/.exec(item.message?.text ?? "");
-				smells.push({
-					file: item.locations?.[0]?.physicalLocation?.artifactLocation?.uri ?? "?",
-					rule: String(item.ruleId ?? "?").replace(/^qlty:/, ""),
-					fn: item.partialFingerprints?.["function.name"] ?? "",
-					actual: item.properties?.actual ?? (count ? Number(count[1]) : 1),
-				});
-			}
-		}
-	}
-	return smells;
-}
-
-/** Measures one side: `contents` maps relative path to file text; a throwaway repo gets the base config. */
-function measure(qlty, config, contents) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-smells-"));
-	try {
-		execFileSync("git", ["init", "-q"], { cwd: dir });
-		fs.mkdirSync(path.join(dir, ".qlty"));
-		fs.writeFileSync(path.join(dir, CONFIG), config);
-		for (const [file, text] of contents) {
-			fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-			fs.writeFileSync(path.join(dir, file), text);
-		}
-		return runQlty(qlty, dir, [...contents.keys()]);
-	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
-	}
 }
 
 const complexity = (smells) => smells.filter((s) => s.rule === COMPLEXITY_RULE).reduce((sum, s) => sum + s.actual, 0);
@@ -130,43 +72,28 @@ function describe(s) {
 	return s.rule === COMPLEXITY_RULE ? `${subject} (count ${s.actual})` : subject;
 }
 
-function main() {
-	let args;
-	try {
-		args = parseArgs(process.argv.slice(2));
-	} catch (error) {
-		console.error(`check-smells: ${error.message}`);
-		return 2;
-	}
+/** Resolves the repo, the base and the qlty binary, or throws Stop. */
+function prepare() {
+	const args = parseArgs(process.argv.slice(2));
 	const root = tryGit(process.cwd(), ["rev-parse", "--show-toplevel"]);
-	if (!root) {
-		console.error("check-smells: not inside a git repository");
-		return 2;
-	}
+	if (!root) throw new Stop(2, "not inside a git repository");
 	const base = resolveBase(root, { explicit: args.base, tool: "check-smells" });
-	if (base === null) return 0;
-	if (base.error) {
-		console.error(`check-smells: ${base.error}`);
-		return 2;
-	}
+	if (base === null) throw new Stop(0, "", "none");
+	if (base.error) throw new Stop(2, base.error);
 	const qlty = findQlty();
-	if (!qlty) {
-		if (process.env.LH_REQUIRE_QLTY === "1") {
-			console.error("check-smells: qlty is required here (LH_REQUIRE_QLTY=1) but was not found. Set QLTY_BIN, or put qlty on PATH or at ~/.qlty/bin/qlty.");
-			return 1;
-		}
-		console.warn("check-smells: warning: qlty not found (QLTY_BIN, PATH, ~/.qlty/bin/qlty); skipping the smell check.");
-		return 0;
+	if (qlty) return { root, base, qlty };
+	if (process.env.LH_REQUIRE_QLTY === "1") {
+		throw new Stop(1, "qlty is required here (LH_REQUIRE_QLTY=1) but was not found. Set QLTY_BIN, or put qlty on PATH or at ~/.qlty/bin/qlty.");
 	}
+	throw new Stop(0, "warning: qlty not found (QLTY_BIN, PATH, ~/.qlty/bin/qlty); skipping the smell check.", "warn");
+}
 
+/** The changed code files as { base, head } maps (relative path to text) plus the base's qlty config. */
+function readSides({ root, base }) {
 	const changes = changedFiles(root, base.sha).filter((change) => change.status !== "D" && isCodeFile(change.path));
 	const baseBlobs = readBaseBlobs(root, base.sha, [...new Set([...changes.filter((c) => c.oldPath).map((c) => c.oldPath), CONFIG])]);
 	const config = baseBlobs.get(CONFIG) ?? readWorkingFile(root, CONFIG);
-	if (config === null) {
-		console.error(`check-smells: no ${CONFIG} in the base or the working tree.`);
-		return 2;
-	}
-
+	if (config === null) throw new Stop(2, `no ${CONFIG} in the base or the working tree.`);
 	const baseFiles = new Map();
 	const headFiles = new Map();
 	for (const change of changes) {
@@ -175,29 +102,42 @@ function main() {
 		const before = change.oldPath ? baseBlobs.get(change.oldPath) : null;
 		if (before != null) baseFiles.set(change.path, before);
 	}
+	return { config, baseFiles, headFiles };
+}
 
-	const before = measure(qlty, config, baseFiles);
-	const after = measure(qlty, config, headFiles);
-	const baseShort = base.sha.slice(0, 8);
+function printGrowth(before, after) {
+	for (const file of [...new Set(addedSmells(before, after).map((s) => s.file))].sort()) {
+		console.log(`  ${file}`);
+		for (const s of addedSmells(before, after).filter((item) => item.file === file)) console.log(`    + ${describe(s)}`);
+	}
+	console.log(`\n${HINT}`);
+}
+
+function main() {
+	const context = prepare();
+	const { config, baseFiles, headFiles } = readSides(context);
+	const before = measure(context.qlty, config, baseFiles);
+	const after = measure(context.qlty, config, headFiles);
 	const totals = `smells ${before.length}→${after.length}, complexity ${complexity(before)}→${complexity(after)}`;
+	const against = `${context.base.label} ${context.base.sha.slice(0, 8)}`;
 	if (after.length <= before.length && complexity(after) <= complexity(before)) {
-		console.log(`check-smells: ok (${headFiles.size} changed code file(s) against ${base.label} ${baseShort}; ${totals})`);
+		console.log(`check-smells: ok (${headFiles.size} changed code file(s) against ${against}; ${totals})`);
 		return 0;
 	}
-	console.log(`check-smells: code smells grew compared with ${base.label} ${baseShort}: ${totals}`);
-	const added = addedSmells(before, after);
-	for (const file of [...new Set(added.map((s) => s.file))].sort()) {
-		console.log(`  ${file}`);
-		for (const s of added.filter((item) => item.file === file)) console.log(`    + ${describe(s)}`);
-	}
-	console.log("");
-	console.log(HINT);
+	console.log(`check-smells: code smells grew compared with ${against}: ${totals}`);
+	printGrowth(before, after);
 	return 1;
 }
 
 try {
 	process.exitCode = main();
 } catch (error) {
-	console.error(`check-smells: ${error.message}`);
-	process.exitCode = 2;
+	if (!(error instanceof Stop)) {
+		console.error(`check-smells: ${error.message}`);
+		process.exitCode = 2;
+	} else {
+		if (error.stream === "warn") console.warn(`check-smells: ${error.message}`);
+		else if (error.stream === "error") console.error(`check-smells: ${error.message}`);
+		process.exitCode = error.code;
+	}
 }
