@@ -574,7 +574,7 @@ test("stop gate timeout lets the real verify kill a step that ignores SIGTERM an
 	);
 	fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "lh-stop-gate-kill", private: true, scripts: { typecheck: "node step.cjs" } }));
 	const lockFile = path.join(cwd, ".git", "lh-verify.lock");
-	const verifyCommand = [process.execPath, path.join(cwd, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,plugins,tests"];
+	const verifyCommand = [process.execPath, path.join(cwd, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,smells,plugins,tests"];
 	const env = process.env.LH_VERIFY_LOCK_FILE;
 	delete process.env.LH_VERIFY_LOCK_FILE;
 	let result: StopResult;

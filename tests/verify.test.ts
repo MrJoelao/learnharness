@@ -111,7 +111,7 @@ test("a real verify run reports a failing step and exits 1", () => {
 	const dir = makeTmpDir("lh-verify-test-");
 	const result = spawnSync(
 		process.execPath,
-		[path.join(REPO_ROOT, "scripts", "verify.mjs"), "--failures-only", "--no-stream", "--skip=typecheck,lint,generated,plugins,tests"],
+		[path.join(REPO_ROOT, "scripts", "verify.mjs"), "--failures-only", "--no-stream", "--skip=typecheck,lint,generated,smells,plugins,tests"],
 		{
 			cwd: REPO_ROOT,
 			encoding: "utf8",
@@ -121,7 +121,7 @@ test("a real verify run reports a failing step and exits 1", () => {
 	assert.equal(result.status, 1, result.stdout + result.stderr);
 	assert.match(result.stdout, /\[verify\] start ratchet\n/);
 	assert.match(result.stdout, /--- ratchet ---\ncheck-ratchet: base ref does not resolve to a merge-base with HEAD: lh-verify-test-no-such-ref/);
-	assert.match(result.stdout, /verify: FAILED: ratchet \(0\/1 steps passed in [\d.]+s; skipped: typecheck, lint, generated, plugins, tests\)/);
+	assert.match(result.stdout, /verify: FAILED: ratchet \(0\/1 steps passed in [\d.]+s; skipped: typecheck, lint, generated, smells, plugins, tests\)/);
 	assert.equal(fs.existsSync(path.join(dir, "verify.lock")), false);
 });
 
@@ -143,7 +143,7 @@ async function interruptVerify(signal: "SIGINT" | "SIGTERM" | "SIGHUP", ignoreSi
 	);
 	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "lh-verify-signal", private: true, scripts: { typecheck: "node sleeper.mjs" } }));
 
-	const verify = spawn(process.execPath, [path.join(dir, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,plugins,tests"], {
+	const verify = spawn(process.execPath, [path.join(dir, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,smells,plugins,tests"], {
 		cwd: dir,
 		env: { ...process.env, LH_VERIFY_LOCK_FILE: lockFile },
 		stdio: "ignore",
@@ -198,7 +198,7 @@ test("a signal keeps the lock until processes that outlive the step are gone", a
 	fs.writeFileSync(path.join(dir, "step.mjs"), `import { spawn } from "node:child_process";\nspawn(process.execPath, ["straggler.mjs"], { stdio: "ignore" });\nsetInterval(() => {}, 1000);\n`);
 	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "lh-verify-straggler", private: true, scripts: { typecheck: "node step.mjs" } }));
 
-	const verify = spawn(process.execPath, [path.join(dir, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,plugins,tests"], {
+	const verify = spawn(process.execPath, [path.join(dir, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,smells,plugins,tests"], {
 		cwd: dir,
 		env: { ...process.env, LH_VERIFY_LOCK_FILE: lockFile },
 		stdio: "ignore",
@@ -236,12 +236,12 @@ test("real verify run round-trips through the stop gate parser", async () => {
 	const previousLock = process.env.LH_VERIFY_LOCK_FILE;
 	process.env.LH_VERIFY_LOCK_FILE = path.join(dir, "verify.lock");
 	try {
-		const verifyCommand = [process.execPath, path.join(REPO_ROOT, "scripts", "verify.mjs"), "--failures-only", "--no-stream", "--skip=typecheck,lint,generated,plugins,tests"];
+		const verifyCommand = [process.execPath, path.join(REPO_ROOT, "scripts", "verify.mjs"), "--failures-only", "--no-stream", "--skip=typecheck,lint,generated,smells,plugins,tests"];
 		const result = await stopCheckTyped({ sessionId, cwd: dir, verifyCommand, verifyTimeoutMs: 60_000 });
 		assert.equal(result.action, "block", result.reason ?? result.message);
 		const reason = result.reason ?? "";
 		assert.match(reason, /--- ratchet ---\ncheck-ratchet: base ref does not resolve to a merge-base with HEAD: lh-verify-test-no-such-ref/);
-		assert.match(reason, /verify: FAILED: ratchet \(0\/1 steps passed in [\d.]+s; skipped: typecheck, lint, generated, plugins, tests\)/);
+		assert.match(reason, /verify: FAILED: ratchet \(0\/1 steps passed in [\d.]+s; skipped: typecheck, lint, generated, smells, plugins, tests\)/);
 	} finally {
 		if (previousBase === undefined) delete process.env.LH_RATCHET_BASE;
 		else process.env.LH_RATCHET_BASE = previousBase;

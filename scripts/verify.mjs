@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Definition-of-done gate for coding agents. Runs six steps in order: typecheck, lint,
- * generated (check:generated), ratchet (check:ratchet), plugins (check:plugins) and tests
+ * Definition-of-done gate for coding agents. Runs seven steps in order: typecheck, lint,
+ * generated (check:generated), ratchet (check:ratchet), smells (check:smells), plugins (check:plugins) and tests
  * (test:changed). Runs every step, then exits 1 if any step failed.
  *
  * Usage: npm run verify [-- --skip=<step>[,<step>]] [--full] [--failures-only] [--stream|--no-stream]
@@ -37,6 +37,7 @@ const STEPS = [
 	{ name: "lint", script: "lint" },
 	{ name: "generated", script: "check:generated" },
 	{ name: "ratchet", script: "check:ratchet" },
+	{ name: "smells", script: "check:smells" },
 	{ name: "plugins", script: "check:plugins" },
 	{ name: "tests", script: "test:changed", fullScript: "test" },
 ];
@@ -239,6 +240,7 @@ export const EXTRACTORS = {
 	plugins: extractPlugins,
 	generated: extractOwnErrors,
 	ratchet: extractOwnErrors,
+	smells: extractOwnErrors,
 };
 
 /** Lines printed for one failing step: its header plus the extracted lines or the raw tail. */

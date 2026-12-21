@@ -19,7 +19,7 @@ export const STATUSES = /** @type {const} */ (["PASS", "FAIL", "SKIPPED", "NOT_R
  * keeps this table and the workflow in step.
  */
 export const CHECKS = [
-	{ name: "quality", need: "quality", flag: "run_quality", jobs: ["Verify (typecheck, lint, generated, ratchet, plugins, tests)"] },
+	{ name: "quality", need: "quality", flag: "run_quality", jobs: ["Verify (typecheck, lint, generated, ratchet, smells, plugins, tests)"] },
 	{ name: "qa-platforms", need: "qa-platforms", flag: "run_qa", jobs: ["QA (linux-x64)", "QA (macos-arm64)"] },
 	{ name: "standalone", need: "standalone", flag: "run_standalone", jobs: ["Standalone (mac-arm64)", "Standalone (windows-x64)", "Standalone (linux-x64)"] },
 	{ name: "windows-scripts", need: "windows-scripts", flag: "run_windows", jobs: ["Verify scripts on Windows"] },
@@ -76,7 +76,7 @@ export function buildVerdict({ plan, needs, jobs = [] }) {
 		const result = needs[check.need]?.result ?? "skipped";
 		if (plan.reused === "true") {
 			const reused = `${plan.reuse_reason}; ${plan.reused_from}`;
-			for (const name of check.jobs) checks.push({ name, status: "REUSED", reason: check.name === "quality" ? `all but the ratchet and plugins: ${reused}` : reused });
+			for (const name of check.jobs) checks.push({ name, status: "REUSED", reason: check.name === "quality" ? `all but the ratchet, smells and plugins: ${reused}` : reused });
 			if (check.name === "quality") {
 				const [[status, reason] = /** @type {const} */ (["NOT_RUN", ""])] = legStatuses(result, [findJob(jobs, check.jobs[0] ?? "")]);
 				checks.push({ name: "Ratchet and plugins (recomputed on this push)", status, reason });

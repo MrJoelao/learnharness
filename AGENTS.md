@@ -39,7 +39,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast` before every push (verify without tests, then `test:changed`, which runs the full suite when a changed file has no matching test or is shared infrastructure; `node scripts/test-changed.mjs --list` shows the decision); `npm run qa:verify` before marking a PR ready (setup, `verify --full`, build, UI tooling tests, e2e); `npm run qa:deep` for high-risk changes (adds the standalone smokes). Each prints a PASS/FAIL/NOT_RUN summary, and `--list` after `node scripts/qa.mjs <tier>` shows the plan. CI tiers: draft PR = fast, ready PR = standard, `ci:deep` label = deep.
 
-`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
+`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs seven steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `smells` (`check:smells`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
 - `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
 - `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this, with `--stream`.
@@ -114,10 +114,13 @@ ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import
 - `@ts-expect-error` and `@ts-ignore`
 - skipped and todo tests
 - `any` types, found with the TypeScript AST (markers inside strings do not count)
+- `qlty-ignore` comments
 
-`check:ratchet`, `check:plugins` and `test:changed` share one base (`scripts/lib/base-ref.mjs`): the merge-base of `HEAD` with `--base <ref>` (not available on `test:changed`), else `LH_RATCHET_BASE`, else `origin/dev`, else `dev`. With no default base they warn and skip (exit 0). An explicit ref that does not resolve exits 2. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
+`check:ratchet`, `check:smells`, `check:plugins` and `test:changed` share one base (`scripts/lib/base-ref.mjs`): the merge-base of `HEAD` with `--base <ref>` (not available on `test:changed`), else `LH_RATCHET_BASE`, else `origin/dev`, else `dev`. With no default base they warn and skip (exit 0). An explicit ref that does not resolve exits 2. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
 
 Never suppress, disable or skip to get green. Fix the cause: the lint error, the type error, the failing test. A test that only applies to one platform returns early (`if (IS_WINDOWS) return;`) instead of using `skip`, because the ratchet counts every skip.
+
+`npm run check:smells` (`scripts/check-smells.mjs`, the `smells` verify step) runs `qlty smells` on the code files that differ from the base, on the base version and on the working tree, with the base's `.qlty/qlty.toml` for both. It fails when the total number of smells or the summed complexity of over-threshold functions grows, and lists the smells each file added. Simplify the code; never move smells elsewhere and never loosen `.qlty/qlty.toml`. qlty is found through `QLTY_BIN`, `PATH` or `~/.qlty/bin/qlty`; when it is missing the step warns and exits 0, unless `LH_REQUIRE_QLTY=1` (set in CI), which makes it exit 1.
 
 # Plugin checks
 

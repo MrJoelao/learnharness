@@ -102,6 +102,13 @@ const CASES: Case[] = [
 		label: /tests\/c\.ts: skipped\/todo tests 1→2/,
 	},
 	{
+		name: "qlty-ignore comment",
+		file: "src/a.ts",
+		one: "// qlty-ignore: function-complexity\nexport const a = 1;\n",
+		two: "// qlty-ignore: function-complexity\nexport const a = 1;\n/* qlty-ignore */\nexport const b = 2;\n",
+		label: /src\/a\.ts: qlty-ignore 1→2/,
+	},
+	{
 		name: "any type",
 		file: "src/a.ts",
 		one: "export const a: any = 1;\n",

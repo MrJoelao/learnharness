@@ -47,6 +47,7 @@
 		"generate:plugin-api": "node scripts/build-plugin-types.mjs && node scripts/build-plugin-api-reference.mjs dist/plugin-sdk docs/plugin-api",
 		"check:generated": "node scripts/check-generated.mjs",
 		"check:ratchet": "node scripts/check-ratchet.mjs",
+		"check:smells": "node scripts/check-smells.mjs",
 		"check:plugins": "node scripts/check-plugins.mjs",
 		"hooks:doctor": "node scripts/hooks/doctor.mjs",
 		"ui:dev": "node scripts/ui/cli.mjs dev",
