@@ -2676,6 +2676,21 @@ describe("prepareStages, stageProvider readiness order, and sanitized errors (#9
 		assert.equal(extractionError(chatId), null, "not_found must not write lastError");
 	});
 
+	it("importNotes admits synchronously when prepareStages returns nothing", async () => {
+		const ledgers = memoryLedgers();
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			prepareStages: () => undefined,
+			extractor: submitModel("submit_findings", NOTES_FINDINGS),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		let admitted = false;
+		const pending = pipeline.importNotes({ filePath: "/vault/sync-admit.md", text: NOTES_TEXT }, () => { admitted = true; });
+		assert.equal(admitted, true, "onAdmitted runs synchronously under source exclusion");
+		await pending;
+	});
+
 	it("abort during catalog preparation prevents any stage admission or usage, then releases the claim", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();

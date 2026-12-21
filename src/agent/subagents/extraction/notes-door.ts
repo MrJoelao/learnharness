@@ -106,21 +106,29 @@ async function runNotesExtraction(ctx: PipelineContext, run: NotesRun): Promise<
  *  readiness or placement. Advertise its queued row so graph/source
  *  deletion and the activity abort route see an import even when its
  *  source record does not yet exist. Cancellation is write-free. */
-async function prepareNotesImport(ctx: PipelineContext, id: string, filePath: string): Promise<void> {
-	let preparing: RunningExtraction | undefined;
+function prepareNotesImport(ctx: PipelineContext, id: string, filePath: string): Promise<void> | undefined {
+	let preparation: Promise<void> | undefined;
+	let preparing: RunningExtraction;
 	try {
-		const preparation = ctx.deps.prepareStages?.();
-		if (preparation) {
-			setPhase(ctx, id, "queued", { kind: "notes", label: filePath });
-			preparing = ctx.running.get(id)!;
-			await preparation;
-		}
+		preparation = ctx.deps.prepareStages?.();
+		if (!preparation) return undefined;
+		setPhase(ctx, id, "queued", { kind: "notes", label: filePath });
+		preparing = ctx.running.get(id)!;
 	} catch (err) {
-		if (!preparing?.controller.signal.aborted) {
+		throw new NotesImportError("failed", EMPTY_STATS(), formatExtractionError(err), { cause: err });
+	}
+	return awaitNotesPreparation(preparation, preparing);
+}
+
+async function awaitNotesPreparation(preparation: Promise<void>, preparing: RunningExtraction): Promise<void> {
+	try {
+		await preparation;
+	} catch (err) {
+		if (!preparing.controller.signal.aborted) {
 			throw new NotesImportError("failed", EMPTY_STATS(), formatExtractionError(err), { cause: err });
 		}
 	}
-	if (preparing?.controller.signal.aborted) {
+	if (preparing.controller.signal.aborted) {
 		throw new NotesImportError("aborted", EMPTY_STATS(), "Notes import cancelled before admission.");
 	}
 }
@@ -136,7 +144,8 @@ export async function importNotes(ctx: PipelineContext, input: NotesImportInput,
 	}
 	ctx.inFlight.add(id);
 	try {
-		if (ctx.deps.prepareStages) await prepareNotesImport(ctx, id, input.filePath);
+		const preparation = prepareNotesImport(ctx, id, input.filePath);
+		if (preparation) await preparation;
 		// Both readiness refusals and busy refusals precede persistent writes.
 		refuseIfStagesUnready(ctx);
 		onAdmitted?.();
