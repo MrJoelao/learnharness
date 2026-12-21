@@ -1,0 +1,3 @@
+[lint.per-file-ignores]
+"skills/learnharness/scripts/*.py" = ["E402"]
+"tests/skills/*.py" = ["E402"]
