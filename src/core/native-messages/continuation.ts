@@ -12,6 +12,7 @@ import { isNeutralTailMarker, tailIgnoringNeutralMarkers } from "./record-primit
 import { nativeInputCause } from "./input-cause.ts";
 import { pluginQuestionCallsOf, pluginQuestionResultMatches } from "./question-calls.ts";
 import { PRACTICE_PROBLEM_TOOL } from "./problem-scan.ts";
+import { endsInCommittedSplit } from "../topic-split.ts";
 
 type AssistantRecord = LhMessage & AssistantMessage;
 type ToolResultRecord = LhMessage & ToolResultMessage;
@@ -164,5 +165,5 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const owner = messages[start - 1];
 	if (owner?.role !== "assistant" || !Array.isArray(owner.content)) return false;
 	const results = messages.slice(start).filter((m): m is ToolResultRecord => m.role === "toolResult");
-	return !probeHandoffOwed(messages) && !acksPosedProblem(messages, owner, results) && allCallsAnswered(owner, results);
+	return !probeHandoffOwed(messages) && !endsInCommittedSplit(messages) && !acksPosedProblem(messages, owner, results) && allCallsAnswered(owner, results);
 }

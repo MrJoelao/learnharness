@@ -459,6 +459,14 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			});
 			return;
 		}
+		case "topic-seed": {
+			out.push({
+				id: marker.id,
+				role: "user",
+				parts: [{ type: "data-topic-seed", id: `ts_${marker.id}`, data: marker.details }],
+			});
+			return;
+		}
 		case "subagent-steer": {
 			const meta = marker.details as SubagentResultMeta;
 			const artifact = marker.details as {

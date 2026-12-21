@@ -20,6 +20,7 @@ import type { ChatCut } from "../core/chat-cut.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
+import { sanitizeTopicFields } from "../core/topic-split.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 function chatFile(id: string): string {
@@ -88,7 +89,8 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
-	const record = parsed as StoredChatWithSideResume;
+	const { record, dropped } = sanitizeTopicFields(parsed as StoredChatWithSideResume);
+	if (dropped.length) console.error(`[chat ${id}] dropped invalid topic fields: ${dropped.join(", ")}`);
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	return record;
@@ -108,7 +110,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is StoredChatRecord => r !== null)
 			.map((record) => {
-				const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
+				const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the
@@ -136,6 +138,8 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						// "Problem waiting"); false on teaching sessions, which
 						// have no problem tool.
 						pendingProblem: activeProblemOf(projected) !== null,
+						dormant: pendingStart !== undefined,
+						...(studyGroup ? { studyGroupId: studyGroup.groupId } : {}),
 					};
 				} catch (err) {
 					console.error(`[chat ${summary.id}] summary projection failed:`, err);

@@ -26,6 +26,8 @@ export interface ChatDirectoryEntry {
 	compacting?: boolean;
 	pendingQuestion?: boolean;
 	pendingProblem?: boolean;
+	dormant?: boolean;
+	studyGroupId?: string;
 }
 
 export interface WorkspaceDirectoryEntry {

@@ -28,6 +28,7 @@ function item(overrides: Partial<ChatListItem>): ChatListItem {
 		phase: "probe",
 		pendingQuestion: false,
 		pendingProblem: false,
+		dormant: false,
 		busy: false,
 		compacting: false,
 		...overrides,

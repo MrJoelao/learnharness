@@ -13,6 +13,7 @@ import {
 import { activeCompactionOf, keptIndexFor } from "../compaction.ts";
 import { messageMarkdown } from "../session-markdown.ts";
 import { pluginProblemForCall } from "../plugin-problems.ts";
+import { topicSeedMarkdown } from "../topic-split.ts";
 import { isQuestionTool, sidePluginQuestions, sidePluginSubmission, type SidePluginQuestion } from "./segments.ts";
 import { answeredQuestionMarkdown, openQuestionMarkdown, practiceThinkingMarkdown, problemMarkdown, sidePluginQuestionMarkdown } from "./lesson-markdown.ts";
 
@@ -181,6 +182,9 @@ function addCustomBlocks(ctx: LessonContext, marker: LhMarkerMessage, source: nu
 		if (submission?.thinking.trim()) add(source, `### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 	} else if (marker.customType === "practice-thinking") {
 		const md = practiceThinkingMarkdown(marker.details);
+		if (md) add(source, md);
+	} else if (marker.customType === "topic-seed") {
+		const md = topicSeedMarkdown(marker.details);
 		if (md) add(source, md);
 	}
 }

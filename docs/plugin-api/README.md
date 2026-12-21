@@ -33,6 +33,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-jobs](contracts-jobs.md)
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
+- [contracts-probe](contracts-probe.md)
 - [events](events.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
@@ -49,6 +50,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [question-core](question-core.md)
 - [search](search.md)
 - [settings](settings.md)
+- [topic-split](topic-split.md)
 - [view](view.md)
 - [workspaces](workspaces.md)
 
@@ -272,6 +274,8 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [ProbeAssessment](contracts-probe.md#probeassessment) — `contracts-probe`
+- [ProbeStrand](contracts-probe.md#probestrand) — `contracts-probe`
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
@@ -304,6 +308,9 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [BackgroundModelRole](settings.md#backgroundmodelrole) — `settings`
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
+- [MaterialRange](topic-split.md#materialrange) — `topic-split`
+- [PendingStart](topic-split.md#pendingstart) — `topic-split`
+- [StudyGroupLink](topic-split.md#studygrouplink) — `topic-split`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
 - [WidgetSource](view.md#widgetsource) — `view`
@@ -315,4 +322,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **182 public types**, **67 supporting declarations**, **1148 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **182 public types**, **72 supporting declarations**, **1170 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

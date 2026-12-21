@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { Value } from "typebox/value";
+import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
+import {
+	DEFAULT_MAX_TOPICS,
+	MAX_TOPICS_HARD,
+	SEED_PROBE_DONE_MODEL,
+	branchCut,
+	committedSplit,
+	effectiveMaxTopics,
+	endsInCommittedSplit,
+	isSealed,
+	needsContinuation,
+	pageIndex,
+	preparedTopicProblems,
+	preparedTopics,
+	probeDoneInputSchema,
+	projectView,
+	sanitizeTopicFields,
+	sanitizeUserSettings,
+	sessionMarkdown,
+	sideChatLessonDocument,
+	slicePages,
+	splitProblems,
+	topicMaterial,
+	topicQuestion,
+	topicSeedMarker,
+	toLlmMessages,
+	ChatCutError,
+	type ChatRecord,
+	type LhMessage,
+	type PreparedTopic,
+	type TopicDocuments,
+} from "../src/core/index.ts";
+
+let seq = 0;
+const id = (p: string) => `${p}_${++seq}`;
+const ASSESSMENT = { strands: [{ strand: "limits", assessment: "knows slopes" }] };
+
+const json = (value: unknown): ToolCall["arguments"] => JSON.parse(JSON.stringify(value));
+
+function assistant(calls: Array<{ id: string; name: string; arguments: unknown }>): LhMessage & AssistantMessage {
+	return {
+		id: id("a"), role: "assistant", api: "faux", provider: "synthetic", model: "m", stopReason: "toolUse", timestamp: 0,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		content: calls.map((c) => ({ type: "toolCall" as const, id: c.id, name: c.name, arguments: json(c.arguments) })),
+	};
+}
+function result(callId: string, toolName: string, details: unknown, isError = false): LhMessage & ToolResultMessage {
+	return { id: id("r"), role: "toolResult", toolCallId: callId, toolName, content: [{ type: "text", text: "ok" }], details: details as ToolResultMessage["details"], isError, timestamp: 0 };
+}
+
+const OPTIONS = ["t1", "t2", "t3"].map((value) => ({ label: `Topic ${value}`, value }));
+function ask(callId: string, options: Array<{ label: string; value?: string }>, answers: Array<{ value: string; label?: string }> | "dismissed" | "none", multiSelect = true): LhMessage[] {
+	const call = assistant([{ id: callId, name: "ask_user_question", arguments: { question: "Which?", options, multiSelect } }]);
+	const details = answers === "dismissed" ? { dismissed: true }
+		: { kind: "ask", questionText: "Which?", dontKnow: false, answeredAt: "2026-01-01", options: [], answers: answers === "none" ? [] : answers.map((a, i) => ({ label: a.label ?? a.value, value: a.value, index: i + 1 })) };
+	return [call, result(callId, "ask_user_question", details)];
+}
+const topicArgs = (topicId: string, extra: Partial<PreparedTopic> = {}): PreparedTopic => ({
+	topicId, title: `Title ${topicId}`, goal: `Goal ${topicId}`, material: [{ kind: "whole", sourceId: "doc1" }], assessment: ASSESSMENT, ...extra,
+});
+function prepare(topic: PreparedTopic, ok = true): LhMessage[] {
+	const callId = id("pt");
+	return [assistant([{ id: callId, name: "prepare_topic", arguments: topic }]), result(callId, "prepare_topic", ok ? { ok: true } : { ok: false }, !ok)];
+}
+function split(commit: { subject: string; topics: PreparedTopic[] }, ok = true): LhMessage[] {
+	const callId = id("sp");
+	return [assistant([{ id: callId, name: "split_into_topics", arguments: { subject: commit.subject } }]), result(callId, "split_into_topics", ok ? { ok: true, commit } : { ok: false, error: "no" })];
+}
+const chosen = (...values: string[]) => ask(id("q"), OPTIONS, values.map((value) => ({ value })));
+
+describe("topicQuestion", () => {
+	it("returns offered and chosen in option order", () => {
+		assert.deepEqual(topicQuestion(chosen("t3", "t1")), { offered: ["t1", "t2", "t3"], chosen: ["t1", "t3"] });
+	});
+	it("a later probing multiSelect does not replace the topic question", () => {
+		const probing = ask(id("q"), [{ label: "A" }, { label: "B" }], [{ value: "A" }]);
+		assert.deepEqual(topicQuestion([...chosen("t2"), ...probing])?.chosen, ["t2"]);
+	});
+	it("ignores single-select questions and questions with a non-topic value", () => {
+		assert.equal(topicQuestion(ask(id("q"), OPTIONS, [{ value: "t1" }], false)), null);
+		assert.equal(topicQuestion(ask(id("q"), [{ label: "x", value: "t1" }, { label: "y", value: "other" }], [{ value: "t1" }])), null);
+	});
+	it("an answer of only Other or a dismissal yields no choice", () => {
+		assert.deepEqual(topicQuestion(ask(id("q"), OPTIONS, "none")), { offered: ["t1", "t2", "t3"], chosen: [] });
+		assert.equal(topicQuestion(ask(id("q"), OPTIONS, "dismissed")), null);
+	});
+	it("an unanswered question is not a topic question yet", () => {
+		const [call] = ask(id("q"), OPTIONS, "none");
+		assert.equal(topicQuestion([call!]), null);
+	});
+});
+
+describe("preparedTopics", () => {
+	it("the last successful call per topicId wins; errors are ignored", () => {
+		const topics = preparedTopics([...prepare(topicArgs("t1")), ...prepare(topicArgs("t1", { title: "Second" })), ...prepare(topicArgs("t1", { title: "Refused" }), false), ...prepare(topicArgs("t2"))]);
+		assert.equal(topics.get("t1")?.title, "Second");
+		assert.deepEqual([...topics.keys()].sort(), ["t1", "t2"]);
+	});
+	it("drops calls whose arguments fail the schema", () => {
+		assert.equal(preparedTopics(prepare(topicArgs("bad", { topicId: "x1" }))).size, 0);
+	});
+});
+
+describe("splitProblems / committedSplit / endsInCommittedSplit", () => {
+	const ready = (...ids: string[]) => [...chosen(...ids), ...ids.flatMap((t) => prepare(topicArgs(t)))];
+	it("passes when prepared equals chosen, including a single topic", () => {
+		assert.deepEqual(splitProblems(ready("t1", "t2")), []);
+		assert.deepEqual(splitProblems(ready("t3")), []);
+	});
+	it("refuses a missing question, a missing or extra topic, an empty choice and > 20", () => {
+		assert.match(splitProblems(prepare(topicArgs("t1")))[0]!, /not answered a topic question/);
+		assert.match(splitProblems([...chosen("t1", "t2"), ...prepare(topicArgs("t1"))])[0]!, /Missing prepare_topic.*t2/);
+		assert.match(splitProblems([...chosen("t1"), ...prepare(topicArgs("t1")), ...prepare(topicArgs("t2"))])[0]!, /did not choose: t2/);
+		assert.match(splitProblems(ask(id("q"), OPTIONS, "none"))[0]!, /chose no topic/);
+		const many = Array.from({ length: MAX_TOPICS_HARD + 1 }, (_, i) => `t${i + 1}`);
+		assert.match(splitProblems(ask(id("q"), many.map((value) => ({ label: value, value })), many.map((value) => ({ value }))))[0]!, /At most 20/);
+	});
+	it("refuses a second split; commit and tail checks follow the transcript", () => {
+		const commit = { subject: "Maths", topics: [topicArgs("t1")] };
+		const messages = [...ready("t1"), ...split(commit)];
+		assert.deepEqual(committedSplit(messages), commit);
+		assert.equal(endsInCommittedSplit(messages), true);
+		assert.match(splitProblems(messages)[0]!, /already recorded/);
+		assert.equal(committedSplit([...ready("t1"), ...split(commit, false)]), null);
+		assert.equal(endsInCommittedSplit([...ready("t1"), ...split(commit, false)]), false);
+		assert.equal(endsInCommittedSplit(ready("t1")), false);
+	});
+	it("a split result with a malformed commit is not committed", () => {
+		const callId = id("sp");
+		const messages = [assistant([{ id: callId, name: "split_into_topics", arguments: { subject: "x" } }]), result(callId, "split_into_topics", { ok: true, commit: { subject: "x", topics: [] } })];
+		assert.equal(committedSplit(messages), null);
+	});
+});
+
+describe("needsContinuation and sealing", () => {
+	const commit = { subject: "Maths", topics: [topicArgs("t1")] };
+	it("owes nothing after a successful split, still owes after a refused one", () => {
+		assert.equal(needsContinuation(split(commit)), false);
+		assert.equal(needsContinuation(split(commit, false)), true);
+	});
+	it("isSealed: dormant, or a split not retired", () => {
+		assert.equal(isSealed({ messages: [], pendingStart: { topicTitle: "T", goal: "G", assessment: ASSESSMENT } }), true);
+		assert.equal(isSealed({ messages: split(commit) }), true);
+		assert.equal(isSealed({ messages: split(commit, false) }), false);
+		assert.equal(isSealed({ messages: [] }), false);
+	});
+});
+
+describe("pages", () => {
+	const md = ["--- Page 2 ---\n\nBeta", "--- Page 3 ---\n\nGamma", "--- Page 6 ---\n\nZeta"].join("\n\n");
+	it("indexes markers; gaps are allowed", () => {
+		assert.deepEqual(pageIndex(md).map((p) => p.page), [2, 3, 6]);
+		const sliced = slicePages(md, 3, 6);
+		assert.equal(sliced.ok && sliced.text.includes("Beta"), false);
+		assert.equal(sliced.ok && sliced.text.includes("Zeta"), true);
+		assert.equal(slicePages(md, 4, 5).ok, false); // inside the document, but no page with text
+		assert.equal(slicePages(md, 2, 6).ok, true);
+	});
+	it("rejects out of range, from > to and marker-less documents", () => {
+		assert.equal(slicePages(md, 1, 3).ok, false);
+		assert.equal(slicePages(md, 2, 7).ok, false);
+		assert.equal(slicePages(md, 5, 3).ok, false);
+		assert.equal(slicePages("plain text", 1, 1).ok, false);
+	});
+	const docs: TopicDocuments = new Map([["pdf", { name: "Analysis.pdf", markdown: md }], ["txt", { name: "Notes.md", markdown: "# Notes\n\nbody" }]]);
+	it("whole works on markdown; several documents join under headings", () => {
+		const topic = topicArgs("t1", { material: [{ kind: "pages", sourceId: "pdf", fromPage: 2, toPage: 3 }, { kind: "whole", sourceId: "txt" }] });
+		const out = topicMaterial(topic, docs);
+		assert.equal(out.ok, true);
+		if (out.ok) {
+			assert.match(out.text, /^# Analysis\.pdf, pp\. 2\u20133/);
+			assert.match(out.text, /# Notes\.md\n\n# Notes\n\nbody/);
+			assert.doesNotMatch(out.text, /Zeta/);
+		}
+	});
+	it("reports unknown sources and bad ranges", () => {
+		assert.match(preparedTopicProblems(topicArgs("t1", { material: [{ kind: "whole", sourceId: "nope" }] }), docs)[0]!, /unknown sourceId/);
+		assert.equal(preparedTopicProblems(topicArgs("t1", { material: [{ kind: "pages", sourceId: "txt", fromPage: 1, toPage: 2 }] }), docs).length, 1);
+		assert.equal(topicMaterial(topicArgs("t1", { material: [{ kind: "pages", sourceId: "pdf", fromPage: 2, toPage: 9 }] }), docs).ok, false);
+	});
+});
+
+describe("sanitizeTopicFields", () => {
+	const base = (over: Partial<ChatRecord>): ChatRecord => ({ id: "c", title: "t", createdAt: "x", updatedAt: "x", messages: [], ...over });
+	const pending = { topicTitle: "T", goal: "G", assessment: ASSESSMENT };
+	it("keeps a valid dormant record untouched", () => {
+		const record = base({ pendingStart: pending, studyGroup: { groupId: "g" }, replacesChatId: "setup" });
+		assert.equal(sanitizeTopicFields(record).record, record);
+	});
+	it("drops pendingStart on practice, with messages, or malformed", () => {
+		assert.deepEqual(sanitizeTopicFields(base({ kind: "practice", pendingStart: pending })).dropped, ["pendingStart"]);
+		const withMessages = base({ pendingStart: pending, messages: [topicSeedMarker("c", { topicTitle: "T", goal: "G" })] });
+		assert.equal(sanitizeTopicFields(withMessages).record.pendingStart, undefined);
+		const malformed = base({ pendingStart: { topicTitle: "T" } as unknown as ChatRecord["pendingStart"] });
+		assert.equal(sanitizeTopicFields(malformed).record.pendingStart, undefined);
+	});
+	it("drops malformed studyGroup, replacesChatId and origin, keeps the rest", () => {
+		const record = base({
+			studyGroup: {} as unknown as ChatRecord["studyGroup"],
+			replacesChatId: 5 as unknown as string,
+			sourceDocuments: [{ sourceId: "s", name: "n", path: "p", origin: [{ kind: "pages", sourceId: "s" }] as unknown as never }, { sourceId: "s2", name: "n2", path: "p2", origin: [{ kind: "whole", sourceId: "s2" }] }],
+		});
+		const out = sanitizeTopicFields(record);
+		assert.deepEqual(out.dropped.sort(), ["origin", "replacesChatId", "studyGroup"]);
+		assert.equal(out.record.sourceDocuments?.[0]?.origin, undefined);
+		assert.deepEqual(out.record.sourceDocuments?.[1]?.origin, [{ kind: "whole", sourceId: "s2" }]);
+		assert.equal(record.studyGroup !== undefined, true); // input not mutated
+	});
+});
+
+describe("schemas and settings", () => {
+	it("probe_done keeps accepting an unbounded assessment", () => {
+		const long = { assessment: { strands: Array.from({ length: 20 }, () => ({ strand: "s".repeat(500), assessment: "a".repeat(5000) })), summary: "z".repeat(5000) } };
+		assert.equal(Value.Check(probeDoneInputSchema, long), true);
+	});
+	it("maxTopics is clamped to 2..20 with default 8", () => {
+		const teaching = (maxTopics: unknown) => sanitizeUserSettings({ teaching: { maxTopics } })?.teaching?.maxTopics;
+		assert.equal(teaching(1), 2);
+		assert.equal(teaching(99), 20);
+		assert.equal(teaching(5.4), 5);
+		assert.equal(teaching("5"), undefined);
+		assert.equal(effectiveMaxTopics(undefined), DEFAULT_MAX_TOPICS);
+		assert.equal(effectiveMaxTopics({ teaching: { maxTopics: 3 } }), 3);
+	});
+});
+
+describe("topic-seed marker projections", () => {
+	const seed = topicSeedMarker("chat_1", { topicTitle: "Limits", goal: "Understand epsilon-delta" });
+	it("view: an app card, not the learner's bubble text", () => {
+		const view = projectView([seed]);
+		assert.equal(view.length, 1);
+		assert.deepEqual(view[0]!.parts.map((p) => p.type), ["data-topic-seed"]);
+	});
+	it("export markdown and the side-chat lesson carry the topic and goal", () => {
+		const md = sessionMarkdown([seed]);
+		assert.match(md, /### Argomento della lezione/);
+		assert.match(md, /Understand epsilon-delta/);
+		assert.match(sideChatLessonDocument([seed]), /### Argomento della lezione[\s\S]*Limits[\s\S]*Understand epsilon-delta/);
+	});
+	it("llm projection: a user-role message with the English seed text", () => {
+		const [m] = toLlmMessages([seed]);
+		assert.equal(m?.role, "user");
+		assert.deepEqual(m?.content, [{ type: "text", text: "Lesson topic: Limits. Goal: Understand epsilon-delta" }]);
+	});
+	it("branchCut refuses the synthetic seed assistant but not a later real reply", () => {
+		const seedAssistant = { ...assistant([{ id: "c1", name: "probe_done", arguments: { assessment: ASSESSMENT } }]), model: SEED_PROBE_DONE_MODEL };
+		const seedResult = result("c1", "probe_done", { ok: true });
+		const real = assistant([]);
+		const record = { messages: [seed, seedAssistant, seedResult, real] as LhMessage[] };
+		assert.throws(() => branchCut(record, seedAssistant.id), ChatCutError);
+		assert.equal(branchCut(record, real.id).messages.length, 4);
+	});
+});

@@ -381,6 +381,16 @@ export interface TeachingSettings {
 	lastStyleId?: string;
 	/** Built-in style ids hidden/deleted by the user. */
 	hiddenBuiltinStyles?: string[];
+	/** Most topics the prober may offer when splitting a broad subject (2..20, default 8). */
+	maxTopics?: number;
+}
+
+export const DEFAULT_MAX_TOPICS = 8;
+const MIN_MAX_TOPICS = 2;
+const MAX_MAX_TOPICS = 20;
+
+export function effectiveMaxTopics(settings: { teaching?: TeachingSettings } | undefined): number {
+	return settings?.teaching?.maxTopics ?? DEFAULT_MAX_TOPICS;
 }
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
@@ -1223,7 +1233,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		const hiddenBuiltinStyles = Array.isArray(hiddenRaw)
 			? [...new Set(hiddenRaw.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim()))]
 			: undefined;
+		const maxTopics = obj?.maxTopics;
 		out.teaching = {
+			...(typeof maxTopics === "number" && Number.isFinite(maxTopics) ? { maxTopics: clamp(Math.round(maxTopics), MIN_MAX_TOPICS, MAX_MAX_TOPICS) } : {}),
 			...(typeof lastStyleId === "string" && lastStyleId.trim() ? { lastStyleId } : {}),
 			...(hiddenBuiltinStyles && hiddenBuiltinStyles.length > 0 ? { hiddenBuiltinStyles } : {}),
 		};
