@@ -5,7 +5,7 @@
  *
  * Counters (per file): eslint-suppressions.json entries, eslint-disable directives
  * for lh/* or react-hooks/* (or for every rule), @ts-expect-error/@ts-ignore,
- * skipped/todo tests, `qlty-ignore` comments, and `any` type nodes. Comments and types come from the
+ * skipped/todo tests, qlty suppression comments, and `any` type nodes. Comments and types come from the
  * TypeScript parser, so markers inside strings never count.
  *
  * Usage: node scripts/check-ratchet.mjs [--base <ref>]
