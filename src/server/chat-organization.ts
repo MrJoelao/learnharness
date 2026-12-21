@@ -71,6 +71,8 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 				messageCount: s.messageCount,
 				pendingQuestion: s.pendingQuestion,
 				pendingProblem: s.pendingProblem,
+				...(s.dormant ? { dormant: true } : {}),
+				...(s.studyGroupId ? { studyGroupId: s.studyGroupId } : {}),
 				folderId,
 				order: placement?.order,
 				archivedAt: placement?.archivedAt ?? null,

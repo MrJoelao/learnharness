@@ -78,7 +78,10 @@ export type ChatInput =
 	 *  explicit go-ahead during the between-problems pause — the Next
 	 *  chip or Enter on an empty composer. Practice sessions only, and
 	 *  only with nothing active (mid-problem input rides the dock). */
-	| { type: "next" };
+	| { type: "next" }
+	/** The learner starts a dormant topic chat ("Prepara la lezione"): the
+	 *  server seeds its transcript and runs the teacher's first turn. */
+	| { type: "start-lesson" };
 
 /** A wake-pipeline steer delivery — same turn composition, server-origin.
  *  Wave C (2026-09-26): the idle wake carries EVERY queued marker as its
@@ -289,6 +292,8 @@ export function parseChatInput(input: unknown): ChatInput {
 		}
 		case "next":
 			return { type: "next" };
+		case "start-lesson":
+			return { type: "start-lesson" };
 		default:
 			throw new ChatInputError(`unknown input type: ${String(i.type)}`);
 	}
@@ -370,6 +375,9 @@ export function inputAppends(
 			if (input.widgetAnswer && parseProblemWidget(active.input) === undefined) throw new ChatInputError("This problem has no widget to answer");
 			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text, input.images, input.widgetAnswer)];
 		}
+		case "start-lesson":
+			// The server seeds the transcript (planInput); nothing for the record to append here.
+			throw new ChatInputError("start-lesson input requires a dormant topic chat");
 		case "next": {
 			// Honest 400s, the thinking gate's discipline: the signal is a
 			// between-problems affordance — practice sessions only, nothing

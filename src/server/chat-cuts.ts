@@ -8,6 +8,7 @@ import { coverageSlots } from "../core/coverage.ts";
 import { emit } from "../core/events.ts";
 import { ChatInputError } from "../core/input-events.ts";
 import type { LhMessage } from "../core/native-messages.ts";
+import { isSealed } from "../core/topic-split.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing } from "../core/settings.ts";
 import { chatDirectory } from "./chat-organization.ts";
@@ -30,6 +31,12 @@ export type RewindIntent = "edit" | "delete";
 const refuse = (status: number, error: string) => Response.json({ error }, { status });
 const COMPACTING = "The session is compacting its context. Try again when it finishes.";
 
+/** A dormant chat, or one whose split is not yet retired, can be neither cut nor copied. */
+function sealedRefusal(chatId: string): Response | null {
+	const record = stores.chatStore.getChat(chatId);
+	return record && isSealed(record) ? Response.json({ code: "sealed", error: "This session is waiting to be started or replaced." }, { status: 409 }) : null;
+}
+
 function cutOrRefusal(cut: () => ChatCut): ChatCut | Response {
 	try { return cut(); }
 	catch (error) {
@@ -41,6 +48,8 @@ function cutOrRefusal(cut: () => ChatCut): ChatCut | Response {
 /** Remove a learner message and everything after it. An edit resends right
  * after the cut, so it also proves first that the resend can start. */
 export async function rewindChatSession(chatId: string, messageId: string, intent: RewindIntent): Promise<Response> {
+	const sealed = sealedRefusal(chatId);
+	if (sealed) return sealed;
 	if (intent === "edit") {
 		const refusal = await resendRefusal(chatId, messageId);
 		if (refusal) return refusal;
@@ -92,6 +101,8 @@ function imagesOf(message: LhMessage | undefined): ImageContent[] {
 
 /** Copy the session up to one teacher step into a new session beside it. */
 export function branchChatSession(chatId: string, messageId: string): Response {
+	const sealed = sealedRefusal(chatId);
+	if (sealed) return sealed;
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return refuse(404, "Unknown chat");
 	if (isTurnRunning(chatId)) return refuse(409, "A turn is running in this session. Try again when it finishes.");

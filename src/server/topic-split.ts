@@ -1,0 +1,243 @@
+/**
+ * Topic split, server half. The prober's tools have no effects: once the turn
+ * holding a successful `split_into_topics` is saved, this module creates the
+ * dormant topic chats from the frozen SplitCommit in the transcript, then
+ * retires the preparation chat. Every step is idempotent (deterministic ids,
+ * `topicSplitMaterializedAt`), so a crash or a retry converges.
+ */
+
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import { PATHS } from "../../config.ts";
+import { PROBE_DONE_ACK_TEXT } from "../core/contracts.ts";
+import type { ChatRecord, SourceDocumentRef } from "../core/contracts.ts";
+import type { ProbeAssessment } from "../core/contracts/probe.ts";
+import type { JsonValue } from "../core/plugin-questions.ts";
+import { emit } from "../core/events.ts";
+import { chatKey, applyOrganizationAction, type ItemKey, type OrganizationV2 } from "../core/organization.ts";
+import { topicSeedMarker, type LhMessage } from "../core/native-messages.ts";
+import {
+	SEED_PROBE_DONE_MODEL,
+	committedSplit,
+	endsInCommittedSplit,
+	topicMaterial,
+	type PendingStart,
+	type SplitCommit,
+	type TopicDocuments,
+} from "../core/topic-split.ts";
+import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { deleteChatSession } from "./chats.ts";
+import { abortJob } from "./jobs.ts";
+import { materialPathFor } from "./session-documents.ts";
+import { stores } from "./stores.ts";
+import { isTurnRunning } from "./turn-liveness.ts";
+
+export type SplitOutcome = { ok: true; firstChatId: string; chatIds: string[] } | { ok: false; error: string };
+export type RetireOutcome = "retired" | "not-owed" | "retry-later";
+
+// ─── deterministic ids ───────────────────────────────────────────────────────
+
+const hex = (text: string, length: number): string => createHash("sha256").update(text).digest("hex").slice(0, length);
+
+export const groupIdFor = (setupId: string): string => `folder_grp_${hex(`group:${setupId}`, 12)}`;
+export const topicChatIdFor = (setupId: string, topicId: string): string => `chat_tp_${hex(`chat:${setupId}:${topicId}`, 16)}`;
+export const topicMaterialIdFor = (setupId: string, topicId: string): string => `mat_${hex(`material:${setupId}:${topicId}`, 12)}`;
+
+// ─── the seed of a started topic chat ────────────────────────────────────────
+
+function jsonAssessment({ strands, summary }: ProbeAssessment): JsonValue {
+	return { strands: strands.map(({ strand, assessment }) => ({ strand, assessment })), ...(summary !== undefined ? { summary } : {}) };
+}
+
+/** The transcript a started topic chat begins with: the topic marker, then a
+ *  synthetic probe_done call and its result, so the teacher is built from the
+ *  first turn on. Ids are deterministic from the chat. */
+export function topicSeedMessages(chatId: string, pending: PendingStart): LhMessage[] {
+	const callId = `call_probe_done_${chatId}`;
+	const now = Date.now();
+	return [
+		topicSeedMarker(chatId, pending),
+		{
+			id: `topic_seed_probe_${chatId}`,
+			role: "assistant",
+			content: [{ type: "toolCall", id: callId, name: "probe_done", arguments: { assessment: jsonAssessment(pending.assessment) } }],
+			api: "faux",
+			provider: "synthetic",
+			model: SEED_PROBE_DONE_MODEL,
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "toolUse",
+			timestamp: now,
+		},
+		{
+			id: `topic_seed_result_${chatId}`,
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "probe_done",
+			content: [{ type: "text", text: PROBE_DONE_ACK_TEXT }],
+			details: { ok: true },
+			isError: false,
+			timestamp: now,
+		},
+	];
+}
+
+// ─── materialization ─────────────────────────────────────────────────────────
+
+/** The same resolution rule as the agent: the staged material by sourceId, else the saved path. */
+function readDocuments(record: ChatRecord): TopicDocuments | string {
+	const docs = new Map<string, { name: string; markdown: string }>();
+	for (const doc of record.sourceDocuments ?? []) {
+		const candidate = materialPathFor(doc.sourceId);
+		try {
+			docs.set(doc.sourceId, { name: doc.name, markdown: fs.readFileSync(fs.existsSync(candidate) ? candidate : doc.path, "utf-8") });
+		} catch {
+			return `Could not read the material of "${doc.name}".`;
+		}
+	}
+	return docs;
+}
+
+function writeMaterial(file: string, text: string): void {
+	try { if (fs.readFileSync(file, "utf-8") === text) return; } catch { /* absent: write it */ }
+	fs.mkdirSync(PATHS.materials, { recursive: true });
+	writeFileAtomicSync(file, text);
+}
+
+function placeTopicChats(setup: ChatRecord, commit: SplitCommit, chatIds: readonly string[]): void {
+	const store = stores.organizationV2Store;
+	const org = store.read();
+	const setupPlacement = org.placements[chatKey(setup.id)];
+	let next: OrganizationV2 = org;
+	if (chatIds.length > 1) {
+		const groupId = groupIdFor(setup.id);
+		const parent = setupPlacement?.folderId && !setupPlacement.archivedAt
+			? org.folders.find((f) => f.id === setupPlacement.folderId && !f.archivedAt)?.id ?? null
+			: null;
+		if (!org.folders.some((f) => f.id === groupId)) {
+			next = applyOrganizationAction(next, { action: "create-folder", name: commit.subject, parentId: parent }, new Set<ItemKey>(), { id: groupId, createdAt: new Date().toISOString() });
+		}
+		const placements = { ...next.placements };
+		chatIds.forEach((id, order) => { if (!placements[chatKey(id)]) placements[chatKey(id)] = { folderId: groupId, order }; });
+		next = { ...next, placements };
+	} else if (setupPlacement && !next.placements[chatKey(chatIds[0]!)]) {
+		const { archivedAt: _archived, ...position } = setupPlacement;
+		next = { ...next, placements: { ...next.placements, [chatKey(chatIds[0]!)]: position } };
+	}
+	if (next !== org) store.write(next);
+}
+
+/** Create what is missing from the DURABLE SplitCommit of the preparation chat. */
+export function materializeSplit(setupId: string): SplitOutcome {
+	const setup = stores.chatStore.getChat(setupId);
+	if (!setup) return { ok: false, error: `Chat not found: ${setupId}` };
+	const commit = committedSplit(setup.messages);
+	if (!commit) return { ok: false, error: "No successful split in this session." };
+	const chatIds = commit.topics.map((topic) => topicChatIdFor(setupId, topic.topicId));
+	const outcome: SplitOutcome = { ok: true, firstChatId: chatIds[0]!, chatIds };
+	if (setup.topicSplitMaterializedAt) return outcome;
+
+	const docs = readDocuments(setup);
+	if (typeof docs === "string") return { ok: false, error: docs };
+	const slices: Array<{ sourceDocuments: SourceDocumentRef[] }> = [];
+	for (const topic of commit.topics) {
+		const material = topicMaterial(topic, docs);
+		if (!material.ok) return { ok: false, error: `${topic.title}: ${material.error}` };
+		const sourceId = topicMaterialIdFor(setupId, topic.topicId);
+		const file = materialPathFor(sourceId);
+		writeMaterial(file, material.text);
+		slices.push({ sourceDocuments: [{ sourceId, name: topic.title, path: file, origin: topic.material }] });
+	}
+
+	const now = Date.now();
+	commit.topics.forEach((topic, i) => {
+		const stamp = new Date(now + i).toISOString();
+		stores.chatStore.createChatRecord({
+			id: chatIds[i]!,
+			title: topic.title,
+			createdAt: stamp,
+			updatedAt: stamp,
+			messages: [],
+			...(setup.teachingStyle ? { teachingStyle: setup.teachingStyle } : {}),
+			...(setup.settings ? { settings: setup.settings } : {}),
+			sourceDocuments: slices[i]!.sourceDocuments,
+			pendingStart: { topicTitle: topic.title, goal: topic.goal, assessment: topic.assessment },
+			...(chatIds.length > 1 ? { studyGroup: { groupId: groupIdFor(setupId) } } : {}),
+			replacesChatId: setupId,
+		});
+	});
+	placeTopicChats(setup, commit, chatIds);
+	stores.chatStore.markSplitMaterialized(setupId, new Date().toISOString());
+	return outcome;
+}
+
+// ─── retirement ──────────────────────────────────────────────────────────────
+
+interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>> }
+const retiring = (): Map<string, Promise<RetireOutcome>> => ((globalThis as TopicSplitGlobal).__lhRetiringSetups ??= new Map());
+
+async function retire(setupId: string): Promise<RetireOutcome> {
+	const record = stores.chatStore.getChat(setupId);
+	if (!record || !committedSplit(record.messages)) return "not-owed";
+	if (isTurnRunning(setupId)) return "retry-later";
+	const split = materializeSplit(setupId);
+	if (!split.ok) {
+		console.error(`[chat ${setupId}] topic split could not be materialized: ${split.error}`);
+		return "retry-later";
+	}
+	for (const job of stores.jobStore.listJobs(setupId)) if (job.status === "running") abortJob(job.id);
+	const deleted = await deleteChatSession(setupId, "preserve-graph");
+	if (!deleted.ok) {
+		console.error(`[chat ${setupId}] preparation chat not retired: ${deleted.error}`);
+		return "retry-later";
+	}
+	if (stores.chatStore.getChat(setupId)) return "retry-later";
+	removePlacement(setupId);
+	emit("chat-replaced", { from: setupId, to: split.firstChatId });
+	return "retired";
+}
+
+function removePlacement(chatId: string): void {
+	const store = stores.organizationV2Store;
+	try {
+		const org = store.read();
+		if (!Object.hasOwn(org.placements, chatKey(chatId))) return;
+		const placements = { ...org.placements };
+		delete placements[chatKey(chatId)];
+		store.write({ ...org, placements });
+	} catch (error) {
+		console.error(`[chat ${chatId}] placement cleanup failed:`, error);
+	}
+}
+
+/** The retirement owed by a saved split: materialize (once), cancel the chat's jobs,
+ *  delete it, verify, announce. Serialized per chat; "retry-later" leaves the obligation
+ *  durable in the transcript. */
+export function retireSetupChat(setupId: string): Promise<RetireOutcome> {
+	const running = retiring().get(setupId);
+	if (running) return running;
+	const work = retire(setupId).catch((error: unknown) => {
+		console.error(`[chat ${setupId}] retiring the preparation chat failed:`, error);
+		return "retry-later" as const;
+	}).finally(() => retiring().delete(setupId));
+	retiring().set(setupId, work);
+	return work;
+}
+
+/** Startup: every chat whose transcript ends in a committed split still owes its retirement. */
+export async function recoverTopicSplits(): Promise<void> {
+	for (const summary of stores.chatStore.listChats()) {
+		const record = stores.chatStore.getChat(summary.id);
+		if (record && endsInCommittedSplit(record.messages)) await retireSetupChat(record.id);
+	}
+}
+
+/** The chat that took a deleted preparation chat's place: the first (in group order)
+ *  topic chat, still present and not archived, that names it. */
+export function replacementFor(chatId: string): string | null {
+	const org = stores.organizationV2Store.read();
+	const candidates = stores.chatStore.listChats()
+		.filter((chat) => chat.replacesChatId === chatId && !org.placements[chatKey(chat.id)]?.archivedAt);
+	const order = (id: string) => org.placements[chatKey(id)]?.order ?? Number.MAX_SAFE_INTEGER;
+	candidates.sort((a, b) => order(a.id) - order(b.id) || a.createdAt.localeCompare(b.createdAt));
+	return candidates[0]?.id ?? null;
+}

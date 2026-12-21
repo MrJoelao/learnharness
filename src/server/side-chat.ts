@@ -2,6 +2,7 @@
  * behind #451's floating companion. One thread per explanation/check segment.
  * Every main request captures new raw activity across all threads. Delivery
  * is append-only; a live helper never delays the teacher. */
+import { isSealed } from "../core/topic-split.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { emit } from "../core/events.ts";
 import { registerActiveWorkProbe, tryEnterAdmittedWrite } from "../core/restore-gate.ts";
@@ -89,6 +90,8 @@ function cachedNativeSideEngine(record: ChatRecord): CachedSideEngine {
 	try { return piEngineForSpec(spec); }
 	catch { return "metadata-unavailable"; }
 }
+
+const sealedResponse = (): Response => Response.json({ code: "sealed", error: "This session is waiting to be started or replaced." }, { status: 409 });
 
 export function createSideChatService(deps: SideChatDeps): SideChatService {
 	const runs = new Map<string, SideRun>();
@@ -196,11 +199,13 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		await deps.beforeAsk?.(chatId);
 		const initial = read(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		if (isSealed(initial)) return sealedResponse();
 		const engine = await deps.engineFor(initial);
 		if (engine instanceof Response) return engine;
 		// No awaits between reading, deduplicating, saving and registration.
 		const record = read(chatId);
 		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		if (isSealed(record)) return sealedResponse();
 		const threads = record.sideChats ?? [];
 		const publicThreads = projectThreads(record);
 		let target = input.threadId ? threads.find((thread) => thread.id === input.threadId) : undefined;

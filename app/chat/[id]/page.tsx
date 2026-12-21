@@ -1,7 +1,7 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { isChatArchived, slotsConfigured, tryEnterAdmittedWrite } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, stores, turnFailure, widgets } from "@/src/server";
+import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, replacementFor, stores, turnFailure, widgets } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +14,19 @@ export default async function ChatPage({
 }) {
 	const [{ id }, { prompt }] = await Promise.all([params, searchParams]);
 	const chat = getChat(id);
-	if (!chat) notFound();
+	if (!chat) {
+		// A preparation chat retired after its split: its learner lands on the replacement.
+		const replacement = replacementFor(id);
+		if (replacement) redirect(`/chat/${replacement}`);
+		notFound();
+	}
 	// The persistent setup CTA's seed (BYOK, owner 2026-09-22): slotsConfigured
 	// over the settings record, server-read — the same gate home/new read. The
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
 	const isArchived = isChatArchived(stores.chatOrganizationStore.read(), id);
 	// Opening a chat restarts widget builds orphaned by a server restart.
-	const release = isArchived ? null : tryEnterAdmittedWrite();
+	const release = isArchived || chat.pendingStart ? null : tryEnterAdmittedWrite();
 	if (release) {
 		try {
 			widgets.recover(id);

@@ -110,7 +110,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is StoredChatRecord => r !== null)
 			.map((record) => {
-				const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
+				const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, replacesChatId, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the
@@ -140,6 +140,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						pendingProblem: activeProblemOf(projected) !== null,
 						dormant: pendingStart !== undefined,
 						...(studyGroup ? { studyGroupId: studyGroup.groupId } : {}),
+						...(replacesChatId ? { replacesChatId } : {}),
 					};
 				} catch (err) {
 					console.error(`[chat ${summary.id}] summary projection failed:`, err);
@@ -193,12 +194,44 @@ function rewindChat(id: string, cut: ChatCut): void {
 function branchChat(sourceId: string, title: string, cut: ChatCut): ChatRecord {
 	const source = getChat(sourceId);
 	if (!source) throw new Error(`Chat not found: ${sourceId}`);
-	const { turns: _turns, extractions: _extractions, antigravityResume: _resume, visualArtifacts: _legacy, ...copied } = source;
+	const { turns: _turns, extractions: _extractions, antigravityResume: _resume, visualArtifacts: _legacy, pendingStart: _pending, studyGroup: _group, replacesChatId: _replaces, topicSplitMaterializedAt: _materialized, ...copied } = source;
 	const now = new Date().toISOString();
 	const record: ChatRecord = { ...copied, ...cutFields(cut), id: newChatId(), title, createdAt: now, updatedAt: now };
 	writeChat(record);
 	emit("chats-changed", {});
 	return record;
+}
+
+/** Create a record under an explicit id (deterministic topic chats), only when no
+ *  file exists yet: a retry never overwrites, and never recreates over a live chat.
+ *  Announces the new list row only when it really created one. */
+function createChatRecord(input: ChatRecord): { created: boolean; record: ChatRecord } {
+	const existing = getChat(input.id);
+	if (existing || fs.existsSync(chatFile(input.id))) return { created: false, record: existing ?? input };
+	const { record, dropped } = sanitizeTopicFields(input);
+	if (dropped.length) console.error(`[chat ${input.id}] dropped invalid topic fields: ${dropped.join(", ")}`);
+	fs.mkdirSync(PATHS.chats, { recursive: true });
+	writeChat(record, true);
+	emit("chats-changed", {});
+	return { created: true, record: { ...record, version: CURRENT_CHAT_VERSION } };
+}
+
+/** Start a dormant chat: its transcript becomes the seed and pendingStart goes,
+ *  in one atomic write. Silent: the turn that follows announces itself. */
+function seedPendingChat(id: string, seed: LhMessage[]): "seeded" | "not-dormant" | "missing" {
+	const record = getStoredChat(id);
+	if (!record) return "missing";
+	if (record.pendingStart === undefined) return "not-dormant";
+	const { pendingStart: _pending, ...rest } = record;
+	writeChat({ ...rest, messages: seed, updatedAt: new Date().toISOString() }, true);
+	return "seeded";
+}
+
+/** Mark a preparation chat's split as materialized (never recreate chats the learner deleted). */
+function markSplitMaterialized(id: string, at: string): void {
+	const record = getStoredChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	writeChat({ ...record, topicSplitMaterializedAt: at });
 }
 
 function cutFields({ messages, tree, sideChats }: ChatCut): Pick<ChatRecord, "messages" | "tree" | "sideChats"> {
@@ -392,6 +425,9 @@ function saveSideAntigravityResume(id: string, thread: SideChatThread, expected:
 
 export const chatStore: ChatStore = {
 	createChat,
+	createChatRecord,
+	seedPendingChat,
+	markSplitMaterialized,
 	getChat,
 	listChats,
 	saveAntigravityResume,
