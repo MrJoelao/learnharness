@@ -145,7 +145,7 @@ export function syncDockHeight(elements: DockHeightElements, expanded: boolean) 
 	return budget;
 }
 
-interface DockHeightRefs {
+export interface DockHeightRefs {
 	scrollRef: RefObject<HTMLElement | null>;
 	blockRef: RefObject<HTMLDivElement | null>;
 	viewportRef: RefObject<HTMLDivElement | null>;

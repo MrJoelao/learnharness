@@ -74,9 +74,10 @@ it("the appearance mapping sets the transcript variable only when capped", () =>
 it("the transcript column reads the variable; unset leaves today's full-bleed column", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
 	assert.match(css, /\.lh-transcript-column \{\s*max-width: calc\(var\(--lh-transcript-max\) \+ 1rem\);\s*\}/);
-	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full px-6";/);
-	assert.match(chat, /const DOCK = "mx-auto w-full max-w-\[46rem\] px-4";/);
+	const transcript = readFileSync(new URL("../components/chat-transcript-content.tsx", import.meta.url), "utf8");
+	assert.match(transcript, /const COLUMN = "lh-transcript-column mx-auto w-full px-6";/);
+	const dock = readFileSync(new URL("../components/dock-overlay.tsx", import.meta.url), "utf8");
+	assert.match(dock, /const DOCK = "mx-auto w-full max-w-\[46rem\] px-4";/);
 });
 
 it("session inline code, math and glued punctuation share a bounded box, except in the single-line preview", () => {

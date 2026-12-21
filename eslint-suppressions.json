@@ -1,9 +1,4 @@
 {
-  "components/chat.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 5
-    }
-  },
   "components/lh-mark.tsx": {
     "lh/theme-tokens": {
       "count": 1
