@@ -130,7 +130,7 @@ Never suppress, disable or skip to get green. Fix the cause: the lint error, the
 
 # Code map
 
-Use `rg -l` to identify matching files and `rg -n` for targeted matches. Read the relevant line ranges. For TypeScript symbol moves or renames, prefer TypeScript's Find References when available. If `rg` is unavailable in your shell, run `npm run --silent rg -- ...` from the repository root with repository-relative paths.
+When the symbol and likely scope are known, start with one targeted `rg -n -w` search. Use `rg -l` first only for broad searches. If the hits answer the question, stop. Otherwise read the smallest relevant range. Prefer TypeScript Find References for renames when available. If shell `rg` is unavailable, run `npm run --silent rg -- ...` from the repository root with repository-relative paths after `npm ci`.
 
 Boundaries: [`docs/architecture.md`](docs/architecture.md). Setup and workflow: [`docs/development.md`](docs/development.md). Lint enforces the layers:
 
