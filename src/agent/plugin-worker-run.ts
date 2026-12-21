@@ -10,7 +10,7 @@ import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { runSubagent } from "./subagents/pi-run.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { json } from "./plugin-worker-input.ts";
-import { type Host, type Task, TIMEOUT_ERROR, clearTimer, clone, commit, expired, finish, newTask, notify, terminal, text } from "./plugin-worker-task.ts";
+import { type Host, type Task, TIMEOUT_ERROR, clearTimer, clone, commit, expired, finish, notify, terminal, text } from "./plugin-worker-task.ts";
 
 type SubagentOptions = Parameters<typeof runSubagent>[1];
 
@@ -83,8 +83,6 @@ function workerTools(h: Host, t: Task, d: PluginWorkerDefinition, context: Plugi
 	return tools;
 }
 
-/** ACP reports the aggregate after tool checkpoints, not once per assistant
- * snapshot, so the model selection is re-checked before every request. */
 async function nativeBeforeRequest(r: Run): Promise<void> {
 	r.active();
 	const current = await modelEngine(r.h, r.t);
@@ -104,7 +102,8 @@ function accountUsage({ h, t }: Run, usage: Usage): void {
 
 function onNativeUsage(r: Run, usage: Usage): void {
 	const { h, t, engine } = r;
-	// The successful result remains durable.
+	// ACP reports the aggregate after tool checkpoints, not once
+	// per assistant snapshot. The successful result remains durable.
 	if (h.disposed || t.closed || t.poisoned) return;
 	commit(h, t, { ...t.record, usage: accumulateJobUsage(t.record.usage, `${engine.model.provider}:${engine.model.id}`, piUsageToStep(usage)) });
 	accountUsage(r, usage);
