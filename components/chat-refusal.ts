@@ -68,10 +68,11 @@ interface RefusalRecovery {
  *  the dialog. The draft waits there until the learner re-sends it (owner ruling
  *  2026-10-09). The key-refusal twin: with another provider connected, repair belongs
  *  to the ordinary model picker. */
-async function recoverFromRefusal(keyRefused: boolean, isCurrent: () => boolean, r: RefusalRecovery) {
-	try { await r.readRecord({ isCurrent }); }
+async function recoverFromRefusal(keyRefused: boolean, isCurrent: () => boolean, latest: { readonly current: RefusalRecovery }) {
+	try { await latest.current.readRecord({ isCurrent }); }
 	catch { /* refusal handling still restores the draft on a failed read */ }
 	if (!isCurrent()) return;
+	const r = latest.current;
 	if (r.draftRef.current !== null) {
 		if (!r.textRef.current) r.applyText(r.draftRef.current);
 		r.draftRef.current = null;
@@ -91,7 +92,7 @@ export function useRefusalRecovery({ error, chatId, ...recovery }: RefusalRecove
 		// the in-flight work, so the banner dismiss, the draft restore and the dialog open all
 		// land TOGETHER after the record refetch.
 		let cancelled = false;
-		void recoverFromRefusal(keyRefused, () => !cancelled, latest.current);
+		void recoverFromRefusal(keyRefused, () => !cancelled, latest);
 		return () => {
 			cancelled = true;
 		};

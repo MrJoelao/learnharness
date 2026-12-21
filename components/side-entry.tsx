@@ -2,7 +2,7 @@ import { SideEntryButtons } from "./chat-messages";
 import type { useChatSideThread } from "./use-chat-side-thread";
 
 /** The per-message side-conversation entry: open a side thread on it, copy it, or branch from it. */
-export function useSideEntryRenderer({ side, isArchived, branchDisabled, branchFrom }: {
+export function makeSideEntryRenderer({ side, isArchived, branchDisabled, branchFrom }: {
 	side: ReturnType<typeof useChatSideThread>;
 	isArchived: boolean;
 	branchDisabled: boolean;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -38,7 +38,7 @@ import { useChatDictation, useComposerFocusAfterDictation } from "./use-chat-dic
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
-import { useSideEntryRenderer } from "./use-side-entry";
+import { makeSideEntryRenderer } from "./side-entry";
 import { SideThreadPopoverView, ChatSurfaceOverlays } from "./chat-floating-views";
 import { ChatProviders, ChatRightPanel, ComposerSlot } from "./chat-shell";
 import { ChatTranscriptContent, TranscriptElementReporter } from "./chat-transcript-content";
@@ -174,7 +174,7 @@ export function Chat({
 	// ordinary model control, never today's Strong pin.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
-	const recordSelectedModel = (model: string | undefined) => { submissionModel.observe(model); setSelectedModel(model); };
+	const recordSelectedModel = useCallback((model: string | undefined) => { submissionModel.observe(model); setSelectedModel(model); }, [submissionModel]);
 	const overlays = useChatOverlays();
 	const { setupOpen, setSetupOpen, planOpen, setPlanOpen, setMermaidFocus, setFigureFocus } = overlays;
 	/** The last explicitly-sent draft: the refusal flow restores it into the composer, where it
@@ -211,7 +211,7 @@ export function Chat({
 		chatId, router, nativeMessages, canonicalMessages, rewind: session.rewind, send, sideThread, closeSideThread,
 		draftRef, textRef, applyText, submissionMounted, composerInputRef, setPreparationError,
 	});
-	const renderSideEntry = useSideEntryRenderer({ side, isArchived, branchDisabled: cutLocked || rewind.branching, branchFrom: rewind.branchFrom });
+	const renderSideEntry = makeSideEntryRenderer({ side, isArchived, branchDisabled: cutLocked || rewind.branching, branchFrom: rewind.branchFrom });
 	const selectionActions = useMemo(() => selectionActionsFor([citations.citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
 	}), [citations.citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
