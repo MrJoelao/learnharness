@@ -386,8 +386,8 @@ export interface TeachingSettings {
 }
 
 export const DEFAULT_MAX_TOPICS = 8;
-const MIN_MAX_TOPICS = 2;
-const MAX_MAX_TOPICS = 20;
+export const MIN_MAX_TOPICS = 2;
+export const MAX_MAX_TOPICS = 20;
 
 export function effectiveMaxTopics(settings: { teaching?: TeachingSettings } | undefined): number {
 	return settings?.teaching?.maxTopics ?? DEFAULT_MAX_TOPICS;

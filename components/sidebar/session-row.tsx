@@ -179,7 +179,7 @@ export function SessionRow({
 				)}
 				{/* Title and date row with dedicated icon slot and fixed-position date */}
 				<div className="flex h-5 items-center justify-between gap-1.5 min-w-0">
-					<span className={cn("truncate text-sm leading-snug text-foreground min-w-0", compact ? "font-ui" : "font-prose")}>
+					<span className={cn("truncate text-sm leading-snug min-w-0", chat.dormant ? "text-muted-foreground" : "text-foreground", compact ? "font-ui" : "font-prose")}>
 						{chat.title}
 					</span>
 					<div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5">
@@ -187,7 +187,9 @@ export function SessionRow({
 						{(chat.kind ?? "teach") === "practice" && (
 							<DumbbellIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label="Practice session" />
 						)}
-						{!compact && (
+						{chat.dormant ? (
+							<span data-testid="session-dormant" className="shrink-0 text-[10px] text-foreground/80">Da iniziare</span>
+						) : !compact && (
 							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
 								{timeAgo(chat.updatedAt)}
 							</span>

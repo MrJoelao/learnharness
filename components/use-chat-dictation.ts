@@ -6,7 +6,9 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import type { useOptionalInteractionLayers } from "./interaction-layers";
 
 /** Voice dictation, the Tab field cycle, and the composer ref that dictation hands focus back to. */
-export function useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText, textRef }: {
+export function useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef }: {
+	/** A dormant topic chat takes no dictation. */
+	dormant: boolean;
 	pluginOwnsDock: boolean;
 	pluginMicAvailable: boolean;
 	applyText: (text: string) => void;
@@ -34,8 +36,8 @@ export function useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
-		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
-		disabled: pluginOwnsDock && !pluginMicAvailable,
+		append: (t) => { if (!pluginOwnsDock && !dormant) applyText(joinDictation(textRef.current, t)); },
+		disabled: dormant || (pluginOwnsDock && !pluginMicAvailable),
 	});
 	const dictation: Dictation = { ...recording,
 		phase: recording.destinationId === "main" ? recording.phase : "idle",

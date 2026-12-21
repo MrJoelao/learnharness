@@ -42,6 +42,8 @@ export default async function ChatPage({
 			kind={chat.kind ?? "teach"}
 			isArchived={isArchived}
 			sourceDocuments={chat.sourceDocuments}
+			pendingStart={chat.pendingStart}
+			studyGroupId={chat.studyGroup?.groupId}
 			initialReferences={chat.references}
 			initialNotes={chat.notes ?? ""}
 			// Wave D: the record IS native agent history — the client view is

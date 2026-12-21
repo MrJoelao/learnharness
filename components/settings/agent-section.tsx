@@ -69,6 +69,9 @@ import {
 	PERSONAL_INSTRUCTIONS_MAX_BYTES,
 	utf8ByteLength,
 	MODEL_SLOTS,
+	DEFAULT_MAX_TOPICS,
+	MAX_MAX_TOPICS,
+	MIN_MAX_TOPICS,
 	SEARCH_ENGINES,
 	resolveSettings,
 	isFileAccessFolder,
@@ -78,6 +81,7 @@ import {
 	type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
+	type TeachingSettings,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -373,6 +377,8 @@ export function AgentSection({
 	models,
 	graph,
 	compaction,
+	teaching,
+	onTeachingChange,
 	onSectionChange,
 	isSettingsSaving,
 	onModelsChange,
@@ -389,6 +395,9 @@ export function AgentSection({
 	/** The `compaction` section — its own PUT (the threshold is engine
 	 *  behavior, not an agent-section key; owner round 14, Agent tab). */
 	compaction: CompactionSettings | undefined;
+	/** The `teaching` section, written whole through onTeachingChange. */
+	teaching?: TeachingSettings;
+	onTeachingChange?: (next: TeachingSettings) => boolean | Promise<boolean>;
 	/** Writes the composed WHOLE agent section (replace-PUT discipline). */
 	onSectionChange: (next: AgentSettings) => boolean | Promise<boolean>;
 	/** True while any Settings write is in flight; prompt Save/Delete decline then. */
@@ -1103,6 +1112,27 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+			</SettingsGroup>
+
+			<SettingsGroup label="Teaching" testid="group-teaching">
+				<SettingsRow label="Argomenti massimi quando divido una materia" testid="max-topics-row">
+					<CommitInput
+						type="number"
+						min={MIN_MAX_TOPICS}
+						max={MAX_MAX_TOPICS}
+						step={1}
+						value={String(teaching?.maxTopics ?? "")}
+						placeholder={String(DEFAULT_MAX_TOPICS)}
+						ariaLabel="Argomenti massimi quando divido una materia"
+						testid="input-max-topics"
+						onCommit={(v) => {
+							if (v === "") return onTeachingChange?.({ ...teaching, maxTopics: undefined }) ?? false;
+							const n = Number(v);
+							if (!Number.isFinite(n)) return false;
+							return onTeachingChange?.({ ...teaching, maxTopics: Math.min(MAX_MAX_TOPICS, Math.max(MIN_MAX_TOPICS, Math.round(n))) }) ?? false;
+						}}
+					/>
+				</SettingsRow>
 			</SettingsGroup>
 
 			<SettingsGroup label="Context" testid="group-context">

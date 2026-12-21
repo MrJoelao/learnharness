@@ -43,6 +43,7 @@ import {
 	resolveExpandByDefault,
 	resolveSettings,
 	type AgentSettings,
+	type TeachingSettings,
 	type AppearanceSettings,
 	type CompactionSettings,
 	type DisclosureKind,
@@ -311,7 +312,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const send = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime" | "sync",
+			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime" | "sync" | "teaching",
 			body: object,
 		): Promise<boolean> => {
 			const ticket = ++writeOrder.current.issued;
@@ -560,6 +561,8 @@ export function SettingsDialogBody({
 										models={record.models}
 										graph={record.graph}
 										compaction={record.compaction}
+										teaching={record.teaching}
+										onTeachingChange={(next: TeachingSettings) => write("teaching", next)}
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)
 										}

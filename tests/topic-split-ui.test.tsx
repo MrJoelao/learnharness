@@ -1,0 +1,154 @@
+/** Topic split, UI half: the dormant chat, its cards, the sibling view, the toast and the client's 404/409 handling. */
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+
+import assert from "node:assert/strict";
+import { describe, it, test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { splitToast } from "../components/chat-replaced.tsx";
+import { Chat } from "../components/chat.tsx";
+import { SessionModel } from "../components/session-core.ts";
+import { SessionRow } from "../components/sidebar.tsx";
+import { studyGroupLabel, studyGroupView, type StudyDirectory } from "../components/study-group.ts";
+import { countPreparedTopics, PrepareTopicCard, SplitTopicsCard, TopicSeedCard } from "../components/topic-cards.tsx";
+import { parseTeachingSettingsBody } from "../src/server/settings-body.ts";
+import type { ChatListItem, LhViewMessage, LhViewPart, PendingStart } from "../src/core/index.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+const item = (id: string, order: number | undefined, extra: Partial<StudyDirectory["items"][number]> = {}) =>
+	({ kind: "chat", id, title: `Titolo ${id}`, createdAt: `2026-01-0${id.at(-1)}`, folderId: "g", order, studyGroupId: "g", ...extra });
+const directory: StudyDirectory = { folders: [{ id: "g", name: "Analisi" }], items: [item("c1", 2), item("c2", 0), item("c3", 1), item("c4", 0, { studyGroupId: "other" })] };
+
+const assessment = { strands: [{ strand: "Limiti", assessment: "Conosce la definizione intuitiva." }] };
+const prepareInput = (topicId: string, title: string) => ({ topicId, title, goal: "Capire", material: [{ kind: "pages", sourceId: "mat", fromPage: 12, toPage: 40 }], assessment });
+const part = (type: string, state: string, input: unknown, output?: unknown) => ({ type, state, input, output }) as LhViewPart;
+
+describe("study group view", () => {
+	it("orders siblings by folder position and names the subject from the folder", () => {
+		const view = studyGroupView(directory, "c3", "g");
+		assert.deepEqual(view, { name: "Analisi", index: 2, total: 3, prevId: "c2", nextId: "c1" });
+		assert.equal(studyGroupLabel(view), "Analisi · Argomento 2 di 3");
+	});
+	it("puts a chat moved out of the folder after the others, and drops an unknown chat", () => {
+		const moved = { ...directory, items: [item("c1", 0, { folderId: null }), item("c2", 5)] };
+		assert.equal(studyGroupView(moved, "c1", "g")?.index, 2);
+		assert.equal(studyGroupView(moved, "nope", "g"), null);
+	});
+});
+
+describe("split toast", () => {
+	it("speaks in the plural with the subject and in the singular with the title", () => {
+		assert.equal(splitToast(directory, "c2"), "Ho creato 3 argomenti in «Analisi». Quelli non avviati non costano nulla.");
+		const one: StudyDirectory = { folders: [], items: [item("c1", 0, { studyGroupId: undefined })] };
+		assert.equal(splitToast(one, "c1"), "Ho preparato l'argomento «Titolo c1».");
+		assert.equal(splitToast(one, "gone"), null);
+	});
+});
+
+describe("topic cards", () => {
+	const ready = part("tool-prepare_topic", "output-available", prepareInput("t1", "Limiti"), { ok: true });
+	const refused = part("tool-prepare_topic", "output-available", prepareInput("t2", "Derivate"), { ok: false, error: "no" });
+
+	it("shows a prepared topic with its pages, and a refusal only as a quiet retry", () => {
+		const html = renderToStaticMarkup(<PrepareTopicCard part={ready} />);
+		assert.match(html, /Argomento pronto: Limiti/);
+		assert.match(html, /pp\. 12–40/);
+		const quiet = renderToStaticMarkup(<PrepareTopicCard part={refused} />);
+		assert.match(quiet, /Retrying/);
+		assert.doesNotMatch(quiet, /Argomento pronto/);
+		assert.equal(renderToStaticMarkup(<PrepareTopicCard part={part("tool-prepare_topic", "input-streaming", { topicId: "t" })} />), "");
+	});
+
+	it("counts distinct successful topics while the split runs, then reports it done", () => {
+		const messages = [{ id: "a", role: "assistant", parts: [ready, ready, refused] }] as LhViewMessage[];
+		assert.equal(countPreparedTopics(messages), 1);
+		assert.match(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "input-available", { subject: "A" })} prepared={5} />), /Creo 5 chat di argomento…/);
+		assert.match(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "output-available", {}, { ok: true })} prepared={5} />), /Argomenti creati/);
+		assert.doesNotMatch(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "output-available", {}, { ok: false, error: "x" })} prepared={5} />), /Argomenti creati/);
+	});
+
+	it("renders the seed marker's title and goal, and nothing for a malformed one", () => {
+		const html = renderToStaticMarkup(<TopicSeedCard data={{ topicTitle: "Limiti", goal: "Capire i limiti" }} />);
+		assert.match(html, /Argomento della lezione/);
+		assert.match(html, /Obiettivo: Capire i limiti/);
+		assert.equal(renderToStaticMarkup(<TopicSeedCard data={null} />), "");
+	});
+});
+
+it("a dormant session row reads Da iniziare in place of its date", () => {
+	const chat: ChatListItem = { id: "c1", title: "Limiti", kind: "teach", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", messageCount: 0, phase: "probe", pendingQuestion: false, pendingProblem: false, dormant: true, busy: false, compacting: false };
+	const html = renderToStaticMarkup(<SessionRow chat={chat} active={false} onOpen={() => {}} />);
+	assert.match(html, /Da iniziare/);
+	assert.doesNotMatch(html, /2026-01-02/);
+});
+
+it("the teaching settings section accepts 2..20 and keeps the other fields", () => {
+	assert.deepEqual(parseTeachingSettingsBody({ maxTopics: 5, lastStyleId: "a", hiddenBuiltinStyles: ["b"] }), { ok: true, settings: { maxTopics: 5, lastStyleId: "a", hiddenBuiltinStyles: ["b"] } });
+	for (const maxTopics of [1, 21, 2.5, "8"]) assert.equal(parseTeachingSettingsBody({ maxTopics }).ok, false);
+});
+
+describe("session model", () => {
+	it("reports a record that is gone", async () => {
+		let missing = 0;
+		const model = new SessionModel({ chatId: "c", initialMessages: [], onMissing: () => missing++, fetch: async () => Response.json({ error: "Not found" }, { status: 404 }) });
+		await assert.rejects(model.readRecord());
+		assert.equal(missing, 1);
+	});
+
+	it("does not retry a start the server says already happened", async () => {
+		let posts = 0;
+		const model = new SessionModel({ chatId: "c", initialMessages: [], fetch: async (url) => {
+			if (String(url) === "/api/chat") { posts++; return Response.json({ code: "already-started" }, { status: 409 }); }
+			if (String(url).endsWith("/stream")) return new Response("data: [DONE]\n\n");
+			return Response.json({ messages: [], turnInFlight: false });
+		} });
+		assert.equal(await model.send({ type: "start-lesson" }), false);
+		assert.equal(posts, 1);
+		assert.equal(model.getState().lessonAlreadyStarted, true);
+		assert.equal(model.getState().error, null);
+	});
+});
+
+test("a dormant chat cannot be typed in and only its button starts it", async () => {
+	const posts: unknown[] = [];
+	const pendingStart: PendingStart = { topicTitle: "Limiti", goal: "Capire i limiti", assessment };
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Limiti" initialMessages={[]} pendingStart={pendingStart} initialConfigured
+		sourceDocuments={[{ sourceId: "mat_1", name: "Limiti", path: "/x.md", origin: [{ kind: "pages", sourceId: "s", fromPage: 1, toPage: 3 }] }]} />, {
+		pathname: "/chat/one",
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/chat" && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)));
+				return Response.json({ code: "already-started" }, { status: 409 });
+			}
+			if (url === "/api/chats/one/stream") return new Response("data: [DONE]\n\n");
+			if (url === "/api/chats/one") return Response.json({ id: "one", messages: [], turnInFlight: false });
+			if (url === "/api/models") return Response.json({ providers: [], models: [] });
+			return Response.json({ threads: [], jobs: [], turnInFlight: false });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		const field = host.querySelector('[data-testid="composer"] [role="textbox"]')!;
+		assert.equal(field.getAttribute("contenteditable"), "false");
+		assert.equal(field.getAttribute("data-placeholder"), "Premi «Prepara la lezione» per iniziare");
+		assert.match(host.querySelector('[data-testid="topic-start"]')!.textContent, /pp\. 1–3/);
+		assert.equal(posts.length, 0, "opening a dormant chat asks for nothing");
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+		assert.deepEqual(posts, [{ chatId: "one", input: { type: "start-lesson" } }]);
+		assert.match(host.textContent, /La lezione è già stata avviata\./);
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
