@@ -130,6 +130,8 @@ Never suppress, disable or skip to get green. Fix the cause: the lint error, the
 
 # Code map
 
+Use `rg -l` to identify matching files and `rg -n` for targeted matches. Read the relevant line ranges. For TypeScript symbol moves or renames, prefer TypeScript's Find References when available. If `rg` is unavailable in your shell, use `npm run --silent rg -- ...`.
+
 Boundaries: [`docs/architecture.md`](docs/architecture.md). Setup and workflow: [`docs/development.md`](docs/development.md). Lint enforces the layers:
 
 - `components/` imports only the `@/src/core` barrel.
