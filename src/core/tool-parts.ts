@@ -32,6 +32,8 @@ import { Type, type Static, type TSchema } from "typebox";
 import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, widgetCheckInputObject, widgetCheckInputProblems, widgetInputSchema, type WidgetCheckToolInput, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
+import { prepareTopicInputSchema, splitIntoTopicsInputSchema } from "./contracts/topic-split.ts";
+import type { PreparedTopic } from "./topic-split.ts";
 import { readPluginQuestionSnapshot, type PluginQuestionSnapshot } from "./plugin-questions.ts";
 
 /** View metadata, not model arguments, owns plugin question role/position. */
@@ -155,4 +157,12 @@ export function parseQuestionInput(tool: string, input: unknown): QuizToolInput 
 /** probe_done parse — the core-owned schema the tool itself declares. */
 export function parseProbeDoneInput(input: unknown): ProbeDoneInput | undefined {
 	return boundaryParse<ProbeDoneInput>(probeDoneInputSchema, input);
+}
+/** prepare_topic parse, healed like the boundary (the record keeps RAW arguments). */
+export function parsePrepareTopicInput(input: unknown): PreparedTopic | undefined {
+	return boundaryParse<PreparedTopic>(prepareTopicInputSchema, healEncodedArguments(input, prepareTopicInputSchema));
+}
+
+export function parseSplitIntoTopicsInput(input: unknown): Static<typeof splitIntoTopicsInputSchema> | undefined {
+	return boundaryParse<Static<typeof splitIntoTopicsInputSchema>>(splitIntoTopicsInputSchema, input);
 }

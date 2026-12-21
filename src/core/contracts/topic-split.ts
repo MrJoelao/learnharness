@@ -12,6 +12,10 @@ import { probeAssessmentSchema } from "./probe.ts";
 export const PREPARE_TOPIC_TOOL = "prepare_topic";
 export const SPLIT_INTO_TOPICS_TOOL = "split_into_topics";
 
+/** The fixed result text of a successful split: the turn ends on it. */
+export const SPLIT_ACK_TEXT =
+	"Split recorded. The topic chats are created when this turn ends and this preparation session is closed. Do not add anything.";
+
 /** probe_done's assessment with output bounds: only prepare_topic uses it,
  *  so probe_done and its stored cards keep their unbounded shape. */
 export const boundedAssessmentSchema = Type.Object(

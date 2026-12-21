@@ -27,6 +27,7 @@ import {
 } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
+import { effectiveMaxTopics } from "../../core/settings.ts";
 import { graphToolsEnabled } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
 import { projectedContextTokens } from "../compaction.ts";
@@ -141,6 +142,7 @@ function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuild
 		messages: asAgentMessages(run.agentMessages),
 		references: record.references ?? [],
 		sourceDocuments: sourceDocuments(ctx),
+		maxTopics: effectiveMaxTopics(stores.settingsStore.readSettings() ?? undefined),
 		validateContext: (messages) => validateContext(ctx, run, messages),
 		contextUpdates: (messages) => contextUpdates(ctx, run, messages),
 		onUsage: (usage) => collectUsage(run, usage),
@@ -201,7 +203,8 @@ function teacherAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent
 
 function proberAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent {
 	const { chatId, effective, deps } = ctx;
-	return createProberAgent(
+	const documents = agentOpts.sourceDocuments ?? [];
+	const agent: TeachingAgent = createProberAgent(
 		{
 			chatId,
 			chatStore: stores.chatStore,
@@ -216,9 +219,20 @@ function proberAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent 
 			// knowledge graph through tools when the gate opens —
 			// graph master switch AND the agent.graphTools toggle.
 			...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+			// Topic split: only a session with documents has material to divide.
+			...(documents.length ? {
+				topicSplit: {
+					chatId,
+					chatStore: stores.chatStore,
+					sourceDocuments: documents,
+					// The live transcript: results of this turn are not saved yet.
+					liveMessages: () => agent.state.messages as LhMessage[],
+				},
+			} : {}),
 		},
 		agentOpts,
 	);
+	return agent;
 }
 
 /** Tests inject a factory: the agent is stateless per turn, so each

@@ -5,6 +5,7 @@ import { hasUnresolvedQuestion, hasProbeDone, type LhMessage } from "../../core/
 import type { ChatStore } from "../../core/ports.ts";
 import { buildProbeHandoffSteer, type SteerMessage } from "../../core/contracts.ts";
 import type { AnyAgentTool } from "../tool-execute.ts";
+import { committedSplit } from "../../core/topic-split.ts";
 
 /** What the probe_done tool closes over. */
 export interface ProbeDoneContext {
@@ -14,6 +15,8 @@ export interface ProbeDoneContext {
 	/** Queue the handoff steer (the wake pipeline — src/server/jobs.ts).
 	 *  Injected so this module never imports the server seam. */
 	deliver: (steer: SteerMessage) => void;
+	/** The running turn's messages: a split made earlier in the turn is not saved yet. */
+	liveMessages?: () => readonly LhMessage[];
 }
 
 /** Does the transcript already carry a concluded probe (any state)?
@@ -78,6 +81,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AnyAgentToo
 				}
 				if (probeConcluded(record.messages)) {
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
+				}
+				if (committedSplit([...record.messages, ...(ctx.liveMessages?.() ?? [])])) {
+					return { ok: false, error: "This session was split into topic chats; there is no probe to conclude." };
 				}
 				try {
 					ctx.deliver(buildProbeHandoffSteer(ctx.chatId));

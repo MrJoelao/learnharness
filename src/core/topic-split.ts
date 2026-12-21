@@ -9,21 +9,20 @@
 
 import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
-import { Type, type TSchema } from "typebox";
+import { Type } from "typebox";
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { ProbeAssessment } from "./contracts/probe.ts";
 import {
 	PREPARE_TOPIC_TOOL,
 	SPLIT_INTO_TOPICS_TOOL,
 	pendingStartSchema,
-	prepareTopicInputSchema,
 	splitCommitSchema,
 	studyGroupLinkSchema,
 	materialRangeSchema,
 } from "./contracts/topic-split.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { tailIgnoringNeutralMarkers } from "./native-messages/record-primitives.ts";
-import { parseAskInput } from "./tool-parts.ts";
+import { parseAskInput, parsePrepareTopicInput } from "./tool-parts.ts";
 
 export type MaterialRange =
 	| { kind: "pages"; sourceId: string; fromPage: number; toPage: number }
@@ -74,14 +73,6 @@ function okResults(messages: readonly LhMessage[], tool: string): Array<{ call: 
 	return out;
 }
 
-/** The pi boundary's parse step (Convert, Check, Clean) on stored raw arguments. */
-function boundaryParse<T>(schema: TSchema, input: unknown): T | undefined {
-	if (typeof input !== "object" || input === null) return undefined;
-	const converted = structuredClone(input);
-	Value.Convert(schema, converted);
-	return Value.Check(schema, converted) ? Value.Clean(schema, converted) as T : undefined;
-}
-
 /** The topic question: the last ANSWERED multiSelect ask_user_question whose
  *  option values ALL match TOPIC_OPTION_VALUE. Other multiSelects do not replace it. */
 export function topicQuestion(messages: readonly LhMessage[]): { offered: string[]; chosen: string[] } | null {
@@ -106,7 +97,7 @@ export function topicQuestion(messages: readonly LhMessage[]): { offered: string
 export function preparedTopics(messages: readonly LhMessage[]): Map<string, PreparedTopic> {
 	const topics = new Map<string, PreparedTopic>();
 	for (const { call } of okResults(messages, PREPARE_TOPIC_TOOL)) {
-		const topic = boundaryParse<PreparedTopic>(prepareTopicInputSchema, call.arguments);
+		const topic = parsePrepareTopicInput(call.arguments);
 		if (topic) topics.set(topic.topicId, topic);
 	}
 	return topics;
