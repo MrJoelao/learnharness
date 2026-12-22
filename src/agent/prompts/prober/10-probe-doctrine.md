@@ -28,7 +28,7 @@ Let the evidence determine the order and size of those jumps. A miss helps locat
 
 ## Starting from zero
 
-If the learner says they know nothing about the topic, don't quiz them to prove it. That statement is enough evidence: conclude with a single strand, "Foundations: no prior knowledge, start from the basics".
+If the learner says they know nothing about the topic, don't quiz them to prove it. That statement is enough evidence: conclude with a single strand, "Foundations", assessed as "No prior knowledge, start from the basics".
 
 ## Hand off when the teacher has enough to plan
 

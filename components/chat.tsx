@@ -786,7 +786,7 @@ export function Chat({
 				<ChatTopBar
 					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
 					planOpen={planOpen} setPlanOpen={setPlanOpen} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
-					initialReferences={initialReferences} studyGroup={studyGroup} isArchived={isArchived} notesEnabled={notesEnabled} actionContext={actionContext}
+					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} notesEnabled={notesEnabled} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
 				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}

@@ -53,7 +53,7 @@ type TopBarActions = React.ComponentProps<typeof PluginSessionTopBarActions>;
 
 export function ChatTopBar({
 	chatId, kind, surfaceTarget, controller, titleState, planTree, planOpen, setPlanOpen, coverageTick, phases,
-	sourceDocuments, initialReferences, studyGroup, isArchived, notesEnabled, actionContext, captureActionContext, refreshPluginActions,
+	sourceDocuments, initialReferences, studyGroup, dormant, isArchived, notesEnabled, actionContext, captureActionContext, refreshPluginActions,
 }: {
 	chatId: string;
 	kind: "teach" | "practice";
@@ -68,6 +68,8 @@ export function ChatTopBar({
 	sourceDocuments?: readonly SourceDocumentRef[];
 	initialReferences: SessionReference[];
 	studyGroup: StudyGroupView | null;
+	/** Nothing has run yet: no coverage and no phase to report. */
+	dormant: boolean;
 	isArchived: boolean;
 	notesEnabled: boolean;
 	actionContext: TopBarActions["readContext"];
@@ -179,7 +181,7 @@ export function ChatTopBar({
 				{/* Practice (owner, 2026-10-04): the coverage ring hides —
 			    practice never extracts, so an ever-filling ring with no
 			    run behind it would lie. */}
-				{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+				{kind !== "practice" && !dormant && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 				{/* Practice sessions: no phase arc — a quiet Practice tag
 				    instead of the phase chip. */}
 				{kind === "practice" ? (
@@ -194,7 +196,7 @@ export function ChatTopBar({
 						Practice
 					</span>
 				) : (
-					<PhaseChip phase={phases.at(-1) ?? "probe"} />
+					!dormant && <PhaseChip phase={phases.at(-1) ?? "probe"} />
 				)}
 				<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} disabled={isArchived} />
 				{notesEnabled && <NotesChip />}

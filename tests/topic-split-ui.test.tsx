@@ -156,6 +156,7 @@ test("a dormant chat cannot be typed in and only its button starts it", async ()
 		assert.equal(field.getAttribute("data-placeholder"), "Press “Prepare lesson” to start");
 		assert.match(host.querySelector('[data-testid="topic-start"]')!.textContent, /pp\. 1–3/);
 		assert.equal(posts.length, 0, "opening a dormant chat asks for nothing");
+		assert.equal(host.querySelector('[data-testid="phase-chip"]') === null, true, "no phase before the lesson starts");
 		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
 		assert.deepEqual(posts, [{ chatId: "one", input: { type: "start-lesson" } }]);
 		assert.match(host.textContent, /This lesson has already been started\./);
