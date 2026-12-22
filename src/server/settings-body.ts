@@ -15,6 +15,7 @@ import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ChatSettings } from "../core";
 import { isThemeId } from "../core/themes.ts";
+import type { ToolLayout } from "../core/tool-layout.ts";
 import type {
 	AgentSettings,
 	AppearanceSettings,
@@ -638,6 +639,21 @@ export function parsePluginSourcesSettingsBody(body: unknown): SettingsBodyResul
 	return { ok: true, settings: { repositories } };
 }
 
+/** sessionTools: { capsule: string[]; panel: string[]; hidden: string[] } */
+export function parseSessionToolsSettingsBody(body: unknown): SettingsBodyResult<ToolLayout> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: ToolLayout = { capsule: [], panel: [], hidden: [] };
+	for (const section of ["capsule", "panel", "hidden"] as const) {
+		const value = raw[section];
+		if (!Array.isArray(value) || !value.every((id): id is string => typeof id === "string" && id.length > 0)) {
+			return { ok: false, error: `${section} must be an array of tool ids` };
+		}
+		settings[section] = value;
+	}
+	return { ok: true, settings };
+}
+
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
@@ -655,6 +671,7 @@ export const SETTINGS_SECTIONS = {
 	pluginSources: parsePluginSourcesSettingsBody,
 	antigravity: parseAntigravitySettingsBody,
 	teaching: parseTeachingSettingsBody,
+	sessionTools: parseSessionToolsSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

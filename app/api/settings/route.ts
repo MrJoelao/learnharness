@@ -6,7 +6,8 @@
  *
  *   GET → 200 {settings} (the sanitized delta record — absent keys mean
  *         "factory default", never guessed server-side) or 200
- *         {settings: null} on first boot.
+ *         {settings: null} on first boot. `readable` is false when that null
+ *         (or the record) stands for a file that could not be read.
  *
  * Section writes go through PUT /api/settings/[section]; the chat defaults
  * also remain writable via the legacy /api/settings/defaults alias.
@@ -23,12 +24,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
 	const fileAccessError = fileAccessConfigurationError();
-	const { settings, dictationRoutingValid } = readSettingsSnapshot();
+	const { settings, dictationRoutingValid, readable } = readSettingsSnapshot();
 	// Runtime selection, not part of the saved record: only an explicit
 	// choice or an existing Deepgram key enables dictation. Reconfirmed
 	// by the recorder before it captures any audio.
 	const dictationEngine = dictationRoutingValid
 		? selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
 		: undefined;
-	return Response.json({ settings, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
+	return Response.json({ settings, readable, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }

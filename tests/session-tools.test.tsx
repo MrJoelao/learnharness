@@ -9,11 +9,12 @@ import { findSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
 import { RightPanelRegion } from "../components/right-panel.tsx";
+import { _resetSessionToolsLayoutForTest } from "../components/settings/session-tools-settings.ts";
 import { NATIVE_PLAN_IDENTITY } from "../components/session-plan-opening.ts";
 import { capsuleHidden, SessionTools, type SessionToolsProps } from "../components/session-tools.tsx";
 import type { ReferencesSync } from "../components/sources-panel.tsx";
 import { createPluginSessionActionContext } from "../src/core/plugin-view-context.ts";
-import type { PluginFrontendContext, PluginTopBarMountContext, PluginSurfaceTarget } from "../src/core/index.ts";
+import type { PluginFrontendContext, PluginTopBarMountContext, PluginSurfaceTarget, ToolLayout } from "../src/core/index.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 
 type Options = Partial<Pick<SessionToolsProps, "kind" | "phase" | "dormant" | "isArchived" | "planSteps">> & {
@@ -21,6 +22,9 @@ type Options = Partial<Pick<SessionToolsProps, "kind" | "phase" | "dormant" | "i
 	sync?: ReferencesSync;
 	coverage?: { coveredTokens: number; uncoveredTokens: number } | null;
 	graph?: boolean;
+	/** What GET /api/settings reports beside the graph switch; a promise holds every read. */
+	layout?: ToolLayout;
+	hold?: Promise<void>;
 };
 
 interface Log {
@@ -75,6 +79,7 @@ function activate(ctx: PluginFrontendContext, log: Log, state: { refuse: boolean
 async function setup(options: Options = {}, { plugin = "session-notes", keymap }: { plugin?: string; keymap?: Record<string, string> } = {}) {
 	const log: Log = { plan: [], mounts: 0, releases: 0, runs: [], focusAtRun: [], admitted: false };
 	const state = { refuse: false, popoverClosed: 0, title: "First title" };
+	_resetSessionToolsLayoutForTest();
 	let target: PluginSurfaceTarget | undefined;
 	let current: Options = { ...options };
 	const resized: (() => void)[] = [];
@@ -127,7 +132,10 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 		catalogFetch: async () => Response.json({ plugins: [pluginInfo(plugin)], directory: "/in-memory-plugins" }),
 		fetch: async input => {
 			const url = String(input);
-			if (url === "/api/settings") return Response.json({ settings: { graph: { enabled: current.graph ?? true, chunkTokens: 1000 } } });
+			if (url === "/api/settings") {
+				await current.hold;
+				return Response.json({ readable: true, settings: { graph: { enabled: current.graph ?? true, chunkTokens: 1000 }, ...(current.layout ? { sessionTools: current.layout } : {}) } });
+			}
 			if (url === "/api/chats/one") {
 				return current.coverage === null ? new Response(null, { status: 404 }) : Response.json({ coverage: {
 					coveredCount: 1, uncoveredCount: 1, totalMessages: 2, running: false, ...(current.coverage ?? { coveredTokens: 12, uncoveredTokens: 88 }),
@@ -551,5 +559,23 @@ test("retrying the saved sources keeps the focus inside the Sources panel", asyn
 		assert.equal(retries, 1);
 		assert.equal(f.find('[data-testid="references-retry"]'), null);
 		assert.equal(f.focused(), f.get('[data-testid="references-url-input"]'));
+	} finally { await f.fixture.close(); }
+});
+
+test("the capsule shows only All tools until the saved layout is read, and each opening reads it again", async () => {
+	let release!: () => void;
+	const f = await setup({ hold: new Promise<void>(resolve => { release = resolve; }), layout: { capsule: ["action:session-notes/draw", "core:plan"], panel: [], hidden: ["core:sources"] } });
+	try {
+		assert.deepEqual(f.capsule(), ["All tools"]);
+		await act(async () => { release(); });
+		await f.settle();
+		assert.deepEqual(f.capsule(), ["Draw", "Plan", "All tools"]);
+		await f.open();
+		assert.deepEqual(f.tiles(), ["action:session-notes/draw", "core:plan", "action:session-notes/open-notes", "action:session-notes/dialog", "action:session-notes/busy", "control"]);
+		await f.click(f.get('[aria-label="Close"]'));
+		await f.rerender({ layout: { capsule: ["core:sources"], panel: [], hidden: [] } });
+		assert.deepEqual(f.capsule(), ["Draw", "Plan", "All tools"], "nothing reads between openings");
+		await f.open();
+		assert.deepEqual(f.capsule(), ["Sources", "All tools"]);
 	} finally { await f.fixture.close(); }
 });

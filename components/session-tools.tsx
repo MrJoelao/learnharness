@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { BookOpenIcon, ChevronUpIcon, LayoutGridIcon, WaypointsIcon } from "lucide-react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
-import { arrangeTools, DEFAULT_TOOL_LAYOUT, kbdEventForAction, type Phase3, type PluginActionContext, type PluginSurfaceTarget, type SessionReference, type SourceDocumentRef } from "@/src/core";
+import { arrangeTools, kbdEventForAction, type Phase3, type PluginActionContext, type PluginSurfaceTarget, type SessionReference, type SourceDocumentRef } from "@/src/core";
 import { AnchoredPopover } from "./anchored-popover";
 import { CoverageRingDetail, useSessionCoverage } from "./extraction-coverage";
 import { useInteractionLayers } from "./interaction-layers";
@@ -14,6 +14,7 @@ import type { RegisteredTopBarItem } from "./plugin-manager";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { usePlugins } from "./plugins";
 import { NATIVE_PLAN_IDENTITY } from "./session-plan-opening";
+import { readSessionToolsLayout, useSessionToolsLayout } from "./settings/session-tools-settings";
 import { SourcesPanel, useSessionReferences, type ReferencesSync } from "./sources-panel";
 import { Hint } from "@/components/ui/hint";
 
@@ -117,6 +118,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const controller = useInteractionLayers();
 	const { snapshot } = usePlugins();
 	const shelf = useSessionReferences(chatId, initialReferences, { sync: referencesSync, disabled: isArchived });
+	const layout = useSessionToolsLayout();
 	const [open, setOpen] = useState(false);
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	const [direction, setDirection] = useState<"up" | "down">("up");
@@ -136,7 +138,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	}, [refreshRef]);
 
 	const close = useCallback(() => { setOpen(false); setSourcesOpen(false); }, []);
-	const openPanel = () => { setSourcesOpen(false); setDirection("up"); setOpen(true); };
+	const openPanel = () => { void readSessionToolsLayout(); setSourcesOpen(false); setDirection("up"); setOpen(true); };
 	const closePanel = () => { setOpen(false); allToolsRef.current?.focus(); };
 	const openSources = () => { shelf.setError(""); setOpen(false); setSourcesOpen(true); };
 	const closeSources = useCallback((reason: "escape" | "outside") => {
@@ -228,10 +230,11 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 		...actions.map(item => ({ id: `action:${item.key}`, name: item.action.name, kind: "action" as const, item })),
 		...controls.map(item => ({ id: `control:${item.key}`, name: item.label, kind: "control" as const, item })),
 	];
-	const arranged = arrangeTools(tools.map(tool => ({ id: tool.id, capsule: tool.kind !== "control" })), DEFAULT_TOOL_LAYOUT);
+	const arranged = arrangeTools(tools.map(tool => ({ id: tool.id, capsule: tool.kind !== "control" })), layout.desired);
 	const byId = new Map(tools.map(tool => [tool.id, tool]));
 	const placed = (ids: readonly string[]) => ids.flatMap(id => byId.get(id) ?? []);
-	const capsule = placed(arranged.capsule).slice(0, room);
+	// Until the saved layout is known, no icon: they would jump.
+	const capsule = layout.status === "loading" ? [] : placed(arranged.capsule).slice(0, room);
 	const hidden = capsuleHidden({ direction, isAtBottom, pinned: open || sourcesOpen });
 	const disabled = (tool: SessionTool) => tool.kind === "plan" ? !tool.steps : tool.kind === "sources" && isArchived;
 
