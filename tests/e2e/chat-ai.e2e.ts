@@ -161,4 +161,123 @@ describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, ()
 			assert.ok(text.indexOf("Listing the folder.") < text.indexOf("The listing is above."), "intro text must come before the follow-up reply");
 		});
 	});
+
+	describe("browser Back", () => {
+		const RECOVERED = "Recovered after the scripted error.";
+		const userMessages = (page: Page) => page.$$eval('main [data-testid="user-message"]', (els) => els.length);
+		const readChat = async (id: string): Promise<ChatRecord & { turnInFlight: boolean }> => (await fetch(`${ctx.baseUrl}/api/chats/${id}`)).json();
+		const idOf = (chatPath: string) => chatPath.replace("/chat/", "");
+		/** The seeded chat: it holds a conversation from the start. */
+		async function seededChat(): Promise<string> {
+			const { chats }: { chats: Array<{ id: string; title: string }> } = await (await fetch(`${ctx.baseUrl}/api/chats`)).json();
+			const seeded = chats.find((chat) => chat.title === "Learning about plants");
+			assert.ok(seeded, "the demo seed has no chat");
+			return seeded.id;
+		}
+		async function openRow(page: Page, id: string): Promise<void> {
+			const row = `[data-testid="session-row"][data-session-id="${id}"]`;
+			await page.waitForSelector(row, { timeout: UI_TIMEOUT });
+			await page.$eval(row, (el) => (el as HTMLElement).click());
+			await page.waitForFunction((p) => location.pathname === p, { timeout: UI_TIMEOUT }, `/chat/${id}`);
+			await page.waitForSelector('main [data-testid="user-message"]', { timeout: UI_TIMEOUT });
+		}
+		async function goBack(page: Page, id: string): Promise<void> {
+			await page.evaluate(() => history.back());
+			await page.waitForFunction((p) => location.pathname === p, { timeout: UI_TIMEOUT }, `/chat/${id}`);
+		}
+
+		it("two chats that were already filled keep their messages", async () => {
+			await withEvidence(ctx, "chat-ai: back to a filled chat", async (page) => {
+				const b = await seededChat();
+				const a = idOf(await startChat(page, "please recover this chat"));
+				await waitMainText(page, RECOVERED, FIRST_TURN_TIMEOUT);
+				await waitIdle(page, UI_TIMEOUT);
+				// A document load renders the page data with the messages in it.
+				await page.reload();
+				await waitMainText(page, RECOVERED, UI_TIMEOUT);
+				await settle(page);
+				await openRow(page, b);
+				await goBack(page, a);
+				await waitMainText(page, RECOVERED, UI_TIMEOUT);
+				assert.equal(await userMessages(page), 1);
+			});
+		});
+
+		it("a chat opened empty shows the messages that arrived since", async () => {
+			await withEvidence(ctx, "chat-ai: back to a chat filled after it opened", async (page) => {
+				const b = await seededChat();
+				const a = idOf(await startChat(page, "please recover the lesson"));
+				await waitMainText(page, RECOVERED, FIRST_TURN_TIMEOUT);
+				await waitIdle(page, UI_TIMEOUT);
+				await settle(page);
+				await openRow(page, b);
+				await goBack(page, a);
+				await waitMainText(page, RECOVERED, UI_TIMEOUT);
+				assert.equal(await userMessages(page), 1);
+			});
+		});
+
+		it("a reply still running on return keeps streaming into the chat", async () => {
+			await withEvidence(ctx, "chat-ai: back to a running reply", async (page) => {
+				const b = await seededChat();
+				const a = idOf(await startChat(page, "please stream the lesson"));
+				await waitMainText(page, "Velvet", FIRST_TURN_TIMEOUT);
+				await openRow(page, b);
+				await goBack(page, a);
+				assert.equal((await readChat(a)).turnInFlight, true, "the reply ended before the return");
+				await waitMainText(page, "please stream the lesson", UI_TIMEOUT);
+				await waitMainText(page, "Velvet", UI_TIMEOUT);
+				const early = (await mainText(page)).length;
+				await page.waitForFunction((n) => (document.querySelector("main")?.innerText.length ?? 0) > n, { timeout: UI_TIMEOUT }, early);
+				await waitIdle(page, FIRST_TURN_TIMEOUT);
+				assert.equal(await userMessages(page), 1);
+				assert.equal((await readChat(a)).messages.filter((m) => m.role === "user").length, 1);
+			});
+		});
+
+		it("sources added before leaving survive an edit made after Back", async () => {
+			await withEvidence(ctx, "chat-ai: back and edit the sources", async (page) => {
+				const b = await seededChat();
+				const a = idOf(await startChat(page, "please recover the sources"));
+				await waitMainText(page, RECOVERED, FIRST_TURN_TIMEOUT);
+				await waitIdle(page, UI_TIMEOUT);
+				const addSource = async (url: string) => {
+					await page.locator('[data-testid="sources-chip"]').click();
+					await page.locator('[data-testid="references-url-input"]').click();
+					await page.keyboard.type(url);
+					const [put] = await Promise.all([
+						page.waitForResponse((response) => response.url().endsWith(`/api/chats/${a}/references`), { timeout: UI_TIMEOUT }),
+						page.locator('[data-testid="references-add-url"]').click(),
+					]);
+					assert.equal(put.status(), 200);
+					await page.keyboard.press("Escape");
+				};
+				await addSource("https://x.example/");
+				await openRow(page, b);
+				await goBack(page, a);
+				await addSource("https://y.example/");
+				assert.deepEqual((await readChat(a)).references?.map((r) => r.value), ["https://x.example/", "https://y.example/"]);
+			});
+		});
+
+		it("a delivered ?prompt= is not sent a second time", async () => {
+			await withEvidence(ctx, "chat-ai: back to a delivered prompt", async (page) => {
+				const b = await seededChat();
+				const created = await fetch(`${ctx.baseUrl}/api/chats`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Prompt link" }) });
+				const { id: a }: { id: string } = await created.json();
+				const sends: string[] = [];
+				page.on("request", (request) => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/chat") sends.push(request.postData() ?? ""); });
+				await page.goto(`${ctx.baseUrl}/chat/${a}?prompt=${encodeURIComponent("please recover the prompt")}`);
+				await waitMainText(page, RECOVERED, FIRST_TURN_TIMEOUT);
+				await waitIdle(page, UI_TIMEOUT);
+				assert.equal(sends.length, 1);
+				await openRow(page, b);
+				await goBack(page, a);
+				await waitMainText(page, RECOVERED, UI_TIMEOUT);
+				await settle(page);
+				assert.equal(sends.length, 1, `the prompt was sent again: ${sends.join("\n")}`);
+				assert.equal((await readChat(a)).messages.filter((m) => m.role === "user").length, 1);
+			});
+		});
+	});
 });

@@ -58,10 +58,18 @@ export async function putReferences(chatId: string, references: SessionReference
 	return body.references;
 }
 
+/** Every edit rewrites the whole list, so edits wait until the saved list is known. */
+export type ReferencesSync =
+	| { status: "reading" }
+	| { status: "failed"; retry: () => void }
+	| { status: "ready"; references: SessionReference[] };
+
 export interface SourcesChipProps {
 	chatId: string;
 	sourceDocuments?: readonly SourceDocumentRef[];
 	initialReferences?: SessionReference[];
+	/** Omit when `initialReferences` is known to be the saved list. */
+	sync?: ReferencesSync;
 	disabled?: boolean;
 	testId?: string;
 	label?: string;
@@ -71,11 +79,14 @@ export function SourcesChip({
 	chatId,
 	sourceDocuments = [],
 	initialReferences = [],
+	sync = { status: "ready", references: initialReferences },
 	disabled = false,
 	testId = "sources-chip",
 	label = "Sources",
 }: SourcesChipProps) {
-	const [references, setReferences] = useState<SessionReference[]>(initialReferences ?? []);
+	const [saved, setSaved] = useState<SessionReference[]>();
+	const editable = sync.status === "ready";
+	const references = saved ?? (editable ? sync.references : initialReferences);
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState("");
 	const [urlDraft, setUrlDraft] = useState("");
@@ -87,7 +98,7 @@ export function SourcesChip({
 	const save = useCallback(
 		async (next: SessionReference[]) => {
 			try {
-				setReferences(await putReferences(chatId, next));
+				setSaved(await putReferences(chatId, next));
 				setError("");
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Could not save references");
@@ -137,7 +148,7 @@ export function SourcesChip({
 
 	const addUrl = () => {
 		const value = urlDraft.trim();
-		if (!value) return;
+		if (!value || !editable) return;
 		if (references.some((r) => r.kind === "url" && r.value === value)) {
 			setError("That URL is already on the shelf.");
 			return;
@@ -312,8 +323,9 @@ export function SourcesChip({
 															type="button"
 															data-testid={`references-remove-${reference.id}`}
 															aria-label={`Remove ${labelText}`}
+															disabled={!editable}
 															onClick={() => remove(reference.id)}
-															className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+															className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-30"
 														>
 															<XIcon className="size-3.5" aria-hidden="true" />
 														</button>
@@ -335,8 +347,9 @@ export function SourcesChip({
 								<button
 									type="button"
 									data-testid="references-add-file"
+									disabled={!editable}
 									onClick={() => pickerRef.current?.click()}
-									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
+									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
 								>
 									<PlusIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
 									<span>Add file…</span>
@@ -359,7 +372,7 @@ export function SourcesChip({
 									<button
 										type="button"
 										data-testid="references-add-url"
-										disabled={urlDraft.trim() === ""}
+										disabled={!editable || urlDraft.trim() === ""}
 										onClick={addUrl}
 										className="flex h-full shrink-0 cursor-pointer items-center rounded-r-md border-l border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
 									>
@@ -367,6 +380,19 @@ export function SourcesChip({
 									</button>
 								</div>
 							</div>
+							{sync.status === "failed" && (
+								<div data-testid="references-sync-failed" role="alert" className="flex items-center justify-between gap-2 text-xs leading-tight text-destructive">
+									<span>Couldn’t load the saved sources. Editing is off until they load.</span>
+									<button
+										type="button"
+										data-testid="references-retry"
+										onClick={sync.retry}
+										className="flex h-8 shrink-0 cursor-pointer items-center rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
+									>
+										Retry
+									</button>
+								</div>
+							)}
 							{error && (
 								<p data-testid="references-error" role="alert" className="text-xs leading-tight text-destructive">
 									{error}

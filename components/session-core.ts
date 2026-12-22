@@ -41,6 +41,7 @@ import {
 	type QuestionDraft,
 	type TurnUsage,
 	type SessionPricing,
+	type SessionReference,
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
@@ -64,12 +65,15 @@ export interface SessionRecordSnapshot {
 	turnInFlight?: boolean;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
+	title?: string;
+	references?: SessionReference[];
 }
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
-	/** "replay" replaces before a stream replay, so the live tail is not matched against the record. */
-	adoption?: "replace" | "append" | "replay" | "none";
+	/** "replay" replaces before a stream replay, so the live tail is not matched against the record.
+	 * "idle" replaces unless a turn runs here or on the server; it returns the record either way. */
+	adoption?: "replace" | "append" | "replay" | "idle" | "none";
 	signal?: AbortSignal;
 	/** Local React cancellation must be checked after the complete body read. */
 	isCurrent?: () => boolean;
@@ -515,11 +519,14 @@ export class SessionModel {
 		const record = JSON.parse(text) as SessionRecordSnapshot;
 		if (!Array.isArray(record.messages)) throw new Error("Could not sync the saved session.");
 		if (epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged || options.signal?.aborted || options.isCurrent?.() === false) return undefined;
-		const mode = options.adoption ?? "replace";
+		const busy = this.statusValue === "submitted" || this.statusValue === "streaming";
+		const mode = options.adoption === "idle"
+			? (busy || this.imagePostOwner || record.turnInFlight === true ? "none" : "replace")
+			: options.adoption ?? "replace";
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
 		if (mode !== "none" && this.imagePostOwner) return undefined;
-		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
+		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && busy) return undefined;
 		if (mode === "append") {
 			if (this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability) !== "full") return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);

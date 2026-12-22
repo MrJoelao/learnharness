@@ -19,12 +19,19 @@ export function useChatTitle({ chatId, title, controller, sessionFindScopeRef }:
 	const [renaming, setRenaming] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
+	const renames = useRef(0);
+	/** Call when a record read starts; the result adopts its title unless the learner renamed meanwhile. */
+	const beginTitleRead = useCallback(() => {
+		const started = renames.current;
+		return (next: string) => { if (renames.current === started) setTitleText(next); };
+	}, []);
 
 	const commitRename = useCallback(
 		async (next: string) => {
 			setRenaming(false);
 			const t = next.trim();
 			if (t === "" || t === titleText) return; // empty commit = discard
+			renames.current++;
 			try {
 				const res = await fetch(`/api/chats/${chatId}`, {
 					method: "PUT",
@@ -74,10 +81,12 @@ export function useChatTitle({ chatId, title, controller, sessionFindScopeRef }:
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
-			if (id === chatId) setTitleText((prev) => (title !== prev ? title : prev));
+			if (id !== chatId) return;
+			renames.current++;
+			setTitleText(title);
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
 	}, [chatId]);
-	return { titleText, renaming, setRenaming, titleDraft, setTitleDraft, titleInputRef, commitRename };
+	return { titleText, beginTitleRead, renaming, setRenaming, titleDraft, setTitleDraft, titleInputRef, commitRename };
 }

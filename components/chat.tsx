@@ -4,7 +4,7 @@ import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
-import { type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
+import { restoreSubmittedText, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { afterPathInputComposition } from "./path-input";
 import { ComposerModelDisplay } from "./model-picker";
@@ -73,7 +73,7 @@ import { useArchivedChat } from "./use-archived-chat";
 import { useChatTitle } from "./use-chat-title";
 import { useChatOverlays } from "./use-chat-overlays";
 import { useSubmissionRuntime, useSubmissionPreparers } from "./use-chat-submissions";
-import { useRecordSync } from "./use-chat-record-sync";
+import { useMountRead, useRecordSync } from "./use-chat-record-sync";
 import { useChatSideThread } from "./use-chat-side-thread";
 import { useChatRewind } from "./use-chat-rewind";
 import { useChatAbort } from "./use-chat-abort";
@@ -82,6 +82,7 @@ import { readChatDraft, writeChatDraft } from "./chat-draft";
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
+import type { ReferencesSync } from "./sources-panel";
 import { TopicStart } from "./topic-start";
 import { useStudyGroup } from "./study-group";
 import { ChatMessages, StepActionButtons, imagesOfParts, useTranscriptPluginActions } from "./chat-messages";
@@ -305,7 +306,7 @@ export function Chat({
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
 
 	const titleState = useChatTitle({ chatId, title, controller, sessionFindScopeRef });
-	const { titleText } = titleState;
+	const { titleText, beginTitleRead } = titleState;
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -317,21 +318,6 @@ export function Chat({
 		readingThinkingRef.current = "";
 		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
-	// Mount continuation: if the stored transcript ends with a fulfilled tool
-	// (a job result landed while no client was open), resume the lesson — the
-	// SDK's sendAutomaticallyWhen only fires inside addToolOutput, so reloads
-	// need this nudge. Once per mount; the turn that follows ends in text (or
-	// a pending question), so no loop. NEVER while a turn is already running
-	// server-side — that would double-run the teacher (the server would 409
-	// it; the poll below resumes instead).
-	const mountContinuation = useRef(false);
-	useEffect(() => {
-		if (mountContinuation.current) return;
-		mountContinuation.current = true;
-		if (!turnInFlight) continueIfOwed(initialMessages);
-		// mount-only by design (turnInFlight read at initial value)
-	}, []);
-
 	const pendingPlugin = pendingPluginQuestionOf(canonicalMessages);
 	const unreadablePlugin = pluginQuestionCallsOf(canonicalMessages).find(call => call.status === "unreadable");
 	const pluginOwnsDock = !!pendingPlugin || !!unreadablePlugin;
@@ -387,6 +373,14 @@ export function Chat({
 		setTurnInFlight(true);
 		void resumeStream();
 	}, [resumeStream]);
+
+	// Mount continuation: if the stored transcript ends with a fulfilled tool
+	// (a job result landed while no client was open), this read resumes the
+	// lesson, unless a turn already runs server-side.
+	const { mountRead, retryMountRead } = useMountRead({
+		seed: initialMessages, initiallyInFlight: initiallyInFlight ?? false, attached: localStream || turnInFlight,
+		readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead,
+	});
 
 	// The practice dock's send (ONE lane, owner 2026-10-05): POSTs the
 	// thinking against the ACTIVE problem — whether it claims an answer is
@@ -541,7 +535,9 @@ export function Chat({
 
 	const sentInitial = useRef(false);
 	useEffect(() => {
-		if (sentInitial.current || !surfaceTarget) return;
+		if (sentInitial.current || !surfaceTarget || mountRead.status === "reading") return;
+		const record = mountRead.status === "ready" ? mountRead.record : undefined;
+		const savedMessages = record?.messages ?? initialMessages;
 		return scheduleOpeningSubmission(
 			() => !sentInitial.current && submissionMounted.current && submissionLive.current.surfaceTarget === surfaceTarget && !!findSurfaceBoundary(surfaceTarget),
 			() => {
@@ -550,25 +546,31 @@ export function Chat({
 				const imageDraft = entry?.imageDraft;
 				const missingImages = !imageDraft && !!entry?.imageCount;
 				const prompt = entry && (imageDraft || missingImages) ? entry.text : initialPrompt || entry?.text || "";
-				if (!initialPromptOwed(initialMessages, prompt, missingImages || !!imageDraft?.images.length)) {
-					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
+				if (!initialPromptOwed(savedMessages, prompt, missingImages || !!imageDraft?.images.length)) {
+					if (savedMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
 				openingDraftRef.current = prompt;
-				applyText(prompt);
+				// Explicit resend only once attempted, or while a turn runs or the record is unknown.
+				const sends = !!record && !missingImages && !entry?.attempted && !record.turnInFlight && !busyRef.current;
+				// Keep what the learner typed while the record was being read.
+				if (composerEditRevision.current === 0) applyText(prompt);
+				else if (!sends) applyText(restoreSubmittedText(prompt, textRef.current));
 				if (imageDraft) setComposerImageDraft(imageDraft);
 				if (missingImages) {
 					setOpeningError(OPENING_IMAGES_LOST);
 					return; // A document fallback must not send an incomplete draft.
 				}
-				if (entry?.attempted || initiallyInFlight) return; // Explicit resend only.
+				// Without a record only the handover proves the message was never accepted.
+				if (!record && entry) setOpeningError(OPENING_PROMPT_FAILURE);
+				if (!sends) return;
 				// Automatic opening sends only the source snapshot. It must not
 				// pick up the learner's subsequent edits on the destination page.
 				const openingImages = imageDraft && composerClipboard.captureFrom(imageDraft);
 				deliverOpeningPrompt(prompt, { imageDraft, captureImages: openingImages ? () => openingImages : undefined });
 			},
 		);
-	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, composerClipboard, submissionLive, submissionMounted]);
+	}, [chatId, initialPrompt, initialMessages, mountRead, surfaceTarget, deliverOpeningPrompt, applyText, composerClipboard, submissionLive, submissionMounted]);
 
 	useEffect(() => {
 		if (!hasConfirmedConversation) return;
@@ -788,6 +790,9 @@ export function Chat({
 		}
 		void prepareText(undefined, undefined, undefined, composerClipboard.capture);
 	};
+	const referencesSync = useMemo<ReferencesSync>(() => mountRead.status === "ready"
+		? { status: "ready", references: mountRead.record.references ?? [] }
+		: mountRead.status === "failed" ? { status: "failed", retry: () => void retryMountRead() } : mountRead, [mountRead, retryMountRead]);
 	const transcriptPluginActions = useTranscriptPluginActions(chatId, surfaceTarget);
 	const transcriptTail = chatTranscriptTail({
 		start: dormant ? (
@@ -796,7 +801,7 @@ export function Chat({
 				starting={busy} disabled={busy || compacting || isArchived}
 				onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
 			/>
-		) : messages.length === 0 && !busy ? (
+		) : messages.length === 0 && !busy && mountRead.status !== "reading" ? (
 			<ConversationEmptyState
 				title="New session"
 				icon={<span className="font-medium text-xs text-foreground">{kind === "practice" ? "Practice" : "Teach"}</span>}
@@ -865,7 +870,7 @@ export function Chat({
 				<ChatTopBar
 					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
 					planOpen={planOpen} openPlan={openPlan} closePlan={closePlan} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
-					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
+					initialReferences={initialReferences} referencesSync={referencesSync} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
 				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}

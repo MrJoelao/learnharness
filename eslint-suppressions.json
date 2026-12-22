@@ -1,7 +1,7 @@
 {
   "components/chat.tsx": {
     "react-hooks/exhaustive-deps": {
-      "count": 5
+      "count": 4
     }
   },
   "components/lh-mark.tsx": {

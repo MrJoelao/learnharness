@@ -1,9 +1,69 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import type { DispatchJobStatus, TurnUsage, SessionPricing } from "@/src/core";
+import type { DispatchJobStatus, LhMessage, TurnUsage, SessionPricing } from "@/src/core";
 import type { useChatSession } from "@/components/session";
+import type { SessionRecordSnapshot } from "@/components/session-core";
 
 type Session = ReturnType<typeof useChatSession>;
+
+export type MountRead =
+	| { status: "reading" }
+	| { status: "failed" }
+	| { status: "ready"; record: SessionRecordSnapshot };
+
+/**
+ * Read the record once per mount. The browser's Back restores the page data of
+ * the first visit, however old, so the seed proves nothing about messages,
+ * title, sources or a running turn. Every automatic send waits for this read,
+ * and a failed read sends nothing.
+ */
+export function useMountRead({ seed, initiallyInFlight, attached, readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead }: {
+	seed: readonly LhMessage[];
+	/** The session hook is already replaying a running turn onto the seed. */
+	initiallyInFlight: boolean;
+	/** A turn is running in this view, or it is attached to one. */
+	attached: boolean;
+	readRecord: Session["readRecord"];
+	continueIfOwed: Session["continueIfOwed"];
+	attachToRunningTurn: () => void;
+	beginTitleRead: () => (title: string) => void;
+}) {
+	const [mountRead, setMountRead] = useState<MountRead>({ status: "reading" });
+	const latest = useRef({ seed, initiallyInFlight, attached });
+	latest.current = { seed, initiallyInFlight, attached };
+	const current = useRef<AbortController | null>(null);
+	const read = useCallback(async () => {
+		current.current?.abort();
+		const request = new AbortController();
+		current.current = request;
+		setMountRead({ status: "reading" });
+		const adoptTitle = beginTitleRead();
+		try {
+			let record: SessionRecordSnapshot | undefined;
+			// No record means a local action overtook this read: read again.
+			while (!record) {
+				record = await readRecord({ adoption: "idle", signal: request.signal });
+				if (request.signal.aborted) return;
+			}
+			if (record.title !== undefined) adoptTitle(record.title);
+			if (record.turnInFlight === true) {
+				// Mid-turn the record holds only the history and the turn's input. A
+				// message the seed lacks means the replay started on an old base.
+				const { seed, initiallyInFlight, attached } = latest.current;
+				const known = new Set(seed.map((message) => message.id));
+				if (!attached || (initiallyInFlight && record.messages.some((message) => !known.has(message.id)))) attachToRunningTurn();
+			} else continueIfOwed(record.messages);
+			setMountRead({ status: "ready", record });
+		} catch {
+			if (!request.signal.aborted) setMountRead({ status: "failed" });
+		}
+	}, [readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead]);
+	useEffect(() => {
+		void read();
+		return () => current.current?.abort();
+	}, [read]);
+	return { mountRead, retryMountRead: read };
+}
 
 /** Record adoption, turn-liveness reactions, usage stats and the jobs feed: everything that keeps the view in step with the server record. */
 export function useRecordSync({
