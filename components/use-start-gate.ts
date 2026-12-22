@@ -5,9 +5,13 @@ import { flushSync } from "react-dom";
 import { openModelPicker, selectedModelUnavailable, type useModelSetup } from "./setup-cta";
 import type { useTeachingStyles } from "./teaching-style-picker";
 
+const START_READ_DEADLINE_MS = 5000;
+
 /** What Home and New session check before creating a session. A start waits
  *  for the model catalog (and, when teaching, the styles) to be read, then
  *  takes the values of that moment: an unchanged retry must be the same start.
+ *  The wait ends after START_READ_DEADLINE_MS even if a read has not answered:
+ *  the start takes what is known by then, and the server's gate decides.
  *  Null means nothing may be created. `release` unlocks the composer. */
 export function useStartGate(
 	setup: ReturnType<typeof useModelSetup>,
@@ -26,7 +30,12 @@ export function useStartGate(
 			flushSync(release);
 			if (from instanceof HTMLElement && document.activeElement === document.body) from.focus();
 		};
-		await Promise.all([whenCatalogRead(), teach ? whenRead() : undefined]);
+		let deadline: ReturnType<typeof setTimeout> | undefined;
+		await Promise.race([
+			Promise.all([whenCatalogRead(), teach ? whenRead() : undefined]),
+			new Promise<void>((resolve) => { deadline = setTimeout(resolve, START_READ_DEADLINE_MS); }),
+		]);
+		clearTimeout(deadline);
 		if (signal.aborted) return null;
 		const now = latest.current;
 		// Unconfigured or keyless: the send intercepts into the setup flow and

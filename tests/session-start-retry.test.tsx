@@ -2,7 +2,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { it, mock } from "node:test";
 import { Home } from "../components/home.tsx";
 import { NewSession } from "../components/new-session.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
@@ -90,7 +90,7 @@ const submit = async () => {
 
 type Surface = "home" | "new teach" | "new practice";
 
-async function withSurface(surface: Surface, s: ReturnType<typeof server>, run: (storage: { refuse: boolean }) => Promise<void>, strictMode = false) {
+async function withSurface(surface: Surface, s: ReturnType<typeof server>, run: (storage: { refuse: boolean }, unmount: () => Promise<void>) => Promise<void>, strictMode = false) {
 	const storage = { refuse: false };
 	const data = new Map<string, string>();
 	const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
@@ -104,7 +104,7 @@ async function withSurface(surface: Surface, s: ReturnType<typeof server>, run: 
 	const fixture = await mountPluginChrome({ activate() {} }, element, { pathname: surface === "home" ? "/" : "/chat/new", fetch: s.f, strictMode });
 	try {
 		await settle();
-		await run(storage);
+		await run(storage, () => fixture.render(null));
 	} finally {
 		// The model catalog is module state: drop it so the next test starts unread.
 		s.state.hangModels = true;
@@ -246,6 +246,53 @@ for (const surface of ["home", "new teach"] as const) {
 			await act(async () => { document.activeElement!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); await tick(); });
 			assert.equal(q('[data-testid="model-menu"]'), null);
 			assert.equal(document.activeElement, field);
+		});
+	});
+}
+
+/** Submits with mocked timers, so the start deadline passes only when ticked. */
+async function withStartDeadline(run: (tick: (ms: number) => Promise<void>) => Promise<void>) {
+	mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		await act(async () => { form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		await run((ms) => act(async () => { mock.timers.tick(ms); }));
+	} finally {
+		mock.timers.reset();
+	}
+}
+
+for (const surface of ["home", "new teach"] as const) {
+	for (const [name, hold, body] of [
+		["catalog", ["models"], { title: "orbits", styleId: "guided-lesson" }],
+		["styles", ["styles", "settings"], { title: "orbits" }],
+	] as const) {
+		it(`${surface}: a ${name} read that never answers starts the session after the deadline, not before`, async () => {
+			const s = server({ hold: [...hold] });
+			await withSurface(surface, s, async () => {
+				await typeTopic("orbits");
+				await withStartDeadline(async (pass) => {
+					await pass(4999);
+					assert.equal(s.creations.length, 0);
+					assert.equal(starting(), true);
+					await pass(1);
+					assert.deepEqual(s.creations, [body]);
+					assert.equal(q('[data-testid="setup-dialog"]'), null);
+					assert.equal(q('[data-testid="model-menu"]'), null);
+				});
+			});
+		});
+	}
+
+	it(`${surface}: a start aborted during the wait creates nothing when the deadline passes`, async () => {
+		const s = server({ hold: ["models"] });
+		await withSurface(surface, s, async (_storage, unmount) => {
+			await typeTopic("orbits");
+			await withStartDeadline(async (pass) => {
+				await pass(1000);
+				await unmount();
+				await pass(4000);
+				assert.equal(s.creations.length, 0);
+			});
 		});
 	});
 }
