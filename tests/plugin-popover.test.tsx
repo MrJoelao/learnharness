@@ -85,7 +85,9 @@ it("freeform initial focus, plain keys and unrelated pointer/escape semantics ar
 		assert.equal(f.event(input, "keydown", { key: "ArrowDown" }).defaultPrevented, false);
 		assert.equal(f.event(input, "keydown", { key: "Tab" }).defaultPrevented, true);
 	});
-	assert.equal(document.activeElement, input); assert.equal(closed, 0);
+	assert.equal(document.activeElement, action, "Tab wraps inside the popover");
+	assert.equal(closed, 0);
+	await act(async () => { input.focus(); });
 	await act(async () => { f.event(input, "keydown", { key: "Escape" }); });
 	assert.equal(f.popup(), null); assert.equal(closed, 1); assert.equal(document.activeElement, f.anchor);
 	await act(async () => { open(); });

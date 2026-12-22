@@ -1111,6 +1111,13 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	}
 }
 
+/* The session tools panel drops out of the capsule. */
+@keyframes session-tools-drop {
+	from {
+		translate: 0 -14px;
+	}
+}
+
 /* Settings dialog pop (settings-app wave, 2026-09-20): a short fade +
    2% settle-scale — understated by design, the app's motion taste
    (200ms sidebar, 150ms here); honors reduced-motion by appearing. */

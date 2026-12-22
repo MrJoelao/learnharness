@@ -174,6 +174,16 @@ export function PluginSessionTopBarActions({ readContext, captureContext, refres
 const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const LOCAL_CONTROL_KEYS = /^(?:[0-9 ]|Arrow(?:Up|Down|Left|Right)|Home|End)$/;
 
+/** A custom control reads the context only while its page is still the current one. */
+export function topBarReader(page: SurfaceBoundary, context: TopBarContext | undefined, captureContext?: () => PluginActionContext | undefined) {
+	return (): TopBarContext | undefined => {
+		if (findCurrentSurfaceBoundary(page.frame.ownerDocument) !== page) return;
+		const value = captureContext ? captureContext() : context;
+		if (value?.placement !== "top-bar" || (value.surface === "session" && value.surfaceTarget !== page.target)) return;
+		return { ...value }; // Detach the outer context and force any lazy session snapshot now.
+	};
+}
+
 export function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
 	const container = useRef<HTMLDivElement>(null);
 	const latest = useRef(readContext);
@@ -220,12 +230,6 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	const actions = placedPluginActions(snapshot.plugins, context);
 	const page = findSurfaceBoundary(context.surface === "session" ? context.surfaceTarget : surfaceTarget);
 	const items = page ? placedPluginTopBarItems(snapshot.plugins, context) : [];
-	const readContext = () => {
-		if (!page || findCurrentSurfaceBoundary(page.frame.ownerDocument) !== page) return;
-		const value = captureContext ? captureContext() : context;
-		if (value?.placement !== "top-bar" || (value.surface === "session" && value.surfaceTarget !== page.target)) return;
-		return { ...value }; // Detach the outer context and force any lazy session snapshot now.
-	};
 	const root = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -309,7 +313,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		</div>
 		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
 			iconOnly={item.iconOnlyInTopBar} className={topButtonClass(item)} />)}
-		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
+		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={topBarReader(page, context, captureContext)} />)}
 		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" aria-label="More plugin actions"
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
 			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
@@ -324,7 +328,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 					onAdmit={leaveMenu} className={OVERFLOW_ACTION} />)}
 			</div>}
 			{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
-				<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
+				<span>{item.label}</span><TopBarMount item={item} page={page!} readContext={topBarReader(page!, context, captureContext)} />
 			</div>)}
 		</AnchoredPopover>}
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"

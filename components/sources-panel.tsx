@@ -7,6 +7,7 @@ import { pathsForFiles } from "@/components/attach-files-button";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
 import { Hint } from "@/components/ui/hint";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { usePopupTabLoop } from "@/components/use-popup-tab-loop";
 import { filePathLabel, randomHex, type SessionReference, type SourceDocumentRef } from "@/src/core";
 
 /**
@@ -123,25 +124,28 @@ export function SourcesPanel({
 	sourceDocuments = [],
 }: {
 	anchorRef: RefObject<HTMLElement | null>;
-	onClose: () => void;
+	onClose: (reason: "escape" | "outside") => void;
 	shelf: ReturnType<typeof useSessionReferences>;
 	sourceDocuments?: readonly SourceDocumentRef[];
 }) {
 	const { references, editable, retry, error, setError, urlDraft, setUrlDraft, add, remove } = shelf;
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const totalCount = sourceDocuments.length + references.length;
+	const contentRef = useRef<HTMLDivElement>(null);
+	// Capture, not MenuShell's onTab: that one skips text fields, and focus starts in the URL field.
+	usePopupTabLoop(contentRef, "capture");
 
 	useEffect(() => {
 		const onPointerDown = (e: PointerEvent) => {
 			const target = e.target as Node;
 			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
 			if (anchorRef.current?.contains(target)) return;
-			onClose();
+			onClose("outside");
 		};
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
 				e.stopPropagation();
-				onClose();
+				onClose("escape");
 			}
 		};
 		document.addEventListener("pointerdown", onPointerDown);
@@ -201,7 +205,7 @@ export function SourcesPanel({
 				menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-lg"
 			>
 				{/* Dual testid container so legacy references-panel assertions resolve */}
-				<div data-testid="references-panel" className="flex min-h-[264px] flex-1 min-w-0 flex-col overflow-hidden">
+				<div ref={contentRef} data-testid="references-panel" className="flex min-h-[264px] flex-1 min-w-0 flex-col overflow-hidden">
 					{/* Scrollable Content Area */}
 					<div className="flex flex-1 min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-4">
 						{/* Total Empty State (when 0 sources and 0 references) */}

@@ -44,7 +44,8 @@ export type KeyAction =
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "toggle-tools";
 
 /** Where Settings and the cheat sheet group an action. The dispatcher and
  *  mounted surfaces enforce each action's runtime scope. */
@@ -61,6 +62,8 @@ export interface KeyActionDef {
 	 *  question dock's row machine); never dispatched from the registry,
 	 *  so they can't leak to pages where the surface isn't mounted. */
 	displayOnly?: boolean;
+	/** The shipped binding gives way to any saved assignment of the same keys. */
+	yieldsDefault?: boolean;
 }
 
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
@@ -81,6 +84,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-archive", label: "Toggle archive view", scope: "global", binding: "mod+shift+a" },
 	{ id: "toggle-activities", label: "Toggle activities", scope: "global", binding: "mod+shift+h" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
+	{ id: "toggle-tools", label: "Session tools", scope: "chat", binding: "mod+.", yieldsDefault: true },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
@@ -157,13 +161,20 @@ export function saveOverrides(overrides: KeymapOverrides): void {
 	window.dispatchEvent?.(new window.Event(KEYMAP_CHANGED_EVENT));
 }
 
+/** The binding one registry action answers to under these saved overrides. */
+export function coreBinding(def: KeyActionDef, overrides: KeymapOverrides = loadOverrides()): string {
+	const saved = overrides[def.id];
+	if (saved !== undefined) return saved;
+	return def.yieldsDefault && Object.values(overrides).includes(def.binding) ? "" : def.binding;
+}
+
 /** The live key map: defaults with user overrides applied. */
 export function effectiveKeymap(): Map<string, KeyAction> {
 	const overrides = loadOverrides();
 	const map = new Map<string, KeyAction>();
 	for (const def of KEYBOARD_ACTIONS) {
 		if (def.displayOnly) continue; // surface-owned, never dispatched
-		const binding = overrides[def.id] ?? def.binding;
+		const binding = coreBinding(def, overrides);
 		if (typeof binding === "string" && binding) map.set(binding, def.id);
 	}
 	return map;
@@ -176,10 +187,8 @@ export function actionForBinding(binding: string): KeyAction | undefined {
 
 /** The effective (override-aware) binding for one action — display use. */
 export function bindingForAction(id: KeyAction): string {
-	const overrides = loadOverrides();
 	const def = KEYBOARD_ACTIONS.find((a) => a.id === id);
-	if (!def) return "";
-	return overrides[id] ?? def.binding;
+	return def ? coreBinding(def) : "";
 }
 
 /**

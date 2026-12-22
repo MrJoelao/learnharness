@@ -436,7 +436,7 @@ export function createPluginUiStore() {
 					let close: () => CloseOutcome = () => "closed";
 					return mount(doc.body, props, options, (props, runtime) => <AnchoredPopover anchorRef={anchorRef}
 						owner={owner} opener={opener} title={props.title} preferredSide={props.preferredSide} align={props.align}
-						onClose={close} onExpire={runtime.dispose} followAnchor returnFocus testid="plugin-popover"
+						onClose={close} onExpire={runtime.dispose} followAnchor returnFocus tabLoop="bubble" testid="plugin-popover"
 						className="w-max rounded-xl border bg-popover p-3 text-sm text-popover-foreground shadow-xl">
 						<PluginContent content={props.content} runtime={runtime} />
 					</AnchoredPopover>, originSignal, false, validatePopover, [], (runtime, current) => {

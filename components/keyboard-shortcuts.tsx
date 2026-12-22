@@ -212,6 +212,7 @@ export function KeyboardShortcuts() {
 					break;
 				}
 				case "toggle-why":
+				case "toggle-tools":
 					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
