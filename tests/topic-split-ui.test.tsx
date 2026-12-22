@@ -9,6 +9,7 @@ import { ChatReplaced, splitToast } from "../components/chat-replaced.tsx";
 import { Chat } from "../components/chat.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { SessionRow } from "../components/sidebar.tsx";
+import { TopicStart } from "../components/topic-start.tsx";
 import { studyGroupLabel, studyGroupView, type StudyDirectory } from "../components/study-group.ts";
 import { countPreparedTopics, PrepareTopicCard, SplitTopicsCard, TopicSeedCard } from "../components/topic-cards.tsx";
 import { parseTeachingSettingsBody } from "../src/server/settings-body.ts";
@@ -73,6 +74,17 @@ describe("topic cards", () => {
 		assert.match(html, /Goal: Capire i limiti/);
 		assert.equal(renderToStaticMarkup(<TopicSeedCard data={null} />), "");
 	});
+});
+
+describe("dormant sources", () => {
+	const origin = [{ kind: "pages" as const, sourceId: "s", fromPage: 14, toPage: 31 }];
+	const shown = (extra: { originNames?: string[] }) => renderToStaticMarkup(<TopicStart pendingStart={{ topicTitle: "Limiti", goal: "G", assessment }}
+		sourceDocuments={[{ sourceId: "m", name: "Limiti", path: "/x.md", origin, ...extra }]} starting={false} disabled={false} onStart={() => {}} />)
+		.match(/<li[^>]*>(.*?)<\/li>/)![1]!.replace(/<svg.*?<\/svg>|<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+	it("names the one origin document with its pages", () => assert.equal(shown({ originNames: ["calculus-notes.pdf"] }), "calculus-notes.pdf · pp. 14–31"));
+	it("counts the other documents", () => assert.equal(shown({ originNames: ["calculus-notes.pdf", "b.pdf"] }), "calculus-notes.pdf + 1 more"));
+	it("keeps the saved name on a chat made before the field", () => assert.equal(shown({}), "Limiti · pp. 14–31"));
 });
 
 it("a dormant session row reads Not started in place of its date", () => {
@@ -156,6 +168,7 @@ test("a dormant chat cannot be typed in and only its button starts it", async ()
 		assert.equal(field.getAttribute("data-placeholder"), "Press “Prepare lesson” to start");
 		assert.match(host.querySelector('[data-testid="topic-start"]')!.textContent, /pp\. 1–3/);
 		assert.equal(posts.length, 0, "opening a dormant chat asks for nothing");
+		assert.equal(host.querySelector('[data-testid="stats-summary"]') === null, true, "no empty counter before the lesson");
 		assert.deepEqual([...host.querySelectorAll("h1")].map(h1 => h1.textContent), ["Limiti"], "one title");
 		assert.equal(host.querySelector('[data-testid="topic-start"]')!.getAttribute("aria-labelledby"), host.querySelector("h1")!.id);
 		await mounted.click(host.querySelector<HTMLElement>('[data-testid="session-tools-all"]')!);
@@ -182,7 +195,7 @@ function fakeEvents() {
 }
 
 /** Mount with the globals the chat page needs, over an in-memory server. */
-async function mountWithEvents(children: React.ReactNode, { url, record, events, onRefresh, replaced, posts, stream }: { posts?: string[]; stream?: () => Response; url: string; record: () => Response; events: ReturnType<typeof fakeEvents>; onRefresh?: () => void; replaced?: string[] }) {
+async function mountWithEvents(children: React.ReactNode, { url, record, events, onRefresh, replaced, posts, stream, directoryItems = () => directory.items }: { directoryItems?: () => StudyDirectory["items"]; posts?: string[]; stream?: () => Response; url: string; record: () => Response; events: ReturnType<typeof fakeEvents>; onRefresh?: () => void; replaced?: string[] }) {
 	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	const location = new URL(url);
@@ -209,7 +222,7 @@ async function mountWithEvents(children: React.ReactNode, { url, record, events,
 			if (path === "/api/chats/c2/stream") return stream?.() ?? new Response("data: [DONE]\n\n");
 			if (path === "/api/models") return Response.json({ providers: [], models: [] });
 			if (path === "/api/chats") return Response.json({ chats: [] });
-			return Response.json({ threads: [], jobs: [], turnInFlight: false, folders: directory.folders, items: directory.items });
+			return Response.json({ threads: [], jobs: [], turnInFlight: false, folders: directory.folders, items: directoryItems() });
 		},
 	});
 	return {
@@ -221,6 +234,27 @@ async function mountWithEvents(children: React.ReactNode, { url, record, events,
 		},
 	};
 }
+
+test("the topic row follows a reordering, and its arrows lead to the new neighbours", async () => {
+	const events = fakeEvents();
+	let items = directory.items;
+	const view = await mountWithEvents(<Chat chatId="c2" title="Limiti" initialMessages={[]} initialConfigured studyGroupId="g" />, {
+		url: "http://fixture/chat/c2", events, directoryItems: () => items,
+		record: () => Response.json({ id: "c2", messages: [], turnInFlight: false }),
+	});
+	const row = () => view.host.querySelector('[data-testid="study-group-bar"]')!;
+	const href = (label: string) => row().querySelector(`[aria-label="${label}"]`)!.getAttribute("href");
+	try {
+		await tick();
+		assert.equal(row().textContent, "Analisi · Topic 1 of 3");
+		assert.deepEqual([href("Previous topic"), href("Next topic")], [null, "/chat/c3"]);
+		items = items.map((entry) => entry.id === "c2" ? { ...entry, order: 5 } : entry);
+		await act(async () => events.emit("chat-organization-changed", {}));
+		await tick();
+		assert.equal(row().textContent, "Analisi · Topic 3 of 3");
+		assert.deepEqual([href("Previous topic"), href("Next topic")], ["/chat/c1", null]);
+	} finally { await view.close(); }
+});
 
 const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 

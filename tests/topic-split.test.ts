@@ -197,6 +197,18 @@ describe("sanitizeTopicFields", () => {
 		const malformed = base({ pendingStart: { topicTitle: "T" } as unknown as ChatRecord["pendingStart"] });
 		assert.equal(sanitizeTopicFields(malformed).record.pendingStart, undefined);
 	});
+	it("keeps valid originNames and records without them, drops anything but a non-empty list of names", () => {
+		const doc = { sourceId: "s", name: "n", path: "p" };
+		const old = base({ sourceDocuments: [doc] });
+		assert.equal(sanitizeTopicFields(old).record, old);
+		const named = base({ sourceDocuments: [{ ...doc, originNames: ["a.pdf"] }] });
+		assert.equal(sanitizeTopicFields(named).record, named);
+		for (const originNames of [[], [""], ["a.pdf", 3], "a.pdf", null]) {
+			const out = sanitizeTopicFields(base({ sourceDocuments: [{ ...doc, originNames: originNames as unknown as string[] }] }));
+			assert.deepEqual(out.dropped, ["originNames"]);
+			assert.deepEqual(out.record.sourceDocuments, [doc]);
+		}
+	});
 	it("drops malformed studyGroup, replacesChatId and origin, keeps the rest", () => {
 		const record = base({
 			studyGroup: {} as unknown as ChatRecord["studyGroup"],

@@ -2,7 +2,7 @@
 
 import { FileTextIcon, PlayIcon } from "lucide-react";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
-import { pagesLabel } from "@/components/topic-cards";
+import { sourceLabel } from "@/components/topic-cards";
 import { CHAT_TITLE_ID } from "@/components/chat-heading";
 import { Button } from "@/components/ui/button";
 import type { PendingStart, SourceDocumentRef } from "@/src/core";
@@ -20,12 +20,12 @@ export function TopicStart({ pendingStart, sourceDocuments = [], starting, disab
 			{sourceDocuments.length > 0 && (
 				<ul className="flex flex-wrap justify-center gap-2">
 					{sourceDocuments.map((doc) => {
-						const pages = pagesLabel(doc.origin ?? []);
+						const { name, detail } = sourceLabel(doc);
 						return (
 							<li key={doc.sourceId} data-icon="start" className="lh-pill flex max-w-full items-center gap-1.5 border text-xs text-muted-foreground">
 								<FileTextIcon aria-hidden="true" />
-								<span className="truncate">{doc.name}</span>
-								{pages && <span className="shrink-0 tabular-nums">· {pages}</span>}
+								<span className="truncate">{name}</span>
+								{detail && <span className="shrink-0 tabular-nums">{detail}</span>}
 							</li>
 						);
 					})}

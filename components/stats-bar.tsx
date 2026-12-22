@@ -54,6 +54,7 @@ export function StatsBar({
 	pricing,
 	dictationSlot,
 	chatId,
+	dormant = false,
 	leadingSlot,
 	onModelChange,
 	portalHostRef,
@@ -67,6 +68,8 @@ export function StatsBar({
 	 *  record; absent on the draft surfaces, where it binds the strong
 	 *  slot (the new-session default). */
 	chatId?: string;
+	/** A topic chat before its lesson: nothing to measure yet. */
+	dormant?: boolean;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
 	/** In a session, the unclipped page body keeps the panel in the same
@@ -91,7 +94,7 @@ export function StatsBar({
 	}));
 	const updateFit = useCallback((modelCells: number, thinkingCells: number) => setFit({ modelCells, thinkingCells }), []);
 	const scope = useId().replace(/[^a-zA-Z0-9-]/g, "");
-	const hasStats = !!(chatId || turns.length);
+	const hasStats = !dormant && !!(chatId || turns.length);
 	// Query the fixed dock width, not the reflowed row. The row budget is
 	// its padding/gaps, the segmented model pill's chrome, and its mono labels
 	// (including the two carets). Then add the mic and stats allowances.

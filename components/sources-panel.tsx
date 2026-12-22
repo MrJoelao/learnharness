@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { BookOpenIcon, FileCodeIcon, FileTextIcon, GlobeIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
 import { MenuShell } from "@/components/menu-shell";
 import { pathsForFiles } from "@/components/attach-files-button";
+import { sourceLabel } from "@/components/topic-cards";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
 import { Hint } from "@/components/ui/hint";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -240,7 +241,9 @@ export function SourcesPanel({
 								</div>
 								<ul className="flex flex-col gap-1" data-testid="session-documents-list">
 									{sourceDocuments.map((doc) => {
-										const lower = doc.name.toLowerCase();
+										// Sessions without origin names keep the row as it was: the name alone.
+										const { name, detail } = doc.originNames ? sourceLabel(doc) : { name: doc.name, detail: "" };
+										const lower = name.toLowerCase();
 										const isCodeOrMd =
 											lower.endsWith(".md") ||
 											lower.endsWith(".markdown") ||
@@ -252,7 +255,7 @@ export function SourcesPanel({
 											<li
 												key={doc.sourceId}
 												data-testid={`session-doc-${doc.sourceId}`}
-												title={doc.name}
+												title={detail ? `${name} ${detail}` : name}
 												className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-muted/40"
 											>
 												{isCodeOrMd ? (
@@ -260,8 +263,9 @@ export function SourcesPanel({
 												) : (
 													<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 												)}
-												<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-													{doc.name}
+												<span className="flex min-w-0 flex-1 gap-1 text-xs font-medium text-foreground">
+													<span className="truncate">{name}</span>
+													{detail && <span className="shrink-0 tabular-nums">{detail}</span>}
 												</span>
 											</li>
 										);

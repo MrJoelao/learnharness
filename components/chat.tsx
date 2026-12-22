@@ -995,6 +995,7 @@ export function Chat({
 					pricing={pricing}
 					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={dormant || (pluginOwnsDock && !pluginMicAvailable)} />}
+					dormant={dormant}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={<SetupCta zeroKeys={zeroKeys} configured={configured} onOpen={() => setSetupOpen(true)} />}
@@ -1237,6 +1238,7 @@ export function DockOverlay({
 	dictationCancel,
 	setupCta,
 	queuedSteers,
+	dormant,
 }: {
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -1325,6 +1327,8 @@ export function DockOverlay({
 	/** The persistent setup CTA (BYOK, owner 2026-09-22): the same pill
 	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
+	/** A topic chat before its lesson: the stats row has no counter yet. */
+	dormant?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
@@ -1952,6 +1956,7 @@ export function DockOverlay({
 						pricing={pricing}
 						dictationSlot={dictationSlot}
 						chatId={chatId}
+						dormant={dormant}
 						onModelChange={onModelChange}
 					/>
 					{/* The scroll-down disc (moved here from the Conversation,

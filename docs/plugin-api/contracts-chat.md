@@ -1069,6 +1069,7 @@ export interface SourceDocumentRef {
     name: string;
     path: string;
     origin?: MaterialRange[];
+    originNames?: string[];
 }
 ```
 
@@ -1080,6 +1081,7 @@ export interface SourceDocumentRef {
 - [name](#sourcedocumentref-name)
 - [path](#sourcedocumentref-path)
 - [origin](#sourcedocumentref-origin)
+- [originNames](#sourcedocumentref-originnames)
 
 ### SourceDocumentRef sourceId
 
@@ -1105,6 +1107,14 @@ Topic chats: which parts of the original documents this slice was cut from.
 
 ```ts
 origin?: MaterialRange[];
+```
+
+### SourceDocumentRef originNames
+
+Topic chats: the distinct names of those original documents, for display only.
+
+```ts
+originNames?: string[];
 ```
 
 ## TeachingStyleRef

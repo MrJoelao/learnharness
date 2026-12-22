@@ -147,7 +147,8 @@ export function materializeSplit(setupId: string): SplitOutcome {
 		const sourceId = topicMaterialIdFor(setupId, topic.topicId);
 		const file = materialPathFor(sourceId);
 		writeMaterial(file, material.text);
-		slices.push({ sourceDocuments: [{ sourceId, name: topic.title, path: file, origin: topic.material }] });
+		const originNames = [...new Set(topic.material.map((range) => docs.get(range.sourceId)!.name))];
+		slices.push({ sourceDocuments: [{ sourceId, name: topic.title, path: file, origin: topic.material, originNames }] });
 	}
 
 	const now = Date.now();
