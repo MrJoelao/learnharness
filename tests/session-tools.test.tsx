@@ -784,9 +784,10 @@ test("the minus hides a tool, Not shown adds it back to the panel, and hiding ev
 	try {
 		await f.press("Hide Plan");
 		assert.deepEqual(f.groups(), { capsule: [SOURCES, NOTES], panel: START.panel, hidden: [PLAN] });
-		assert.equal(f.focused(), f.button("Add Plan"));
+		assert.equal(f.focused(), f.tool(PLAN));
+		assert.match(f.tool(PLAN).textContent!, /Plan.*Tap to add/);
 		assert.equal(f.live(), "Plan, position 1 of 1, Not shown");
-		await f.press("Add Plan");
+		await f.click(f.tool(PLAN), 0);
 		assert.deepEqual(f.groups(), { capsule: [SOURCES, NOTES], panel: [...START.panel, PLAN], hidden: [] });
 		assert.equal(f.focused(), f.tool(PLAN));
 		for (const name of ["Plan", "Sources", "Open Notes", "Draw", "Dictionary", "Refused", "Calculator"]) await f.press(`Hide ${name}`);
@@ -796,7 +797,7 @@ test("the minus hides a tool, Not shown adds it back to the panel, and hiding ev
 		await f.click(f.get('[aria-label="Close"]'));
 		await f.open();
 		await f.press("Edit");
-		await f.press("Add Sources");
+		await f.click(f.tool(SOURCES), 0);
 		await f.key(f.tool(SOURCES), "ArrowUp");
 		assert.deepEqual(f.capsule(), ["Sources", "All tools"]);
 	} finally { await f.fixture.close(); }

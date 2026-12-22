@@ -187,7 +187,7 @@ export function SessionToolsEditor({ tools, layout, onMove, cancelDragRef }: {
 		<p id={`${labelId}-${section}`} className="mx-1 mb-[7px] text-xs text-muted-foreground">{LABEL[section]}</p>
 		<div className="grid min-h-[82px] grid-cols-3 gap-2 empty:rounded-lg empty:border empty:border-dashed empty:border-border">
 			{shown[section].flatMap(id => byId.get(id) ?? []).map(tool => section === "hidden"
-				? <button key={tool.id} type="button" data-edit-tool={tool.id} aria-label={`Add ${tool.name}`} onClick={event => press(event, tool.id, "panel")}
+				? <button key={tool.id} type="button" data-edit-tool={tool.id} onClick={event => press(event, tool.id, "panel")}
 					className={`${TILE_BOX} cursor-pointer hover:bg-accent`}>
 					{face(tool, "Tap to add")}
 				</button>
