@@ -265,7 +265,7 @@ export function SourcesPanel({
 												)}
 												<span className="flex min-w-0 flex-1 gap-1 text-xs font-medium text-foreground">
 													<span className="truncate">{name}</span>
-													{detail && <span className="shrink-0 tabular-nums">{detail}</span>}
+													{detail && <span className="min-w-[8ch] shrink-[99] truncate tabular-nums">{detail}</span>}
 												</span>
 											</li>
 										);

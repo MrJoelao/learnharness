@@ -25,7 +25,7 @@ export function TopicStart({ pendingStart, sourceDocuments = [], starting, disab
 							<li key={doc.sourceId} data-icon="start" className="lh-pill flex max-w-full items-center gap-1.5 border text-xs text-muted-foreground">
 								<FileTextIcon aria-hidden="true" />
 								<span className="truncate">{name}</span>
-								{detail && <span className="shrink-0 tabular-nums">{detail}</span>}
+								{detail && <span className="min-w-[8ch] shrink-[99] truncate tabular-nums">{detail}</span>}
 							</li>
 						);
 					})}
