@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { BookOpenIcon, ChevronUpIcon, LayoutGridIcon, WaypointsIcon } from "lucide-react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
-import { kbdEventForAction, type Phase3, type PluginActionContext, type PluginSurfaceTarget, type SessionReference, type SourceDocumentRef } from "@/src/core";
+import { arrangeTools, DEFAULT_TOOL_LAYOUT, kbdEventForAction, type Phase3, type PluginActionContext, type PluginSurfaceTarget, type SessionReference, type SourceDocumentRef } from "@/src/core";
 import { AnchoredPopover } from "./anchored-popover";
 import { CoverageRingDetail, useSessionCoverage } from "./extraction-coverage";
 import { useInteractionLayers } from "./interaction-layers";
@@ -23,8 +23,6 @@ type SessionTool = { id: string; name: string } & (
 	| { kind: "action"; item: PlacedPluginAction }
 	| { kind: "control"; item: RegisteredTopBarItem }
 );
-
-const CAPSULE_TOOLS = ["core:plan", "core:sources", "action:session-notes/open-notes"];
 
 /** The capsule retracts while the learner scrolls down, away from the end. */
 export function capsuleHidden({ direction, isAtBottom, pinned }: { direction: "up" | "down"; isAtBottom: boolean; pinned: boolean }): boolean {
@@ -224,14 +222,16 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const page = findSurfaceBoundary(surfaceTarget);
 	const actions = context ? placedPluginActions(snapshot.plugins, context) : [];
 	const controls = context && page ? placedPluginTopBarItems(snapshot.plugins, context) : [];
-	const rank = (tool: SessionTool) => CAPSULE_TOOLS.includes(tool.id) ? CAPSULE_TOOLS.indexOf(tool.id) : CAPSULE_TOOLS.length;
 	const tools: SessionTool[] = [
 		...(kind === "practice" ? [] : [{ id: "core:plan", name: "Plan", kind: "plan" as const, steps: planSteps }]),
 		{ id: "core:sources", name: "Sources", kind: "sources" as const, count: sourceDocuments.length + shelf.references.length },
 		...actions.map(item => ({ id: `action:${item.key}`, name: item.action.name, kind: "action" as const, item })),
 		...controls.map(item => ({ id: `control:${item.key}`, name: item.label, kind: "control" as const, item })),
-	].sort((a, b) => rank(a) - rank(b));
-	const capsule = tools.filter(tool => CAPSULE_TOOLS.includes(tool.id)).slice(0, room);
+	];
+	const arranged = arrangeTools(tools.map(tool => ({ id: tool.id, capsule: tool.kind !== "control" })), DEFAULT_TOOL_LAYOUT);
+	const byId = new Map(tools.map(tool => [tool.id, tool]));
+	const placed = (ids: readonly string[]) => ids.flatMap(id => byId.get(id) ?? []);
+	const capsule = placed(arranged.capsule).slice(0, room);
 	const hidden = capsuleHidden({ direction, isAtBottom, pinned: open || sourcesOpen });
 	const disabled = (tool: SessionTool) => tool.kind === "plan" ? !tool.steps : tool.kind === "sources" && isArchived;
 
@@ -297,7 +297,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 						</button>
 					</div>
 					<div className="grid grid-cols-3 gap-2" onKeyDown={walkTiles}>
-						{tools.map(tool => tool.kind === "control"
+						{placed([...arranged.capsule, ...arranged.panel]).map(tool => tool.kind === "control"
 							? page && <div key={tool.id} data-session-control="" className={`col-span-2 flex min-w-0 flex-col justify-between gap-1.5 ${TILE_SURFACE} p-[11px]`}>
 								<span className="truncate text-xs text-muted-foreground">{tool.name}</span>
 								<TopBarMount item={tool.item} page={page} readContext={topBarReader(page, context, captureContext)} />
