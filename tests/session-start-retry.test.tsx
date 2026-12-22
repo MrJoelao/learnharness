@@ -27,7 +27,7 @@ function server(opts: { hold?: Read[]; fail?: Read[] } = {}) {
 		const wait = new Promise<void>((resolve) => { open = resolve; });
 		gates.set(read, { wait, open });
 	}
-	const state = { strong: "m", hangModels: false, keyPresent: true };
+	const state = { strong: "m", hangModels: false, keyPresent: true, unset: false };
 	const read = async (name: Read, body: () => unknown) => {
 		await gates.get(name)?.wait;
 		return opts.fail?.includes(name) ? new Response("unavailable", { status: 500 }) : Response.json(body());
@@ -41,7 +41,8 @@ function server(opts: { hold?: Read[]; fail?: Read[] } = {}) {
 			if (state.hangModels) return new Promise<Response>(() => {});
 			return read("models", () => {
 				const pin = { model: { provider: "p", id: state.strong } };
-				return { models: ["m", "n"].map((id) => ({ provider: "p", id, name: id, supportedLevels: ["off"] })), defaults: null, rolePins: {}, slots: { strong: pin, cheap: pin, vision: pin }, providers: [{ keyPresent: state.keyPresent }] };
+				const slot = state.unset ? null : pin;
+				return { models: ["m", "n"].map((id) => ({ provider: "p", id, name: id, supportedLevels: ["off"] })), defaults: null, rolePins: {}, slots: { strong: slot, cheap: slot, vision: slot }, providers: [{ keyPresent: state.keyPresent }] };
 			});
 		}
 		if (url === "/api/chats" && method === "POST") {
@@ -295,6 +296,44 @@ for (const surface of ["home", "new teach"] as const) {
 			});
 		});
 	});
+}
+
+for (const surface of ["home", "new teach"] as const) {
+	for (const [name, before] of [
+		["setup saved", { unset: true }],
+		["Strong model replaced", { strong: "gone" }],
+	] as const) {
+		it(`${surface}: ${name} with a refresh still pending at the deadline starts, without judging the old catalog`, async () => {
+			const s = server();
+			Object.assign(s.state, before);
+			await withSurface(surface, s, async () => {
+				await typeTopic("orbits");
+				Object.assign(s.state, { unset: false, strong: "m" });
+				s.hold("models");
+				await act(async () => { notifySettingsSaved("models"); await tick(); });
+				await withStartDeadline(async (pass) => {
+					await pass(5000);
+					assert.equal(s.creations.length, 1);
+					assert.equal(q('[data-testid="setup-dialog"]'), null);
+					assert.equal(q('[data-testid="model-menu"]'), null);
+				});
+			});
+		});
+	}
+
+	for (const pick of [undefined, "worked-examples"]) {
+		it(`${surface}: the last used style still unread at the deadline sends ${pick ? "the clicked style" : "no style"}`, async () => {
+			const s = server({ hold: ["settings"] });
+			await withSurface(surface, s, async () => {
+				if (pick) await click(tid(`teaching-style-${pick}`));
+				await typeTopic("orbits");
+				await withStartDeadline(async (pass) => {
+					await pass(5000);
+					assert.deepEqual(s.creations, [{ title: "orbits", ...(pick ? { styleId: pick } : {}) }]);
+				});
+			});
+		});
+	}
 }
 
 it("new practice: does not wait for the teaching styles", async () => {

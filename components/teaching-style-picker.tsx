@@ -51,7 +51,9 @@ function fallbackStyleId(list: TeachingStyleCard[]): string | undefined {
 /** The teaching-style list + the learner's selection. `styleId` stays
  *  undefined until the list loads (the server then applies its own default);
  *  a stale or unknown selection always resolves to the default style (or first
- *  available style if Socratic was deleted). `whenRead` settles once both the
+ *  available style if Socratic was deleted). `startStyleId` is what a start
+ *  sends: no fallback while the last used style is unread, or the server would
+ *  save the fallback over it. `whenRead` settles once both the
  *  list and the last used style have been read, or have failed. */
 export function useTeachingStyles(enabled: boolean) {
 	const [styles, setStyles] = useState<TeachingStyleCard[]>([]);
@@ -96,7 +98,9 @@ export function useTeachingStyles(enabled: boolean) {
 	const effective = styles.length === 0 ? undefined
 		: styles.some((s) => s.id === selected) ? selected! : fallbackStyleId(styles);
 
-	return { styles, hiddenBuiltins, loaded, styleId: effective, select: setSelected, reload, whenRead };
+	const startStyleId = read || selected !== null ? effective : undefined;
+
+	return { styles, hiddenBuiltins, loaded, styleId: effective, startStyleId, select: setSelected, reload, whenRead };
 }
 
 type EditorState = { mode: "create" | "edit" | "duplicate"; sourceId?: string };

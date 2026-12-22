@@ -54,7 +54,7 @@ export function useModelSetup(initialConfigured: boolean) {
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
 	const zeroKeys = catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false;
-	return { catalog, configured, zeroKeys, providerNeeded: providerNeeded(catalog !== undefined, configured, zeroKeys), whenCatalogRead };
+	return { catalog, configured, zeroKeys, providerNeeded: providerNeeded(catalog !== undefined, configured, zeroKeys), refreshing, whenCatalogRead };
 }
 
 /** Home's provider-needed notice: only once the catalog read has loaded (no
