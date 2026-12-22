@@ -17,7 +17,6 @@ interface GeneralFixture {
 	autoUpdate: boolean;
 	activities: boolean;
 	sidebarPlugins: string[];
-	notes: boolean;
 }
 
 function plugin(id: string, origin: "core" | "community", location: "sidebar" | "graph" | null): FrontendPlugin {
@@ -114,7 +113,7 @@ afterEach(async () => {
 	_resetGeneralSettingsForTest();
 });
 
-const ON = { autoUpdate: true, activities: true, sidebarPlugins: [], notes: true };
+const ON = { autoUpdate: true, activities: true, sidebarPlugins: [] };
 
 it("shows the entry point selector for an eligible community plugin with a sidebar placement", async () => {
 	const f = await setup(ON, [plugin("acme", "community", "sidebar")]);

@@ -9,7 +9,6 @@ import { latestTree } from "@/components/plan-block";
 import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
 import type { SessionReference, SourceDocumentRef } from "@/src/core";
 import { SourcesChip } from "@/components/sources-panel";
-import { NotesChip } from "@/components/notes-panel";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { PhaseChip } from "@/components/phase-divider";
@@ -53,7 +52,7 @@ type TopBarActions = React.ComponentProps<typeof PluginSessionTopBarActions>;
 
 export function ChatTopBar({
 	chatId, kind, surfaceTarget, controller, titleState, planTree, planOpen, openPlan, closePlan, coverageTick, phases,
-	sourceDocuments, initialReferences, studyGroup, dormant, isArchived, notesEnabled, actionContext, captureActionContext, refreshPluginActions,
+	sourceDocuments, initialReferences, studyGroup, dormant, isArchived, actionContext, captureActionContext, refreshPluginActions,
 }: {
 	chatId: string;
 	kind: "teach" | "practice";
@@ -72,7 +71,6 @@ export function ChatTopBar({
 	/** Nothing has run yet: no coverage and no phase to report. */
 	dormant: boolean;
 	isArchived: boolean;
-	notesEnabled: boolean;
 	actionContext: TopBarActions["readContext"];
 	captureActionContext: TopBarActions["captureContext"];
 	refreshPluginActions: TopBarActions["refreshRef"];
@@ -200,7 +198,6 @@ export function ChatTopBar({
 					!dormant && <PhaseChip phase={phases.at(-1) ?? "probe"} />
 				)}
 				<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} disabled={isArchived} />
-				{notesEnabled && <NotesChip />}
 			</div>
 			<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 		</TopBar>

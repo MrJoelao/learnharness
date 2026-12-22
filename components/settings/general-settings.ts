@@ -8,7 +8,6 @@ export interface ResolvedGeneralSettings {
 	autoUpdate: boolean;
 	activities: boolean;
 	sidebarPlugins: readonly string[];
-	notes: boolean;
 	/** True once the first /api/settings attempt has settled, successfully or not. */
 	loaded: boolean;
 	/** True when the last load attempt failed; the values are then defaults. */
@@ -21,7 +20,6 @@ const DEFAULT_GENERAL: ResolvedGeneralSettings = {
 	autoUpdate: FACTORY_SETTINGS.general.autoUpdate,
 	activities: FACTORY_SETTINGS.general.activities,
 	sidebarPlugins: [],
-	notes: FACTORY_SETTINGS.general.notes,
 	loaded: false,
 	loadFailed: false,
 };
@@ -55,13 +53,12 @@ export function fetchGeneralSettings(): Promise<ResolvedGeneralSettings> {
 				autoUpdate: sanitized?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
 				activities: sanitized?.general?.activities ?? FACTORY_SETTINGS.general.activities,
 				sidebarPlugins: sanitized?.general?.sidebarPlugins ?? [],
-				notes: sanitized?.general?.notes ?? FACTORY_SETTINGS.general.notes,
 				loaded: true,
 				loadFailed: false,
 			};
 			const sameFlags = next.loaded === currentSnapshot.loaded && next.loadFailed === currentSnapshot.loadFailed && next.autoUpdate === currentSnapshot.autoUpdate && next.activities === currentSnapshot.activities;
 			const sameSidebar = next.sidebarPlugins.length === currentSnapshot.sidebarPlugins.length && next.sidebarPlugins.every((id, i) => id === currentSnapshot.sidebarPlugins[i]);
-			if (!(sameFlags && sameSidebar && next.notes === currentSnapshot.notes)) {
+			if (!(sameFlags && sameSidebar)) {
 				currentSnapshot = next;
 				emitChange();
 			}

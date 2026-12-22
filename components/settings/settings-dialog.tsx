@@ -529,19 +529,6 @@ export function SettingsDialogBody({
 											}
 										/>
 									</SettingsRow>
-									<SettingsRow
-										label="Notes"
-										hint="Show the session notes panel in chat"
-										testid="row-notes"
-									>
-										<Toggle
-											checked={record.general?.notes ?? true}
-											label="Notes"
-											onChange={(on) =>
-												updateGeneral(general => ({ ...general, notes: on }))
-											}
-										/>
-									</SettingsRow>
 								</SettingsSection>
 							)}
 							{active === "keys" && (

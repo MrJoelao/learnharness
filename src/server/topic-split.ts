@@ -8,6 +8,7 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import { PROBE_DONE_ACK_TEXT } from "../core/contracts.ts";
 import type { ChatRecord, SourceDocumentRef } from "../core/contracts.ts";
@@ -26,6 +27,7 @@ import {
 	type TopicDocuments,
 } from "../core/topic-split.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
 import { deleteChatSession } from "./chats.ts";
 import { abortJob } from "./jobs.ts";
 import { materialPathFor } from "./session-documents.ts";
@@ -163,6 +165,8 @@ export function materializeSplit(setupId: string): SplitOutcome {
 			pendingStart: { topicTitle: topic.title, goal: topic.goal, assessment: topic.assessment },
 			...(chatIds.length > 1 ? { studyGroup: { groupId: groupIdFor(setupId) } } : {}),
 			replacesChatId: setupId,
+			// Data saved by the removed notes panel must survive the deletion of the setup chat.
+			...(i === 0 && setup.notes ? { notes: setup.notes } : {}),
 		});
 	});
 	placeTopicChats(setup, commit, chatIds);
@@ -176,7 +180,7 @@ export function materializeSplit(setupId: string): SplitOutcome {
 const RETIRE_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 
 interface RetireRetry { attempts: number; timer?: ReturnType<typeof setTimeout> }
-interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>>; __lhRetireRetries?: Map<string, RetireRetry>; __lhCarriedNotes?: Map<string, string> }
+interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>>; __lhRetireRetries?: Map<string, RetireRetry> }
 const retries = (): Map<string, RetireRetry> => ((globalThis as TopicSplitGlobal).__lhRetireRetries ??= new Map());
 const retiring = (): Map<string, Promise<RetireOutcome>> => ((globalThis as TopicSplitGlobal).__lhRetiringSetups ??= new Map());
 
@@ -194,7 +198,7 @@ async function retire(setupId: string): Promise<RetireOutcome> {
 	let target = split.firstChatId;
 	const deleted = await deleteChatSession(setupId, "preserve-graph", () => {
 		target = replacementFor(setupId) ?? target;
-		carryNotes(setupId, target);
+		carrySessionNotes(setupId, target);
 	});
 	if (!deleted.ok) {
 		console.error(`[chat ${setupId}] preparation chat not retired: ${deleted.error}`);
@@ -206,35 +210,25 @@ async function retire(setupId: string): Promise<RetireOutcome> {
 	return "retired";
 }
 
-/** Preparation chat id -> the text of its notes that the topic chat holds a copy of. */
-const carriedNotes = (): Map<string, string> => ((globalThis as TopicSplitGlobal).__lhCarriedNotes ??= new Map());
-
-/** Put the preparation chat's notes on the topic chat: in place of the copy made
- *  earlier when it is still intact, else appended unless already there. */
-function placeNotes(setupId: string, targetId: string, notes: string): boolean {
-	const target = stores.chatStore.getChat(targetId);
-	if (!target) return false;
-	const held = target.notes ?? "";
-	const copy = carriedNotes().get(setupId);
-	const at = copy ? held.lastIndexOf(copy) : -1;
-	carriedNotes().set(setupId, notes);
-	if (at >= 0) return stores.chatStore.saveNotes(targetId, held.slice(0, at) + notes + held.slice(at + copy!.length));
-	return held.includes(notes) || stores.chatStore.saveNotes(targetId, held ? `${held}\n\n${notes}` : notes);
-}
-
-/** The learner's notes outlive the preparation chat. A retry after a crash finds
- *  them already there and adds nothing. */
-function carryNotes(setupId: string, targetId: string): void {
-	const notes = stores.chatStore.getChat(setupId)?.notes;
-	if (notes) placeNotes(setupId, targetId, notes);
-}
-
-/** A notes save that reaches a preparation chat already retired (the autosave is
- *  debounced): it goes to the chat that took its place. False when there is none. */
-export function saveRetiredNotes(setupId: string, text: string): boolean {
-	if (stores.chatStore.getChat(setupId)) return false;
-	const targetId = replacementFor(setupId);
-	return targetId !== null && placeNotes(setupId, targetId, text);
+/** Copy the preparation chat's Session Notes file (one Markdown file per chat in the
+ *  plugin's data) to the topic chat. The source is never removed, so a failed copy
+ *  loses nothing and does not hold up the split. */
+function carrySessionNotes(setupId: string, targetId: string): void {
+	try {
+		const directory = safePluginDataDirectory(path.join(/* turbopackIgnore: true */ PATHS.data, "plugins"), "session-notes",
+			{ directory: PATHS.corePluginData, ids: ["session-notes"] });
+		if (!directory) return;
+		const source = path.join(/* turbopackIgnore: true */ directory, `${setupId}.md`);
+		if (!fs.lstatSync(/* turbopackIgnore: true */ source, { throwIfNoEntry: false })?.isFile()) return;
+		const target = path.join(/* turbopackIgnore: true */ directory, `${targetId}.md`);
+		const notes = fs.readFileSync(/* turbopackIgnore: true */ source, "utf-8");
+		const held = fs.existsSync(/* turbopackIgnore: true */ target) ? fs.readFileSync(/* turbopackIgnore: true */ target, "utf-8") : "";
+		// A retried retirement finds the copy already there.
+		if (held.includes(notes)) return;
+		writeFileAtomicSync(target, held ? `${held}\n\n${notes}` : notes, { mode: 0o600 });
+	} catch (error) {
+		console.error(`[chat ${setupId}] Session Notes not copied to ${targetId}; the original file is kept:`, error);
+	}
 }
 
 function removePlacement(chatId: string): void {

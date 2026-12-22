@@ -41,7 +41,7 @@ export interface ChatRecord {
 	/** The teaching style this Teach session was created with. Absent reads as
 	 * the Socratic built-in. Never set on practice sessions. */
 	teachingStyle?: TeachingStyleRef;
-	/** Learner-authored Markdown notes, kept outside model history. */
+	/** Notes from the removed notes panel: never read by the app, kept on disk. */
 	notes?: string;
 	/** Sources that ground answers in this session. */
 	references?: SessionReference[];

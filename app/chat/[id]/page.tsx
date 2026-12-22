@@ -53,7 +53,6 @@ export default async function ChatPage({
 			pendingStart={chat.pendingStart}
 			studyGroupId={chat.studyGroup?.groupId}
 			initialReferences={chat.references}
-			initialNotes={chat.notes ?? ""}
 			seedJson={seedJson}
 			initialWidgets={chat.widgets}
 			initialError={turnFailure(chat.id)}

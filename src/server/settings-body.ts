@@ -107,7 +107,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean; activities?: boolean; sidebarPlugins?: string[]; notes?: boolean } */
+/** general: { autoUpdate?: boolean; activities?: boolean; sidebarPlugins?: string[] } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -129,12 +129,6 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "sidebarPlugins must be an array of plugin ids" };
 		}
 		settings.sidebarPlugins = [...new Set(raw.sidebarPlugins as string[])];
-	}
-	if (raw.notes !== undefined) {
-		if (typeof raw.notes !== "boolean") {
-			return { ok: false, error: "notes must be a boolean" };
-		}
-		settings.notes = raw.notes;
 	}
 	return { ok: true, settings };
 }

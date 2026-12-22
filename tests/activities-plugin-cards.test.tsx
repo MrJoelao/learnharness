@@ -52,7 +52,7 @@ async function mount(plugins: FrontendPlugin[], general: { activities?: boolean;
 		},
 	});
 	const restoreModal = installModalDom(dom);
-	_setGeneralSettingsForTest({ autoUpdate: true, notes: true, activities: general.activities ?? true, sidebarPlugins: general.sidebarPlugins ?? [] } as never);
+	_setGeneralSettingsForTest({ autoUpdate: true, activities: general.activities ?? true, sidebarPlugins: general.sidebarPlugins ?? [] } as never);
 	const runs: Mounted["runs"] = [];
 	const manager = { runAction: async (id: string, action: PluginAction, context: PluginActionContext) => { runs.push({ id, action, context }); } };
 	const root = createRoot(dom.document.getElementById("root")!);

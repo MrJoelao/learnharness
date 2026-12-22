@@ -341,13 +341,6 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"notes-chip\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "button[data-testid=\"settings-entry\"] > span",
 			"impact": "serious"
 		},

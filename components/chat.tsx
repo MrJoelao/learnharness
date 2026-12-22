@@ -43,9 +43,6 @@ import { SessionMermaidContext } from "@/components/session-overlay";
 import { ChatWidgetsContext } from "@/components/widgets/inline-widget";
 import { AbortTurnDialog } from "@/components/abort-turn-dialog";
 import type { DispatchJobStatus, SessionReference, SourceDocumentRef, WidgetRecord } from "@/src/core";
-import { NotesPanel } from "@/components/notes-panel";
-import { NotesController, NotesProvider } from "@/components/notes-state";
-import { useGeneralSettings } from "@/components/settings/general-settings";
 import { useAppearance } from "@/components/settings/appearance";
 import { WidgetCheckDock } from "@/components/widgets/widget-check";
 import { practiceFoldStep, type PracticeFoldEvent } from "@/components/practice-fold";
@@ -228,7 +225,6 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	isArchived: initialIsArchived = false,
-	initialNotes = "",
 	initialReferences = [],
 	sourceDocuments,
 	initialWidgets,
@@ -265,14 +261,11 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 	isArchived?: boolean;
-	initialNotes?: string;
 	initialReferences?: SessionReference[];
 	sourceDocuments?: readonly SourceDocumentRef[];
 }) {
 	const router = useSafeRouter();
-	const { notes: notesEnabled } = useGeneralSettings();
 	const { isArchived, restoring, restoreArchivedChat } = useArchivedChat(chatId, initialIsArchived, router);
-	const [notes] = useState(() => new NotesController(chatId, initialNotes));
 	// THE SESSION HOOK (Wave D, owner-approved 2026-09-26): the app-owned
 	// replacement for useChat + the AI-SDK transport. The record is native
 	// history; the VIEW (grouped, golden-master) is derived client-side
@@ -831,7 +824,6 @@ export function Chat({
 	});
 
 	return (
-		<NotesProvider controller={notes}>
 		<ChatActionsContext.Provider
 			value={{
 				chatId,
@@ -873,7 +865,7 @@ export function Chat({
 				<ChatTopBar
 					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
 					planOpen={planOpen} openPlan={openPlan} closePlan={closePlan} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
-					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} notesEnabled={notesEnabled} actionContext={actionContext}
+					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
 				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}
@@ -1041,7 +1033,6 @@ export function Chat({
 				nativeRestored={sideThread.state?.restored} native={sideThread.state?.mode === "panel" && (
 				<SideThreadPanelView chatId={chatId} side={side} />
 			)} />
-			{notesEnabled && <NotesPanel />}
 		</div>
 		</CitationActionsContext.Provider>
 		</SavedDispatchReturnsContext.Provider>
@@ -1064,7 +1055,6 @@ export function Chat({
 			}}
 		/>
 		</ChatActionsContext.Provider>
-		</NotesProvider>
 	);
 }
 

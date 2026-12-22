@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>An AI tutor that starts from what you already understand.</strong><br>A community fork of LearnHarness with folders, session notes, widget questions and study tracking.</p>
+<p align="center"><strong>An AI tutor that starts from what you already understand.</strong><br>A community fork of LearnHarness with folders, widget questions and study tracking.</p>
 
 <p align="center">
   <a href="https://github.com/MrJoelao/learnharness/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/MrJoelao/learnharness?label=release&color=3d3d3d"></a>
@@ -31,8 +31,6 @@
 This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist. The tutor and the knowledge graph come from there. I added the things I kept wanting while studying, and merged community pull requests that hadn't landed upstream yet.
 
 **Folders inside folders.** Group sessions by subject, then by topic, as deep as you like. Drag chats and folders to move them.
-
-**Notes next to the lesson.** Every session has its own notes panel. Write Markdown, and `$...$` or `$$...$$` render as math while you type. The notes stay with the chat.
 
 **Study time.** The app counts time while a chat window is focused and you're actually doing something, and stops after 5 minutes without input. You get today, this week and all time, a split by chat, an hour-of-day chart and a year of activity.
 

@@ -131,7 +131,7 @@ describe("explicit plugin chrome", () => {
 	});
 
 	it("never hides a core plugin's sidebar button, even with Activities on and the id absent from sidebarPlugins", async () => {
-		_setGeneralSettingsForTest({ autoUpdate: true, activities: true, sidebarPlugins: [], notes: true });
+		_setGeneralSettingsForTest({ autoUpdate: true, activities: true, sidebarPlugins: [] });
 		const f = await mountPluginChrome({ activate(ctx) {
 			ctx.registerAction({ id: "run", name: "Core action", run() {} });
 			ctx.placeAction({ id: "side", actionId: "run", location: "sidebar" });
@@ -221,7 +221,7 @@ describe("explicit plugin chrome", () => {
 	it("real provider renders only placements, counts core doors, shares busy state and overflows adaptively", async () => {
 		let context!: PluginFrontendContext, release!: () => void;
 		const runs: PluginActionContext[] = [];
-		_setGeneralSettingsForTest({ autoUpdate: true, activities: false, sidebarPlugins: [], notes: true });
+		_setGeneralSettingsForTest({ autoUpdate: true, activities: false, sidebarPlugins: [] });
 		const f = await mountPluginChrome({ activate(ctx) {
 			context = ctx;
 			ctx.registerView({ id: "unplaced-view", name: "No automatic view link", mount() {} });

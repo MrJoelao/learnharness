@@ -54,7 +54,6 @@ Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast
 | --- | --- |
 | Settings, models, file access | `npm run test:settings` |
 | Chat, side chat | `npm run test:chat` |
-| Notes | `npm run test:notes` |
 | Workspaces, Activities | `npm run test:workspaces` |
 | Directory, sources | `npm run test:directory` |
 | Plugins | `npm run test:plugins` |

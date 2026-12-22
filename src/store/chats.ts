@@ -427,15 +427,6 @@ function saveReferences(id: string, references: SessionReference[]): void {
 	writeChat(record);
 }
 
-function saveNotes(id: string, text: string): boolean {
-	const record = getChat(id);
-	if (!record) return false;
-	if (text.trim()) record.notes = text;
-	else delete record.notes;
-	writeChat(record);
-	return true;
-}
-
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like
  * saveSettings, a rename is NOT conversation activity: updatedAt stays put
  * so sidebar order never churns. Same fallback as createChat — the empty
@@ -533,7 +524,6 @@ export const chatStore: ChatStore = {
 	saveTree,
 	saveSettings,
 	saveReferences,
-	saveNotes,
 	renameChat,
 	deleteChat,
 	appendTurnUsage,
