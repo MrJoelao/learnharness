@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/fork-teaching-notes.png" alt="An earlier version of the app: a lesson on how cells make ATP, with nested folders in the sidebar and the former notes panel rendering a formula">
+  <img src="docs/assets/fork-teaching-notes.png" alt="A lesson on how cells make ATP, with nested folders in the sidebar, the session tools floating over the chat, and Session Notes open on the right with a rendered formula">
 </p>
 
 ## What's different in this fork
