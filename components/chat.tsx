@@ -575,7 +575,7 @@ export function Chat({
 				// Explicit resend only once attempted, or while a turn runs or the record is unknown.
 				const sends = !!record && !missingImages && !entry?.attempted && !record.turnInFlight && !record.isArchived && !busyRef.current;
 				// Keep what the learner typed while the record was being read.
-				openingPlacedRef.current = composerEditRevision.current === 0 || !sends;
+				openingPlacedRef.current = composerEditRevision.current === 0 || !sends || textRef.current.trim() === prompt.trim();
 				if (composerEditRevision.current === 0) applyText(prompt);
 				else if (!sends && textRef.current.trim() !== prompt.trim()) applyText(restoreSubmittedText(prompt, textRef.current));
 				if (imageDraft) setComposerImageDraft(imageDraft);
@@ -901,7 +901,10 @@ export function Chat({
 					initialReferences={initialReferences} referencesSync={referencesSync} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
-				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}
+				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat().then((restored) => {
+					// The mount read sent nothing for the archived chat: the owed reply is due now.
+					if (restored && !turnInFlight) void syncFromServer();
+				})} />}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">

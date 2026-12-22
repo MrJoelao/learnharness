@@ -22,7 +22,7 @@ const owed: LhMessage[] = [
 
 type Reply = { messages: LhMessage[]; title?: string; references?: SessionReference[]; turnInFlight?: boolean; compacting?: boolean; isArchived?: boolean } | "fail";
 
-async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash?: string, { keyPresent = true, post, intercept }: { keyPresent?: boolean; post?: () => Response | Promise<Response>; intercept?: () => Promise<void> } = {}) {
+async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash?: string, { keyPresent = true, post, intercept, organize }: { keyPresent?: boolean; post?: () => Response | Promise<Response>; intercept?: () => Promise<void>; organize?: () => Response } = {}) {
 	const store = new Map<string, string>();
 	const globals: Record<string, unknown> = {
 		React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -55,7 +55,7 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 				return Response.json({ references });
 			}
 			if (url === "/api/chats/one" && init?.method === "PUT") return Response.json({ title: "Mine" });
-			if (url === "/api/chats/organization") return Response.json({});
+			if (url === "/api/chats/organization") return organize ? organize() : Response.json({});
 			if (url === "/api/chats/one/stream") { streams++; return new Response(new ReadableStream<Uint8Array>({ start() {} })); }
 			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
@@ -308,6 +308,19 @@ test("a chat restored since its page data is editable again and continues", asyn
 	} finally { await chat.close(); }
 });
 
+test("restoring a chat that owes a reply continues it once, and a failed restore sends nothing", async () => {
+	for (const [status, posted] of [[200, [{ type: "continue" }]], [500, []]] as const) {
+		const chat = await openChat({ initialMessages: owed, isArchived: true }, undefined, { organize: () => Response.json({}, { status }) });
+		try {
+			await chat.answer({ messages: owed, isArchived: true });
+			await chat.click("restore-chat-banner-button");
+			await chat.answer({ messages: owed, isArchived: false });
+			await chat.answer({ messages: owed, isArchived: false });
+			assert.deepEqual(chat.posts, posted);
+		} finally { await chat.close(); }
+	}
+});
+
 test("a restore made during the read wins over the archived flag it returns", async () => {
 	const chat = await openChat({ isArchived: true });
 	try {
@@ -363,6 +376,19 @@ test("a retyped opening message is not doubled when the read fails", async () =>
 		assert.equal(chat.composer(), "Opening question");
 	} finally { await chat.close(); }
 });
+
+for (const status of [400, 503]) {
+	test(`a retyped opening message is not doubled when its send is refused with ${status}`, async () => {
+		const chat = await openChat({}, "Opening question", { post: () => status === 503 ? Response.json({ error: "models_not_configured", missing: ["strong"] }, { status }) : new Response("Refused", { status }) });
+		try {
+			await chat.type("Opening question");
+			await chat.answer({ messages: [] });
+			await chat.answer({ messages: [] });
+			assert.equal(chat.posts.length, 1);
+			assert.equal(chat.composer(), "Opening question");
+		} finally { await chat.close(); }
+	});
+}
 
 test("a restored opening message leaves the draft once the conversation confirms it", async () => {
 	const chat = await openChat({}, "Opening question", { post: () => new Response("Lost", { status: 500 }) });
