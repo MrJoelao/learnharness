@@ -96,8 +96,8 @@ function pageDetectors(kind, limit) {
 				if (originRight <= 0 || originBottom <= 0) reason = "above or left of the page origin; it cannot be scrolled to";
 			} else if (r.left >= innerWidth && rootClipsX) reason = "right of the viewport and the page does not scroll horizontally";
 			else if (r.top >= innerHeight && rootClipsY) reason = "below the viewport and the page does not scroll vertically";
-			// Walk up the clipping ancestors. Content past the start edge of any of them is lost; content past the end edge is
-			// reachable when a closer ancestor scrolls that axis (its position is then no longer comparable with outer boxes).
+			// Walk up the clipping ancestors. Content past an edge of one of them is lost, unless a closer ancestor scrolls that
+			// axis (its position is then no longer comparable with outer boxes).
 			let scrollsX = false, scrollsY = false;
 			for (let n = el.parentElement; n && n !== document.body && !reason; n = n.parentElement) {
 				const s = getComputedStyle(n);
@@ -105,8 +105,8 @@ function pageDetectors(kind, limit) {
 				const nr = n.getBoundingClientRect();
 				const clipsX = hiddenOverflow(s.overflowX), clipsY = hiddenOverflow(s.overflowY);
 				const ownScrollX = ["auto", "scroll"].includes(s.overflowX), ownScrollY = ["auto", "scroll"].includes(s.overflowY);
-				if ((clipsX || (ownScrollX && n.scrollLeft === 0)) && r.right <= nr.left) reason = `left of ${label(n)}, which cannot scroll there`;
-				else if ((clipsY || (ownScrollY && n.scrollTop === 0)) && r.bottom <= nr.top) reason = `above ${label(n)}, which cannot scroll there`;
+				if (!scrollsX && (clipsX || (ownScrollX && n.scrollLeft === 0)) && r.right <= nr.left) reason = `left of ${label(n)}, which cannot scroll there`;
+				else if (!scrollsY && (clipsY || (ownScrollY && n.scrollTop === 0)) && r.bottom <= nr.top) reason = `above ${label(n)}, which cannot scroll there`;
 				else if (clipsX && !scrollsX && r.left >= nr.right) reason = `right of ${label(n)}, which clips overflow`;
 				else if (clipsY && !scrollsY && r.top >= nr.bottom) reason = `below ${label(n)}, which clips overflow`;
 				scrollsX ||= ownScrollX;

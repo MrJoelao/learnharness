@@ -292,6 +292,13 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "color-contrast",
+			"target": "button[data-plugin-action=\"flashcards/open-sidebar\"] > .min-w-0.truncate",
+			"impact": "serious"
+		},
+		{
+			"surface": "chat-with-messages",
+			"theme": "light",
+			"rule": "color-contrast",
 			"target": "button[data-session-id=\"chat_<id>\"] > .flex-1.min-w-0 > .gap-1\\.5.h-5.justify-between > .gap-1\\.5.ml-auto.pl-1\\.5 > .min-w-\\[44px\\].text-\\[10px\\].text-right",
 			"impact": "serious"
 		},
