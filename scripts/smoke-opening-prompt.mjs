@@ -62,6 +62,8 @@ try {
 		args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"],
 	});
 	page = await browser.newPage();
+	// Below SIDEBAR_AUTOCLOSE (928px, fork) the sidebar is a closed overlay; this check drives it docked.
+	await page.setViewport({ width: 1280, height: 800 });
 	page.setDefaultTimeout(45000);
 	page.on("pageerror", err => errors.push(err.message));
 	const model = { id: "synthetic", name: "Synthetic (no calls)", provider: "fixture", input: ["text"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
@@ -120,6 +122,9 @@ try {
 		await page.goto(origin + route, { waitUntil: "domcontentloaded", timeout: 120000 });
 		await page.waitForSelector(route === "/" ? "[data-file-path-input]" : '[data-testid="composer"] [data-file-path-input]');
 		await page.waitForFunction(() => !document.querySelector('[data-testid="setup-cta"]') && !document.querySelector('[data-testid="setup-cta-keys"]'));
+		// Teaching styles load after the composer. A start sent before them has no styleId, so a later
+		// retry would be a different start and create a second session.
+		if (route === "/" || route === "/chat/new") await page.waitForSelector('[data-testid="teaching-style-picker"] [role="radio"][aria-checked="true"]');
 	}
 	async function fill(text) {
 		await page.evaluate(value => {
@@ -215,7 +220,8 @@ try {
 		const warning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => /pasted images? (didn’t|didn't) carry over.*paste (it|them) again/i.test(el.textContent)), { timeout: 3000 }).then(() => true, () => false);
 		fallbackWarnings.push({ route, warning });
 		assert.equal(creates.length, n + 1);
-		assert.deepEqual(creates.at(-1), text ? { title: text } : { title: "", kind: "practice" });
+		// Teach sessions carry the selected teaching style (fork feature); practice sessions never do.
+		assert.deepEqual(creates.at(-1), text ? { title: text, styleId: "socratic" } : { title: "", kind: "practice" });
 		assert.equal(posts.length, sent, "the incomplete draft must not be sent");
 		assert.equal(await page.$('[data-testid="pending-images"] img'), null);
 		if (warning) {
@@ -270,7 +276,7 @@ try {
 	assert.ok(rejectedRsc.includes(deletePath));
 	const deleteId = deletePath.split("/").at(-1);
 	assert.deepEqual(JSON.parse(await stash(deleteId)), { text: "", attempted: true, imageCount: 1 });
-	await page.locator('a[aria-label="Home"]').click();
+	await page.locator('a[data-testid="sidebar-brand-home"]').click();
 	await page.waitForFunction(() => location.pathname === "/");
 	assert.ok(await stash(deleteId), "ordinary navigation must keep the handoff");
 	const row = `[data-session-id="${deleteId}"]`;
@@ -332,7 +338,7 @@ try {
 	checks.push("real sessionStorage quota: removal keeps the visible edit, preserves older recoverable text, and clears the image warning without replay");
 	mode = "accepted";
 
-	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[aria-label="Home"]']]) {
+	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[data-testid="sidebar-brand-home"]']]) {
 		await open(source);
 		const posted = posts.length;
 		await page.evaluate(() => {
@@ -350,6 +356,8 @@ try {
 		});
 		await pasteImage(); await submit();
 		await page.waitForFunction(() => window.heldOpeningCreate);
+		// The fork offers the new session from the sidebar's "New session" menu.
+		if (link.includes("new-session")) await page.locator('[data-testid="new-menu-trigger"]').click();
 		await page.locator(link).click();
 		await page.waitForFunction(route => location.pathname === route, {}, route);
 		const { id, aborted } = await page.evaluate(() => {
