@@ -1,0 +1,215 @@
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { Home } from "../components/home.tsx";
+import { NewSession } from "../components/new-session.tsx";
+import { notifySettingsSaved } from "../components/settings-signal.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+
+/**
+ * A start pressed before the teaching styles and the model catalog are read
+ * must wait for them: a failed start retried unchanged is ONE session.
+ */
+
+Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
+
+type Read = "styles" | "settings" | "models";
+const STYLES = ["socratic", "guided-lesson", "worked-examples"].map((id) => ({ id, name: id, description: id, icon: "Brain", builtin: true }));
+
+/** In-memory server whose three start reads can be held back or made to fail. */
+function server(opts: { hold?: Read[]; fail?: Read[] } = {}) {
+	const creations: unknown[] = [];
+	const gates = new Map<Read, { wait: Promise<void>; open: () => void }>();
+	for (const read of opts.hold ?? []) {
+		let open!: () => void;
+		const wait = new Promise<void>((resolve) => { open = resolve; });
+		gates.set(read, { wait, open });
+	}
+	const state = { strong: "m", hangModels: false };
+	const read = async (name: Read, body: () => unknown) => {
+		await gates.get(name)?.wait;
+		return opts.fail?.includes(name) ? new Response("unavailable", { status: 500 }) : Response.json(body());
+	};
+	const f = (async (input: string, init?: RequestInit) => {
+		const url = String(input);
+		const method = init?.method ?? "GET";
+		if (url === "/api/styles") return read("styles", () => ({ styles: STYLES, hiddenBuiltins: [] }));
+		if (url === "/api/settings") return read("settings", () => ({ settings: { teaching: { lastStyleId: "guided-lesson" } } }));
+		if (url === "/api/models") {
+			if (state.hangModels) return new Promise<Response>(() => {});
+			return read("models", () => {
+				const pin = { model: { provider: "p", id: state.strong } };
+				return { models: [{ provider: "p", id: "m" }, { provider: "p", id: "n" }], defaults: null, rolePins: {}, slots: { strong: pin, cheap: pin, vision: pin }, providers: [{ keyPresent: true }] };
+			});
+		}
+		if (url === "/api/chats" && method === "POST") {
+			creations.push(JSON.parse(String(init!.body)));
+			return Response.json({ id: `c_${creations.length}` });
+		}
+		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} });
+		if (url === "/api/graph/sources") return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
+		if (url === "/api/chats") return Response.json({ chats: [] });
+		if (url === "/api/graph/costs") return new Response("unavailable", { status: 503 });
+		return Response.json({});
+	}) as typeof fetch;
+	return { f, creations, state, open: (...reads: Read[]) => act(async () => { for (const r of reads) gates.get(r)!.open(); await tick(); }) };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const settle = () => act(tick);
+const q = (sel: string) => document.querySelector<HTMLElement>(sel);
+const tid = (id: string) => q(`[data-testid="${id}"]`)!;
+const click = (el: Element) => act(async () => { el.dispatchEvent(new window.Event("click", { bubbles: true })); });
+const form = () => q('[data-testid="composer"]')!;
+const starting = () => form().getAttribute("aria-busy") === "true";
+
+async function typeTopic(text: string) {
+	const root = q("[data-file-path-input]")!;
+	const fire = (type: string) => act(async () => {
+		const e = new window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(e, { inputType: "insertText", isComposing: false });
+		root.dispatchEvent(e);
+	});
+	await fire("beforeinput");
+	root.replaceChildren(document.createTextNode(text));
+	await fire("input");
+}
+
+const submit = async () => {
+	await act(async () => { form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+	await settle();
+};
+
+type Surface = "home" | "new teach" | "new practice";
+
+async function withSurface(surface: Surface, s: ReturnType<typeof server>, run: (storage: { refuse: boolean }) => Promise<void>, strictMode = false) {
+	const storage = { refuse: false };
+	const data = new Map<string, string>();
+	const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+	Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+		getItem: (key: string) => data.get(key) ?? null,
+		setItem: (key: string, value: string) => { if (storage.refuse) throw new Error("fixture quota refusal"); data.set(key, value); },
+		removeItem: (key: string) => { data.delete(key); },
+	} });
+	const element = surface === "home" ? <Home initialConfigured rendering={false} />
+		: <NewSession initialConfigured mode={surface === "new practice" ? "practice" : "teach"} />;
+	const fixture = await mountPluginChrome({ activate() {} }, element, { pathname: surface === "home" ? "/" : "/chat/new", fetch: s.f, strictMode });
+	try {
+		await settle();
+		await run(storage);
+	} finally {
+		// The model catalog is module state: drop it so the next test starts unread.
+		s.state.hangModels = true;
+		await act(async () => { notifySettingsSaved("keys"); });
+		await fixture.close();
+		if (saved) Object.defineProperty(globalThis, "sessionStorage", saved);
+		else Reflect.deleteProperty(globalThis, "sessionStorage");
+	}
+}
+
+for (const surface of ["home", "new teach"] as const) {
+	it(`${surface}: a start before the reads waits, and its retry reuses the one session`, async () => {
+		const s = server({ hold: ["styles", "settings", "models"] });
+		await withSurface(surface, s, async (storage) => {
+			storage.refuse = true;
+			await typeTopic("orbits");
+			await submit();
+			assert.equal(starting(), true, "busy while waiting");
+			await submit();
+			assert.equal(s.creations.length, 0);
+			await s.open("styles", "models");
+			assert.equal(s.creations.length, 0, "the last used style is still unread");
+			await s.open("settings");
+			assert.deepEqual(s.creations, [{ title: "orbits", styleId: "guided-lesson" }]);
+			assert.equal(starting(), false);
+			storage.refuse = false;
+			await submit();
+			assert.equal(s.creations.length, 1, "exactly one session");
+		});
+	});
+
+	it(`${surface}: failed style and catalog reads do not leave the start stuck`, async () => {
+		const s = server({ hold: ["styles", "settings", "models"], fail: ["styles", "settings", "models"] });
+		await withSurface(surface, s, async () => {
+			await typeTopic("orbits");
+			await submit();
+			assert.equal(s.creations.length, 0);
+			await s.open("styles", "settings", "models");
+			assert.deepEqual(s.creations, [{ title: "orbits" }]);
+		});
+	});
+
+	it(`${surface}: a style or model changed between attempts is a new session`, async () => {
+		const s = server();
+		await withSurface(surface, s, async (storage) => {
+			storage.refuse = true;
+			await typeTopic("orbits");
+			await submit();
+			await click(tid("teaching-style-worked-examples"));
+			await submit();
+			assert.equal(s.creations.length, 2);
+			s.state.strong = "n";
+			await act(async () => { notifySettingsSaved("models"); await tick(); });
+			await submit();
+			assert.equal(s.creations.length, 3);
+			await submit();
+			assert.equal(s.creations.length, 3);
+		});
+	});
+
+	it(`${surface}: a guard that stops the waiting start leaves the form usable`, async () => {
+		const s = server({ hold: ["models"] });
+		s.state.strong = "gone";
+		await withSurface(surface, s, async () => {
+			let opened = 0;
+			window.addEventListener("lh:kbd-open-model-picker", () => { opened++; });
+			await typeTopic("orbits");
+			await submit();
+			assert.equal(opened, 0, "the guard waits for the catalog");
+			await s.open("models");
+			assert.equal(opened, 1);
+			assert.equal(s.creations.length, 0);
+			assert.equal(starting(), false);
+			s.state.strong = "m";
+			await act(async () => { notifySettingsSaved("models"); await tick(); });
+			await submit();
+			assert.equal(s.creations.length, 1);
+		});
+	});
+}
+
+it("new practice: does not wait for the teaching styles", async () => {
+	const s = server({ hold: ["styles", "settings"] });
+	await withSurface("new practice", s, async () => {
+		await typeTopic("orbits");
+		await submit();
+		assert.deepEqual(s.creations, [{ title: "orbits", kind: "practice" }]);
+	});
+});
+
+it("home: Practice does not wait for the teaching styles", async () => {
+	const s = server({ hold: ["styles", "settings"] });
+	await withSurface("home", s, async () => {
+		await click(tid("home-mode-practice"));
+		await typeTopic("orbits");
+		await submit();
+		assert.deepEqual(s.creations, [{ title: "orbits", kind: "practice" }]);
+	});
+});
+
+for (const strictMode of [false, true]) {
+	it(`home: the style reads settle across Teach, Practice, Teach${strictMode ? " under StrictMode" : ""}`, async () => {
+		const s = server({ hold: ["styles", "settings"] });
+		await withSurface("home", s, async () => {
+			await click(tid("home-mode-practice"));
+			await click(tid("home-mode-teach"));
+			await typeTopic("orbits");
+			await submit();
+			assert.equal(s.creations.length, 0);
+			await s.open("styles", "settings");
+			assert.deepEqual(s.creations, [{ title: "orbits", styleId: "guided-lesson" }]);
+		}, strictMode);
+	});
+}

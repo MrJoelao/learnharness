@@ -12,7 +12,8 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, ZeroKeysPill } from "@/components/setup-cta";
+import { useStartGate } from "@/components/use-start-gate";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
@@ -316,56 +317,47 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 	// 33 providers, chats cannot start. The draft stays in the textarea;
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const modelSetup = useModelSetup(initialConfigured);
+	const { configured, zeroKeys } = modelSetup;
 	const [setupOpen, setSetupOpen] = useState(false);
+	const openSetup = useCallback(() => setSetupOpen(true), []);
+	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
 
 	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
 		if (startingRef.current) return;
 		const draft = textRef.current.trim();
 		const files = captureImages?.().files ?? [];
 		if (!draft && !files.length) return;
-		if (!configured) {
-			setSetupOpen(true);
-			return;
-		}
-		// The pre-send KEY guards (owner interlude, no-orphan-chats): guard
-		// BEFORE startDraftSession creates the record — a refused first
-		// send would otherwise leave an orphan error-shell chat in the
-		// sidebar. Zero providers opens connection setup; an unavailable
-		// selection with another provider opens the ordinary Strong picker.
-		// The server's admission gate remains the belt.
-		if (zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // The learner replaces it explicitly, then sends again.
-		}
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		setStyleGone(false);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), folderId, styleId, files, start.signal)
-			.then((target) => {
-				start.signal.throwIfAborted();
-				if (target) router.push(target);
-				else { startingRef.current = null; setBusy(false); }
-			})
-			.catch(async () => {
+		void passStartGate(mode === "teach", start.signal).then((ready) => {
+			if (!ready) {
 				startingRef.current = null;
 				setBusy(false);
-				if (start.signal.aborted) return;
-				if (mode === "teach" && styleId && !(await reloadStyles()).some((style) => style.id === styleId)) {
-					setStyleGone(true);
-					return;
-				}
-				setStartError(true);
-			});
-	}, [router, configured, zeroKeys, catalog, mode, folderId, styleId, reloadStyles]);
+				return;
+			}
+			return startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
+				starterRef.current, JSON.stringify(ready.strong), folderId, ready.styleId, files, start.signal)
+				.then((target) => {
+					start.signal.throwIfAborted();
+					if (target) router.push(target);
+					else { startingRef.current = null; setBusy(false); }
+				})
+				.catch(async () => {
+					startingRef.current = null;
+					setBusy(false);
+					if (start.signal.aborted) return;
+					if (ready.styleId && !(await reloadStyles()).some((style) => style.id === ready.styleId)) {
+						setStyleGone(true);
+						return;
+					}
+					setStartError(true);
+				});
+		});
+	}, [router, passStartGate, mode, folderId, reloadStyles]);
 
 	return (
 		<>

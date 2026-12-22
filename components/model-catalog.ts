@@ -98,7 +98,8 @@ export async function refreshRemoteModelCatalog() {
 }
 
 export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
-	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
+	// Mounting re-reads after a failure, so an earlier reader's error is not this one's.
+	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: false }));
 	useEffect(() => {
 		const first = catalogReaders.size === 0;
 		const read = () => setSnapshot({ catalog: catalogCache, failed: catalogError });

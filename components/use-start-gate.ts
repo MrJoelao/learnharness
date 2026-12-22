@@ -1,0 +1,39 @@
+"use client";
+
+import { useCallback, useLayoutEffect, useRef } from "react";
+import { openModelPicker, selectedModelUnavailable, type useModelSetup } from "./setup-cta";
+import type { useTeachingStyles } from "./teaching-style-picker";
+
+/** What Home and New session check before creating a session. A start waits
+ *  for the model catalog (and, when teaching, the styles) to be read, then
+ *  takes the values of that moment: an unchanged retry must be the same start.
+ *  Null means nothing may be created. */
+export function useStartGate(
+	setup: ReturnType<typeof useModelSetup>,
+	styles: ReturnType<typeof useTeachingStyles>,
+	openSetup: () => void,
+) {
+	const { configured, zeroKeys, catalog, whenCatalogRead } = setup;
+	const { styleId, whenRead } = styles;
+	const latest = useRef({ configured, zeroKeys, catalog, styleId });
+	useLayoutEffect(() => { latest.current = { configured, zeroKeys, catalog, styleId }; });
+	return useCallback(async (teach: boolean, signal: AbortSignal) => {
+		await Promise.all([whenCatalogRead(), teach ? whenRead() : undefined]);
+		if (signal.aborted) return null;
+		const now = latest.current;
+		// Unconfigured or keyless: the send intercepts into the setup flow and
+		// the draft stays in the composer. The key guards run BEFORE creation,
+		// or a refused first send leaves an orphan error-shell chat; the
+		// server's admission gate remains the belt.
+		if (!now.configured || now.zeroKeys) {
+			openSetup();
+			return null;
+		}
+		const strong = now.catalog?.slots.strong?.model;
+		if (selectedModelUnavailable(now.catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			openModelPicker(); // The learner replaces it explicitly, then sends again.
+			return null;
+		}
+		return { strong: now.catalog?.slots.strong, styleId: teach ? now.styleId : undefined };
+	}, [whenCatalogRead, whenRead, openSetup]);
+}
