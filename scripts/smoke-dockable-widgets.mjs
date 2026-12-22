@@ -101,6 +101,12 @@ try {
 	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 	server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
 	for (const end = Date.now() + 60_000; !logs.includes("Ready in"); await wait(100)) assert.ok(Date.now() < end && server.exitCode === null, "Dev server startup");
+	// The fork activates a community plugin only after the user approved its revision: enable it through the route that records that.
+	const approved = await fetch(`${origin}/api/plugins/${id}`, { method: "PUT", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
+	assert.equal(approved.status, 200, await approved.text());
+	// With Activities on, the fork moves community sidebar buttons into the Activities catalog; keep them in the sidebar.
+	const sidebar = await fetch(`${origin}/api/settings/general`, { method: "PUT", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ activities: false }) });
+	assert.equal(sidebar.status, 200, await sidebar.text());
 	browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(home, "chrome"), env, args: ["--disable-background-networking", "--disable-sync", "--no-default-browser-check"] });
 	const page = await browser.newPage();
 	await page.setViewport({ width: 1440, height: 900 }); page.setDefaultTimeout(15_000);
@@ -150,6 +156,8 @@ try {
 	const unpin = title => action(`Unpin ${title}`);
 	const select = title => click(`${panel} [role="tab"][title="${title}"]`);
 	const close = title => click(`${panel} button[aria-label="Close ${title}"]`);
+	// The plugin frontend activates after its first dev compile, which can outlast the default wait.
+	await page.waitForFunction(() => window.__dockSmoke, { timeout: 90_000 });
 	await action("Open ordinary cover"); await visible(cover);
 	assert.equal(await page.$('[aria-label="Pin Plain proof to right panel"]'), null);
 	await click(`${cover} [data-page-surface-corner-close]`); await absent(cover);
@@ -332,7 +340,7 @@ try {
 	await click('[data-testid="plan-chip"]'); await pin('Plan'); await visible(`${panel} ${plan}`);
 	await action('Open dockable cover'); await pin('Cover proof'); await visible(`${panel} ${cover}`);
 	const beforeLeave = await counts('Cover proof');
-	await click('[aria-label="Home"]');
+	await click('[data-testid="sidebar-brand-home"]');
 	await page.waitForFunction(() => location.pathname === '/'); await absent(panel);
 	await action('Use old dock target');
 	assert.match(await page.evaluate(() => window.__dockSmoke.stale ?? ''), /Surface target is no longer active/);
