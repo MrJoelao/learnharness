@@ -103,7 +103,7 @@ function toolSet(saved: LhMessage[]) {
 	const live: LhMessage[] = [];
 	const tools = createProberTools({
 		chatId: chat.id, chatStore, jobStore, spawn: () => {}, deliver: () => {},
-		topicSplit: { chatId: chat.id, chatStore, sourceDocuments: [doc], liveMessages: () => live },
+		topicSplit: { chatId: chat.id, chatStore, sourceDocuments: [doc], maxTopics: 8, liveMessages: () => live },
 	});
 	return {
 		tools,
@@ -266,6 +266,35 @@ describe("a full split turn", () => {
 			const material = fs.readFileSync(path.join(PATHS.materials, `${topicMaterialIdFor(chat.id, `t${order + 1}`)}.md`), "utf-8");
 			assert.match(material, new RegExp(`page ${order * 2 + 1} text`));
 		});
+	});
+
+	for (const [label, extra] of [["a refused probe_done", () => call("probe_done", { assessment: prepareArgs(1).assessment })], ["a refused second split", () => call("split_into_topics", { subject: "Again" })]] as const) {
+		it(`a split batched with ${label} is still settled`, async () => {
+			const { faux, chat } = fauxChat();
+			chatStore.saveMessages(chat.id, [newUserMessage("teach me"), ...answered(["t1", "t2"], ["t1"]), ...exchange("prepare_topic", prepareArgs(1), { ok: true })]);
+			faux.setResponses([toolUse(call("split_into_topics", { subject: "Calculus" }), extra()), fauxAssistantMessage("must never be requested")]);
+			await turn(chat.id, { type: "text", text: "go" });
+			for (let i = 0; i < 100 && chatStore.getChat(chat.id); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.equal(faux.getPendingResponseCount(), 1, "the split ends the turn");
+			assert.equal(chatStore.getChat(chat.id), null, "the preparation chat is retired");
+			assert.ok(chatStore.getChat(topicChatIdFor(chat.id, "t1")));
+		});
+	}
+
+	it("a topic question with more options than the maximum is refused; an ordinary one is not", async () => {
+		const { faux, chat } = fauxChat();
+		settingsStore.writeSettings({ version: 1, teaching: { maxTopics: 2 } });
+		const ordinary = { question: "Which?", multiSelect: true, options: ["a", "b", "c"].map((value) => ({ label: value, value })) };
+		faux.setResponses([toolUse(call("ask_user_question", question(["t1", "t2", "t3"]))), toolUse(call("ask_user_question", ordinary))]);
+		try {
+			await turn(chat.id, { type: "text", text: "teach me calculus" });
+		} finally {
+			settingsStore.writeSettings({ version: 1 });
+		}
+		const results = chatStore.getChat(chat.id)!.messages.filter((m): m is LhMessage & ToolResultMessage => m.role === "toolResult");
+		assert.deepEqual(results.map((m) => m.isError), [true]);
+		assert.match(JSON.stringify(results[0]!.content), /at most 2 options/);
+		assert.equal(faux.getPendingResponseCount(), 0, "the ordinary question is posed and ends the turn");
 	});
 
 	it("a refused split does not end the turn", async () => {

@@ -20,7 +20,7 @@ import type { JobStore } from "../core/ports.ts";
 import { jobTools, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
-import { topicSplitTools, type TopicSplitContext } from "./tools/topic-split.ts";
+import { limitTopicOptions, topicSplitTools, type TopicSplitContext } from "./tools/topic-split.ts";
 import { proberGraphTools } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
@@ -330,7 +330,7 @@ export function createProberTools(
 		...filterEnabledTools(
 			{
 				...quizzing,
-				ask_user_question: askUserQuestionTool,
+				ask_user_question: ctx.topicSplit ? limitTopicOptions(askUserQuestionTool, ctx.topicSplit.maxTopics) : askUserQuestionTool,
 				// The learner-filesystem set is always-on (user-decided 2026-09,
 				// sources v1): the prober inspects and LOCATES learner-referenced
 				// files while assessing the edge. Read-only by construction.

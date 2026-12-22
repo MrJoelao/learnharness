@@ -35,7 +35,7 @@ const { subscribe } = await import("../src/core/events.ts");
 const { chatKey } = await import("../src/core/organization.ts");
 const { hasProbeDone, newHandoffMessage, newUserMessage } = await import("../src/core/index.ts");
 const { providerRefusal, openingGate } = await import("../src/server/chat-handler/gates.ts");
-const { groupIdFor, materializeSplit, recoverTopicSplits, replacementFor, retireSetupChat, topicChatIdFor, topicMaterialIdFor } = await import("../src/server/topic-split.ts");
+const { groupIdFor, materializeSplit, topicSeedMessages, recoverTopicSplits, replacementFor, retireSetupChat, topicChatIdFor, topicMaterialIdFor } = await import("../src/server/topic-split.ts");
 const { branchChatSession, rewindChatSession } = await import("../src/server/chat-cuts.ts");
 const { sideChats } = await import("../src/server/side-chat.ts");
 const { chatDirectory } = await import("../src/server/chat-organization.ts");
@@ -335,6 +335,59 @@ describe("the seal", () => {
 	});
 });
 
+describe("notes of the preparation chat", () => {
+	it("move to the first topic chat, once, even when a crash already copied them", async () => {
+		for (const [count, alreadyCopied] of [[2, false], [1, false], [2, true]] as const) {
+			const setup = preparationChat(commitOf(count));
+			const first = topicChatIdFor(setup.id, "t1");
+			chatStore.saveNotes(setup.id, "remember the chain rule");
+			if (alreadyCopied) {
+				materializeSplit(setup.id);
+				chatStore.saveNotes(first, "remember the chain rule");
+			}
+			assert.equal(await retireSetupChat(setup.id), "retired");
+			assert.equal(chatStore.getChat(first)!.notes, "remember the chain rule");
+		}
+	});
+
+	it("are appended to what the topic chat already holds", async () => {
+		const setup = preparationChat(commitOf(2));
+		const first = topicChatIdFor(setup.id, "t1");
+		materializeSplit(setup.id);
+		chatStore.saveNotes(first, "mine");
+		chatStore.saveNotes(setup.id, "from setup");
+		await retireSetupChat(setup.id);
+		assert.equal(chatStore.getChat(first)!.notes, "mine\n\nfrom setup");
+	});
+});
+
+describe("a retirement that must be retried", () => {
+	it("is retried by the server with nobody polling, a bounded number of times", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		try {
+			const settle = () => new Promise((resolve) => setImmediate(resolve));
+			const elapse = async (times: number) => { for (let i = 0; i < times; i++) { mock.timers.tick(60_000); for (let j = 0; j < 5; j++) await settle(); } };
+
+			const busy = preparationChat(commitOf(2));
+			beginTurn(busy.id);
+			assert.equal(await retireSetupChat(busy.id), "retry-later");
+			await elapse(1);
+			endTurn(busy.id);
+			await elapse(2);
+			assert.equal(chatStore.getChat(busy.id), null, "a later attempt retires it");
+
+			const stuck = preparationChat(commitOf(2));
+			beginTurn(stuck.id);
+			await retireSetupChat(stuck.id);
+			await elapse(20);
+			endTurn(stuck.id);
+			await elapse(5);
+			assert.ok(chatStore.getChat(stuck.id), "the retries are bounded");
+			assert.equal(await retireSetupChat(stuck.id), "retired", "a later poll or restart still works");
+		} finally { mock.timers.reset(); }
+	});
+});
+
 // ─── start-lesson ────────────────────────────────────────────────────────────
 
 function scripted(steps: FauxResponseStep[]) {
@@ -376,6 +429,23 @@ describe("start-lesson", () => {
 		assert.equal(second.status, 409);
 		assert.equal(((await second.json()) as { code: string }).code, "already-started");
 		assert.equal(chatStore.getChat(dormant.id)!.messages.length, saved.messages.length);
+	});
+
+	it("a crash after the write-ahead, before any teacher output, is recovered by the learner's next message", async () => {
+		const dormant = dormantChat();
+		chatStore.seedPendingChat(dormant.id, topicSeedMessages(dormant.id, dormant.pendingStart!));
+		chatStore.saveMessages(dormant.id, [...chatStore.getChat(dormant.id)!.messages, newHandoffMessage(dormant.id)]);
+		listJobs(dormant.id);
+		assert.equal(runningTurn(dormant.id), undefined, "nothing runs by itself");
+
+		const ack = await handleChatRequest(post(dormant.id, { type: "text", text: "inizia" }), (opts: AgentBuildOptions & { teaching: boolean }): TeachingAgent => {
+			assert.equal(opts.teaching, true);
+			return createTeacherAgent(undefined, { ...opts, engine: scripted([() => fauxAssistantMessage("Welcome to limits.")]) });
+		});
+		assert.equal(ack.status, 200);
+		const handle = runningTurn(dormant.id);
+		if (handle) await new Response(handle.subscribe()).text();
+		assert.match(JSON.stringify(chatStore.getChat(dormant.id)!.messages.at(-1)), /Welcome to limits/);
 	});
 
 	it("a subscription provider without background consent still starts: the 403 is for automatic steers only", () => {

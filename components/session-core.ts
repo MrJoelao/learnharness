@@ -1081,6 +1081,7 @@ export class SessionModel {
 				throw new Error(message);
 			}
 			accepted = true;
+			if (this.lessonAlreadyStarted) this.mutate(() => { this.lessonAlreadyStarted = false; });
 			// Acceptance fences reads belonging to THIS action, but a delayed
 			// detached POST cannot invalidate a replacement stream's terminal GET.
 			if (this.latestRequest === controller) this.invalidateCanonicalReads();

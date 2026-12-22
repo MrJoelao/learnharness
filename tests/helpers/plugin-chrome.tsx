@@ -15,7 +15,7 @@ export const pluginInfo = (id = "fixture", origin: PluginInfo["origin"] = "commu
 });
 
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
-export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, origin = "community" }: { origin?: PluginInfo["origin"]; strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
+export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, origin = "community", connect = () => ({ close() {}, onOpen() {}, onEvent() {} }), onRefresh = () => {} }: { connect?: () => NotifySource; onRefresh?: () => void } & { origin?: PluginInfo["origin"]; strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, innerWidth: 900, innerHeight: 700,
@@ -58,8 +58,7 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 		importModule: async () => frontend, pathname: () => pathname, navigate() {},
 	});
 	window.__lhPluginWindow = owner;
-	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
-	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
+	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh: onRefresh, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	const root = createRoot(document.querySelector("#root")!);
 	const render = async (content: ReactNode) => {
 		const tree = <InteractionLayersProvider><AppRouterContext.Provider value={router}><PathnameContext.Provider value={pathname}><ServerEventsProvider connect={connect}><PluginsProvider>{content}</PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></InteractionLayersProvider>;

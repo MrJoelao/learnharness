@@ -225,6 +225,7 @@ function proberAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent 
 					chatId,
 					chatStore: stores.chatStore,
 					sourceDocuments: documents,
+					maxTopics: agentOpts.maxTopics!,
 					// The live transcript: results of this turn are not saved yet.
 					liveMessages: () => agent.state.messages as LhMessage[],
 				},

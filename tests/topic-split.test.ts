@@ -254,3 +254,43 @@ describe("topic-seed marker projections", () => {
 		assert.equal(branchCut(record, real.id).messages.length, 4);
 	});
 });
+
+describe("a successful split anywhere in the trailing tool-result batch", () => {
+	const commit = { subject: "Calculus", topics: [topicArgs("t1")] };
+	const batch = (other: { name: string; details: unknown; isError?: boolean }): LhMessage[] => [
+		...chosen("t1"), ...prepare(topicArgs("t1")),
+		assistant([{ id: "sp_b", name: "split_into_topics", arguments: { subject: "Calculus" } }, { id: "other_b", name: other.name, arguments: {} }]),
+		result("sp_b", "split_into_topics", { ok: true, commit }),
+		result("other_b", other.name, other.details, other.isError),
+	];
+	for (const [label, other] of [
+		["send_to_user", { name: "send_to_user", details: null }],
+		["a refused probe_done", { name: "probe_done", details: { ok: false }, isError: true }],
+		["a refused second split", { name: "split_into_topics", details: { ok: false }, isError: true }],
+	] as const) {
+		it(`is kept next to ${label}`, () => {
+			const messages = batch(other);
+			assert.equal(endsInCommittedSplit(messages), true);
+			assert.equal(isSealed({ messages }), true);
+			assert.equal(needsContinuation(messages), false);
+		});
+	}
+	it("is not carried past a later turn", () => {
+		const messages: LhMessage[] = [...batch({ name: "send_to_user", details: null }), ...chosen("t2")];
+		assert.equal(endsInCommittedSplit(messages), false);
+	});
+});
+
+describe("prepare_topic after the topic question is asked again", () => {
+	it("a topic dropped on the second ask no longer blocks the split", () => {
+		const first = [...chosen("t1", "t2", "t3"), ...prepare(topicArgs("t1")), ...prepare(topicArgs("t2")), ...prepare(topicArgs("t3"))];
+		const again = [...first, ...chosen("t1", "t2")];
+		assert.equal(preparedTopics(again).size, 0);
+		assert.match(splitProblems(again).join(" "), /Missing prepare_topic for chosen topics: t1, t2\..*call prepare_topic again/);
+		assert.deepEqual(splitProblems([...again, ...prepare(topicArgs("t1")), ...prepare(topicArgs("t2"))]), []);
+	});
+	it("the same ids with new meanings require new prepare_topic calls", () => {
+		const messages = [...chosen("t1", "t2", "t3"), ...["t1", "t2", "t3"].flatMap((t) => prepare(topicArgs(t))), ...chosen("t1", "t2", "t3")];
+		assert.match(splitProblems(messages).join(" "), /Missing prepare_topic for chosen topics: t1, t2, t3/);
+	});
+});

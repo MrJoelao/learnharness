@@ -107,7 +107,8 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	return null;
 }
 
-export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
+/** `beforeDelete` runs after the last gate, with no await before the purge. */
+export async function deleteChatSession(chatId: string, mode: ChatDeleteMode, beforeDelete?: () => void): Promise<ChatDeleteOutcome> {
 	if (!stores.chatStore.getChat(chatId)) {
 		return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	}
@@ -134,6 +135,7 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	const lateBlocker = runningWorkBlocker(chatId);
 	if (lateBlocker) return lateBlocker;
 
+	beforeDelete?.();
 	return finishChatDeletion(chatId, mode);
 }
 

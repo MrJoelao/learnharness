@@ -21,7 +21,7 @@ import {
 	materialRangeSchema,
 } from "./contracts/topic-split.ts";
 import type { LhMessage } from "./native-messages.ts";
-import { tailIgnoringNeutralMarkers } from "./native-messages/record-primitives.ts";
+import { tailIgnoringNeutralMarkers, trailingToolResultStart } from "./native-messages/record-primitives.ts";
 import { parseAskInput, parsePrepareTopicInput } from "./tool-parts.ts";
 
 export type MaterialRange =
@@ -73,12 +73,18 @@ function okResults(messages: readonly LhMessage[], tool: string): Array<{ call: 
 	return out;
 }
 
+type TopicQuestion = { offered: string[]; chosen: string[] };
+
 /** The topic question: the last ANSWERED multiSelect ask_user_question whose
  *  option values ALL match TOPIC_OPTION_VALUE. Other multiSelects do not replace it. */
-export function topicQuestion(messages: readonly LhMessage[]): { offered: string[]; chosen: string[] } | null {
+export function topicQuestion(messages: readonly LhMessage[]): TopicQuestion | null {
+	return lastTopicQuestion(messages)?.question ?? null;
+}
+
+function lastTopicQuestion(messages: readonly LhMessage[]): { question: TopicQuestion; at: number } | null {
 	const calls = liveCalls(messages);
-	let found: { offered: string[]; chosen: string[] } | null = null;
-	for (const m of messages) {
+	let found: { question: TopicQuestion; at: number } | null = null;
+	for (const [at, m] of messages.entries()) {
 		if (m.role !== "toolResult" || m.toolName !== "ask_user_question" || m.isError) continue;
 		const call = calls.get(m.toolCallId);
 		const details = detailsOf(m);
@@ -88,15 +94,17 @@ export function topicQuestion(messages: readonly LhMessage[]): { offered: string
 		const offered = input.options.map((o) => (o.value?.trim() || o.label.trim()));
 		if (!offered.every((v) => TOPIC_OPTION_VALUE.test(v))) continue;
 		const picked = new Set((details.answers as Array<{ value?: unknown }>).map((a) => a.value));
-		found = { offered, chosen: offered.filter((v) => picked.has(v)) };
+		found = { question: { offered, chosen: offered.filter((v) => picked.has(v)) }, at };
 	}
 	return found;
 }
 
-/** Successful prepare_topic calls, the last one winning per topicId. */
+/** Successful prepare_topic calls since the last answered topic question (asking
+ *  again may give an id another meaning), the last one winning per topicId. */
 export function preparedTopics(messages: readonly LhMessage[]): Map<string, PreparedTopic> {
 	const topics = new Map<string, PreparedTopic>();
-	for (const { call } of okResults(messages, PREPARE_TOPIC_TOOL)) {
+	const since = messages.slice((lastTopicQuestion(messages)?.at ?? -1) + 1);
+	for (const { call } of okResults(since, PREPARE_TOPIC_TOOL)) {
 		const topic = parsePrepareTopicInput(call.arguments);
 		if (topic) topics.set(topic.topicId, topic);
 	}
@@ -112,10 +120,11 @@ export function committedSplit(messages: readonly LhMessage[]): SplitCommit | nu
 	return null;
 }
 
-/** Cheap tail check: the newest tool result is a successful split. */
+/** Cheap tail check: the trailing tool-result batch holds a successful split. */
 export function endsInCommittedSplit(messages: readonly LhMessage[]): boolean {
-	const last = tailIgnoringNeutralMarkers(messages).at(-1);
-	return last?.role === "toolResult" && last.toolName === SPLIT_INTO_TOPICS_TOOL && !last.isError && detailsOf(last)?.ok === true;
+	const tail = tailIgnoringNeutralMarkers(messages);
+	const start = trailingToolResultStart(tail);
+	return start !== undefined && tail.slice(start).some((m) => m.role === "toolResult" && m.toolName === SPLIT_INTO_TOPICS_TOOL && !m.isError && detailsOf(m)?.ok === true);
 }
 
 /** Why a split would be refused now (empty = fine). */
@@ -129,7 +138,7 @@ export function splitProblems(messages: readonly LhMessage[]): string[] {
 	const missing = question.chosen.filter((id) => !prepared.has(id));
 	const extra = [...prepared.keys()].filter((id) => !question.chosen.includes(id));
 	return [
-		...(missing.length ? [`Missing prepare_topic for chosen topics: ${missing.join(", ")}.`] : []),
+		...(missing.length ? [`Missing prepare_topic for chosen topics: ${missing.join(", ")}. Only calls made after the last topic question count: if you asked it again, call prepare_topic again for every chosen topic.`] : []),
 		...(extra.length ? [`prepare_topic was called for topics the learner did not choose: ${extra.join(", ")}.`] : []),
 	];
 }

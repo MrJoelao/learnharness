@@ -5,7 +5,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { splitToast } from "../components/chat-replaced.tsx";
+import { ChatReplaced, splitToast } from "../components/chat-replaced.tsx";
 import { Chat } from "../components/chat.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { SessionRow } from "../components/sidebar.tsx";
@@ -107,6 +107,18 @@ describe("session model", () => {
 		assert.equal(model.getState().lessonAlreadyStarted, true);
 		assert.equal(model.getState().error, null);
 	});
+
+	it("clears the already-started notice on the next accepted send", async () => {
+		const model = new SessionModel({ chatId: "c", initialMessages: [], fetch: async (url, init) => {
+			if (String(url) === "/api/chat") return String(init?.body).includes("start-lesson") ? Response.json({ code: "already-started" }, { status: 409 }) : Response.json({ ok: true });
+			if (String(url).endsWith("/stream")) return new Response("data: [DONE]\n\n");
+			return Response.json({ messages: [], turnInFlight: false });
+		} });
+		await model.send({ type: "start-lesson" });
+		assert.equal(model.getState().lessonAlreadyStarted, true);
+		await model.send({ type: "text", text: "ciao" });
+		assert.equal(model.getState().lessonAlreadyStarted, false);
+	});
 });
 
 test("a dormant chat cannot be typed in and only its button starts it", async () => {
@@ -151,4 +163,86 @@ test("a dormant chat cannot be typed in and only its button starts it", async ()
 		await mounted.close();
 		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 	}
+});
+
+/** A source whose open and named frames the test fires by hand. */
+function fakeEvents() {
+	const opens: Array<() => void> = [];
+	const listeners = new Map<string, (data: string) => void>();
+	return {
+		connect: () => ({ close() {}, onOpen: (cb: () => void) => void opens.push(cb), onEvent: (name: string, cb: (data: string) => void) => void listeners.set(name, cb) }),
+		open: () => opens.forEach((cb) => cb()),
+		emit: (name: string, payload: unknown) => listeners.get(name)!(JSON.stringify(payload)),
+	};
+}
+
+/** Mount with the globals the chat page needs, over an in-memory server. */
+async function mountWithEvents(children: React.ReactNode, { url, record, events, onRefresh, replaced }: { url: string; record: () => Response; events: ReturnType<typeof fakeEvents>; onRefresh?: () => void; replaced?: string[] }) {
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const location = new URL(url);
+	const mounted = await mountPluginChrome({ activate() {} }, children, {
+		pathname: location.pathname,
+		connect: events.connect,
+		onRefresh,
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: location });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(dom.window, "history", { configurable: true, value: { state: null, replaceState: (_state: unknown, _title: string, next: string) => { replaced?.push(next); location.href = new URL(next, location).href; } } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: async (input) => {
+			const path = String(input);
+			if (path === "/api/chats/c2") return record();
+			if (path === "/api/chats/c2/stream") return new Response("data: [DONE]\n\n");
+			if (path === "/api/models") return Response.json({ providers: [], models: [] });
+			if (path === "/api/chats") return Response.json({ chats: [] });
+			return Response.json({ threads: [], jobs: [], turnInFlight: false, folders: directory.folders, items: directory.items });
+		},
+	});
+	return {
+		...mounted,
+		host: mounted.document.body as unknown as HTMLElement,
+		async close() {
+			await mounted.close();
+			for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		},
+	};
+}
+
+const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+test("a reconnect re-reads the open chat, so a deleted one is redirected", async () => {
+	const events = fakeEvents();
+	let gone = false, refreshes = 0;
+	const view = await mountWithEvents(<Chat chatId="c2" title="Limiti" initialMessages={[]} initialConfigured />, {
+		url: "http://fixture/chat/c2", events, onRefresh: () => refreshes++,
+		record: () => gone ? Response.json({ error: "Not found" }, { status: 404 }) : Response.json({ id: "c2", messages: [], turnInFlight: false }),
+	});
+	try {
+		await tick();
+		assert.equal(refreshes, 0);
+		gone = true;
+		await act(async () => events.open());
+		await tick();
+		assert.equal(refreshes, 1);
+	} finally { await view.close(); }
+});
+
+test("arriving with ?replaced=1 tells what happened once and strips the flag", async () => {
+	const events = fakeEvents();
+	const replaced: string[] = [];
+	const view = await mountWithEvents(<ChatReplaced />, { url: "http://fixture/chat/c2?replaced=1", events, replaced, record: () => Response.json({}) });
+	try {
+		await tick();
+		assert.match(view.host.textContent!, /Ho creato 3 argomenti in «Analisi»/);
+		assert.deepEqual(replaced, ["/chat/c2"]);
+		await act(async () => view.host.querySelector<HTMLElement>('[aria-label="Chiudi"]')!.click());
+		await act(async () => events.emit("chat-replaced", { from: "old", to: "c2" }));
+		await tick();
+		assert.doesNotMatch(view.host.textContent!, /Ho creato/, "the live event does not show it a second time");
+	} finally { await view.close(); }
 });

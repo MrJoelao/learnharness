@@ -17,7 +17,7 @@ export default async function ChatPage({
 	if (!chat) {
 		// A preparation chat retired after its split: its learner lands on the replacement.
 		const replacement = replacementFor(id);
-		if (replacement) redirect(`/chat/${replacement}`);
+		if (replacement) redirect(`/chat/${replacement}?replaced=1`);
 		notFound();
 	}
 	// The persistent setup CTA's seed (BYOK, owner 2026-09-22): slotsConfigured

@@ -28,6 +28,17 @@ export function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): bo
 	return type === "side-question" || type === "side-question-told" || type === "compaction" || type === "plan-block";
 }
 
+/** Where the trailing results batch starts (contiguous modulo neutral record
+ *  markers); undefined when the record does not end on a tool result. */
+export function trailingToolResultStart(messages: readonly LhMessage[]): number | undefined {
+	if (messages.at(-1)?.role !== "toolResult") return undefined;
+	let start = messages.length - 1;
+	while (start > 0 && (messages[start - 1]?.role === "toolResult" || isNeutralTailMarker(messages[start - 1]))) {
+		start--;
+	}
+	return start;
+}
+
 export function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
 	let end = messages.length;
 	while (end > 0 && isNeutralTailMarker(messages[end - 1] as never)) end--;

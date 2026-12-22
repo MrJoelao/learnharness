@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { XIcon } from "lucide-react";
 import { useServerEvent } from "@/components/server-events";
@@ -20,18 +20,33 @@ export function splitToast(directory: StudyDirectory, chatId: string): string | 
 }
 
 /** A preparation chat retired after its split: the learner who has it open (or was just
- *  redirected from it) lands on the first topic and is told what happened. */
+ *  redirected from it) lands on the first topic and is told what happened, once. A server
+ *  redirect carries `?replaced=1` in place of the live event. */
 export function ChatReplaced() {
 	const router = useSafeRouter();
 	const pathname = usePathname();
 	const [toast, setToast] = useState<string | null>(null);
+	const announced = useRef(new Set<string>());
+	const announce = useCallback((chatId: string) => {
+		if (announced.current.has(chatId)) return;
+		announced.current.add(chatId);
+		void fetchStudyDirectory().then((directory) => {
+			if (directory) setToast(splitToast(directory, chatId));
+		});
+	}, []);
 	useServerEvent("chat-replaced", ({ from, to }) => {
 		if (pathname !== `/chat/${from}` && pathname !== `/chat/${to}`) return;
 		if (pathname === `/chat/${from}`) router.replace(`/chat/${to}`);
-		void fetchStudyDirectory().then((directory) => {
-			if (directory) setToast(splitToast(directory, to));
-		});
+		announce(to);
 	});
+	useEffect(() => {
+		if (!pathname?.startsWith("/chat/")) return;
+		const url = new URL(window.location.href);
+		if (url.searchParams.get("replaced") !== "1") return;
+		url.searchParams.delete("replaced");
+		window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+		announce(pathname.slice("/chat/".length));
+	}, [pathname, announce]);
 	useEffect(() => {
 		if (!toast) return;
 		const timer = setTimeout(() => setToast(null), TOAST_MS);

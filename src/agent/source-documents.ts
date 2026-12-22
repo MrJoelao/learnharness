@@ -27,6 +27,7 @@ function splittingSection(documents: readonly SourceDocumentRef[], maxTopics: nu
 		"2. If he chooses nothing or declines, continue with normal probing and do not propose the split again.",
 		"3. **Probe the chosen topics** in this same session.",
 		'4. Call `prepare_topic` once per chosen topic, with `topicId` equal to its option value. `material` points into the documents: `{ "kind": "pages", "sourceId": ..., "fromPage": ..., "toPage": ... }` using the numbers of the `--- Page N ---` markers, or `{ "kind": "whole", "sourceId": ... }` for a document without markers.',
+		"If you ask the topic question again, earlier `prepare_topic` calls no longer count: call it again for every chosen topic.",
 		"5. Call `split_into_topics` with the name of the subject. Do not call `probe_done` for a split session.",
 		"",
 		'**Starting from zero:** if he says he knows nothing (about the subject or about one topic), ask no questions about it and give it a single strand, "Foundations: no prior knowledge, start from the basics".',

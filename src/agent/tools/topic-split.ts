@@ -12,6 +12,7 @@
  */
 
 import * as fs from "node:fs";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import {
 	PREPARE_TOPIC_TOOL,
 	SPLIT_ACK_TEXT,
@@ -29,16 +30,20 @@ import {
 	preparedTopics,
 	splitProblems,
 	topicQuestion,
+	TOPIC_OPTION_VALUE,
 	type SplitCommit,
 	type TopicDocument,
 } from "../../core/topic-split.ts";
-import { serverExecute, type AnyAgentTool } from "../tool-execute.ts";
+import { invalidInputResult, serverExecute, type AnyAgentTool } from "../tool-execute.ts";
+import type { askInputSchema } from "../../core/question-core.ts";
 
 export interface TopicSplitContext {
 	chatId: string;
 	chatStore: ChatStore;
 	/** The session's documents, with the path the agent reads them from. */
 	sourceDocuments: readonly SourceDocumentRef[];
+	/** The most options the topic question may offer. */
+	maxTopics: number;
 	/** The running turn's messages (the live agent's transcript). */
 	liveMessages: () => readonly LhMessage[];
 }
@@ -71,6 +76,22 @@ function readDocuments(documents: readonly SourceDocumentRef[]): Map<string, Top
 		}
 	}
 	return read;
+}
+
+/** ask_user_question for a session that may split: a topic question (multiSelect,
+ *  values t1, t2, ...) offers at most maxTopics options. Other questions pass. */
+export function limitTopicOptions(ask: AgentTool<typeof askInputSchema>, maxTopics: number): AgentTool<typeof askInputSchema> {
+	return {
+		...ask,
+		execute: async (toolCallId, input, ...rest) => {
+			const options = input.options ?? [];
+			const isTopicQuestion = input.multiSelect === true && options.every((o) => TOPIC_OPTION_VALUE.test(o.value?.trim() || o.label.trim()));
+			if (isTopicQuestion && options.length > maxTopics) {
+				return invalidInputResult(ask.name, [`The topic question may offer at most ${maxTopics} options (got ${options.length}): group the material into fewer topics and ask again.`]);
+			}
+			return ask.execute(toolCallId, input, ...rest);
+		},
+	};
 }
 
 export function topicSplitTools(ctx: TopicSplitContext): Record<string, AnyAgentTool> {

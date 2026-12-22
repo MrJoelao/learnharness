@@ -172,7 +172,12 @@ export function materializeSplit(setupId: string): SplitOutcome {
 
 // ─── retirement ──────────────────────────────────────────────────────────────
 
-interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>> }
+/** Server-side retries of one "retry-later" retirement; a connected page does not poll for it. */
+const RETIRE_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+
+interface RetireRetry { attempts: number; timer?: ReturnType<typeof setTimeout> }
+interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>>; __lhRetireRetries?: Map<string, RetireRetry> }
+const retries = (): Map<string, RetireRetry> => ((globalThis as TopicSplitGlobal).__lhRetireRetries ??= new Map());
 const retiring = (): Map<string, Promise<RetireOutcome>> => ((globalThis as TopicSplitGlobal).__lhRetiringSetups ??= new Map());
 
 async function retire(setupId: string): Promise<RetireOutcome> {
@@ -185,7 +190,7 @@ async function retire(setupId: string): Promise<RetireOutcome> {
 		return "retry-later";
 	}
 	for (const job of stores.jobStore.listJobs(setupId)) if (job.status === "running") abortJob(job.id);
-	const deleted = await deleteChatSession(setupId, "preserve-graph");
+	const deleted = await deleteChatSession(setupId, "preserve-graph", () => carryNotes(setupId, replacementFor(setupId) ?? split.firstChatId));
 	if (!deleted.ok) {
 		console.error(`[chat ${setupId}] preparation chat not retired: ${deleted.error}`);
 		return "retry-later";
@@ -194,6 +199,15 @@ async function retire(setupId: string): Promise<RetireOutcome> {
 	removePlacement(setupId);
 	emit("chat-replaced", { from: setupId, to: split.firstChatId });
 	return "retired";
+}
+
+/** The learner's notes outlive the preparation chat, on the first topic chat.
+ *  A retry after a crash finds them already there and adds nothing. */
+function carryNotes(setupId: string, targetId: string): void {
+	const notes = stores.chatStore.getChat(setupId)?.notes;
+	const target = stores.chatStore.getChat(targetId);
+	if (!notes || !target || target.notes?.includes(notes)) return;
+	stores.chatStore.saveNotes(targetId, target.notes ? `${target.notes}\n\n${notes}` : notes);
 }
 
 function removePlacement(chatId: string): void {
@@ -209,6 +223,22 @@ function removePlacement(chatId: string): void {
 	}
 }
 
+function scheduleRetry(setupId: string, outcome: RetireOutcome): RetireOutcome {
+	const retry = retries().get(setupId) ?? { attempts: 0 };
+	if (outcome !== "retry-later") {
+		clearTimeout(retry.timer);
+		retries().delete(setupId);
+	} else if (!retry.timer && retry.attempts < RETIRE_RETRY_MS.length) {
+		retry.timer = setTimeout(() => {
+			retry.timer = undefined;
+			void retireSetupChat(setupId);
+		}, RETIRE_RETRY_MS[retry.attempts++]);
+		retry.timer.unref?.();
+		retries().set(setupId, retry);
+	}
+	return outcome;
+}
+
 /** The retirement owed by a saved split: materialize (once), cancel the chat's jobs,
  *  delete it, verify, announce. Serialized per chat; "retry-later" leaves the obligation
  *  durable in the transcript. */
@@ -218,7 +248,7 @@ export function retireSetupChat(setupId: string): Promise<RetireOutcome> {
 	const work = retire(setupId).catch((error: unknown) => {
 		console.error(`[chat ${setupId}] retiring the preparation chat failed:`, error);
 		return "retry-later" as const;
-	}).finally(() => retiring().delete(setupId));
+	}).then((outcome) => scheduleRetry(setupId, outcome)).finally(() => retiring().delete(setupId));
 	retiring().set(setupId, work);
 	return work;
 }

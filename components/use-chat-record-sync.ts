@@ -312,7 +312,13 @@ export function useRecordSync({
 		}, 250);
 	});
 	// Reconnect catch-up: events missed while the channel was down.
-	useServerResync(() => fetchJobsRef.current());
+	useServerResync(() => {
+		fetchJobsRef.current();
+		// The record too: the chat may have been deleted or replaced meanwhile
+		// (a 404 runs the redirect). A busy view only probes, it adopts nothing.
+		if (localStreamRef.current || turnInFlightRef.current) void readRecord({ adoption: "none", tolerateHttpFailure: true }).catch(() => {});
+		else void syncFromServer();
+	});
 	useEffect(
 		() => () => {
 			if (fetchDebounceRef.current) clearTimeout(fetchDebounceRef.current);
