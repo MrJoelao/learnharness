@@ -43,7 +43,7 @@ export const SEED_PROBE_DONE_MODEL = "synthetic-probe-done";
 export function topicSeedMarkdown(details: unknown): string | null {
 	const { topicTitle, goal } = (details ?? {}) as { topicTitle?: unknown; goal?: unknown };
 	if (typeof topicTitle !== "string" || typeof goal !== "string") return null;
-	return `### Argomento della lezione\n\n**${topicTitle.trim()}**\n\n${goal.trim()}`;
+	return `### Lesson topic\n\n**${topicTitle.trim()}**\n\n${goal.trim()}`;
 }
 
 // ─── transcript scans ────────────────────────────────────────────────────────

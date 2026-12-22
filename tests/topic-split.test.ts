@@ -236,9 +236,9 @@ describe("topic-seed marker projections", () => {
 	});
 	it("export markdown and the side-chat lesson carry the topic and goal", () => {
 		const md = sessionMarkdown([seed]);
-		assert.match(md, /### Argomento della lezione/);
+		assert.match(md, /### Lesson topic/);
 		assert.match(md, /Understand epsilon-delta/);
-		assert.match(sideChatLessonDocument([seed]), /### Argomento della lezione[\s\S]*Limits[\s\S]*Understand epsilon-delta/);
+		assert.match(sideChatLessonDocument([seed]), /### Lesson topic[\s\S]*Limits[\s\S]*Understand epsilon-delta/);
 	});
 	it("llm projection: a user-role message with the English seed text", () => {
 		const [m] = toLlmMessages([seed]);

@@ -1115,7 +1115,7 @@ export function AgentSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="Teaching" testid="group-teaching">
-				<SettingsRow label="Argomenti massimi quando divido una materia" testid="max-topics-row">
+				<SettingsRow label="Maximum topics when splitting a subject" testid="max-topics-row">
 					<CommitInput
 						type="number"
 						min={MIN_MAX_TOPICS}
@@ -1123,7 +1123,7 @@ export function AgentSection({
 						step={1}
 						value={String(teaching?.maxTopics ?? "")}
 						placeholder={String(DEFAULT_MAX_TOPICS)}
-						ariaLabel="Argomenti massimi quando divido una materia"
+						ariaLabel="Maximum topics when splitting a subject"
 						testid="input-max-topics"
 						onCommit={(v) => {
 							if (v === "") return onTeachingChange?.({ ...teaching, maxTopics: undefined }) ?? false;

@@ -6,6 +6,8 @@ Checkout: /home/joel/.t3/worktrees/learnharness/t3-a7c2fd15-3c21a9547627707e.
 
 Convenzioni: layering da AGENTS.md; nessun nuovo `eslint-disable`/`any`/`@ts-expect-error`/skip; `npm run verify` verde a fine fase; un commit per fase. Testi dell'interfaccia: **in italiano** (decisione dell'utente), elencati in Fase 4. L'app non ha un sistema di traduzioni: le stringhe vanno scritte direttamente nei componenti. I testi rivolti al modello (prompt, marker `topic-seed`, ack dei tool) restano in inglese come il resto dei prompt.
 
+Updated 2026-12-22: the user decided the UI copy is in English. The Italian lists below are kept as the original plan.
+
 ## Principio centrale (cambiato in v4)
 
 **I tool non producono effetti. Il commit è il turno salvato.**

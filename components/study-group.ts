@@ -34,9 +34,9 @@ export function studyGroupView(directory: StudyDirectory, chatId: string, groupI
 	};
 }
 
-/** "<Materia> · Argomento k di n" */
+/** "<Subject> · Topic k of n" */
 export function studyGroupLabel({ name, index, total }: StudyGroupView): string {
-	return [name, `Argomento ${index} di ${total}`].filter(Boolean).join(" · ");
+	return [name, `Topic ${index} of ${total}`].filter(Boolean).join(" · ");
 }
 
 export async function fetchStudyDirectory(): Promise<StudyDirectory | null> {

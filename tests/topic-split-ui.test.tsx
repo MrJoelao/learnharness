@@ -27,7 +27,7 @@ describe("study group view", () => {
 	it("orders siblings by folder position and names the subject from the folder", () => {
 		const view = studyGroupView(directory, "c3", "g");
 		assert.deepEqual(view, { name: "Analisi", index: 2, total: 3, prevId: "c2", nextId: "c1" });
-		assert.equal(studyGroupLabel(view), "Analisi · Argomento 2 di 3");
+		assert.equal(studyGroupLabel(view), "Analisi · Topic 2 of 3");
 	});
 	it("puts a chat moved out of the folder after the others, and drops an unknown chat", () => {
 		const moved = { ...directory, items: [item("c1", 0, { folderId: null }), item("c2", 5)] };
@@ -38,9 +38,9 @@ describe("study group view", () => {
 
 describe("split toast", () => {
 	it("speaks in the plural with the subject and in the singular with the title", () => {
-		assert.equal(splitToast(directory, "c2"), "Ho creato 3 argomenti in «Analisi». Quelli non avviati non costano nulla.");
+		assert.equal(splitToast(directory, "c2"), "Created 3 topics in “Analisi”. Topics you haven't started cost nothing.");
 		const one: StudyDirectory = { folders: [], items: [item("c1", 0, { studyGroupId: undefined })] };
-		assert.equal(splitToast(one, "c1"), "Ho preparato l'argomento «Titolo c1».");
+		assert.equal(splitToast(one, "c1"), "Prepared the topic “Titolo c1”.");
 		assert.equal(splitToast(one, "gone"), null);
 	});
 });
@@ -51,34 +51,34 @@ describe("topic cards", () => {
 
 	it("shows a prepared topic with its pages, and a refusal only as a quiet retry", () => {
 		const html = renderToStaticMarkup(<PrepareTopicCard part={ready} />);
-		assert.match(html, /Argomento pronto: Limiti/);
+		assert.match(html, /Topic ready: Limiti/);
 		assert.match(html, /pp\. 12–40/);
 		const quiet = renderToStaticMarkup(<PrepareTopicCard part={refused} />);
 		assert.match(quiet, /Retrying/);
-		assert.doesNotMatch(quiet, /Argomento pronto/);
+		assert.doesNotMatch(quiet, /Topic ready/);
 		assert.equal(renderToStaticMarkup(<PrepareTopicCard part={part("tool-prepare_topic", "input-streaming", { topicId: "t" })} />), "");
 	});
 
 	it("counts distinct successful topics while the split runs, then reports it done", () => {
 		const messages = [{ id: "a", role: "assistant", parts: [ready, ready, refused] }] as LhViewMessage[];
 		assert.equal(countPreparedTopics(messages), 1);
-		assert.match(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "input-available", { subject: "A" })} prepared={5} />), /Creo 5 chat di argomento…/);
-		assert.match(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "output-available", {}, { ok: true })} prepared={5} />), /Argomenti creati/);
-		assert.doesNotMatch(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "output-available", {}, { ok: false, error: "x" })} prepared={5} />), /Argomenti creati/);
+		assert.match(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "input-available", { subject: "A" })} prepared={5} />), /Creating 5 topic chats…/);
+		assert.match(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "output-available", {}, { ok: true })} prepared={5} />), /Topics created/);
+		assert.doesNotMatch(renderToStaticMarkup(<SplitTopicsCard part={part("tool-split_into_topics", "output-available", {}, { ok: false, error: "x" })} prepared={5} />), /Topics created/);
 	});
 
 	it("renders the seed marker's title and goal, and nothing for a malformed one", () => {
 		const html = renderToStaticMarkup(<TopicSeedCard data={{ topicTitle: "Limiti", goal: "Capire i limiti" }} />);
-		assert.match(html, /Argomento della lezione/);
-		assert.match(html, /Obiettivo: Capire i limiti/);
+		assert.match(html, /Lesson topic/);
+		assert.match(html, /Goal: Capire i limiti/);
 		assert.equal(renderToStaticMarkup(<TopicSeedCard data={null} />), "");
 	});
 });
 
-it("a dormant session row reads Da iniziare in place of its date", () => {
+it("a dormant session row reads Not started in place of its date", () => {
 	const chat: ChatListItem = { id: "c1", title: "Limiti", kind: "teach", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z", messageCount: 0, phase: "probe", pendingQuestion: false, pendingProblem: false, dormant: true, busy: false, compacting: false };
 	const html = renderToStaticMarkup(<SessionRow chat={chat} active={false} onOpen={() => {}} />);
-	assert.match(html, /Da iniziare/);
+	assert.match(html, /Not started/);
 	assert.doesNotMatch(html, /2026-01-02/);
 });
 
@@ -153,12 +153,12 @@ test("a dormant chat cannot be typed in and only its button starts it", async ()
 	try {
 		const field = host.querySelector('[data-testid="composer"] [role="textbox"]')!;
 		assert.equal(field.getAttribute("contenteditable"), "false");
-		assert.equal(field.getAttribute("data-placeholder"), "Premi «Prepara la lezione» per iniziare");
+		assert.equal(field.getAttribute("data-placeholder"), "Press “Prepare lesson” to start");
 		assert.match(host.querySelector('[data-testid="topic-start"]')!.textContent, /pp\. 1–3/);
 		assert.equal(posts.length, 0, "opening a dormant chat asks for nothing");
 		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
 		assert.deepEqual(posts, [{ chatId: "one", input: { type: "start-lesson" } }]);
-		assert.match(host.textContent, /La lezione è già stata avviata\./);
+		assert.match(host.textContent, /This lesson has already been started\./);
 	} finally {
 		await mounted.close();
 		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
@@ -242,12 +242,12 @@ test("arriving with ?replaced=1 tells what happened once and strips the flag", a
 	const view = await mountWithEvents(<ChatReplaced />, { url: "http://fixture/chat/c2?replaced=1", events, replaced, record: () => Response.json({}) });
 	try {
 		await tick();
-		assert.match(view.host.textContent!, /Ho creato 3 argomenti in «Analisi»/);
+		assert.match(view.host.textContent!, /Created 3 topics in “Analisi”/);
 		assert.deepEqual(replaced, ["/chat/c2"]);
 		await act(async () => view.host.querySelector<HTMLElement>('[aria-label="Chiudi"]')!.click());
 		await act(async () => events.emit("chat-replaced", { from: "old", to: "c2" }));
 		await tick();
-		assert.doesNotMatch(view.host.textContent!, /Ho creato/, "the live event does not show it a second time");
+		assert.doesNotMatch(view.host.textContent!, /Created 3 topics/, "the live event does not show it a second time");
 	} finally { await view.close(); }
 });
 

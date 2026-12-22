@@ -216,10 +216,10 @@ function SiblingArrow({ id, label, children }: { id: string | undefined; label: 
 /** The topic chat's place in its subject, with the way to its siblings. */
 function StudyGroupBar({ group }: { group: StudyGroupView }) {
 	return (
-		<nav aria-label="Argomenti" data-testid="study-group-bar" className="flex shrink-0 items-center justify-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground">
-			<SiblingArrow id={group.prevId} label="Argomento precedente"><ChevronLeftIcon aria-hidden="true" className="size-4" /></SiblingArrow>
+		<nav aria-label="Topics" data-testid="study-group-bar" className="flex shrink-0 items-center justify-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+			<SiblingArrow id={group.prevId} label="Previous topic"><ChevronLeftIcon aria-hidden="true" className="size-4" /></SiblingArrow>
 			<span className="min-w-0 truncate text-foreground/80">{studyGroupLabel(group)}</span>
-			<SiblingArrow id={group.nextId} label="Argomento successivo"><ChevronRightIcon aria-hidden="true" className="size-4" /></SiblingArrow>
+			<SiblingArrow id={group.nextId} label="Next topic"><ChevronRightIcon aria-hidden="true" className="size-4" /></SiblingArrow>
 		</nav>
 	);
 }

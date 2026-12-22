@@ -826,7 +826,7 @@ export function Chat({
 									void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 								}}
 							/>
-							{lessonAlreadyStarted && <p role="alert" className="text-sm text-muted-foreground">La lezione è già stata avviata.</p>}
+							{lessonAlreadyStarted && <p role="alert" className="text-sm text-muted-foreground">This lesson has already been started.</p>}
 							<ChatTranscriptTail compacting={compacting} status={status} turnInFlight={turnInFlight} openingError={openingError} error={error} failure={failedResponseAtEnd(nativeMessages) ?? {}} retryable={retryable} hasAlternativeModel={(catalog?.models.length ?? 0) > 1} onRetry={retryFailedTurn} />
 						</div>
 
@@ -927,7 +927,7 @@ export function Chat({
 							nextProblem={nextReady}
 							onNext={sendNext}
 							disabled={dormant}
-							placeholder={dormant ? "Premi «Prepara la lezione» per iniziare" : nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							placeholder={dormant ? "Press “Prepare lesson” to start" : nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
 					}
 					onSkipQuestion={dismissPending}

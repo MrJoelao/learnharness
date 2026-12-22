@@ -2,6 +2,8 @@
 
 v2 = v1 corretto con le tre revisioni (Gemini/Pragmatist, GPT/Architect, Claude/Critic). In fondo, la tabella "Cosa è cambiato e perché".
 
+Updated 2026-12-22: the user decided the UI copy is in English. The Italian lists below are kept as the original plan.
+
 ## Obiettivo (decisioni dell'utente)
 
 1. Dalla Home lo studente crea una sessione Teach con molti PDF ("Lesson documents"). Il prober li legge una volta. Se il materiale copre più MACRO argomenti, propone una lista con una domanda a scelta multipla e dice che le chat non avviate non costano nulla. Se il materiale è un argomento solo, non dice niente. Se lo studente rifiuta, probing normale.

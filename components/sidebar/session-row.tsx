@@ -188,7 +188,7 @@ export function SessionRow({
 							<DumbbellIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label="Practice session" />
 						)}
 						{chat.dormant ? (
-							<span data-testid="session-dormant" className="shrink-0 text-[10px] text-foreground/80">Da iniziare</span>
+							<span data-testid="session-dormant" className="shrink-0 text-[10px] text-foreground/80">Not started</span>
 						) : !compact && (
 							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
 								{timeAgo(chat.updatedAt)}

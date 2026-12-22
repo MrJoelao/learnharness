@@ -40,7 +40,7 @@ export function TopicStart({ title, pendingStart, group, sourceDocuments = [], s
 			<ProbeDoneCard part={{ input: { assessment: pendingStart.assessment }, output: { ok: true }, state: "output-available" }} />
 			<Button type="button" data-testid="start-lesson" className="self-center" disabled={disabled} aria-busy={starting} onClick={onStart}>
 				<PlayIcon aria-hidden="true" />
-				Prepara la lezione
+				Prepare lesson
 			</Button>
 		</section>
 	);

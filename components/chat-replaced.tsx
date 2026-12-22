@@ -15,8 +15,8 @@ export function splitToast(directory: StudyDirectory, chatId: string): string | 
 	if (!chat) return null;
 	const siblings = chat.studyGroupId ? directory.items.filter((item) => item.studyGroupId === chat.studyGroupId) : [chat];
 	const subject = directory.folders.find((folder) => folder.id === chat.studyGroupId)?.name;
-	if (siblings.length === 1 || !subject) return `Ho preparato l'argomento «${chat.title}».`;
-	return `Ho creato ${siblings.length} argomenti in «${subject}». Quelli non avviati non costano nulla.`;
+	if (siblings.length === 1 || !subject) return `Prepared the topic “${chat.title}”.`;
+	return `Created ${siblings.length} topics in “${subject}”. Topics you haven't started cost nothing.`;
 }
 
 /** A preparation chat retired after its split: the learner who has it open (or was just

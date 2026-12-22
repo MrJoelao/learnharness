@@ -79,7 +79,7 @@ export type ChatInput =
 	 *  chip or Enter on an empty composer. Practice sessions only, and
 	 *  only with nothing active (mid-problem input rides the dock). */
 	| { type: "next" }
-	/** The learner starts a dormant topic chat ("Prepara la lezione"): the
+	/** The learner starts a dormant topic chat ("Prepare lesson"): the
 	 *  server seeds its transcript and runs the teacher's first turn. */
 	| { type: "start-lesson" };
 
