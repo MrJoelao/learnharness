@@ -176,7 +176,7 @@ export function materializeSplit(setupId: string): SplitOutcome {
 const RETIRE_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 
 interface RetireRetry { attempts: number; timer?: ReturnType<typeof setTimeout> }
-interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>>; __lhRetireRetries?: Map<string, RetireRetry> }
+interface TopicSplitGlobal { __lhRetiringSetups?: Map<string, Promise<RetireOutcome>>; __lhRetireRetries?: Map<string, RetireRetry>; __lhCarriedNotes?: Map<string, string> }
 const retries = (): Map<string, RetireRetry> => ((globalThis as TopicSplitGlobal).__lhRetireRetries ??= new Map());
 const retiring = (): Map<string, Promise<RetireOutcome>> => ((globalThis as TopicSplitGlobal).__lhRetiringSetups ??= new Map());
 
@@ -190,24 +190,51 @@ async function retire(setupId: string): Promise<RetireOutcome> {
 		return "retry-later";
 	}
 	for (const job of stores.jobStore.listJobs(setupId)) if (job.status === "running") abortJob(job.id);
-	const deleted = await deleteChatSession(setupId, "preserve-graph", () => carryNotes(setupId, replacementFor(setupId) ?? split.firstChatId));
+	// Resolved once, at deletion time: the notes and the announcement name the same chat.
+	let target = split.firstChatId;
+	const deleted = await deleteChatSession(setupId, "preserve-graph", () => {
+		target = replacementFor(setupId) ?? target;
+		carryNotes(setupId, target);
+	});
 	if (!deleted.ok) {
 		console.error(`[chat ${setupId}] preparation chat not retired: ${deleted.error}`);
 		return "retry-later";
 	}
 	if (stores.chatStore.getChat(setupId)) return "retry-later";
 	removePlacement(setupId);
-	emit("chat-replaced", { from: setupId, to: split.firstChatId });
+	emit("chat-replaced", { from: setupId, to: target });
 	return "retired";
 }
 
-/** The learner's notes outlive the preparation chat, on the first topic chat.
- *  A retry after a crash finds them already there and adds nothing. */
+/** Preparation chat id -> the text of its notes that the topic chat holds a copy of. */
+const carriedNotes = (): Map<string, string> => ((globalThis as TopicSplitGlobal).__lhCarriedNotes ??= new Map());
+
+/** Put the preparation chat's notes on the topic chat: in place of the copy made
+ *  earlier when it is still intact, else appended unless already there. */
+function placeNotes(setupId: string, targetId: string, notes: string): boolean {
+	const target = stores.chatStore.getChat(targetId);
+	if (!target) return false;
+	const held = target.notes ?? "";
+	const copy = carriedNotes().get(setupId);
+	const at = copy ? held.lastIndexOf(copy) : -1;
+	carriedNotes().set(setupId, notes);
+	if (at >= 0) return stores.chatStore.saveNotes(targetId, held.slice(0, at) + notes + held.slice(at + copy!.length));
+	return held.includes(notes) || stores.chatStore.saveNotes(targetId, held ? `${held}\n\n${notes}` : notes);
+}
+
+/** The learner's notes outlive the preparation chat. A retry after a crash finds
+ *  them already there and adds nothing. */
 function carryNotes(setupId: string, targetId: string): void {
 	const notes = stores.chatStore.getChat(setupId)?.notes;
-	const target = stores.chatStore.getChat(targetId);
-	if (!notes || !target || target.notes?.includes(notes)) return;
-	stores.chatStore.saveNotes(targetId, target.notes ? `${target.notes}\n\n${notes}` : notes);
+	if (notes) placeNotes(setupId, targetId, notes);
+}
+
+/** A notes save that reaches a preparation chat already retired (the autosave is
+ *  debounced): it goes to the chat that took its place. False when there is none. */
+export function saveRetiredNotes(setupId: string, text: string): boolean {
+	if (stores.chatStore.getChat(setupId)) return false;
+	const targetId = replacementFor(setupId);
+	return targetId !== null && placeNotes(setupId, targetId, text);
 }
 
 function removePlacement(chatId: string): void {

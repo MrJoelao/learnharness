@@ -177,7 +177,7 @@ function fakeEvents() {
 }
 
 /** Mount with the globals the chat page needs, over an in-memory server. */
-async function mountWithEvents(children: React.ReactNode, { url, record, events, onRefresh, replaced }: { url: string; record: () => Response; events: ReturnType<typeof fakeEvents>; onRefresh?: () => void; replaced?: string[] }) {
+async function mountWithEvents(children: React.ReactNode, { url, record, events, onRefresh, replaced, posts, stream }: { posts?: string[]; stream?: () => Response; url: string; record: () => Response; events: ReturnType<typeof fakeEvents>; onRefresh?: () => void; replaced?: string[] }) {
 	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	const location = new URL(url);
@@ -194,10 +194,14 @@ async function mountWithEvents(children: React.ReactNode, { url, record, events,
 			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
 			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
 		},
-		fetch: async (input) => {
+		fetch: async (input, init) => {
 			const path = String(input);
+			if (path === "/api/chat") {
+				posts?.push(String(init?.body));
+				return new Response("refused", { status: 500 });
+			}
 			if (path === "/api/chats/c2") return record();
-			if (path === "/api/chats/c2/stream") return new Response("data: [DONE]\n\n");
+			if (path === "/api/chats/c2/stream") return stream?.() ?? new Response("data: [DONE]\n\n");
 			if (path === "/api/models") return Response.json({ providers: [], models: [] });
 			if (path === "/api/chats") return Response.json({ chats: [] });
 			return Response.json({ threads: [], jobs: [], turnInFlight: false, folders: directory.folders, items: directory.items });
@@ -245,4 +249,28 @@ test("arriving with ?replaced=1 tells what happened once and strips the flag", a
 		await tick();
 		assert.doesNotMatch(view.host.textContent!, /Ho creato/, "the live event does not show it a second time");
 	} finally { await view.close(); }
+});
+
+test("a reconnect while a turn runs attaches to it and continues nothing", async () => {
+	const events = fakeEvents();
+	const posts: string[] = [];
+	const open: ReadableStreamDefaultController[] = [];
+	let attached = 0;
+	const answeredTail = [
+		{ id: "a", role: "assistant", api: "faux", provider: "synthetic", model: "m", stopReason: "toolUse", timestamp: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, content: [{ type: "toolCall", id: "q", name: "ask_user_question", arguments: { question: "Quale?", options: [{ label: "A" }] } }] },
+		{ id: "r", role: "toolResult", toolCallId: "q", toolName: "ask_user_question", content: [{ type: "text", text: "A" }], isError: false, timestamp: 0, details: { kind: "ask", questionText: "Quale?", dontKnow: false, answeredAt: "2026-01-01", options: [], answers: [{ label: "A", value: "A", index: 1 }] } },
+	];
+	const view = await mountWithEvents(<Chat chatId="c2" title="Limiti" initialMessages={[]} initialConfigured />, {
+		url: "http://fixture/chat/c2", events, posts,
+		// The turn is still running: its stream stays open.
+		stream: () => { attached++; return new Response(new ReadableStream({ start: (controller) => { open.push(controller); } })); },
+		record: () => Response.json({ id: "c2", messages: answeredTail, turnInFlight: true }),
+	});
+	try {
+		await tick();
+		await act(async () => events.open());
+		await tick();
+		assert.deepEqual(posts, []);
+		assert.equal(attached, 1);
+	} finally { open.forEach((controller) => controller.close()); await view.close(); }
 });

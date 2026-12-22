@@ -39,6 +39,7 @@ const { groupIdFor, materializeSplit, topicSeedMessages, recoverTopicSplits, rep
 const { branchChatSession, rewindChatSession } = await import("../src/server/chat-cuts.ts");
 const { sideChats } = await import("../src/server/side-chat.ts");
 const { chatDirectory } = await import("../src/server/chat-organization.ts");
+const notesRoute = await import("../app/api/chats/[id]/notes/route.ts");
 const { setTurnRunner, deliverJobResult } = await import("../src/server/jobs.ts");
 const { listJobs } = await import("../src/server/jobs.ts");
 
@@ -359,6 +360,43 @@ describe("notes of the preparation chat", () => {
 		await retireSetupChat(setup.id);
 		assert.equal(chatStore.getChat(first)!.notes, "mine\n\nfrom setup");
 	});
+});
+
+describe("a notes save that arrives after the retirement", () => {
+	const put = (id: string, text: string) => notesRoute.PUT(new Request("http://test", { method: "PUT", body: JSON.stringify({ text }) }), { params: Promise.resolve({ id }) });
+
+	it("lands on the topic chat that received the notes, once, keeping what was written there", async () => {
+		const setup = preparationChat(commitOf(2));
+		const first = topicChatIdFor(setup.id, "t1");
+		chatStore.saveNotes(setup.id, "chain rule");
+		await retireSetupChat(setup.id);
+		chatStore.saveNotes(first, `${chatStore.getChat(first)!.notes}\n\nmine`);
+		assert.equal((await put(setup.id, "chain rule and product rule")).status, 200);
+		assert.equal(chatStore.getChat(first)!.notes, "chain rule and product rule\n\nmine");
+		await put(setup.id, "chain rule");
+		assert.equal(chatStore.getChat(first)!.notes, "chain rule\n\nmine");
+	});
+
+	it("keeps notes typed for the first time, and still refuses an unknown chat", async () => {
+		const setup = preparationChat(commitOf(2));
+		await retireSetupChat(setup.id);
+		assert.equal((await put(setup.id, "typed late")).status, 200);
+		assert.equal(chatStore.getChat(topicChatIdFor(setup.id, "t1"))!.notes, "typed late");
+		assert.equal((await put("chat_unknown", "x")).status, 404);
+	});
+});
+
+it("a first topic deleted before retirement: the announcement names the chat that got the notes", async () => {
+	const setup = preparationChat(commitOf(3));
+	materializeSplit(setup.id);
+	const [first, second] = ["t1", "t2"].map((t) => topicChatIdFor(setup.id, t)) as [string, string];
+	chatStore.saveNotes(setup.id, "keep me");
+	assert.ok(chatStore.deleteChat(first));
+	const targets: string[] = [];
+	const off = subscribe((event) => { if (event.type === "chat-replaced") targets.push(event.to); });
+	try { await retireSetupChat(setup.id); } finally { off(); }
+	assert.deepEqual(targets, [second]);
+	assert.equal(chatStore.getChat(second)!.notes, "keep me");
 });
 
 describe("a retirement that must be retried", () => {

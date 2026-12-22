@@ -315,9 +315,13 @@ export function useRecordSync({
 	useServerResync(() => {
 		fetchJobsRef.current();
 		// The record too: the chat may have been deleted or replaced meanwhile
-		// (a 404 runs the redirect). A busy view only probes, it adopts nothing.
-		if (localStreamRef.current || turnInFlightRef.current) void readRecord({ adoption: "none", tolerateHttpFailure: true }).catch(() => {});
-		else void syncFromServer();
+		// (a 404 runs the redirect). Probe first: a busy view adopts nothing, and
+		// a turn running server-side is attached to, never continued.
+		void readRecord({ adoption: "none", tolerateHttpFailure: true }).then((record) => {
+			if (!record || localStreamRef.current || turnInFlightRef.current) return;
+			if (record.turnInFlight === true) attachToRunningTurn();
+			else void syncFromServer();
+		}).catch(() => {});
 	});
 	useEffect(
 		() => () => {
