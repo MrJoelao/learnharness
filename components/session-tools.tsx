@@ -126,7 +126,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const slotRef = useRef<HTMLDivElement>(null);
 	const capsuleRef = useRef<HTMLDivElement>(null);
 	const allToolsRef = useRef<HTMLButtonElement>(null);
-	const { scrollRef, isAtBottom } = useStickToBottomContext();
+	const { scrollRef, contentRef, isAtBottom, state } = useStickToBottomContext();
 
 	// Draft edits redraw the tools only, never the session that owns them.
 	const [, refresh] = useState(0);
@@ -188,18 +188,24 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 		const scroller = scrollRef.current;
 		if (!scroller) return;
 		let { scrollTop, scrollHeight, clientHeight } = scroller;
+		// A reflow need not scroll: without this, undoing it looks like the learner moving.
+		const observer = typeof ResizeObserver === "undefined" ? undefined
+			: new ResizeObserver(() => { ({ scrollTop, scrollHeight, clientHeight } = scroller); });
+		observer?.observe(scroller);
+		if (contentRef.current) observer?.observe(contentRef.current);
 		const onScroll = () => {
 			// A resize or a streaming reply moves the position without the learner.
 			const moved = scroller.scrollHeight === scrollHeight && scroller.clientHeight === clientHeight ? scroller.scrollTop - scrollTop : 0;
 			({ scrollTop, scrollHeight, clientHeight } = scroller);
-			if (!moved) return;
+			// Nor does the transcript following its own end.
+			if (!moved || (moved > 0 && state.isAtBottom)) return;
 			setDirection(moved > 0 ? "down" : "up");
 			const focused = scroller.ownerDocument.activeElement as HTMLElement | null;
 			if (moved > 0 && focused && capsuleRef.current?.contains(focused)) focused.blur();
 		};
 		scroller.addEventListener("scroll", onScroll, { passive: true });
-		return () => scroller.removeEventListener("scroll", onScroll);
-	}, [scrollRef]);
+		return () => { observer?.disconnect(); scroller.removeEventListener("scroll", onScroll); };
+	}, [scrollRef, contentRef, state]);
 
 	useLayoutEffect(() => {
 		const slot = slotRef.current;
