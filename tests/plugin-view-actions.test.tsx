@@ -8,6 +8,7 @@ import type { NativeQuestionViewState, ViewReaderRef } from "../components/sessi
 import { toClientQuestion } from "../src/core/question-core.ts";
 import { usePlugins } from "../components/plugins.tsx";
 import { TopBar } from "../components/top-bar.tsx";
+import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { createPluginSessionActionContext, type capturePluginSessionView, type PluginSessionViewContext } from "../src/core/plugin-view-context.ts";
 import type { PluginFrontendContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
@@ -118,5 +119,62 @@ test("disabled predicates receive view data and capture failures are contained b
     (data.composer as { text: string }).text = "disabled";
     await fixture.render(<TopBar><h1>Session</h1><PluginTopBarActions context={make()} /></TopBar>);
     assert.equal(fixture.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/view"]')!.disabled, true);
+  } finally { await fixture.close(); }
+});
+
+for (const mixed of [false, true]) test(`an overflow action in the ${mixed ? "More popover" : "More menu"} closes it on admission only, with focus on More before it runs`, async () => {
+  const data = source(); const order: string[] = [];
+  const make = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget }, () => data);
+  const more = () => fixture.document.querySelector<HTMLElement>('[aria-label="More plugin actions"]')!;
+  const action = () => fixture.document.querySelector<HTMLElement>('[data-plugin-action="fixture/view"]');
+  function Page() {
+    const body = useRef<HTMLDivElement>(null);
+    const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
+    const read = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget: target! }, () => data);
+    return <div ref={body}><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" />{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar></div>;
+  }
+  // The popover variant needs a surface page for its custom control; the menu variant has none.
+  const chrome = mixed ? <Page /> : <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" /><PluginTopBarActions context={make()} captureContext={make} /></TopBar>;
+  const fixture = await mountPluginChrome({ activate(ctx) {
+    ctx.registerAction({ id: "view", name: "Open", disabled(context) { return context.surface === "session" && context.view.composer.text === "disabled"; },
+      run() { order.push(fixture.document.activeElement === more() ? "run from More" : "run from elsewhere"); } });
+    ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] });
+    if (mixed) ctx.registerTopBarItem({ id: "tool", label: "Tool", width: 96, sessions: ["teaching"], mount() {} });
+  } }, chrome);
+  try {
+    await fixture.resize(120);
+    await fixture.click(more());
+    assert.ok(action());
+    // Disabled after render: only the check at click time refuses it.
+    (data.composer as { text: string }).text = "disabled";
+    await fixture.click(action()!);
+    assert.deepEqual(order, []);
+    assert.ok(action(), "a refused action leaves the menu open");
+    (data.composer as { text: string }).text = "first draft";
+    await fixture.click(action()!);
+    assert.deepEqual(order, ["run from More"]);
+    assert.equal(action(), null);
+    assert.equal(fixture.document.activeElement, more());
+  } finally { await fixture.close(); }
+});
+
+test("tryRunAction calls onAdmit after the busy and disabled checks and before the run", async () => {
+  const order: string[] = [];
+  let release!: () => void, disabled = true;
+  const fixture = await mountPluginChrome({ activate(ctx) {
+    ctx.registerAction({ id: "view", name: "Wait", disabled: () => { order.push("disabled?"); return disabled; }, run: () => { order.push("run"); return new Promise<void>(resolve => { release = resolve; }); } });
+  } }, null);
+  try {
+    const { manager } = fixture.owner, action = manager.getSnapshot().plugins[0]!.actions[0]!;
+    const context = { placement: "keyboard", surface: "app", pathname: "/" } as const;
+    const attempt = async () => { let admitted = false; await act(async () => { admitted = manager.tryRunAction("fixture", action, () => context, () => { order.push("admit"); }); }); return admitted; };
+    assert.equal(await attempt(), false);
+    assert.deepEqual(order.splice(0), ["disabled?"]);
+    disabled = false;
+    assert.equal(await attempt(), true);
+    assert.deepEqual(order.splice(0), ["disabled?", "admit", "run"]);
+    assert.equal(await attempt(), false, "busy");
+    assert.deepEqual(order, []);
+    await act(async () => { release(); });
   } finally { await fixture.close(); }
 });

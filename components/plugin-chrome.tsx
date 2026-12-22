@@ -62,14 +62,14 @@ export function ActionIcon({ action, pluginIcon, className = "size-3" }: { actio
 		: <PluginIcon name={pluginIcon} className={`${className} shrink-0`} />;
 }
 
-function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onRun }: {
+export function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onAdmit }: {
 	item: PlacedPluginAction;
 	context: PluginActionContext;
 	captureContext?: () => PluginActionContext | undefined;
 	className: string;
 	iconOnly?: boolean;
 	menuItem?: boolean;
-	onRun?: () => void;
+	onAdmit?: () => void;
 }) {
 	const { manager } = usePlugins();
 	const { rows } = usePluginShortcutRows();
@@ -80,7 +80,7 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 			title={iconOnly ? item.action.name : undefined} aria-label={item.action.name}
 			disabled={item.busy || pluginActionDisabled(item.action, context)} aria-busy={item.busy || undefined}
 			className={`${className} disabled:pointer-events-none disabled:opacity-40`}
-			onClick={() => { void manager?.runAction(item.pluginId, item.action, () => { const captured = captureContext ? captureContext() : context; if (captured) onRun?.(); return captured; }); }}>
+			onClick={() => { manager?.tryRunAction(item.pluginId, item.action, () => captureContext ? captureContext() : context, onAdmit); }}>
 			<ActionIcon action={item.action} pluginIcon={item.pluginIcon} />
 			{!iconOnly && <span className="min-w-0 truncate">{item.action.name}</span>}
 		</button>
@@ -174,7 +174,7 @@ export function PluginSessionTopBarActions({ readContext, captureContext, refres
 const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const LOCAL_CONTROL_KEYS = /^(?:[0-9 ]|Arrow(?:Up|Down|Left|Right)|Home|End)$/;
 
-function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
+export function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
 	const container = useRef<HTMLDivElement>(null);
 	const latest = useRef(readContext);
 	latest.current = readContext;
@@ -238,6 +238,8 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	const extraItems = items.slice(itemCount);
 	const mixed = extraItems.length > 0;
 	const hasOverflow = excess.length > 0 || mixed;
+	// Focus moves first: the action records it as the point to return to.
+	const leaveMenu = () => { trigger.current?.focus(); setMenuOpen(false); };
 	const signature = JSON.stringify([actions.map(item => [item.key, item.iconOnlyInTopBar ? null : item.action.name]), items.map(item => [item.key, item.width])]);
 	const itemWidths = useRef<number[]>([]);
 	itemWidths.current = items.map(item => item.width);
@@ -319,7 +321,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 				if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
 			}}>
 				{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
-					onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
+					onAdmit={leaveMenu} className={OVERFLOW_ACTION} />)}
 			</div>}
 			{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
 				<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
@@ -328,7 +330,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
 			menuClass="lh-no-drag w-64 rounded-xl border border-border lh-surface-raised p-1 shadow-lg">
 			<div role="menu" aria-label="More plugin actions">
-			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onRun={() => setMenuOpen(false)}
+			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onAdmit={leaveMenu}
 				className={OVERFLOW_ACTION} />)}
 			</div>
 		</MenuShell>}

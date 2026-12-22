@@ -661,16 +661,18 @@ export class PluginFrontendManager {
 	async runAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined), launch?: PluginActionLaunch) {
 		await this.startAction(id, action, context, launch);
 	}
-	/** Synchronous admission lets the keyboard claim only an invoked action. */
-	tryRunAction(id: string, action: PluginAction, context: () => PluginActionContext | undefined): boolean {
-		return this.startAction(id, action, context) !== undefined;
+	/** Synchronous admission lets the keyboard claim only an invoked action.
+	 * `onAdmit` runs for an admitted action only, before it starts. */
+	tryRunAction(id: string, action: PluginAction, context: () => PluginActionContext | undefined, onAdmit?: () => void): boolean {
+		return this.startAction(id, action, context, undefined, onAdmit) !== undefined;
 	}
-	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined), launch?: PluginActionLaunch): Promise<void> | undefined {
+	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined), launch?: PluginActionLaunch, onAdmit?: () => void): Promise<void> | undefined {
 		const life = this.lives.get(id);
 		if (!life || !this.current(life) || life.actions.get(action.id) !== action || life.actionBusy.has(action.id)) return;
 		try {
 			const captured = typeof context === "function" ? context() : context;
 			if (!captured || (typeof action.disabled === "function" ? action.disabled(captured) : action.disabled)) return;
+			onAdmit?.();
 			life.actionBusy.add(action.id);
 			return (async () => {
 				if (launch) life.launches.add(launch);

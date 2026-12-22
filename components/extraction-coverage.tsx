@@ -336,13 +336,12 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
 }
 
-function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
+/** One session's live coverage and graph settings. State is not reset on a
+ *  `chatId` change: mount the caller per session. */
+export function useSessionCoverage(chatId: string, refreshKey: number) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
-	const [open, setOpen] = useState(false);
 	const [nonce, setNonce] = useState(0);
-	const rootRef = useRef<HTMLDivElement>(null);
-	const anchorRef = useRef<HTMLButtonElement>(null);
 
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
@@ -379,6 +378,15 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
 	}, [load, coverage?.running]);
+
+	return { graph, coverage };
+}
+
+function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
+	const { graph, coverage } = useSessionCoverage(chatId, refreshKey);
+	const [open, setOpen] = useState(false);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const anchorRef = useRef<HTMLButtonElement>(null);
 
 	// Vanishes entirely when the graph is off, or before the first honest
 	// read (no fake zeros — the doctrine).
