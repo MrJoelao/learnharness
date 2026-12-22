@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../src/core/contracts/antigravity.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyTurnError, isAntigravityQuotaNotice, sanitizeDiagnostic, type TurnErrorInput } from "../src/core/turn-error.ts";
@@ -86,6 +87,19 @@ test("#51: the notice quoted inside a lesson is not the notice", () => {
 	assert.equal(isAntigravityQuotaNotice(`Today we read an error: "${notice}" and what it means.`), false);
 	assert.equal(isAntigravityQuotaNotice(`${notice}\n\nNow, back to photosynthesis.`), false);
 	assert.equal(isAntigravityQuotaNotice("Plants reach a quota of sunlight."), false);
+});
+
+test("a lesson too large to replay keeps the way out and offers another model", () => {
+	const message = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+	const view = classifyTurnError(input(message, { provider: "antigravity" }));
+	assert.equal(view.message, message);
+	assert.deepEqual(view.actions, ["switchModel", "retry"]);
+});
+
+test("the Antigravity tool refusal is the headline", () => {
+	const view = classifyTurnError(input(ANTIGRAVITY_TOOL_REQUEST_UNANSWERED, { provider: "antigravity" }));
+	assert.equal(view.message, ANTIGRAVITY_TOOL_REQUEST_UNANSWERED);
+	assert.deepEqual(view.actions, ["retry"]);
 });
 
 const rendered = (view: ReturnType<typeof classifyTurnError>) => view.details.map((d) => `${d.label}: ${d.value}`).join("\n");

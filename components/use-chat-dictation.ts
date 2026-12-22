@@ -5,7 +5,7 @@ import { useFieldCycle } from "@/components/field-cycle";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import type { useOptionalInteractionLayers } from "./interaction-layers";
 
-/** Voice dictation, the Tab field cycle, and the composer ref that dictation hands focus back to. */
+/** Voice dictation and the Tab field cycle. */
 export function useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef }: {
 	/** A dormant topic chat takes no dictation. */
 	dormant: boolean;
@@ -45,8 +45,7 @@ export function useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, 
 		error: recording.destinationId === "main" ? recording.error : null,
 		blocked: recording.destinationId !== "main" && recording.active,
 	};
-	const composerInputRef = useRef<HTMLDivElement>(null);
-	return { cycleChatFields, recording, dictation, composerInputRef };
+	return { cycleChatFields, recording, dictation };
 }
 
 export function useComposerFocusAfterDictation({ dictationActive, composerInputRef, controller }: {

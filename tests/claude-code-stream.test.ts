@@ -309,6 +309,8 @@ test("toClaudeArgs includes every isolation flag from Global Constraints", () =>
 		'{"disableAllHooks":true,"outputStyle":"default","env":{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1"}}',
 		"--disable-slash-commands",
 		"--no-session-persistence",
+		"--permission-mode",
+		"default",
 		"--permission-prompts",
 		"none",
 		"--allowedTools",
@@ -553,6 +555,7 @@ for (const name of ["send_to_user"]) test(`a declared ${name} can recover from a
 });
 
 test("a bare-only rejection may finish with ordinary text instead of an MCP retry", async (t) => {
+	const warn = t.mock.method(console, "warn", () => {});
 	const bare: ToolUse = { id: "toolu_bare_then_text", name: "read", arguments: {} };
 	const { events, calls } = await runScenario(t, [
 		...toBareToolUseMessage([bare]), rejectBareCall(bare), ...readFixtureLines("text.jsonl"), HOLD,
@@ -562,6 +565,9 @@ test("a bare-only rejection may finish with ordinary text instead of an MCP retr
 	assert.equal(done.reason, "stop");
 	assert.equal(getText(done.message), "hello there");
 	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [
+		[`claude CLI skipped bare harness tool call read (session ${SESSION_ID})`],
+	]);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
@@ -1347,7 +1353,7 @@ test("user message after tool results starts fresh with unfinished calls in the 
 	await assertCleanedUp(oldCall);
 
 	const stdin = readFileSync(stdinFile, "utf8");
-	assert.ok(stdin.includes('[tool call read] {\\"path\\":\\"a\\"}'), stdin);
+	assert.ok(stdin.includes('[tool call mcp__learnharness__read] {\\"path\\":\\"a\\"}'), stdin);
 	assert.ok(stdin.includes("wait, explain sockets first"), stdin);
 });
 
@@ -1429,7 +1435,7 @@ test("an admitted parked child still expires and its tool result falls back to f
 	await assertCleanedUp(getOnlyCall(waiting.calls));
 	const reply = await runTurn(scope.streamFn, [HI, message, toToolResult(HELD_READ, "worker evidence")]);
 	assert.equal(getText(reply), "hello there");
-	assert.match(readFileSync(stdinFile, "utf8"), /\[tool result read\].*worker evidence/s);
+	assert.match(readFileSync(stdinFile, "utf8"), /\[tool result mcp__learnharness__read\].*worker evidence/s);
 	await assertCleanedUp(getOnlyCall(fresh.calls));
 });
 

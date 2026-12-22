@@ -7,6 +7,7 @@ import { sideSegmentId, kbdEventForAction as kbdEventForChat } from "@/src/core"
 import { pendingPluginQuestionOf } from "@/src/core";
 import { createSideQuestionActions } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { activeProblemOf, pendingQuestionOf } from "@/src/core";
 import type { useChatSession } from "@/components/session";
 import type { usePageSurfaceBoundary } from "./plugin-surfaces";
@@ -46,7 +47,8 @@ export function useChatSideThread({
 	}, { canonicalMessages, historyReady: !busy && (status === "ready" || status === "error") });
 	const sideNavigation = useRef(0);
 	const { finishFor, active: recordingActive, destinationId: recordingDestination } = recording;
-	const { state: sideState, open: openSide, close: closeSide, expand: expandSide, float: floatSide, restorePanel: restoreSidePanel, leavePanel: leaveSidePanel } = sideThread;
+	const { state: sideState, expand: expandSide, restorePanel: restoreSidePanel, leave: leaveSideView } = sideThread;
+	const { cancelFloatingRestore, openSideThreadView, floatSideThreadView, closeSideThreadView, popoverProps } = useNativeFloatingSideThread(surfaceTarget, sideThread);
 	const sideThreadId = sideState?.threadId;
 	const sideMode = sideState?.mode;
 	useLayoutEffect(() => {
@@ -66,11 +68,11 @@ export function useChatSideThread({
 			}, boundary.signal);
 		};
 		const unsubscribe = panel.subscribe(sync);
-		const expire = () => { sideNavigation.current++; leaveSidePanel(); };
+		const expire = () => { sideNavigation.current++; leaveSideView(); };
 		boundary.signal.addEventListener("abort", expire, { once: true });
 		sync();
 		return () => { unsubscribe(); boundary.signal.removeEventListener("abort", expire); if (!boundary.signal.aborted) expire(); };
-	}, [surfaceTarget, restoreSidePanel, leaveSidePanel]);
+	}, [surfaceTarget, restoreSidePanel, leaveSideView]);
 	const closeSideThread = useCallback(() => {
 		const id = sideThreadId;
 		if (!id) return;
@@ -79,15 +81,11 @@ export function useChatSideThread({
 		void finishFor(`side:${id}`).then(() => {
 			if (navigation !== sideNavigation.current) return;
 			if (docked) findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
-			closeSide(id);
+			closeSideThreadView(id);
 		}, () => {}); // Keep the companion and its dictation error visible.
-	}, [finishFor, sideThreadId, sideMode, closeSide, surfaceTarget]);
+	}, [finishFor, sideThreadId, sideMode, closeSideThreadView, surfaceTarget]);
 	const expandSideThread = () => { sideNavigation.current++; expandSide(); };
-	const floatSideThread = () => {
-		sideNavigation.current++;
-		findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
-		floatSide();
-	};
+	const floatSideThread = () => { sideNavigation.current++; floatSideThreadView(); };
 	const revealDockedSideThread = useCallback(() => {
 		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
 		if (!panel || (panel.getSnapshot().active === NATIVE_SIDE_PANEL && panel.getSnapshot().visible) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
@@ -99,6 +97,7 @@ export function useChatSideThread({
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
 		revealDockedSideThread();
 		const navigation = ++sideNavigation.current;
+		cancelFloatingRestore();
 		const current = sideState;
 		// An explicit floating opening supersedes a still-pending restored dock.
 		// Never let its delayed read retarget the newly chosen conversation.
@@ -107,10 +106,10 @@ export function useChatSideThread({
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
 		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recordingActive && recordingDestination === `side:${current.threadId}`) {
 			void finishFor(`side:${current.threadId}`).then(() => {
-				if (navigation === sideNavigation.current) openSide(args);
+				if (navigation === sideNavigation.current) openSideThreadView(args);
 			}, () => {});
-		} else openSide(args);
-	}, [nativeMessages, recordingActive, recordingDestination, finishFor, openSide, sideState, revealDockedSideThread, surfaceTarget]);
+		} else openSideThreadView(args);
+	}, [nativeMessages, recordingActive, recordingDestination, finishFor, openSideThreadView, sideState, revealDockedSideThread, cancelFloatingRestore, surfaceTarget]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -121,14 +120,14 @@ export function useChatSideThread({
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};
-	const sideThreadOpenRef = useRef(false);
-	sideThreadOpenRef.current = sideThread.state !== null;
+	const sideThreadStateRef = useRef(sideThread.state);
+	sideThreadStateRef.current = sideThread.state;
 	const closeSideThreadRef = useRef(closeSideThread);
 	closeSideThreadRef.current = closeSideThread;
 	const toggleQuestionThread = useCallback(() => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 		if (revealDockedSideThread()) return;
-		if (sideThreadOpenRef.current) closeSideThreadRef.current();
+		if (sideThreadStateRef.current) closeSideThreadRef.current();
 		else openSideThread({ anchor: { kind: "composer" }, questionCallId: pendingRef.current?.toolCallId });
 	}, [controller, openSideThread, revealDockedSideThread, sessionFindScopeRef, pendingRef]);
 	useEffect(() => {
@@ -137,5 +136,5 @@ export function useChatSideThread({
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
-	return { sideThread, workingRef, closeSideThread, expandSideThread, floatSideThread, openSideThread, goToCurrentSideStep, sideDictationFor, sideThreadOpenRef, closeSideThreadRef, sideActions };
+	return { sideThread, workingRef, closeSideThread, expandSideThread, floatSideThread, openSideThread, goToCurrentSideStep, sideDictationFor, sideThreadStateRef, closeSideThreadRef, sideActions, popoverProps };
 }

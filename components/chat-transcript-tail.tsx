@@ -1,68 +1,45 @@
-import { Shimmer } from "@/components/ai-elements/shimmer";
-import { BrailleSpinner } from "@/components/braille-spinner";
-import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import type { ReactNode } from "react";
 import { TurnErrorNotice } from "@/components/turn-error-notice";
 import type { TurnErrorInput } from "@/src/core";
 import type { useChatSession } from "@/components/session";
+import type { TranscriptEntry } from "./transcript-flow";
+import { TranscriptWorkingNote } from "./transcript-entry";
 
 type Session = ReturnType<typeof useChatSession>;
 
-/** The one running label, shown only while a turn is live. */
-export function PendingTurnIndicator() {
-	return (
-		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-			<BrailleSpinner label="Preparing reply" />
-			<Shimmer duration={1}>Preparing reply…</Shimmer>
-		</span>
-	);
+/** From the action that produces tokens until the turn's first applied event.
+ * Optional plugin grading or processing reads "Evaluating" until its POST
+ * acknowledges; only the wording changes, never the gates. */
+export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
+	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
 }
 
-/** The transcript's trailing status rows: compaction, pending-turn placeholder, opening-prompt failure and the error banner. */
-export function ChatTranscriptTail({ compacting, status, turnInFlight, openingError, error, failure, retryable, hasAlternativeModel, onRetry }: {
+/** The transcript's trailing entries: the opening state, compaction, the
+ * pending-turn cue, the opening-prompt failure and the error notice. */
+export function chatTranscriptTail({ start, lessonAlreadyStarted, compacting, status, turnInFlight, evaluating, openingError, error, failure, retryable, hasAlternativeModel, onRetry }: {
+	/** The empty state or a dormant topic's start card, shown before any message. */
+	start?: ReactNode;
+	lessonAlreadyStarted: boolean;
 	compacting: boolean;
 	status: Session["status"];
 	turnInFlight: boolean;
-	openingError: boolean;
+	evaluating: boolean;
+	openingError: string | undefined;
 	error: Session["error"];
 	failure: Pick<TurnErrorInput, "provider" | "model">;
 	retryable: boolean;
 	hasAlternativeModel: boolean;
 	onRetry: () => void;
-}) {
-	return (
-		<>
-			{/* THE placeholder, ACTION-gated (owner, optimistic round
-			    3, 2026-10-02): spinner + shimmered Thinking… from the
-			    instant of any action that produces tokens — send,
-			    answer, session start, reattach (status flips to
-			    submitted SYNCHRONOUSLY with the action) — until the
-			    turn's first APPLIED event, where the stream takes over
-			    with the same look: an arrived-but-empty message renders
-			    the thinking ROW (view.ts projects one empty reasoning
-			    part), so submitted ⟺ placeholder and streaming ⟺ a
-			    rendered row, mutually exclusive by construction.
-			    Protocol events (agent_start) apply nothing and release
-			    nothing — the placeholder covers the whole
-			    provider-connect gap.
-			    turnInFlight: the same state
-			    entered by external discovery (wake) / the poll
-			    fallback. Never collapsible itself. */}
-			{/* Compaction (owner round 15): the same register as the
-		    thinking placeholder — a visible session-wide state while
-		    the summarizer holds the model gate. Mutually exclusive with
-		    the Preparing placeholder by construction (the gate sits
-		    BEFORE beginTurn; the settle kick runs after endTurn). */}
-			{compacting && (
-				<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					<BrailleSpinner label="Compacting context" />
-					<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
-				</span>
-			)}
-			{(status === "submitted" || turnInFlight) && (
-				<PendingTurnIndicator />
-			)}
-			{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-			{error && <TurnErrorNotice message={error.message} provider={failure.provider} model={failure.model} retryable={retryable} hasAlternativeModel={hasAlternativeModel} onRetry={onRetry} />}
-		</>
-	);
+}): TranscriptEntry[] {
+	const tail: TranscriptEntry[] = [];
+	if (start) tail.push({ key: "empty", kind: "block", node: start });
+	if (lessonAlreadyStarted) tail.push({ key: "already-started", kind: "block", node: <p role="alert" className="text-sm text-muted-foreground">This lesson has already been started.</p> });
+	// These cues use the spacing of reasoning but may disappear without
+	// leaving a row, so neither can commit a rule. Compaction and the
+	// pending turn are exclusive: the gate sits before the turn begins.
+	if (compacting) tail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label="Compacting context" /> });
+	if (status === "submitted" || turnInFlight) tail.push({ key: "working", kind: "work", provisional: true, node: <PendingTurnIndicator evaluating={evaluating} /> });
+	if (openingError) tail.push({ key: "opening-error", kind: "block", node: <p role="alert" className="text-sm text-destructive">{openingError}</p> });
+	if (error) tail.push({ key: "error", kind: "block", node: <TurnErrorNotice message={error.message} provider={failure.provider} model={failure.model} retryable={retryable} hasAlternativeModel={hasAlternativeModel} onRetry={onRetry} /> });
+	return tail;
 }

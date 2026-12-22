@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
-import type { ChatStore } from "../core/ports.ts";
+import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
@@ -70,8 +70,14 @@ const publicSide = ({ antigravityResume: _native, ...thread }: StoredSideChatThr
 function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
 }
+// Ordinary saves keep the Windows in-place fallback even if they carry a
+// resume reference forward. Native input, settlement and reference barriers do not.
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+}
+
+function isJsonObject(value: unknown): value is object {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function getStoredChat(id: string): StoredChatWithSideResume | null {
@@ -81,12 +87,25 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 	} catch {
 		return null;
 	}
+	if (!isJsonObject(parsed)) {
+		console.error(`[chat ${id}] expected a JSON object — refusing to read it`);
+		return null;
+	}
 	// Honest refusal (owner ruling 2026-10-10): a record stamped NEWER than
 	// this build (the downgrade scenario) reads as absent, never misparsed —
 	// the next read-modify-write must not rewrite what it doesn't understand.
-	const v = (parsed as { version?: unknown }).version;
+	const v = "version" in parsed ? parsed.version : undefined;
 	if (typeof v === "number" && v > CURRENT_CHAT_VERSION) {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
+		return null;
+	}
+	// Refuse malformed side threads before reading resume refs or letting a
+	// read-modify-write silently persist a damaged record.
+	const { sideChats } = parsed as StoredChatWithSideResume;
+	if (sideChats !== undefined && (!Array.isArray(sideChats) || !sideChats.every(thread =>
+		isJsonObject(thread) && Array.isArray(thread.messages) && thread.messages.every(isJsonObject)
+	))) {
+		console.error(`[chat ${id}] malformed sideChats: expected thread objects with arrays of message objects — refusing to read it`);
 		return null;
 	}
 	const { record, dropped } = sanitizeTopicFields(parsed as StoredChatWithSideResume);
@@ -101,21 +120,94 @@ function getChat(id: string): StoredChatRecord | null {
 	return record && publicChat(record);
 }
 
+/** Read canonical saved records for session evidence, without the list view's
+ * mkdir, UI folds, or second read. Null is a coverage gap, not an empty chat.
+ * Do not follow links to other files or read anything named in a record. */
+export async function* readSavedChatsForEvidence(
+	maxFileBytes: number,
+	signal: AbortSignal,
+	options?: { sessionId?: string; ordered?: boolean; include?: (id: string) => boolean },
+): AsyncGenerator<ChatRecord | null> {
+	signal.throwIfAborted();
+	let directory: fs.Dir;
+	try {
+		const info = await fs.promises.lstat(/* turbopackIgnore: true */ PATHS.chats);
+		if (!info.isDirectory()) throw new Error("Saved sessions path is not a directory");
+		directory = await fs.promises.opendir(/* turbopackIgnore: true */ PATHS.chats);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw error;
+	}
+	async function* candidates() {
+		for await (const entry of directory) {
+			signal.throwIfAborted();
+			if (!entry.name.endsWith(".json")) continue;
+			const id = entry.name.slice(0, -5);
+			if (options?.include?.(id) === false) continue;
+			if (options?.sessionId === undefined || id === options.sessionId) yield { id, isFile: entry.isFile() };
+		}
+	}
+	// Grep exposes source order and can stop at its hit cap. Sort IDs before
+	// reading bodies, so first matches don't depend on directory enumeration.
+	const entries = options?.ordered
+		? (await Array.fromAsync(candidates())).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+		: candidates();
+	for await (const { id, isFile } of entries) {
+		signal.throwIfAborted();
+		yield isFile && /^[A-Za-z0-9_-]+$/.test(id) ? await readEvidenceFile(id, maxFileBytes, signal) : null;
+	}
+}
+
+async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortSignal): Promise<ChatRecord | null> {
+	try {
+		const file = await fs.promises.open(/* turbopackIgnore: true */ chatFile(id), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+		try {
+			const stat = await file.stat();
+			if (!stat.isFile() || stat.size > maxFileBytes) return null;
+			const bytes = Buffer.allocUnsafe(stat.size + 1);
+			let length = 0;
+			while (length < bytes.length) {
+				signal.throwIfAborted();
+				const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+				if (!bytesRead) break;
+				length += bytesRead;
+			}
+			// Store writes normally rename. An in-place change in length is not
+			// a complete observation and must not grow an unbounded allocation.
+			if (length !== stat.size) return null;
+			signal.throwIfAborted();
+			const record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))) as ChatRecord | null;
+			if (!record || record.id !== id || typeof record.title !== "string" || typeof record.createdAt !== "string" ||
+				typeof record.updatedAt !== "string" || !Array.isArray(record.messages) ||
+				(record.version !== undefined && (!Number.isInteger(record.version) || record.version < 1 || record.version > CURRENT_CHAT_VERSION))) return null;
+			return record;
+		} finally {
+			await file.close();
+		}
+	} catch {
+		signal.throwIfAborted();
+		return null;
+	}
+}
+
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		return fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
-			.filter((r): r is StoredChatRecord => r !== null)
-			.map((record) => {
-				const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, replacesChatId, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
-				// Per-record isolation (Wave B): a record whose messages fail the
-				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
-				// zero-back-compat wipe makes these "corrupt") must not blank the
-				// whole sidebar — same isolation getChat's per-file catch gives.
+			.map((f) => {
+				const id = f.slice(0, -5);
+				// Neither reading one record nor projecting its messages may
+				// blank the whole sidebar.
 				try {
+					const record = getChat(id);
+					if (!record) return null;
+					if (typeof record.updatedAt !== "string") {
+						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+						return null;
+					}
+					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, replacesChatId, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
 					const projected = projectMessages?.(record) ?? messages;
 					return {
 						// turns and extractions stay out of the list payload (list =
@@ -143,7 +235,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						...(replacesChatId ? { replacesChatId } : {}),
 					};
 				} catch (err) {
-					console.error(`[chat ${summary.id}] summary projection failed:`, err);
+					console.error(`[chat ${id}] summary read or projection failed:`, err);
 					return null;
 				}
 			})
@@ -157,7 +249,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
+function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -177,7 +269,7 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, hasSideResume);
+	writeChat(record, options?.nativeSettlement === true);
 }
 
 /** Replace the history with a cut of it, in one write. Native resume
@@ -294,13 +386,13 @@ function listWidgets(chatId: string): WidgetRecord[] {
  * turn id: each REQUEST carries its own id, so a replay of the same turn's
  * persist appends once, while continuation turns (which share a response
  *  message id) each keep their usage. */
-function appendTurnUsage(id: string, entry: TurnUsage): void {
+function appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.turns = record.turns?.some((t) => t.id === entry.id)
 		? record.turns
 		: [...(record.turns ?? []), entry];
-	writeChat(record);
+	writeChat(record, options?.nativeSettlement === true);
 }
 
 /** Append one extraction-run usage entry to the record's extractions
@@ -325,7 +417,7 @@ function saveSettings(id: string, settings: ChatSettings): void {
 	// A picker change does not mutate any native session or canonical prefix.
 	// The next native use must still prove the reference against its selection.
 	record.settings = settings;
-	writeChat(record, record.sideChats?.some(thread => thread.antigravityResume) ?? false);
+	writeChat(record);
 }
 
 function saveReferences(id: string, references: SessionReference[]): void {
@@ -388,7 +480,7 @@ function saveTree(id: string, tree: PlanTree): void {
  *  loses a thread and a thread write never loses messages. Null when the
  *  chat is gone (a side answer finishing after session deletion). Silent
  *  and not conversation activity, like saveSettings. */
-function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null {
+function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[], options?: ChatWriteOptions): SideChatThread[] | null {
 	const record = getStoredChat(id);
 	if (!record) return null;
 	const previous = record.sideChats ?? [];
@@ -401,7 +493,7 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	});
 	if (stored.length > 0) record.sideChats = stored;
 	else delete record.sideChats;
-	writeChat(record, previous.some(thread => thread.antigravityResume));
+	writeChat(record, options?.nativeSettlement === true);
 	return next;
 }
 

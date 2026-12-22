@@ -3,11 +3,24 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { readingThinkingEntry } from "../components/thinking-block.tsx";
+import { AnsweredCard } from "../components/answered-card.tsx";
 import { ChatSessionComposer, enterAction } from "../components/composer.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { buildAnswer, validatePluginBuiltinSubmissionAnswer, type QuestionData, type AnswerRequest } from "../src/core/index.ts";
 
 Object.assign(globalThis, { React });
+const image = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
+const qd: QuestionData = { id: "call", kind: "explain", question: "Question?", mode: "text", options: [], createdAt: "now" };
+const answer = buildAnswer(qd, { text: "" });
+
+test("reading thinking is its own open row, no longer part of the answered card", () => {
+	const reading = renderToStaticMarkup(readingThinkingEntry("question", undefined, [image])?.node);
+	assert.match(reading, /reading-thinking-block/);
+	assert.equal((reading.match(/alt="Submitted image"/g) ?? []).length, 1);
+	const html = renderToStaticMarkup(<AnsweredCard answer={{ ...answer, images: { answer: [image], thinking: [image], readingThinking: [image] } }} />);
+	assert.doesNotMatch(html, /reading-thinking-block/); assert.match(html, /your-thinking/);
+});
 
 test("pending image input makes an empty between-problems composer send rather than Next", () => {
 	assert.equal(enterAction({ busy: false, canSend: true, nextProblem: true }), "send");

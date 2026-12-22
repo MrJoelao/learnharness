@@ -4,7 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "rea
 import { ChevronRight, MoreHorizontal, Search } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import { MenuShell } from "@/components/menu-shell";
-import { PluginIcon } from "@/components/plugin-icon";
+import { PluginIcon, PluginIdentityIcon } from "@/components/plugin-icon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { COMMUNITY_CREDIT_URL } from "@/src/core";
@@ -109,7 +109,7 @@ export function PluginList({ filter, onFilterChange, query, onQueryChange, openD
 }
 
 function RowShell({ testid, dimmed, icon, name, meta, badge, description, extra, status, rowKey, onOpen, controls }: {
-	testid: string; dimmed?: boolean; icon?: string; name: string; meta: string; badge?: ReactNode; description?: string; extra?: ReactNode; status?: string; rowKey: string; onOpen: () => void; controls?: ReactNode;
+	testid: string; dimmed?: boolean; icon: ReactNode; name: string; meta: string; badge?: ReactNode; description?: string; extra?: ReactNode; status?: string; rowKey: string; onOpen: () => void; controls?: ReactNode;
 }) {
 	const id = useId();
 	const describedBy = [meta && `${id}-meta`, description && `${id}-description`, extra && `${id}-extra`].filter(Boolean).join(" ");
@@ -119,7 +119,7 @@ function RowShell({ testid, dimmed, icon, name, meta, badge, description, extra,
 				className="flex min-w-0 flex-1 items-center py-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
 				<span className="min-w-0 flex-1 font-prose">
 					<span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-						<PluginIcon name={icon} className="size-4 shrink-0 text-muted-foreground" />
+						{icon}
 						<span className="break-words text-base font-semibold">{name}</span>
 						{meta && <span id={`${id}-meta`} className="text-sm text-muted-foreground">{meta}</span>}
 						{badge}
@@ -151,7 +151,7 @@ function InstalledList({ match, restricted: modeRestricted, openDetail }: { matc
 			const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
 			const restricted = community && modeRestricted;
 			return <div key={info.id}>
-				<RowShell testid={`plugin-${info.id}`} dimmed={restricted} icon={info.manifest?.icon} name={name} meta={meta} badge={!community && <BuiltInBadge />}
+				<RowShell testid={`plugin-${info.id}`} dimmed={restricted} icon={<PluginIdentityIcon info={info} className="size-4 shrink-0 text-muted-foreground" />} name={name} meta={meta} badge={!community && <BuiltInBadge />}
 					description={info.manifest?.description} rowKey={info.id} onOpen={() => openDetail(info.id)} status={status}
 					controls={<PluginEnableControls plugin={plugin} disabled={restricted} />} />
 				{plugin.error && <p role="alert" className="mb-2 break-words text-xs text-destructive">{plugin.error}</p>}

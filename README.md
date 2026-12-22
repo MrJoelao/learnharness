@@ -120,7 +120,7 @@ Choose your models, then start a session with whatever you want to understand. A
 - an installed [Claude Code CLI](docs/claude-code.md)
 - a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a model server on your own machine
 
-Dictation can use a cloud service, your own transcription server, or on-device Parakeet once you download the speech model. Web research needs a separate key from Tavily, Brave, Exa, Firecrawl or Ollama, set in Settings → Providers → Search. Ollama search goes through Ollama's hosted service, not a local model.
+Dictation can use a cloud service, your own transcription server, or on-device Parakeet once you download the speech model. Web research needs a separate key from Tavily, Brave, Exa, Firecrawl, Ollama or DeepSeek Search, set in Settings → Providers → Search. Ollama search goes through Ollama's hosted service, not a local model. DeepSeek Search sends queries to DeepSeek and uses your account balance. Adding a DeepSeek model key alone does not activate search.
 
 Installing plugins from the plugin store needs Node.js and npm. On Windows they have to be on the PATH LearnHarness starts with. A version manager that only sets PATH inside a terminal won't be seen.
 
@@ -145,7 +145,7 @@ npm test           # fixtures and fake providers
 
 The [documentation index](docs/README.md) lists every guide. Good starting points are [development](docs/development.md), [architecture](docs/architecture.md), [keyboard shortcuts](docs/keyboard.md), [themes](docs/themes.md) and [desktop builds and releases](docs/desktop-release.md).
 
-To write a plugin, start with the [authoring guide](docs/plugin-authoring.md). Small runnable templates live in [`examples/plugins/`](examples/plugins/), the built-in features in [`plugins/`](plugins/), and the internals in [plugin architecture](docs/plugin-architecture.md).
+To write a plugin, start with the [authoring guide](docs/plugin-authoring.md), or open **Settings → Plugins → ⋯ → Advanced settings → Download** for the guide, examples and SDK in one ZIP. To publish a release ZIP for automatic catalog discovery, see [Get your plugin discovered](docs/plugin-authoring.md#get-your-plugin-discovered). Small runnable templates live in [`examples/plugins/`](examples/plugins/), the built-in features in [`plugins/`](plugins/), and the internals in [plugin architecture](docs/plugin-architecture.md).
 
 Bugs and feature requests for this fork go to [Issues](https://github.com/MrJoelao/learnharness/issues). Report security problems privately, as [SECURITY.md](SECURITY.md) explains, not in a public issue.
 

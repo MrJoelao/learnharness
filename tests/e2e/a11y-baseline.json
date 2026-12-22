@@ -243,7 +243,7 @@
 			"surface": "chat-with-messages",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Start dictation\"]",
+			"target": "button[aria-label=\"Dictate\"]",
 			"impact": "serious"
 		},
 		{
@@ -376,7 +376,7 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Start dictation\"]",
+			"target": "button[aria-label=\"Dictate\"]",
 			"impact": "serious"
 		},
 		{
@@ -1419,7 +1419,7 @@
 			"surface": "long-content-chat",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Start dictation\"]",
+			"target": "button[aria-label=\"Dictate\"]",
 			"impact": "serious"
 		},
 		{
@@ -1545,7 +1545,7 @@
 			"surface": "long-content-chat",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Start dictation\"]",
+			"target": "button[aria-label=\"Dictate\"]",
 			"impact": "serious"
 		},
 		{

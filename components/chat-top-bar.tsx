@@ -52,7 +52,7 @@ type TitleState = ReturnType<typeof useChatTitle>;
 type TopBarActions = React.ComponentProps<typeof PluginSessionTopBarActions>;
 
 export function ChatTopBar({
-	chatId, kind, surfaceTarget, controller, titleState, planTree, planOpen, setPlanOpen, coverageTick, phases,
+	chatId, kind, surfaceTarget, controller, titleState, planTree, planOpen, openPlan, closePlan, coverageTick, phases,
 	sourceDocuments, initialReferences, studyGroup, dormant, isArchived, notesEnabled, actionContext, captureActionContext, refreshPluginActions,
 }: {
 	chatId: string;
@@ -62,7 +62,8 @@ export function ChatTopBar({
 	titleState: TitleState;
 	planTree: ReturnType<typeof latestTree>;
 	planOpen: boolean;
-	setPlanOpen: React.Dispatch<React.SetStateAction<boolean>>;
+	openPlan: () => void;
+	closePlan: () => void;
 	coverageTick: number;
 	phases: ReturnType<typeof phaseTimeline>;
 	sourceDocuments?: readonly SourceDocumentRef[];
@@ -164,7 +165,7 @@ export function ChatTopBar({
 						aria-expanded={planOpen}
 						onClick={(e) => {
 							blurAfterPointerClick(e);
-							setPlanOpen((open) => !open);
+							if (planOpen) closePlan(); else openPlan();
 						}}
 						data-icon="start"
 						className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/30")}

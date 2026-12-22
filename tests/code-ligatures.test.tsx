@@ -1,5 +1,6 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
 import { DEFAULT_THEME, resolveSettings, sanitizeUserSettings, type AppearanceSettings } from "../src/core/index.ts";
@@ -21,6 +22,22 @@ it("invalid writes are rejected; invalid historical disk values are dropped, nev
   }
 });
 
+it("native and editable code plus both coding-question editor modes opt in without changing prose or diagrams", () => {
+  const native = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const plugin = readFileSync(new URL("../plugins/coding-questions/src/styles.css", import.meta.url), "utf8");
+  const rule = /([^{}]+)\{[^{}]*font-variant-ligatures:\s*var\(--lh-code-ligatures, none\);[^{}]*\}/g;
+  const selectors = [...native.matchAll(rule)].map(match => match[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim());
+  assert.deepEqual(selectors, [[
+    '[data-streamdown="inline-code"]',
+    '[data-streamdown="code-block"] :is(pre, code)',
+    '[data-lh-md-code]',
+  ].join(",\n")]);
+  const pluginSelectors = [...plugin.matchAll(rule)].map(match => match[1]!.trim());
+  assert.deepEqual(pluginSelectors, [".lh-coding-question .cm-scroller"]);
+  assert.equal((native.match(/font-variant-ligatures:/g) ?? []).length, 1);
+  assert.equal((plugin.match(/font-variant-ligatures:/g) ?? []).length, 1);
+  assert.ok(!pluginSelectors[0]!.includes("contenteditable"), "the same rule covers editable and read-only editors");
+});
 it("the Appearance switch preserves siblings, applies immediately through the provider, and toggles back OFF", async () => {
   const dom = parseHTML("<html><body><div id='root'></div></body></html>");
   const globals = globalThis as Record<string, unknown>;

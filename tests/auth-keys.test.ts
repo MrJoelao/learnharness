@@ -113,3 +113,11 @@ describe("maskKey (plaintext never leaves)", () => {
 		assert.equal(maskKey("  sk-or-v1-xyzw9  "), "…yzw9");
 	});
 });
+
+it("DeepSeek Search accepts trimmed keys of at least 12 characters without whitespace", () => {
+	const id = "DEEPSEEK_SEARCH_API_KEY";
+	assert.ok(isKnownAuthKey(id));
+	assert.ok(validateKeyShape(id, "  abcdef123456  ").ok);
+	assert.ok(!validateKeyShape(id, "abcdef12345").ok);
+	assert.ok(!validateKeyShape(id, "abcdef 123456").ok);
+});

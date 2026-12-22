@@ -4,7 +4,7 @@ import type { Lifecycle } from "./lifecycle.ts";
 import type { ActivationOwner } from "./owner.ts";
 import { registerModeRenderer, registerProblemRenderer, registerQuestionRenderer, registerRenderer } from "./renderers.ts";
 import {
-	placeAction, registerEntry, registerSettings, registerSidePanel, registerSubmissionInterceptor, registerTopBarItem,
+	placeAction, registerEntry, registerPageWindow, registerSettings, registerSidePanel, registerSubmissionInterceptor, registerTopBarItem,
 } from "./registrations.ts";
 
 function listen<T>(owner: ActivationOwner, life: Lifecycle, set: Set<T>, listener: T) {
@@ -70,11 +70,13 @@ export function createFrontendContext(owner: ActivationOwner, info: PluginInfo, 
 		registerView: view => registerEntry(owner, life, life.views, view, "mount"),
 		registerModeRenderer: (pluginId, modeId, renderer) => registerModeRenderer(owner, life, pluginId, modeId, renderer),
 		registerSidePanel: panel => registerSidePanel(owner, life, panel),
+		registerPageWindow: window => registerPageWindow(owner, life, window),
 		registerAction: action => registerEntry(owner, life, life.actions, action, "run"),
 		placeAction: placement => placeAction(owner, life, placement),
 		registerTopBarItem: item => registerTopBarItem(owner, life, item),
 		refreshActions: () => { if (owner.current(life)) owner.publish(); },
 		registerSelectionAction: action => owner.registerSelectionAction(life, action),
+		registerTranscriptEntryAction: action => owner.registerTranscriptEntryAction(life, action),
 		refreshSubmissions: () => { if (owner.current(life)) owner.publish(); },
 		registerSubmissionInterceptor: definition => registerSubmissionInterceptor(owner, life, manifest.name, definition),
 		get ui() {

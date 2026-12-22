@@ -1,6 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
 
 import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -9,14 +8,15 @@ import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { isAntigravityQuotaNotice } from "../../core/turn-error.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
+import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../../core/contracts/antigravity.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { createPendingAssistantMessage, markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import type { AcpFrontendOptions } from "./acp-agent.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionUpdate, type AcpUsage } from "./acp-client.ts";
-import { buildFreshPrompt, buildResumePrompt } from "./acp-prompt.ts";
+import { buildFreshPrompt, buildResumePrompt, LessonReplayRefusal } from "./acp-prompt.ts";
 import {
-	buildAcpPromptBlocks, candidates, canonicalMessages, ephemeralReferences, finalExternalCall, hash, isEmptyExternalAck, isRecord,
+	buildAcpPromptBlocks, candidates, canonicalMessages, claimedWorkspaces, ephemeralReferences, finalExternalCall, hash, isEmptyExternalAck, isRecord,
 	liveChatSessions, projectionFingerprint, resumeScratchCwd, retiringSessions, sameExternalInput,
 	type AcpPendingExternalInput, type LiveAcpChatSession, type PendingQuestion, type ResumeCandidate, type ResumeConfig,
 } from "./acp-resume.ts";
@@ -26,6 +26,7 @@ import { AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpCallbacks, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
+import { createAcpScratchDirectory } from "./scratch-directory.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent } from "./transcript.ts";
 import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
 
@@ -48,6 +49,7 @@ const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model cata
 const RETIREMENT_FAILED = "Antigravity process retirement could not be confirmed; its native session cannot be safely resumed";
 const APP_STOP_UNCONFIRMED = "Antigravity did not confirm the application-ended native turn; its session cannot be safely resumed";
 const UNSYNCHRONIZED_END = "Antigravity finished with an unsynchronized native session; its session cannot be safely resumed";
+const FILE_TOOL_GUIDANCE = "For learner files, use the LearnHarness file tools. If no LearnHarness file tool can read it or the result is unreadable, tell the learner what happened and ask for the file in a supported format. Don’t use a shell command to work around it.";
 class NativeResumeUnavailable extends Error {}
 
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
@@ -105,8 +107,10 @@ function readChunkText(update: AcpSessionUpdate): string | undefined {
 	return content.text;
 }
 
-function terminalError(reason: StopReason, silentReply: boolean | undefined): string | undefined {
-	if (silentReply) return "Antigravity ended the turn without a reply or question";
+function terminalError(reason: StopReason, silentReply: boolean | undefined, unapprovedToolRequest: boolean): string | undefined {
+	// Still a failed turn for retry and resume: a host notice must not
+	// become fabricated assistant text in the native transcript.
+	if (silentReply) return unapprovedToolRequest ? ANTIGRAVITY_TOOL_REQUEST_UNANSWERED : "Antigravity ended the turn without a reply or question";
 	if (reason === "error") return "Antigravity did not complete the request";
 	if (reason === "aborted") return "Request was aborted";
 }
@@ -143,11 +147,16 @@ export class AcpRun {
 	private inTool = false;
 	private terminal = false;
 	private toolStarts = 0;
+	private unapprovedToolRequest = false;
+	private claimedWorkspace: string | undefined;
+	private workspaceMayHaveWriter = false;
 	private actionDiagnostics: ReturnType<typeof createAgyActionDiagnostics> | undefined;
 	private readonly bufferedUpdates: Array<() => void> = [];
 	private readonly connection = new AbortController();
 	private latest: Promise<AcpPromptResult> | undefined;
 	private readonly outstanding = new Set<Promise<AcpPromptResult>>();
+	private latestWirePrompt: symbol | undefined;
+	private readonly wirePending = new Set<symbol>();
 
 	private readonly promptUsages: AcpUsage[] = [];
 	private readonly permitSignal: AbortSignal;
@@ -285,10 +294,14 @@ export class AcpRun {
 	private sendPrompt(blocks: AcpContentBlock[]) {
 		const { onUsage } = this.opts;
 		if (!this.live) throw new Error("Missing ACP session");
+		this.unapprovedToolRequest = false;
 		this.dispatched = true;
 		const source = [...this.state.messages];
+		const wirePrompt = this.latestWirePrompt = Symbol();
+		this.wirePending.add(wirePrompt);
 		const request = this.live.client.request<AcpPromptResult>("session/prompt", { sessionId: this.live.sessionId, prompt: ensureNonEmptyAcpPrompt(blocks) }, {
 			onSent: () => { this.promptAdmitted = true; this.opts.onPromptDispatched?.(source); },
+			onResponseReceived: () => { this.wirePending.delete(wirePrompt); },
 		}).then(async result => {
 			// Superseded prompt responses do not end the run; their usage, if
 			// actually reported, is still accounted for once per response.
@@ -298,7 +311,8 @@ export class AcpRun {
 		});
 		this.latest = request;
 		this.outstanding.add(request);
-		void request.then(() => { this.outstanding.delete(request); }, () => { this.outstanding.delete(request); });
+		const forget = () => { this.outstanding.delete(request); this.wirePending.delete(wirePrompt); };
+		void request.then(forget, forget);
 		return request;
 	}
 
@@ -369,24 +383,27 @@ export class AcpRun {
 		const runAcp = this.runAcp;
 		const { cwd: tempDir, systemPrompt } = config;
 		if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
-		await mkdir(tempDir, { mode: 0o700 });
+		const removeScratchDirectory = await createAcpScratchDirectory(tempDir, !!(this.opts.resumeOwner ?? chatId));
 		let client: AcpClient | undefined;
 		let mcp: DirectMcpServer | null = null;
 		let cleanPromise: Promise<boolean> | undefined;
 		const cleanup = () => {
 			if (cleanPromise) return cleanPromise;
-			const retiring = Promise.resolve().then(async () => client ? client.closeAndWait() : true);
-			if (chatId) {
-				retiringSessions.set(chatId, retiring);
-				void retiring.then(stopped => { if (stopped && retiringSessions.get(chatId) === retiring) retiringSessions.delete(chatId); });
-			}
-			cleanPromise = Promise.resolve().then(async () => {
+			const retiring = Promise.resolve().then(async () => client ? client.closeAndWait() : !this.workspaceMayHaveWriter);
+			const cleaned = cleanPromise = Promise.resolve().then(async () => {
 				await mcp?.close().catch(() => {});
 				const stopped = await retiring;
-				if (stopped) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+				if (stopped) {
+					this.workspaceMayHaveWriter = false;
+					await removeScratchDirectory?.();
+				}
 				return stopped;
 			});
-			return cleanPromise;
+			if (chatId) {
+				retiringSessions.set(chatId, cleaned);
+				void cleaned.then(stopped => { if (stopped && retiringSessions.get(chatId) === cleaned) retiringSessions.delete(chatId); });
+			}
+			return cleaned;
 		};
 		try {
 			if (tools.length) mcp = await createDirectMcpServer(tools);
@@ -397,6 +414,7 @@ export class AcpRun {
 			this.beforeNativeMutation(resumeRef, target, handoff);
 			const child = runAcp([...ACP_ARGS], { cwd: tempDir, env });
 			if (!child) throw new Error(AntigravityError.NotInstalled);
+			this.workspaceMayHaveWriter = true;
 			client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
 			const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object; close?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal: this.signal, timeoutMs: 90_000 });
 			assertAntigravityRuntime(initialized);
@@ -440,7 +458,13 @@ export class AcpRun {
 		if (this.dispatched && params.sessionId === this.live?.sessionId) this.actionDiagnostics?.observe(params.toolCall);
 		const turnOpen = !this.terminal && !this.uncertain && !this.appStopped && !this.signal.aborted;
 		const ready = this.dispatched && turnOpen && params.sessionId === this.live?.sessionId;
-		return !!this.live && ready && isLearnHarnessPermissionRequest(params, tools);
+		if (!this.live || !ready) return false;
+		const allowed = isLearnHarnessPermissionRequest(params, tools);
+		// ACP does not identify which prompt sent the request when a steer
+		// overlaps the replaced prompt. Omit the specific notice if ambiguous.
+		const unambiguous = this.latestWirePrompt && this.wirePending.size === 1 && this.wirePending.has(this.latestWirePrompt);
+		if (!allowed && unambiguous && isRecord(params.toolCall)) this.unapprovedToolRequest = true;
+		return allowed;
 	}
 
 	private handleSessionUpdate(update: AcpSessionUpdate, sessionId?: string) {
@@ -583,11 +607,16 @@ export class AcpRun {
 		const externalNames = (this.opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
 		const annotatedNames = (this.opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 		const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
-		const systemPrompt = this.state.systemPrompt;
-		// The native session's workspace is stable across resumes but never
-		// reused from disk: an existing directory (including a symlink or
-		// crash remnant) causes exclusive mkdir to fail closed.
+		const guideFiles = this.opts.requireVisibleReply && tools.some(tool => tool.name === "read" || tool.name === "pdf");
+		const systemPrompt = guideFiles ? [this.state.systemPrompt, FILE_TOOL_GUIDANCE].filter(Boolean).join("\n\n") : this.state.systemPrompt;
 		const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
+		// A runtime chat ID can change while the durable owner's cwd stays
+		// the same. Claim before opening ACP, across fallback and retirement.
+		if (resumeOwner) {
+			if (claimedWorkspaces.has(tempDir)) throw new Error("Antigravity's working folder is in use, or a previous process could not be confirmed stopped");
+			claimedWorkspaces.add(tempDir);
+			this.claimedWorkspace = tempDir;
+		}
 		const config = { modelId: this.model.id, thinkingLevel: this.level, systemPrompt, toolSignature, cwd: tempDir };
 		const canonical = canonicalMessages(this.state.messages);
 		const handoff = this.opts.historyHandoff;
@@ -748,7 +777,7 @@ export class AcpRun {
 			const failedReason = !this.appStopped && (reason === "error" || reason === "aborted" || reason === "length");
 			const silentOrEmpty = silentReply || this.current || noAssistantOutput;
 			if (silentOrEmpty || failedReason || (chatId && reason === "aborted")) {
-				await this.finishTurn(await this.flushAssistant(reason, quotaNotice ?? terminalError(reason, silentReply), result?.usage));
+				await this.finishTurn(await this.flushAssistant(reason, quotaNotice ?? terminalError(reason, silentReply, this.unapprovedToolRequest), result?.usage));
 			} else {
 				const assistant = this.state.messages.slice(this.initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");
 				if (assistant) {
@@ -773,6 +802,7 @@ export class AcpRun {
 			this.retired ??= await this.live?.cleanup();
 			if (this.retired === false || (chatId && this.appStopped)) this.uncertain = true;
 			const failure = this.retired === false ? new Error(RETIREMENT_FAILED) : this.updateError ?? error;
+			if (!this.dispatched && !this.signal.aborted && failure instanceof LessonReplayRefusal) this.opts.historyHandoff?.onReplayRefused?.(failure);
 			if (!this.appStopped || this.signal.aborted || this.uncertain) await this.finishTurn(await this.flushAssistant(this.signal.aborted ? "aborted" : "error", failure instanceof Error ? failure.message : String(failure)));
 		} finally {
 			this.release();
@@ -785,6 +815,8 @@ export class AcpRun {
 			this.retired ??= await this.live?.cleanup();
 			this.unsubscribe?.();
 			this.publishSettlement();
+			// Release only when no process can still write into the workspace.
+			if (this.claimedWorkspace && !this.workspaceMayHaveWriter) claimedWorkspaces.delete(this.claimedWorkspace);
 		}
 		await this.emit({ type: "agent_end", messages: this.state.messages.slice(this.initialCount) });
 	}

@@ -34,9 +34,11 @@ import { projectedContextTokens } from "../compaction.ts";
 import { deliverJobResult, noteSteersDurable, restoreUncommittedAutomatic } from "../jobs.ts";
 import { NativeConfirmedInputs } from "../pi/native-confirmed-inputs.ts";
 import { searchAvailable } from "../search.ts";
+import { savedSessionMemory } from "../session-query/evidence.ts";
 import { materialPathFor } from "../session-documents.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideContextWindow } from "../side-context-budget.ts";
 import { stores } from "../stores.ts";
+import { requireForegroundTurn } from "../turn-runs.ts";
 import { teachingStyleBodyForRecord, teachingStyleRequiresQuestion } from "../teaching-styles.ts";
 import { liveAgent, type TurnCtx, type TurnRun } from "./context.ts";
 
@@ -62,7 +64,7 @@ function openRequestCycle(ctx: TurnCtx, run: TurnRun): void {
 		purpose: ctx.callPurpose,
 		scopeCurrent: (scope) => connectionScopeCurrent(ctx.conversation.provider, scope),
 		commitStaged: () => {
-			stores.chatStore.saveMessages(chatId, run.merged);
+			stores.chatStore.saveMessages(chatId, run.merged, ctx.writeOptions);
 			run.persistBaseCount = run.merged.length;
 			noteSteersDurable(chatId, run.merged);
 		},
@@ -92,7 +94,10 @@ function nativeOptions(ctx: TurnCtx, run: TurnRun): Pick<AgentBuildOptions, "acp
 		acpResume: {
 			resume: stores.chatStore.getChat(chatId)?.antigravityResume,
 			invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
-			historyHandoff: { inputStart: nativeInputStart(ctx, run), requiredBatch },
+			historyHandoff: {
+				inputStart: nativeInputStart(ctx, run), tutoringReplay: true, requiredBatch,
+				onReplayRefused: () => requireForegroundTurn(chatId),
+			},
 		},
 		onNativePromptDispatched: (messages) => {
 			// Each actual ACP prompt admits its own snapshot, including
@@ -130,7 +135,9 @@ function teachingOptions(ctx: TurnCtx, teaching: boolean): Pick<AgentBuildOption
  * rides the build opts as the user-level DELTA map (absent key =
  * enabled). The definitive toggleable set is TOGGLEABLE_TOOLS — the
  * sub-agent JOB tools (research/demo/visual/pdf; adjudicated with the
- * user: quiz/ask/fs/plan/probe_done are always-on). */
+ * user: quiz/ask/fs/plan/probe_done are always-on). The main-session query
+ * port is injected here, never in the side-chat or background composition
+ * paths. */
 function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuildOptions {
 	const { record, effective } = ctx;
 	return {
@@ -147,6 +154,7 @@ function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuild
 		contextUpdates: (messages) => contextUpdates(ctx, run, messages),
 		onUsage: (usage) => collectUsage(run, usage),
 		toolToggles: effective.agent.tools,
+		sessionMemory: savedSessionMemory,
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
 		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
 		chatId: ctx.chatId,

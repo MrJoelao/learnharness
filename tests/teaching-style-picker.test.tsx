@@ -291,7 +291,7 @@ it("home: cards show in Teach, hide in Practice, and the selection rides the cre
 		await click(tid("home-mode-teach"));
 		assert.deepEqual(checked(), ["teaching-style-worked-examples"]);
 		await typeTopic("orbits");
-		await act(async () => { q("form[data-attachment-composer]")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		await act(async () => { q("[data-attachment-composer] form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		await settle();
 		const create = s.calls.find((c) => c.method === "POST" && c.url === "/api/chats")!;
 		assert.deepEqual(create.body, { title: "orbits", styleId: "worked-examples" });

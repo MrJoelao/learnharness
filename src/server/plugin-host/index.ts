@@ -30,6 +30,8 @@ const mimeTypes: Record<string, string> = {
 /** Injectable, trusted-local-code host. Importing this module does no IO. */
 export function createPluginHost(deps: PluginHostDependencies) {
 	// Installed packages/state are runtime inputs, not build-time dependencies.
+	// Keep the runtime dist joins annotated too: a dynamic root plus a literal
+	// "dist" otherwise picks up test fixture builds in the standalone trace.
 	const directory = path.resolve(/* turbopackIgnore: true */ deps.directory);
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
 	const trustFile = trustedPluginsPathFor(directory);

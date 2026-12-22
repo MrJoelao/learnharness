@@ -1,14 +1,14 @@
 import type {
-	PluginAction, PluginFrontendContext, PluginRegisteredSidePanel, PluginSettingsRegistration, PluginTopBarMountContext, PluginView,
+	PluginAction, PluginFrontendContext, PluginRegisteredPageWindow, PluginRegisteredSidePanel, PluginSettingsRegistration, PluginSurfaceTarget, PluginTopBarMountContext, PluginView,
 } from "@/src/core";
 import { preparePluginShortcut, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor } from "../../src/core/index.ts";
-import type { RegisteredSidePanelSource, RegisteredTopBarItem } from "../plugin-manager.ts";
+import type { RegisteredPageWindowSource, RegisteredSidePanelSource, RegisteredTopBarItem } from "../plugin-manager.ts";
 import { bindPluginContentScope } from "../plugin-content-scope.ts";
 import type { SubmissionInterceptorRegistration } from "../plugin-submission-runner.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { ActivationOwner } from "./owner.ts";
 import { validateSettingsSchema } from "./settings-schema.ts";
-import { isValidSidePanel, validatePlacement, validateRegistration, validateTopBarItem } from "./validation.ts";
+import { isValidSidePanel, validatePageWindow, validatePlacement, validateRegistration, validateTopBarItem } from "./validation.ts";
 
 type TopBarPage = Parameters<RegisteredTopBarItem["mount"]>[1];
 
@@ -28,13 +28,13 @@ export function registerEntry<T extends PluginView | PluginAction>(owner: Activa
 	};
 }
 
-function sidePanelMounter(owner: ActivationOwner, life: Lifecycle, mount: PluginRegisteredSidePanel["mount"], current: () => boolean): RegisteredSidePanelSource["mount"] {
+function sidePanelMounter(owner: ActivationOwner, life: Lifecycle, mount: PluginRegisteredSidePanel["mount"], current: () => boolean, unavailable = "Side panel view is no longer available"): RegisteredSidePanelSource["mount"] {
 	return (container, readContext, onError) => {
 		if (!current()) return noop;
 		const off = owner.mount(life.id, (child, signal) => {
 			if (!current() || signal.aborted) return;
 			const context = readContext(signal);
-			if (!context) throw new Error("Side panel view is no longer available");
+			if (!context) throw new Error(unavailable);
 			return mount(child, context);
 		}, container, onError);
 		return off;
@@ -70,6 +70,42 @@ export function registerSidePanel(owner: ActivationOwner, life: Lifecycle, panel
 	};
 }
 
+export function registerPageWindow(owner: ActivationOwner, life: Lifecycle, window: PluginRegisteredPageWindow): ReturnType<PluginFrontendContext["registerPageWindow"]> {
+	const inert = { dispose() {} };
+	if (!owner.current(life)) return { open: () => inert, close() {}, dispose() {} };
+	validatePageWindow(window);
+	const { id, title, presentation = "floating", background, dockable = false, mount } = window;
+	if (life.pageWindows.has(id)) throw new Error(`Duplicate plugin page window: ${id}`);
+	const controller = new AbortController();
+	const source: RegisteredPageWindowSource = Object.freeze({
+		pluginId: life.id, id, title, presentation, background, dockable, signal: AbortSignal.any([controller.signal, life.controller.signal]),
+		report: (error: unknown) => owner.report(life, error),
+		mount: sidePanelMounter(owner, life, mount.bind(window), () => !source.signal.aborted, "Page window view is no longer available"),
+	});
+	const current = () => owner.current(life) && !source.signal.aborted && life.pageWindows.get(id) === source;
+	life.pageWindows.set(id, source); owner.publish();
+	return Object.freeze({
+		open: (target?: PluginSurfaceTarget) => {
+			if (!current()) return inert;
+			if (!owner.host.openRegisteredPageWindow) throw new Error("No page window host is available");
+			return owner.host.openRegisteredPageWindow(source, target);
+		},
+		close: (target?: PluginSurfaceTarget) => {
+			if (!current()) return;
+			if (!owner.host.closeRegisteredPageWindow) throw new Error("No page window host is available");
+			owner.host.closeRegisteredPageWindow(source, target);
+		},
+		dispose: () => {
+			if (!current()) return;
+			life.pageWindows.delete(id);
+			// Abort listeners can register and open the same ID synchronously.
+			// Forget only the retired generation's layout, before they run.
+			try { owner.host.prunePageWindowIntents?.((pluginId, windowId) => pluginId !== life.id || windowId !== id); }
+			finally { controller.abort(); owner.publish(); }
+		},
+	});
+}
+
 export function placeAction(owner: ActivationOwner, life: Lifecycle, placement: Parameters<PluginFrontendContext["placeAction"]>[0]) {
 	if (!owner.current(life)) return noop;
 	validatePlacement(placement, life.actions);
@@ -86,7 +122,7 @@ function topBarMounter(owner: ActivationOwner, life: Lifecycle, mount: (containe
 		if (!current() || page.signal.aborted) return noop;
 		const off = owner.mount(life.id, (child, signal) => {
 			if (!current() || signal.aborted || page.signal.aborted) return;
-			const unbind = bindPluginContentScope(child, signal);
+			const unbind = bindPluginContentScope(child, signal, life.controller.signal);
 			signal.addEventListener("abort", unbind, { once: true });
 			return mount(child, Object.freeze({ signal, surfaceTarget: page.target,
 				readContext: () => !signal.aborted && !page.signal.aborted && current() ? readContext() : undefined }));

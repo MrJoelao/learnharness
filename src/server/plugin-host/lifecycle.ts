@@ -33,7 +33,7 @@ export function createLifecycleOps(ctx: PluginHostContext, host: {
 	function retainedCatalogRoot(id: string, state: State): boolean {
 		if (!state.catalog[id]) return false;
 		const root = path.join(directory, id);
-		try { pluginRoot(root); return !exists(path.join(root, "dist")); }
+		try { pluginRoot(root); return !exists(path.join(/* turbopackIgnore: true */ root, "dist")); }
 		catch { return false; }
 	}
 	function requireCatalogRestart(pkg: Package, message: string) {

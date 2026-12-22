@@ -1,6 +1,7 @@
 import type { PluginCodeBlockRenderer, PluginFrontendContext, PluginToolRenderer } from "@/src/core";
 import type { ModeRendererRegistration, PluginRendererRegistration } from "../plugin-manager.ts";
 import type { Lifecycle } from "./lifecycle.ts";
+import { bindPluginContentScope } from "../plugin-content-scope.ts";
 import type { ActivationOwner } from "./owner.ts";
 import { hasBackendMode, invalidPresentation, modeRendererIdentityValid, problemRendererError, questionRendererError, rendererKeyError } from "./validation.ts";
 
@@ -59,12 +60,21 @@ export function registerModeRenderer(owner: ActivationOwner, life: Lifecycle, pl
 	};
 }
 
+/** An editor's overlays expire with its own mount and its plugin's activation. */
+function ownedEditorMount<Props extends { signal: AbortSignal }, Result>(life: Lifecycle, mount: (container: HTMLElement, props: Props) => Result) {
+	return (container: HTMLElement, props: Props): Result => {
+		const unbind = bindPluginContentScope(container, props.signal, life.controller.signal, false);
+		props.signal.addEventListener("abort", unbind, { once: true });
+		return mount(container, props);
+	};
+}
+
 export function registerQuestionRenderer(owner: ActivationOwner, life: Lifecycle, renderer: Parameters<PluginFrontendContext["registerQuestionRenderer"]>[0]) {
 	if (!owner.current(life)) return noop;
 	const error = questionRendererError(renderer);
 	if (error) rejectRenderer(owner, life, error);
 	if (life.questionRenderers.has(renderer.id)) rejectRenderer(owner, life, `Duplicate question renderer: ${renderer.id}`);
-	const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: renderer.mountAnswerEditor.bind(renderer), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) };
+	const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: ownedEditorMount(life, renderer.mountAnswerEditor.bind(renderer)), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) };
 	const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatGradingBadge, "formatGradingBadge");
 	const owned = Object.freeze({ ...legacy, ...(format ? { formatGradingBadge: format } : {}) });
 	return owner.registerSavedRenderer(life, life.questionRenderers, owned, failure);
@@ -75,7 +85,7 @@ export function registerProblemRenderer(owner: ActivationOwner, life: Lifecycle,
 	const error = problemRendererError(renderer);
 	if (error) rejectRenderer(owner, life, error);
 	if (life.problemRenderers.has(renderer.id)) rejectRenderer(owner, life, `Duplicate problem renderer: ${renderer.id}`);
-	const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: renderer.mountSubmissionEditor.bind(renderer), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) };
+	const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: ownedEditorMount(life, renderer.mountSubmissionEditor.bind(renderer)), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) };
 	const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatProcessingBadge, "formatProcessingBadge");
 	const owned = Object.freeze({ ...legacy, ...(format ? { formatProcessingBadge: format } : {}) });
 	return owner.registerSavedRenderer(life, life.problemRenderers, owned, failure);

@@ -21,6 +21,7 @@ export interface PlacedPluginAction {
 	pluginIcon?: string;
 	action: PluginAction;
 	busy: boolean;
+	iconOnlyInTopBar: boolean;
 }
 
 /** Registration is not placement. View targets always belong to the placing plugin. */
@@ -35,7 +36,8 @@ export function placedPluginActions(plugins: readonly FrontendPlugin[], context:
 				if (context.surface === "plugin-view" && (context.pluginId !== plugin.info.id || !placement.views?.includes(context.viewId))) return [];
 			}
 			const action = plugin.actions.find(item => item.id === placement.actionId);
-			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, pluginIcon: plugin.info.manifest?.icon, action, busy: plugin.actionBusy.includes(action.id) }] : [];
+			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, pluginIcon: plugin.info.manifest?.icon,
+				action, busy: plugin.actionBusy.includes(action.id), iconOnlyInTopBar: placement.location === "top-bar" && placement.iconOnly === true }] : [];
 		});
 	});
 }
@@ -89,6 +91,7 @@ export const SIDEBAR_CONTEXT = { placement: "sidebar", surface: "sidebar" } as c
 const GRAPH_CONTEXT = { placement: "graph", surface: "graph" } as const;
 const SIDEBAR_BUTTON = "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer";
 const TOP_BUTTON = "flex h-9 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+const topButtonClass = (item: PlacedPluginAction) => item.iconOnlyInTopBar ? `${TOP_BUTTON} w-9 justify-center` : TOP_BUTTON;
 
 /**
  * Entry-point settings for placement decisions, or null while the first load is
@@ -235,7 +238,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	const extraItems = items.slice(itemCount);
 	const mixed = extraItems.length > 0;
 	const hasOverflow = excess.length > 0 || mixed;
-	const signature = JSON.stringify([actions.map(item => [item.key, item.action.name]), items.map(item => [item.key, item.width])]);
+	const signature = JSON.stringify([actions.map(item => [item.key, item.iconOnlyInTopBar ? null : item.action.name]), items.map(item => [item.key, item.width])]);
 	const itemWidths = useRef<number[]>([]);
 	itemWidths.current = items.map(item => item.width);
 
@@ -298,9 +301,12 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	return <div ref={root} data-testid="plugin-top-bar-actions" className="lh-no-drag relative flex shrink-0 items-center gap-1">
 		{/* Off-flow intrinsic probes never create focus targets or drag-mask holes. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max gap-1">
-			{actions.map(item => <span key={item.key} className={TOP_BUTTON}><ActionIcon action={item.action} pluginIcon={item.pluginIcon} /><span className="min-w-0 truncate">{item.action.name}</span></span>)}
+			{actions.map(item => <span key={item.key} className={topButtonClass(item)}><ActionIcon action={item.action} pluginIcon={item.pluginIcon} />
+				{!item.iconOnlyInTopBar && <span className="min-w-0 truncate">{item.action.name}</span>}
+			</span>)}
 		</div>
-		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} className={TOP_BUTTON} />)}
+		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
+			iconOnly={item.iconOnlyInTopBar} className={topButtonClass(item)} />)}
 		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
 		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" aria-label="More plugin actions"
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}

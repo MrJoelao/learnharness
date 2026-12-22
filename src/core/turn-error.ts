@@ -4,6 +4,8 @@
  * diagnostics). Pure; the shell only renders it and wires the actions.
  */
 
+import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "./contracts/antigravity.ts";
+
 export type TurnErrorAction = "retry" | "openProviders" | "switchModel";
 
 export interface TurnErrorDetail {
@@ -54,6 +56,8 @@ const RATE_LIMIT = /\b429\b|rate[ _-]?limit|too many requests|overloaded|throttl
 const NETWORK = /\beconn|enotfound|etimedout|eai_again|fetch failed|network|socket|timed? ?out|unreachable|disconnect|connection (?:is )?(?:closed|reset|refused)/i;
 const AUTH = /unauthori[sz]ed|forbidden|invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|authenticat|authori[sz]ation|invalid_grant|(?:token|session) (?:has )?expired|expired token|reconnect in providers|permission is missing|api[ _-]?key (?:is )?(?:not valid|invalid|incorrect|missing)|api_key_invalid/i;
 const FALLBACK_NOTE = /\s*no api-key fallback was used\.?/gi;
+/** An Antigravity lesson too large to replay: the message itself names the way out. */
+const REPLAY_REFUSAL = /Switch this lesson to another provider to continue\.$/;
 
 const ACCOUNT_CONNECTION = /refresh|session|reconnect|authori[sz]ation|oauth|account|subscription|sign.?in|connection/i;
 
@@ -161,6 +165,13 @@ export function classifyTurnError(input: TurnErrorInput): TurnErrorView {
 	const details = detailsOf(input);
 	const retry: readonly TurnErrorAction[] = input.retryable ? ["retry"] : [];
 	const sendNew = input.retryable ? "" : " Send a new message to continue.";
+	if (REPLAY_REFUSAL.test(input.message.trim())) {
+		return { kind: "other", message: input.message.trim(), actions: [input.hasAlternativeModel ? "switchModel" : "openProviders", ...retry], details };
+	}
+	// Our own refusal already says what to do next: it is the headline.
+	if (input.message.trim() === ANTIGRAVITY_TOOL_REQUEST_UNANSWERED) {
+		return { kind: "other", message: ANTIGRAVITY_TOOL_REQUEST_UNANSWERED, actions: retry, details };
+	}
 	switch (kind) {
 		case "auth":
 			return {

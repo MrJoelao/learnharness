@@ -17,17 +17,22 @@ export const pluginInfo = (id = "fixture", origin: PluginInfo["origin"] = "commu
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
 export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, origin = "community", connect = () => ({ close() {}, onOpen() {}, onEvent() {} }), onRefresh = () => {} }: { connect?: () => NotifySource; onRefresh?: () => void } & { origin?: PluginInfo["origin"]; strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
+	let width = 900;
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, innerWidth: 900, innerHeight: 700,
 		Window: class {},
 		HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node,
 		HTMLInputElement: dom.window.HTMLInputElement, HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
 		MutationObserver: dom.window.MutationObserver, CustomEvent: dom.window.CustomEvent,
-		getComputedStyle: (element: HTMLElement) => ({
-			columnGap: element.tagName === "HEADER" ? "12" : "4", paddingLeft: "12", paddingRight: "12",
-			flexGrow: element.className.includes("flex-1") ? "1" : "0", minWidth: "16", marginLeft: "0", marginRight: "0",
-			getPropertyValue: () => "", display: "block", visibility: "visible",
-		}),
+		getComputedStyle: (element: HTMLElement) => {
+			// Linkedom doesn't apply the dock's CSS or its pane container query.
+			const padding = element.classList.contains("lh-chat-dock") ? (width <= 736 ? "28" : "16") : "12";
+			return {
+				columnGap: element.tagName === "HEADER" ? "12" : "4", paddingLeft: padding, paddingRight: padding,
+				flexGrow: element.className.includes("flex-1") ? "1" : "0", minWidth: "16", marginLeft: "0", marginRight: "0",
+				getPropertyValue: () => "", display: "block", visibility: "visible",
+			};
+		},
 		requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
 		cancelAnimationFrame: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
 		fetch: fixtureFetch,
@@ -45,7 +50,6 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 	Object.assign(dom.window, { getComputedStyle: globals.getComputedStyle });
 	Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 900, writable: true });
 	Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 700, writable: true });
-	let width = 900;
 	Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return width; } });
 	Object.defineProperty(dom.window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return this.hasAttribute("data-plugin-chrome-title") ? 200 : 80; } });
 	dom.window.HTMLElement.prototype.getBoundingClientRect = function () {

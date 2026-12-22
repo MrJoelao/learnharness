@@ -1,11 +1,14 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
-import { type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
-import type { ClipboardImageDraft } from "./clipboard-images";
+import { type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
+import { ClipboardImageDraft } from "./clipboard-images";
+import { afterPathInputComposition } from "./path-input";
+import { ComposerModelDisplay } from "./model-picker";
+import { parseSessionSeed } from "./session-seed";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
 import { usePageSurfaceBoundary } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
@@ -20,9 +23,9 @@ import { useModelSetup, openModelPicker } from "@/components/setup-cta";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
 import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { ChatSessionComposer } from "@/components/composer";
-import { useEnterSubmits } from "@/components/enter-submits";
+import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
 import { dockStateKey } from "@/components/dock-state-key";
-import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt } from "@/components/opening-prompt";
+import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -30,16 +33,16 @@ import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-stee
 import { DictationBar, finishDictation } from "@/components/dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { JobsContext } from "@/components/jobs-context";
+import { JobsContext, SavedDispatchReturnsContext, savedDispatchReturns } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent } from "@/components/server-events";
-import { isProviderKeyRefusal, firstSourceTextParts, cliContextWindowOf, sideEntryPoints, kbdEventForAction as kbdEventForChat, DISCLOSURE_KINDS, DISCLOSURES, type ChatInput, type LhMessage, type ModelSlotName, chatHasStarted, type PendingStart } from "@/src/core";
+import { isProviderKeyRefusal, firstSourceTextParts, firstTeachingStepByNode, messageAnchorId, cliContextWindowOf, sideEntryPoints, kbdEventForAction as kbdEventForChat, DISCLOSURE_KINDS, DISCLOSURES, type ChatInput, type LhMessage, type ModelSlotName, chatHasStarted, type PendingStart } from "@/src/core";
 import { latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { SessionMermaidContext } from "@/components/session-overlay";
 import { ChatWidgetsContext } from "@/components/widgets/inline-widget";
 import { AbortTurnDialog } from "@/components/abort-turn-dialog";
-import type { SessionReference, SourceDocumentRef, WidgetRecord } from "@/src/core";
+import type { DispatchJobStatus, SessionReference, SourceDocumentRef, WidgetRecord } from "@/src/core";
 import { NotesPanel } from "@/components/notes-panel";
 import { NotesController, NotesProvider } from "@/components/notes-state";
 import { useGeneralSettings } from "@/components/settings/general-settings";
@@ -84,10 +87,14 @@ import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
 import { TopicStart } from "./topic-start";
 import { useStudyGroup } from "./study-group";
-import { ChatMessages, SideEntryButtons, imagesOfParts } from "./chat-messages";
-import { ChatTranscriptTail } from "./chat-transcript-tail";
+import { ChatMessages, StepActionButtons, imagesOfParts, useTranscriptPluginActions } from "./chat-messages";
+import { chatTranscriptTail } from "./chat-transcript-tail";
 import { SetupCta } from "./chat-setup-cta";
 import { SideThreadPopoverView, SideThreadPanelView, ChatSurfaceOverlays } from "./chat-floating-views";
+import { useSessionPlanOpening } from "./session-plan-opening";
+import { useDockExitFloor } from "./use-dock-exit-floor";
+import { TRANSCRIPT_QUIET_ACTION_INK, transcriptActionAnchor } from "./transcript-entry-actions";
+import { MessageCircleQuestionIcon } from "lucide-react";
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -99,8 +106,8 @@ import { SideThreadPopoverView, SideThreadPanelView, ChatSurfaceOverlays } from 
  * on the whole transcript, centered (globals.css .lh-transcript-column).
  * Full (unset) is exactly the full-bleed column above.
  */
-const COLUMN = "lh-transcript-column mx-auto w-full px-6";
-const DOCK = "mx-auto w-full max-w-[46rem] px-4";
+const COLUMN = "lh-transcript-column mx-auto w-full";
+const DOCK = "lh-chat-dock mx-auto w-full max-w-[46rem] px-4";
 // The DOCK container's fixed width (46rem, questionCardGeometry at the
 // root font size — with its horizontal chrome, px-4 + the shell's 1px
 // borders: an adapted card's content width plus that chrome is the
@@ -192,6 +199,14 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 
 export { PendingTurnIndicator } from "./chat-transcript-tail";
 
+/** The Server Component handoff. Decode once per seed, before mounting the session. */
+export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs"> & { seedJson: string }) {
+	const { messages, jobs, modelDisplay } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
+	return <ComposerModelDisplay seed={modelDisplay}>
+		<Chat {...props} initialMessages={messages} initialJobs={jobs} />
+	</ComposerModelDisplay>;
+}
+
 /**
  * The teaching session. All chat state lives in useChat; the server persists
  * the canonical transcript after every turn.
@@ -205,6 +220,7 @@ export function Chat({
 	chatId,
 	title,
 	initialMessages,
+	initialJobs,
 	initialError,
 	initialPrompt,
 	initiallyInFlight,
@@ -225,6 +241,8 @@ export function Chat({
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
+	/** Dispatch status from disk for the first paint, before the live feed. */
+	initialJobs?: DispatchJobStatus[];
 	/** The record's inline widgets: old chats render them without a fetch. */
 	initialWidgets?: Record<string, WidgetRecord>;
 	/** Memory-only settlement notice supplied on reopening. */
@@ -261,8 +279,9 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, error, lessonAlreadyStarted, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => router.refresh() });
+	const [selectedModel, setSelectedModel] = useState<string | undefined>();
+	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, lessonAlreadyStarted, stop, clearError, resumeStream, setReattachSettled } =
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => router.refresh(), selectedModel });
 	const dormant = pendingStart !== undefined && nativeMessages.length === 0;
 	const studyGroup = useStudyGroup(chatId, studyGroupId);
 	useStudyTracker(chatId, !isArchived && chatHasStarted(nativeMessages));
@@ -443,6 +462,7 @@ export function Chat({
 	 * read the latest text without a parent render per input event. Explicit
 	 * resets still bump a revision so the local field can sync. */
 	const textRef = useRef("");
+	const composerInputRef = useRef<HTMLDivElement>(null);
 	const composerEditRevision = useRef(0);
 	useEffect(() => {
 		try {
@@ -467,10 +487,9 @@ export function Chat({
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const catalogRef = useRef(catalog);
 	catalogRef.current = catalog;
-	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 	const recordSelectedModel = useCallback((model: string | undefined) => { submissionModel.observe(model); setSelectedModel(model); }, [submissionModel]);
 	const overlays = useChatOverlays();
-	const { setupOpen, setSetupOpen, planOpen, setPlanOpen, setMermaidFocus, setFigureFocus } = overlays;
+	const { setupOpen, setSetupOpen, setMermaidFocus, setFigureFocus } = overlays;
 	/** The last explicitly-sent draft (composer send): the
 	 *  refusal flow restores it into the composer, where it waits for the
 	 *  learner to re-send (Save never auto-sends, owner 2026-10-09).
@@ -478,15 +497,17 @@ export function Chat({
 	 *  opens recovery with no replay. */
 	const draftRef = useRef<string | null>(null);
 	const openingDraftRef = useRef<string | null>(null);
-	// Keep native composer attachments with its in-memory draft, even when
-	// a question temporarily replaces the composer. Opening handoff is text-only.
-	const composerClipboard = useLearnerImageClipboard(openingDraftRef.current === null);
-	const [openingError, setOpeningError] = useState(false);
-	const openingMountedRef = useRef(false);
-	useEffect(() => {
-		openingMountedRef.current = true;
-		return () => { openingMountedRef.current = false; };
-	}, []);
+	// Stay above the morphing dock, and adopt a handed-off draft only after
+	// mounting. Neither the server render nor hydration reads browser state.
+	// A dormant topic chat takes no images (D4).
+	const [composerImageDraft, setComposerImageDraft] = useState(() => new ClipboardImageDraft());
+	const composerClipboard = useLearnerImageClipboard(!dormant, composerImageDraft, () => {
+		// Removing a newer attachment while the opening is in flight must
+		// not rewrite the recoverable opening with its visually cleared text.
+		const opening = submissionRunner.occupied ? openingDraftRef.current : null;
+		updateOpeningPromptAfterImageRemoval(chatId, opening ?? textRef.current.trim(), composerImageDraft);
+	});
+	const [openingError, setOpeningError] = useState<string>();
 
 	// Compaction (owner round 14): the RUNNING state — compaction-changed
 	// flips it; the send paths, canSend, and the docks gate on it (the
@@ -495,38 +516,34 @@ export function Chat({
 	const [compacting, setCompacting] = useState(initiallyCompacting);
 	const { builtinTarget, prepareBuiltin, thinkingTarget, prepareThinking, pluginProblemTarget, preparePluginProblem, pluginQuestionTarget, preparePluginQuestion, prepareText, prepareTextRef } =
 		useSubmissionPreparers({
-			chatId, kind, surfaceTarget, nativeMessages, runtime: { runSubmission, textTarget, submissionLive },
+			chatId, kind, surfaceTarget, nativeMessages, runtime: { runSubmission, textTarget, submissionLive, submissionMounted },
 			pending, pendingPlugin, pluginOwnsDock, activeProblem, activeProblemOccurrence, requiresReveal, compacting,
-			busyRef, pendingRef, activeProblemRef, readingThinkingRef, textRef, composerEditRevision, draftRef, applyText,
+			busyRef, pendingRef, activeProblemRef, readingThinkingRef, textRef, composerEditRevision, draftRef, applyText, composerInputRef,
 			saveQuestionDraft, send, steer, zeroKeys, catalog, selectedModel, setSetupOpen,
 		});
 
-	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
+	const deliverOpeningPrompt = (prompt: string, options: { captureNative?: boolean; imageDraft?: ClipboardImageDraft; captureImages?: CaptureClipboardSubmission } = {}) => {
 		let submitted = prompt;
 		openingDraftRef.current = prompt;
-		// Persist uncertainty BEFORE the POST: another mount must restore,
-		// not race the still-arriving request. No storage means no auto-send.
-		if (!stashOpeningPrompt(chatId, prompt, true)) {
-			applyText(prompt);
-			setOpeningError(true);
+		// Mark attempted BEFORE the POST: a remount restores the draft but
+		// must not race or replay the still-arriving request.
+		const stashAttempt = (text: string) => stashOpeningPrompt(chatId, text, true, options.imageDraft);
+		if (!stashAttempt(prompt)) {
+			setOpeningError(OPENING_PROMPT_FAILURE);
 			return;
 		}
-		setOpeningError(false);
+		setOpeningError(undefined);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
-		void prepareText(captureNative ? undefined : prompt, () => {
+		void prepareText(options.captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
 			if (draftRef.current === submitted) draftRef.current = null;
 		}, captured => {
 			submitted = captured; openingDraftRef.current = captured;
-			const saved = stashOpeningPrompt(chatId, captured, true);
-			if (!saved) setOpeningError(true);
+			const saved = stashAttempt(captured);
+			if (!saved) setOpeningError(OPENING_PROMPT_FAILURE);
 			return saved;
-		}).then(accepted => {
-			if (!accepted && openingMountedRef.current && openingDraftRef.current === prompt && !textRef.current) {
-				applyText(prompt);
-			}
-		});
+		}, options.captureImages);
 	};
 
 	const sentInitial = useRef(false);
@@ -537,20 +554,28 @@ export function Chat({
 			() => {
 				sentInitial.current = true;
 				const entry = readOpeningPromptEntry(chatId);
-				const prompt = initialPrompt || entry?.text; // Legacy links still work.
-				if (!initialPromptOwed(initialMessages, prompt)) {
+				const imageDraft = entry?.imageDraft;
+				const missingImages = !imageDraft && !!entry?.imageCount;
+				const prompt = entry && (imageDraft || missingImages) ? entry.text : initialPrompt || entry?.text || "";
+				if (!initialPromptOwed(initialMessages, prompt, missingImages || !!imageDraft?.images.length)) {
 					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
-				openingDraftRef.current = prompt!;
-				if (entry?.attempted || initiallyInFlight) {
-					applyText(prompt!); // Interrupted start: the learner explicitly resends.
-					return;
+				openingDraftRef.current = prompt;
+				applyText(prompt);
+				if (imageDraft) setComposerImageDraft(imageDraft);
+				if (missingImages) {
+					setOpeningError(OPENING_IMAGES_LOST);
+					return; // A document fallback must not send an incomplete draft.
 				}
-				deliverOpeningPrompt(prompt!);
+				if (entry?.attempted || initiallyInFlight) return; // Explicit resend only.
+				// Automatic opening sends only the source snapshot. It must not
+				// pick up the learner's subsequent edits on the destination page.
+				const openingImages = imageDraft && composerClipboard.captureFrom(imageDraft);
+				deliverOpeningPrompt(prompt, { imageDraft, captureImages: openingImages ? () => openingImages : undefined });
 			},
 		);
-	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, submissionLive, submissionMounted]);
+	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, composerClipboard, submissionLive, submissionMounted]);
 
 	useEffect(() => {
 		if (!hasConfirmedConversation) return;
@@ -558,11 +583,15 @@ export function Chat({
 		// A later canonical read may confirm a lost acknowledgment. Clear
 		// only the unchanged recovered draft, never the learner's newer work.
 		const opening = openingDraftRef.current;
-		if (opening !== null && textRef.current === opening) applyText("");
+		if (opening !== null && textRef.current === opening) {
+			afterPathInputComposition(composerInputRef.current, () => {
+				if (submissionMounted.current && textRef.current === opening) applyText("");
+			});
+		}
 		if (draftRef.current === opening) draftRef.current = null;
 		openingDraftRef.current = null;
-		setOpeningError(false);
-	}, [chatId, hasConfirmedConversation, applyText]);
+		setOpeningError(undefined);
+	}, [chatId, hasConfirmedConversation, applyText, submissionMounted]);
 
 	// THE BYOK REFUSAL (owner, 2026-09-22): a send that lands the server's
 	// 503 models_not_configured envelope renders as the SETUP FLOW, never
@@ -591,13 +620,18 @@ export function Chat({
 			try { await readRecord({ isCurrent: () => !cancelled }); }
 			catch { /* refusal handling still restores the draft on a failed read */ }
 			if (cancelled) return;
-			if (draftRef.current !== null) {
-				if (!textRef.current) applyText(draftRef.current);
-				draftRef.current = null;
-			}
-			clearError();
-			if (keyRefused && catalogRef.current?.providers.some((p) => p.keyPresent)) openModelPicker();
-			else setSetupOpen(true);
+			// Setup and the picker take focus; let the active IME finish before
+			// either one can interrupt the draft recovery queued by the send.
+			afterPathInputComposition(composerInputRef.current, () => {
+				if (cancelled) return;
+				if (draftRef.current !== null) {
+					if (!textRef.current) applyText(draftRef.current);
+					draftRef.current = null;
+				}
+				clearError();
+				if (keyRefused && catalogRef.current?.providers.some((p) => p.keyPresent)) openModelPicker();
+				else setSetupOpen(true);
+			});
 		})();
 		return () => {
 			cancelled = true;
@@ -605,7 +639,10 @@ export function Chat({
 		// (readRecord/clearError are stable per useChat instance — the
 		//  dep pair [error, chatId] is what the flow actually keys on.)
 	}, [error, chatId, readRecord, setSetupOpen]);
-	const { cycleChatFields, recording, dictation, composerInputRef } = useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef });
+	const { cycleChatFields, recording, dictation } = useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef });
+	const sideComposer = useCallback(() => composerInputRef.current, []);
+	// The shell stays mounted through composer, quiz and practice variants.
+	const sideDockAnchor = useCallback(() => sessionFindScopeRef.current?.querySelector<HTMLElement>("[data-attachment-composer]") ?? null, []);
 
 	const citations = useChatCitations({ chatId, router, cycleChatFields, composerInputRef, scrollContextRef });
 	const { setTranscriptElement, citeAction, citationActions } = citations;
@@ -619,12 +656,20 @@ export function Chat({
 		chatId, router, nativeMessages, canonicalMessages, rewind, send, sideThread, closeSideThread,
 		draftRef, textRef, applyText, submissionMounted, composerInputRef, setPreparationError,
 	});
-	const renderSideEntry = (sourceMessageId?: string, stepId?: string, copyText?: string) => {
-		if (!sourceMessageId && !copyText) return null;
+	// Q3: only the side question joins the transcript's action rail; copy
+	// and branch stay below the step, edit and delete on the learner row.
+	const renderSideAction = (sourceMessageId: string, id?: string) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <SideEntryButtons sourceMessageId={sourceMessageId} stepId={stepId} copyText={copyText || undefined} hasHistory={hasHistory} canBranch={!isArchived} branchDisabled={cutLocked || branching}
-			onBranch={(id) => void branchFrom(id)} onOpen={(element) => sourceMessageId && openSideThread({ sourceMessageId, anchor: { kind: "element", element } })} />;
+		return <Button id={id} type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
+			title={hasHistory ? "Open side conversation" : "Ask a side question"}
+			className={hasHistory ? "border border-border text-muted-foreground focus-visible:text-foreground" : TRANSCRIPT_QUIET_ACTION_INK}
+			onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: transcriptActionAnchor(event.currentTarget) } })}>
+			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+		</Button>;
 	};
+	const renderStepActions = (sourceMessageId: string | undefined, stepId: string | undefined, copyText?: string) =>
+		<StepActionButtons stepId={sourceMessageId && stepId && !isArchived ? stepId : undefined} copyText={copyText} branchDisabled={cutLocked || branching} onBranch={(id) => void branchFrom(id)} />;
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
 	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
@@ -696,6 +741,23 @@ export function Chat({
 	// (invisible, clickable) button in the bottom-right whenever a question
 	// was pending with no plan yet (owner report, UI round 2026-10-01).
 	const hasPlan = useMemo(() => planExists(messages), [messages]);
+	const { isOpen: planOpen, isRestored: planRestored, open: openPlan, close: closePlan, docked: planDocked, onDockChange: onPlanDockChange } =
+		useSessionPlanOpening(surfaceTarget, hasPlan, !busy && reconciliation === "ready");
+	const planOpenRef = useRef(planOpen);
+	planOpenRef.current = planOpen;
+	const closePlanRef = useRef(closePlan);
+	closePlanRef.current = closePlan;
+	const [planEsc] = useState(() => ({ openRef: planOpenRef, docked: planDocked, closeRef: closePlanRef }));
+	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
+	const planNodeLink = (nodeId: string) => {
+		const step = planTeachingSteps?.get(nodeId);
+		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
+	};
+	const followPlanNode = (href: string, docked: boolean) => {
+		if (!docked) closePlan();
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.hash = href;
+	};
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -704,11 +766,12 @@ export function Chat({
 	const planTree = useMemo(() => latestTree(messages), [messages]);
 	const { syncFromServer, jobs, turns, pricing, localStreamRef } = useRecordSync({
 		chatId, status, localStream, turnInFlight, setTurnInFlight, attachToRunningTurn, setCompacting, setCoverageTick,
-		readRecord, readStats, continueIfOwed, clearError, setReattachSettled,
+		readRecord, readStats, continueIfOwed, clearError, setReattachSettled, initialJobs,
 	});
+	const dispatchReturns = useMemo(() => savedDispatchReturns(canonicalMessages), [canonicalMessages]);
 	const { abortAsk, abortInFlightTurn, closeAbortAsk, confirmAbort, dismissPending } = useChatAbort({
 		chatId, controller, sessionFindScopeRef, rightPanelRef, localStreamRef, stop, canonicalMessages, reconciliation,
-		dismissPluginQuestion, dismissQuestion, dismissProblem, pendingRef, activeProblemRef, busyRef, side, overlays,
+		dismissPluginQuestion, dismissQuestion, dismissProblem, pendingRef, activeProblemRef, busyRef, side, overlays, plan: planEsc,
 		readingThinkingRef, clearReadingThinking,
 	});
 
@@ -720,13 +783,36 @@ export function Chat({
 	// 208 ≈ gradient(96) + composer block(~112): the SSR/pre-hydration
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
-	const [dockReserve, setDockReserve] = useState(208);
+	const { dockReserve, dockExitFloor, transcriptColumnRef, reportDockReserve } = useDockExitFloor({
+		transcriptElement: citations.transcriptElement, scrollContextRef, reclaim: (!localStream && !turnInFlight) || status === "error",
+	});
 
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
-		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
+		if (openingDraftRef.current !== null) {
+			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
+			return;
+		}
 		void prepareText(undefined, undefined, undefined, composerClipboard.capture);
 	};
+	const transcriptPluginActions = useTranscriptPluginActions(chatId, surfaceTarget);
+	const transcriptTail = chatTranscriptTail({
+		start: dormant ? (
+			<TopicStart
+				title={titleText} pendingStart={pendingStart} group={studyGroup} sourceDocuments={sourceDocuments}
+				starting={busy} disabled={busy || compacting || isArchived}
+				onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
+			/>
+		) : messages.length === 0 && !busy ? (
+			<ConversationEmptyState
+				title="New session"
+				icon={<span className="font-medium text-xs text-foreground">{kind === "practice" ? "Practice" : "Teach"}</span>}
+				description="The teacher starts by checking what you already know."
+			/>
+		) : undefined,
+		lessonAlreadyStarted, compacting, status, turnInFlight, evaluating, openingError, error,
+		failure: failedResponseAtEnd(nativeMessages) ?? {}, retryable, hasAlternativeModel: (catalog?.models.length ?? 0) > 1, onRetry: retryFailedTurn,
+	});
 
 	/* STEER VS SEND (owner arc 2026-10-03): a send while a turn runs steers
 	 * it — the quiet queue + the live agent's steering rail; the turn's own
@@ -763,6 +849,7 @@ export function Chat({
 			}}
 		>
 		<JobsContext.Provider value={jobs}>
+		<SavedDispatchReturnsContext.Provider value={dispatchReturns}>
 		<CitationActionsContext.Provider value={citationActions}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
@@ -785,49 +872,37 @@ export function Chat({
 				    band's bottom edge as one line across the app (owner, round 6). */}
 				<ChatTopBar
 					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
-					planOpen={planOpen} setPlanOpen={setPlanOpen} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
+					planOpen={planOpen} openPlan={openPlan} closePlan={closePlan} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
 					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} notesEnabled={notesEnabled} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
 				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
+				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0">
-						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{dormant ? (
-								<TopicStart
-									title={titleText} pendingStart={pendingStart} group={studyGroup} sourceDocuments={sourceDocuments}
-									starting={busy} disabled={busy || compacting || isArchived}
-									onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
-								/>
-							) : messages.length === 0 && !busy && (
-								<ConversationEmptyState
-									title="New session"
-									icon={<span className="font-medium text-xs text-foreground">{kind === "practice" ? "Practice" : "Teach"}</span>}
-									description="The teacher starts by checking what you already know."
-								/>
-							)}
-
+					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							<ChatMessages
-								chatId={chatId} messages={messages} nativeMessages={nativeMessages} phases={phases} newestTurnFrom={newestTurnFrom}
-								sideEntries={sideEntries} sourceTextParts={sourceTextParts} activeMarkdownPartId={activeMarkdownPartId}
+								chatId={chatId} messages={messages} canonicalMessages={canonicalMessages} nativeMessages={nativeMessages} phases={phases} newestTurnFrom={newestTurnFrom}
+								sideEntries={sideEntries} sourceTextParts={sourceTextParts} activeMarkdownPartId={activeMarkdownPartId} status={status}
 								pendingPluginQuestionId={pendingPlugin?.questionId} pending={pending} malformedQuestions={malformedQuestions} busy={busy} compacting={compacting} cutLocked={cutLocked}
+								pluginActions={transcriptPluginActions}
 								userActions={(m) => !isArchived && rewindable.has(m.id) ? {
 									edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
 									remove: () => deleteMessage(m.id),
 								} : undefined}
-								renderSideEntry={renderSideEntry} setPlanOpen={setPlanOpen}
+								renderSideAction={renderSideAction}
+								openSideThread={(sourceMessageId, element) => openSideThread({ sourceMessageId, anchor: { kind: "element", element } })}
+								renderStepActions={renderStepActions} onOpenPlan={openPlan}
 								onRetryQuestion={(malformed) => {
 									draftRef.current = null;
 									void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 								}}
+								tail={transcriptTail}
 							/>
-							{lessonAlreadyStarted && <p role="alert" className="text-sm text-muted-foreground">This lesson has already been started.</p>}
-							<ChatTranscriptTail compacting={compacting} status={status} turnInFlight={turnInFlight} openingError={openingError} error={error} failure={failedResponseAtEnd(nativeMessages) ?? {}} retryable={retryable} hasAlternativeModel={(catalog?.models.length ?? 0) > 1} onRetry={retryFailedTurn} />
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):
@@ -888,7 +963,7 @@ export function Chat({
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={() => setPlanOpen(true)}
+					onOpenPlan={openPlan}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
@@ -898,7 +973,7 @@ export function Chat({
 					contextTokens={contextTokens}
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
-					onReserve={setDockReserve}
+					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={dormant || (pluginOwnsDock && !pluginMicAvailable)} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -912,7 +987,7 @@ export function Chat({
 							busy={busy}
 							value={textRef.current}
 							pendingInput={pendingTextInput}
-							clipboard={openingDraftRef.current === null && !dormant ? composerClipboard : undefined}
+							clipboard={dormant ? false : composerClipboard}
 							revision={composerDraftRevision}
 							onChange={recordComposerText}
 							inputRef={composerInputRef}
@@ -953,9 +1028,10 @@ export function Chat({
 				/>
 				</Conversation>
 
-				<SideThreadPopoverView chatId={chatId} side={side} composerInputRef={composerInputRef} />
+				<SideThreadPopoverView chatId={chatId} side={side} composer={sideComposer} dockAnchor={sideDockAnchor} />
 
 				<ChatSurfaceOverlays surfaceTarget={surfaceTarget} overlays={overlays} messages={messages} citations={citations}
+					plan={{ open: planOpen, restored: planRestored, close: closePlan, nodeLink: planNodeLink, followNode: followPlanNode, onDockChange: onPlanDockChange }}
 					selectionActions={selectionActions} composerInputRef={composerInputRef} onSend={onSend} />
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
@@ -968,6 +1044,7 @@ export function Chat({
 			{notesEnabled && <NotesPanel />}
 		</div>
 		</CitationActionsContext.Provider>
+		</SavedDispatchReturnsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
 		</ChatWidgetsContext.Provider>
@@ -1033,8 +1110,8 @@ export { escAbortTarget, type EscAbortTarget } from "./use-chat-abort";
  * (owner report, 2026-10-04: the turn went dead behind it — the old
  * `length === 0` check saw the marker and refused to fire).
  */
-export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined): boolean {
-	if (!prompt) return false;
+export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined, hasImages = false): boolean {
+	if (!prompt && !hasImages) return false;
 	return !messages.some((m) => m.role === "user" || m.role === "assistant");
 }
 
@@ -1197,9 +1274,10 @@ export function DockOverlay({
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
-	/** Reports the dock's settled height (block + gradient) — ChatView's
-	 *  dockReserve state feeds the transcript's spacer from it. */
-	onReserve: (h: number) => void;
+	/** Reports the dock's settled height (block + gradient), and on a
+	 *  shrinking exit from a docked question/problem, the current viewport's
+	 *  lower edge in transcript coordinates. */
+	onReserve: (height: number, exitFloor?: number) => void;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -1342,6 +1420,7 @@ export function DockOverlay({
 	}, [replyRunning, applyFold]);
 
 	const blockRef = useRef<HTMLDivElement>(null);
+	const dockRef = useRef<HTMLDivElement>(null);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
@@ -1386,6 +1465,7 @@ export function DockOverlay({
 	const [blockW, setBlockW] = useState(0);
 	// The root font size: the dock's rem geometry in px.
 	const [rem, setRem] = useState(16);
+	const [dockPadding, setDockPadding] = useState<number>();
 	const blockWRef = useRef(0);
 	// Part A of the same round (the resize mute): any block size change
 	// stamps this — the fold machine ignores scroll events for a beat after,
@@ -1399,10 +1479,14 @@ export function DockOverlay({
 	// collapsed (resize round).
 	const geometryAtRef = useRef(0);
 	useIsoLayoutEffect(() => {
-		const block = blockRef.current;
-		if (!block) return;
+		const block = blockRef.current, dock = dockRef.current;
+		if (!block || !dock) return;
 		const measure = () => {
 			setRem(rootRem(block.ownerDocument));
+			// Use the same padding the container query picked for the shell.
+			const { paddingLeft, paddingRight } = getComputedStyle(dock);
+			const padding = parseFloat(paddingLeft) + parseFloat(paddingRight);
+			setDockPadding(Number.isFinite(padding) ? padding : undefined);
 			const next = Math.round(block.offsetWidth);
 			if (Math.abs(next - blockWRef.current) > 1) {
 				blockWRef.current = next;
@@ -1413,6 +1497,8 @@ export function DockOverlay({
 		measure();
 		const ro = new ResizeObserver(measure);
 		ro.observe(block);
+		// Padding can change the content box even if the outer width doesn't.
+		ro.observe(dock);
 		return () => ro.disconnect();
 	}, []);
 
@@ -1437,11 +1523,11 @@ export function DockOverlay({
 			: { owner: widthOwner, width });
 	}, [widthOwner]);
 	const widthPreference = { adapt: appearance.adaptiveQuestions, report: reportPluginWidth };
-	// Full: the card's shell may line up with the transcript's text column
-	// (dockContainerMax: block - 1rem); a set width caps it there.
+	// Cap optional widening. A compact dock already fills the available
+	// block, and its real padding determines the solver's content width.
 	const containerMax = dockContainerMax(blockW, rem, appearance.transcriptMaxWidth);
 	const fontKey = layoutFontKey(appearance, activeTheme);
-	const geometry = questionCardGeometry(rem);
+	const geometry = questionCardGeometry(rem, dockPadding);
 	const DOCK_W = geometry.container;
 	const layoutRequest = useMemo(
 		() => (adaptive && blockW > 0
@@ -1460,35 +1546,56 @@ export function DockOverlay({
 	const adaptedW = expanded && !revealPending && preferredW > DOCK_W ? preferredW : null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);
-	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
 	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
 
-	// The reserve grows immediately, but never shrinks while a question or
-	// practice problem owns the dock: shrinking flow space could pin a nearby
-	// learner back to the bottom. Composer mode may give space back.
+	// While a question or problem owns the dock, its reserve only grows
+	// (a practice send's fold may give it back once). On exit the composer
+	// can give back the extra space, but not below the viewport's current
+	// lower edge: that would clamp scrollTop up.
 	const reserveRef = useRef(0);
+	const previousOwner = useRef(ownsDock);
+	const measuringExit = useRef(false);
+	useIsoLayoutEffect(() => {
+		measuringExit.current = previousOwner.current && !ownsDock;
+		previousOwner.current = ownsDock;
+	}, [ownsDock]);
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
-		if (!acceptsReserveOffer(next, reserveRef.current, pendingRef.current, releaseReserveRef.current)) return;
-		if (next < reserveRef.current) releaseReserveRef.current = false;
+		const prev = reserveRef.current;
+		if (!acceptsReserveOffer(next, prev, pendingRef.current, releaseReserveRef.current)) return;
+		const scroll = measuringExit.current && next < prev ? scrollRef.current : null;
+		const exitFloor = scroll && scroll.scrollTop > 0 ? Math.ceil(scroll.scrollTop + scroll.clientHeight) : undefined;
+		measuringExit.current = false;
+		if (next < prev) releaseReserveRef.current = false;
 		// Stamp growth at the source, including child-only field resizes, so
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
-		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
+		if (shouldStampGeometryMute(next, prev, pendingRef.current)) geometryAtRef.current = Date.now();
 		reserveRef.current = next;
-		onReserve(next);
-	}, [onReserve]);
+		onReserve(next, exitFloor);
+	}, [onReserve, scrollRef]);
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
-	// stable both-edges), so inset the overlay's right edge by the gutter —
-	// zero on macOS overlay scrollbars, the real width on classic platforms.
+	// stable both-edges). Inset both sides of the dock by that same width
+	// to center it alongside the transcript, including on classic platforms.
 	// Budget the whole solid dock, leaving only its question area flexible.
 	// The hook measures natural, visible content before the morph/reserve
 	// effect below. Short windows scroll the reading/question/answer body;
 	// the stats/model toolbar remains outside that overflow viewport.
 	const [sbInset, setSbInset] = useState(0);
+	const reportScrollbarInset = useCallback((inset: number) => {
+		setSbInset(inset);
+		const scroller = scrollRef.current;
+		const column = scroller?.querySelector<HTMLElement>(".lh-transcript-column");
+		if (!scroller || !column) return;
+		// If a cap leaves space outside the column, center in its padding
+		// alone. Otherwise include the native allowance in the right margin.
+		const margin = column.offsetWidth >= scroller.clientWidth ? inset : 0;
+		column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
+		column.toggleAttribute("data-native-margin", margin > 0);
+	}, [scrollRef]);
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
@@ -1503,7 +1610,7 @@ export function DockOverlay({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
+		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 
@@ -1580,10 +1687,10 @@ export function DockOverlay({
 	// invitation or collapsed by scroll — Enter is never dead. Any live
 	// dictation FINISHES FIRST (the flush lands in the reading-thinking
 	// field, its live claim — the nothing-gets-lost law), then the check
-	// opens. A typing surface or a focused button owns its own Enter (the
-	// reading-thinking field opens from INSIDE when the check is closed;
-	// a focused button activates natively) — this listener claims only
-	// the dead case: plain focus with Enter doing nothing.
+	// opens. Typing surfaces, focused buttons, and keyboard-focused
+	// transcript summaries and payloads keep their own Enter. The reading-thinking field
+	// opens from inside; a mouse click on a transcript summary does not
+	// take Enter away from the waiting check.
 	useEffect(() => {
 		if ((!pending && !pluginQuestion && !unreadablePlugin) || expanded) return;
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -1592,7 +1699,7 @@ export function DockOverlay({
 		if (!isInteractionScopeEligible(blockRef.current, controller)) return;
 			if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
 			const t = e.target as HTMLElement | null;
-			if (t && isTypingControl(t)) return;
+			if (t && (isTypingControl(t) || transcriptSummaryKeepsNativeEnter(t) || toolPayloadOwnsEnter(t))) return;
 			e.preventDefault();
 			void finishDictation().then(() => {
 				expandAndRevealRef.current();
@@ -1689,7 +1796,7 @@ export function DockOverlay({
 	});
 
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
+		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
 			<div data-glass="edge" className="h-24 bg-linear-to-t/oklch from-background via-background/85 to-transparent" />
 			<div data-glass="dock" ref={blockRef} className="relative bg-background pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
@@ -1839,14 +1946,15 @@ export function DockOverlay({
 				    Width (owner, resize round): the box shrinks continuously with
 				    the flank; below MARGIN_MIN_W it FADES (never pops away — no
 				    mid-question unmount), and widening past the floor fades it
-				    back in. */}
+				    back in. Stop its left edge at right-4 when the flank runs
+				    out, so the button and its hidden SVG probe stay in the log. */}
 				{(pending || pluginQuestion) && plan && (
 					<Hint label="Open the full plan" side="bottom">
 <button
 						type="button"
 						data-testid="plan-marginalia"
 						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
+						style={{ left: `min(50% + ${dockW / 2 + MARGIN_GAP}px, 100% - var(--spacing) * 4)` }}
 						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-(--lh-duration-300) ease-out ${
 							expanded && flankW >= MARGIN_MIN_W
 								? "pointer-events-auto opacity-100 blur-0"

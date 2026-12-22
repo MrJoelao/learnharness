@@ -29,13 +29,15 @@ export function createSessionOps(state: ServiceState, authority: Authority) {
 			try { deps.onChange?.(); } catch { /* Notification is not persistence. */ }
 		});
 	};
-	const commit = (s: Session, next: StoredPluginAgentRecord, touch = true) => {
+	const commit = (s: Session, next: StoredPluginAgentRecord, options?: { touch?: boolean; nativeAdmission?: boolean }) => {
 		if (state.disposed) throw new Error("Plugin agent service disposed");
 		assertNotRestoring();
 		if (s.poisoned) throw s.poisoned;
-		const record = clone({ ...next, updatedAt: touch ? new Date().toISOString() : s.record.updatedAt });
+		const record = clone({ ...next, updatedAt: options?.touch === false ? s.record.updatedAt : new Date().toISOString() });
 		try {
-			if (sessions.has(s.record.id)) authority.assertCurrentRecord(s);
+			// An ordinary session is a single writer over its loaded record. Only
+			// a native run or reference depends on the exact current disk state.
+			if (sessions.has(s.record.id) && (options?.nativeAdmission || s.run?.native || s.record.antigravityResume || record.antigravityResume)) authority.assertCurrentRecord(s);
 			deps.store.save(record);
 		}
 		catch (error) {
@@ -85,7 +87,7 @@ export function createSessionOps(state: ServiceState, authority: Authority) {
 	const clearResume = (s: Session, expected = s.record.antigravityResume) => {
 		authority.assertCurrentRecord(s);
 		if (!sameAntigravityResume(s.record.antigravityResume, expected)) throw new Error("Native plugin resume reference changed");
-		if (s.record.antigravityResume) commit(s, { ...s.record, antigravityResume: undefined }, false);
+		if (s.record.antigravityResume) commit(s, { ...s.record, antigravityResume: undefined }, { touch: false });
 	};
 	const cancel = (s: Session) => {
 		const run = s.run;
