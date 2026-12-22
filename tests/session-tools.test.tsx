@@ -725,6 +725,35 @@ test("Esc, pointercancel and a lost capture cancel the drag and keep the panel",
 	} finally { await f.fixture.close(); }
 });
 
+test("touch handing its capture from the tile to the panel does not stop the drag", async () => {
+	const f = await edit();
+	try {
+		await f.carry(DRAW, PLAN);
+		await f.pointer("lostpointercapture", f.tool(DRAW), 140);
+		assert.equal(f.groups().capsule[0], DRAW);
+		await f.drop();
+		assert.equal(f.log.saves.length, 1);
+		assert.equal(f.groups().capsule[0], DRAW);
+	} finally { await f.fixture.close(); }
+});
+
+test("a press released outside the panel, heard or not, is forgotten", async () => {
+	const f = await edit();
+	try {
+		for (const type of ["pointerup", "pointercancel"]) {
+			await f.pointer("pointerdown", f.tool(DICTIONARY), 100);
+			await f.pointer(type, f.doc.body, 90, { buttons: 0 });
+			await f.pointer("pointermove", f.panel()!, 140);
+			assert.deepEqual(f.captured, [], type);
+		}
+		await f.pointer("pointerdown", f.tool(DICTIONARY), 100);
+		await f.carry(DRAW, PLAN);
+		await f.drop();
+		assert.deepEqual(f.groups().capsule, [DRAW, PLAN, SOURCES]);
+		assert.equal(f.log.saves.length, 1);
+	} finally { await f.fixture.close(); }
+});
+
 test("holding a drag at the panel's edge keeps scrolling until the release", async () => {
 	const f = await edit();
 	try {
@@ -785,7 +814,7 @@ test("the minus hides a tool, Not shown adds it back to the panel, and hiding ev
 		await f.press("Hide Plan");
 		assert.deepEqual(f.groups(), { capsule: [SOURCES, NOTES], panel: START.panel, hidden: [PLAN] });
 		assert.equal(f.focused(), f.tool(PLAN));
-		assert.match(f.tool(PLAN).textContent!, /Plan.*Tap to add/);
+		assert.match(f.tool(PLAN).textContent!, /Plan.*Click to add/);
 		assert.equal(f.live(), "Plan, position 1 of 1, Not shown");
 		await f.click(f.tool(PLAN), 0);
 		assert.deepEqual(f.groups(), { capsule: [SOURCES, NOTES], panel: [...START.panel, PLAN], hidden: [] });
@@ -841,4 +870,26 @@ test("Edit stays off until a read succeeds; a later failed read keeps it on", as
 		assert.deepEqual(f.capsule(), ["Draw", "All tools"]);
 		assert.deepEqual(f.log.saves, []);
 	} finally { await f.fixture.close(); }
+});
+
+test("a layout arriving in the open panel moves the focus only when it removes the focused tile", async () => {
+	const all = [PLAN, SOURCES, NOTES, DRAW, DICTIONARY, REFUSED, CALC];
+	const cases: { name: string; hidden: string[]; from: string; to: string }[] = [
+		{ name: "next tile", hidden: [PLAN, SOURCES], from: `[data-session-tile="${PLAN}"] > button`, to: `[data-session-tile="${NOTES}"] > button` },
+		{ name: "no tile left", hidden: all, from: `[data-session-tile="${PLAN}"] > button`, to: '[data-testid="session-tools-panel"] button' },
+		{ name: "focus on a kept tile", hidden: [PLAN], from: `[data-session-tile="${DRAW}"] > button`, to: `[data-session-tile="${DRAW}"] > button` },
+		{ name: "focus in the header", hidden: [PLAN], from: '[aria-label="Close"]', to: '[aria-label="Close"]' },
+	];
+	for (const { name, hidden, from, to } of cases) {
+		let release!: () => void;
+		const f = await setup({ dormant: true, hold: new Promise<void>(resolve => { release = resolve; }), layout: { capsule: [], panel: all.filter(id => !hidden.includes(id)), hidden } });
+		try {
+			await f.open();
+			await act(async () => { f.get(from).focus(); });
+			await act(async () => { release(); });
+			await f.settle();
+			assert.equal(f.find(`[data-session-tile="${PLAN}"]`), null, name);
+			assert.equal(f.focused() === f.get(to), true, name);
+		} finally { await f.fixture.close(); }
+	}
 });

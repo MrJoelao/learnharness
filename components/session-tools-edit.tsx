@@ -106,7 +106,7 @@ export function SessionToolsEditor({ tools, layout, onMove, cancelDragRef }: {
 			const target = event.target as Element;
 			const tile = target.closest<HTMLElement>("[data-edit-tool]");
 			// A button keeps its click.
-			if (press || !event.isPrimary || event.button !== 0 || !tile || target.closest("button")) return;
+			if (active || !event.isPrimary || event.button !== 0 || !tile || target.closest("button")) return;
 			press = { id: tile.dataset.editTool!, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
 		};
 		const moved = (event: PointerEvent) => {
@@ -130,23 +130,27 @@ export function SessionToolsEditor({ tools, layout, onMove, cancelDragRef }: {
 			aim();
 		};
 		const up = (event: PointerEvent) => { if (event.pointerId === press?.pointerId) finish(true); };
-		// Capture is also lost after every normal release, when nothing is dragged any more.
 		const cancel = (event: PointerEvent) => { if (event.pointerId === press?.pointerId) finish(false); };
+		// Touch captures on the tile first, so handing over to the root bubbles a loss from the tile.
+		// Capture is also lost after every normal release, when nothing is dragged any more.
+		const lost = (event: PointerEvent) => { if (event.target === root) cancel(event); };
+		// Before the root holds the pointer, a release can land outside it.
+		const doc = root.ownerDocument;
 
 		root.addEventListener("pointerdown", down);
 		root.addEventListener("pointermove", moved);
-		root.addEventListener("pointerup", up);
-		root.addEventListener("pointercancel", cancel);
-		root.addEventListener("lostpointercapture", cancel);
+		doc.addEventListener("pointerup", up);
+		doc.addEventListener("pointercancel", cancel);
+		root.addEventListener("lostpointercapture", lost);
 		cancelDragRef.current = () => finish(false);
 		return () => {
 			clearInterval(scrolling);
 			cancelDragRef.current = null;
 			root.removeEventListener("pointerdown", down);
 			root.removeEventListener("pointermove", moved);
-			root.removeEventListener("pointerup", up);
-			root.removeEventListener("pointercancel", cancel);
-			root.removeEventListener("lostpointercapture", cancel);
+			doc.removeEventListener("pointerup", up);
+			doc.removeEventListener("pointercancel", cancel);
+			root.removeEventListener("lostpointercapture", lost);
 		};
 	}, [cancelDragRef]);
 
@@ -189,7 +193,7 @@ export function SessionToolsEditor({ tools, layout, onMove, cancelDragRef }: {
 			{shown[section].flatMap(id => byId.get(id) ?? []).map(tool => section === "hidden"
 				? <button key={tool.id} type="button" data-edit-tool={tool.id} onClick={event => press(event, tool.id, "panel")}
 					className={`${TILE_BOX} cursor-pointer hover:bg-accent`}>
-					{face(tool, "Tap to add")}
+					{face(tool, "Click to add")}
 				</button>
 				: <div key={tool.id} role="group" aria-roledescription="movable tool" aria-label={tool.name} aria-describedby={`${labelId}-hint`} tabIndex={0}
 					data-edit-tool={tool.id} data-dragging={drag?.id === tool.id || undefined} onKeyDown={event => onArrow(event, tool.id)}

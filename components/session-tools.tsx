@@ -48,6 +48,11 @@ function icon(tool: SessionTool) {
 	return <PuzzleIcon />;
 }
 
+function tilesAfter(tile: Element): Element[] {
+	const tiles = [...tile.parentElement?.children ?? []];
+	return tiles.slice(tiles.indexOf(tile) + 1);
+}
+
 /** Arrows, Home and End move between tiles; a custom control keeps its keys. */
 function walkTiles(event: ReactKeyboardEvent<HTMLDivElement>) {
 	if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -133,6 +138,9 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const slotRef = useRef<HTMLDivElement>(null);
 	const capsuleRef = useRef<HTMLDivElement>(null);
 	const allToolsRef = useRef<HTMLButtonElement>(null);
+	const gridRef = useRef<HTMLDivElement>(null);
+	/** The focused tile and those after it, as of the last render. */
+	const heldRef = useRef<{ tile: Element; after: Element[] } | null>(null);
 	const cancelDragRef = useRef<(() => boolean) | null>(null);
 	const { scrollRef, contentRef, isAtBottom, state } = useStickToBottomContext();
 
@@ -225,6 +233,23 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 		observer.observe(slot);
 		return () => observer.disconnect();
 	}, []);
+
+	// A layout read while the panel is open can remove the focused tile: keep the focus in the panel.
+	useLayoutEffect(() => {
+		const held = heldRef.current, grid = gridRef.current;
+		if (!held) return;
+		if (held.tile.isConnected) {
+			held.after = tilesAfter(held.tile);
+			return;
+		}
+		heldRef.current = null;
+		const focused = document.activeElement;
+		if (!grid || (focused?.isConnected && focused !== document.body)) return;
+		const next = held.after.filter(tile => tile.isConnected && tile.matches("[data-session-tile]"))
+			.map(tile => tile.querySelector<HTMLElement>("button:not(:disabled)")).find(button => button);
+		// The header comes first in the panel.
+		(next ?? grid.closest("[data-lh-popover]")?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+	});
 
 	// Each render needs a new context: its lazy view getter caches a snapshot.
 	const context = readContext();
@@ -320,7 +345,13 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 					{layout.saveFailed && <p role="alert" className="mx-1 mb-2.5 text-xs text-destructive">Couldn&apos;t save the layout. Try again.</p>}
 					{panel === "edit" ? <SessionToolsEditor tools={available.map(tool => ({ ...tool, status: status(tool), icon: icon(tool) }))}
 						layout={layout.desired} onMove={saveSessionToolsLayout} cancelDragRef={cancelDragRef} />
-					: <div className="grid grid-cols-3 gap-2" onKeyDown={walkTiles}>
+					: <div ref={gridRef} className="grid grid-cols-3 gap-2" onKeyDown={walkTiles}
+						onFocus={event => {
+							const tile = event.target.closest("[data-session-tile], [data-session-control]");
+							heldRef.current = tile && { tile, after: tilesAfter(tile) };
+						}}
+						// React reports no blur for a tile it removes, only when the focus really moves on.
+						onBlur={() => { heldRef.current = null; }}>
 						{placed([...arranged.capsule, ...arranged.panel]).map(tool => tool.kind === "control"
 							? page && <div key={tool.id} data-session-control="" className={`col-span-2 flex min-w-0 flex-col justify-between gap-1.5 ${TILE_SURFACE} p-[11px]`}>
 								<span className="truncate text-xs text-muted-foreground">{tool.name}</span>
