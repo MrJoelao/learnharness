@@ -30,12 +30,13 @@ async function openPanel(page) {
 }
 
 function paneState(page, sidebar, companion) {
+	// Below 928px the fork's sidebar is a closed overlay, whatever its saved state.
 	return page.waitForFunction((sidebar, companion) => {
 		const left = document.querySelector("aside.sidebar-motion");
 		const right = document.querySelector("[data-right-panel]");
 		const leftWidth = left?.getBoundingClientRect().width;
 		return left && right && !right.hasAttribute("data-right-panel-motion") &&
-			(sidebar ? leftWidth >= 287.5 : leftWidth < 0.1) && (right.getBoundingClientRect().width > 60 && !right.hidden) === companion;
+			(sidebar && innerWidth >= 928 ? leftWidth >= 287.5 : leftWidth < 0.1) && (right.getBoundingClientRect().width > 60 && !right.hidden) === companion;
 	}, {}, sidebar, companion);
 }
 
@@ -131,7 +132,8 @@ async function stageBoundaries(page) {
 
 const closeTo = (a, b) => Math.abs(a - b) <= 0.5;
 function usable(g, label) {
-	assert.ok(g.excess.every(n => n === 0), `${label}: sideways overflow ${JSON.stringify(g)}`);
+	// Only overflow counts: the fork's html has a stable scrollbar gutter, which reads as negative.
+	assert.ok(g.excess.every(n => n <= 0), `${label}: sideways overflow ${JSON.stringify(g)}`);
 	assert.ok(g.mic.w >= 27.5 && !g.labelClipped && !g.thinkingClipped, `${label}: clipped controls ${JSON.stringify(g)}`);
 	assert.ok(g.fontLoaded && g.font.includes("JetBrains Mono") && g.rem === "16px", `${label}: real font at default size`);
 	assert.ok((g.stats?.right ?? g.lane.x) <= g.lane.x && g.lane.right <= g.model.x && g.lane.right <= g.thinking.x, `${label}: mic lane is between its neighbors`);

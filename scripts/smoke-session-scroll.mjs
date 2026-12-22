@@ -646,7 +646,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom),
 						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
 						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
-						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
+						// Copy and branch stay below a teaching step (Q3), between the passage and the rule.
+						ruleEdges: [ruleBox.top - Math.max(prelude.bottom, ...[...column.querySelectorAll('[data-testid="copy-message-button"], [data-testid="branch-session-button"]')]
+							.map(button => button.getBoundingClientRect()).filter(box => box.top >= prelude.bottom && box.bottom <= ruleBox.top + 0.5).map(box => box.bottom)), rows[0].top - ruleBox.bottom],
 						side: { inset: side.left - prelude.right, bottomOffset: side.bottom - prelude.bottom, width: side.width,
 							railWidth: railBox.width, railHeight: railBox.height, passageHeight: prelude.height, nativeGutter,
 							horizontalOverflow: scroller.scrollWidth - scroller.clientWidth },
@@ -892,15 +894,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				]);
 				assert.equal(response?.status(), 200);
 				await assertAppFonts(page, child);
-				const opener = '[data-testid="demo-preview"][aria-label="Open Compacted demo in right panel"]:not([disabled])';
+				// Saved demos stay inline in the chat; the fork has no demo panel (Q6).
+				const card = '[data-testid="demo-card"]';
 				const divider = '[data-testid="compaction-cut-divider"]';
-				await page.waitForSelector(opener, { visible: true });
+				await page.waitForSelector(`${card} [data-testid="demo-iframe"][title="Compacted demo"]`, { visible: true });
 				await page.waitForSelector(divider, { visible: true });
-				assert.ok(await page.evaluate((divider, opener) => document.querySelector(divider).compareDocumentPosition(document.querySelector(opener)) & Node.DOCUMENT_POSITION_FOLLOWING, divider, opener));
-				await page.click(opener);
-				await page.waitForSelector('[data-right-panel] [data-testid="demo-iframe"][title="Compacted demo"]', { visible: true });
+				assert.ok(await page.evaluate((divider, card) => document.querySelector(divider).compareDocumentPosition(document.querySelector(card)) & Node.DOCUMENT_POSITION_FOLLOWING, divider, card));
 				assert.equal((await page.$$(divider)).length, 1);
-				assert.deepEqual(warnings, [], "neither hydration nor opening the demo emits a duplicate key warning");
+				assert.deepEqual(warnings, [], "hydrating the inline demo emits no duplicate key warning");
 			} finally {
 				await page.close();
 			}
@@ -1193,12 +1194,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const buttons = [...document.querySelectorAll(`${selector} > button`)];
 				return buttons.length === 3 && buttons.every((button, i) => button.getAttribute("aria-expanded") === String(wanted[i]));
 			}, { timeout: 5000 }, fields, open);
-			const toggle = async () => {
-				const mod = process.platform === "darwin" ? "Meta" : "Control";
-				await page.keyboard.down(mod);
-				try { await page.keyboard.press("y"); }
-				finally { await page.keyboard.up(mod); }
-			};
+			// "Toggle all Why" ships without a key binding (D14); send the command it would run.
+			const toggle = () => page.evaluate(() => { window.dispatchEvent(new CustomEvent("lh:kbd-toggle-why")); });
 			try {
 				await page.setViewport({ width: 1180, height: 900 });
 				await page.setRequestInterception(true);
@@ -1321,8 +1318,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 				await request(base, "/api/settings/appearance", "PUT", {});
 				await page.setViewport({ width: 640, height: 1100 });
-				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
-				await page.waitForFunction(() => document.querySelector('aside.sidebar-motion[aria-hidden="false"]')?.getBoundingClientRect().width >= 288, { timeout: 5000 });
+				// The sidebar is a closed overlay below 928px (fork), so it cannot signal hydration; the mount-time stats read does.
+				const [response] = await Promise.all([page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }), page.waitForResponse(`${base}/api/chats/${id}?view=stats`)]);
+				assert.equal(response?.status(), 200);
 				const sizes = await page.$eval(columnSelector, async (column, word) => {
 					await document.fonts.ready;
 					const scroller = column.parentElement.parentElement;
@@ -1357,7 +1355,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						bareMathScrolls: local(p('A bare formula').querySelector('.katex')), wrappedMathScrolls: local(p('A formula with punctuation').querySelector('.katex')),
 						displayMathScrolls: local(column.querySelector('.katex-display .katex')), calloutMathScrolls: local(column.querySelector('[data-testid="md-callout"] .katex')),
 						optionMathScrolls: local(column.querySelector('[data-answered-option-label] .katex')),
-						excess: [document.documentElement, scroller.closest('[role="log"]'), scroller].map(el => el.scrollWidth - el.clientWidth) };
+						// Only overflow counts: the fork's html has a stable scrollbar gutter, which reads as negative.
+						excess: [document.documentElement, scroller.closest('[role="log"]'), scroller].map(el => Math.max(0, el.scrollWidth - el.clientWidth)) };
 				}, word);
 				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, tableWordLines: [1, 1, 1, 1], shortMathScrolls: false, bareMathScrolls: true,
 					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
@@ -1487,10 +1486,11 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.waitForSelector(thinking, { visible: true });
 					// This fixture uses the browser's default open sidebar. Its
 					// server-rendered closed shell is not the settled layout.
-					await page.waitForFunction(() => {
-						const sidebar = document.querySelector('aside.sidebar-motion[aria-hidden="false"]');
-						return sidebar?.getBoundingClientRect().width >= 288;
-					}, { timeout: 5000 });
+					// Below 928px the fork's sidebar is a closed overlay.
+					await page.waitForFunction(narrow => {
+						const width = document.querySelector('aside.sidebar-motion')?.getBoundingClientRect().width;
+						return narrow ? width < 0.1 : width >= 288;
+					}, { timeout: 5000 }, width < 928);
 					// The previous test exercises real pointer and keyboard activation.
 					// Open these disclosures directly for layout and payload checks.
 					await page.evaluate(async selectors => {
