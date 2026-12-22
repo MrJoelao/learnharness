@@ -266,7 +266,10 @@ preserve existing host metadata and plugin state. See the
 
 The host owns view shells, titles, top-bar overflow and settings gear. Views mount only
 feature bodies. Registering actions/views creates no implicit navigation: placements
-explicitly target sidebar, graph or selected session/plugin-view top bars. An active
+explicitly target sidebar, graph or `top-bar` in selected sessions/plugin views. A plugin
+view shows `top-bar` items in its bar (`PluginTopBarActions`). A session has no bar:
+`components/session-tools.tsx` shows them in the Session tools panel, and a custom control
+is mounted only while that panel is open. An active
 community plugin's sidebar placements move to Activities catalog cards unless the user
 keeps the plugin in the sidebar (`general.sidebarPlugins`) or Activities is off.
 `src/core/plugin-entry-points.ts` decides this; `PluginSidebarActions` and
@@ -330,7 +333,8 @@ Origin/widget lifetime and pending-load invalidation prevent stale graph loads f
 opening on a successor view. Existing user source organization stays host-owned.
 
 Page-body surfaces capture one live boundary (targetless) or use an explicit opaque
-native target. Top bar/sidebar remain usable. Covered pages/surfaces remain mounted;
+native target. A plugin view's top bar and the sidebar remain usable; a session has no bar,
+and its tools are covered with the transcript. Covered pages/surfaces remain mounted;
 ordinary stack siblings do not acquire each other's lifetimes. Navigation expires
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
@@ -408,7 +412,7 @@ paths are not implicitly read, and base64 is not inserted into JSON answer strin
 Existing optimistic/canonical reconciliation prevents duplicate previews while preserving
 uncertain drafts. No image asset store or broad provider/model-switch redesign is added.
 
-Session top-bar `context.view` is a detached/frozen whole-session snapshot captured at
+Session `context.view` (`placement: "top-bar"`) is a detached/frozen whole-session snapshot captured at
 invocation. It reuses current browser messages, projected transcript and view-local
 input readers; native/custom dock owners expose actual presentation/drafts without
 DOM inspection, another history parser or a global store. Reads never save, flush speech,
@@ -464,7 +468,7 @@ Maintain tests at each actual boundary:
 - Editor lease generations, async cleanup/StrictMode, draft retention, keyboard/IME,
   dictation destination, missing-renderer fallback and image placement.
 - Submission interception/acknowledgment races and snapshot freshness/immutability,
-  including real input owners and inline/overflow top-bar actions.
+  including real input owners, inline/overflow top-bar actions and Session tools tiles.
 - Durable agent/task state, accepted-result preservation and fallback delivery recovery.
 - Portable SDK compilation and curated authoring docs/examples/type payload.
 - Complete generated API-reference coverage and canonical official-source export fidelity.

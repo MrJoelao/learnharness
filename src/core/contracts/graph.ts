@@ -332,7 +332,7 @@ export interface Position {
 }
 
 /** The auto-title's character cap (owner, 2026-10-06): long enough to
- *  stay informative in the sidebar and the top bar, short enough that a
+ *  stay informative in the sidebar and the chat heading, short enough that a
  *  first message never reads as a paragraph. Tunable — one number, one
  *  place. */
 export const TITLE_MAX_CHARS = 72;

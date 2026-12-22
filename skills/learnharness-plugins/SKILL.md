@@ -140,8 +140,10 @@ icon into that metadata.
   have shorter lifetimes. Scope widgets to mount signals, clean up React roots/events/
   subscriptions, fence late awaits/publications and avoid top-level side effects.
 - Host view shells own top bar/title/gear. Register actions before explicit placements;
-  registration creates no automatic chrome. Top bars require explicit sessions/own-view
-  targets. Optional action `shortcut` metadata explicitly scopes app-wide/session/own-view
+  registration creates no automatic chrome. `top-bar` requires explicit sessions/own-view
+  targets. A plugin view shows it in the bar; a session has no bar and shows it in the
+  Session tools panel, so a session's `registerTopBarItem` control is mounted only while
+  that panel is open: keep its state in the plugin, not in the mount. Optional action `shortcut` metadata explicitly scopes app-wide/session/own-view
   invocation and an optional default chord; the existing Keyboard page handles rebinding.
   Accept `placement: "keyboard"` when opting in. Use `refreshActions()` for plugin-owned
   dynamic predicates; shortcut scope/default are captured at registration.
@@ -157,7 +159,7 @@ icon into that metadata.
   Model/thinking controls do not write core settings. Keep host keyboard/IME/focus,
   dictation ownership and one-Escape rules. Declarative action shortcuts do not expose
   raw events, bypass foreground dialogs/editors, or register OS-wide hotkeys.
-- Session top-bar `context.view` is a fresh detached/frozen whole-session snapshot,
+- A session action's `context.view` is a fresh detached/frozen whole-session snapshot,
   including current messages/transcript, presentation and unsent published drafts.
   Use it instead of a second history parser/shuffle or private DOM inspection. Reads
   never flush dictation, reveal, save, process or submit. Respect reveal/availability

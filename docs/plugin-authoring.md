@@ -456,6 +456,14 @@ hide its inline text. The action name remains the tooltip and accessible name, a
 **More plugin actions** still shows the icon and name together. Older hosts ignore
 this field and show the labelled button. Registration alone creates no navigation chrome.
 
+`top-bar` appears in two places. A plugin view has a top bar, with **More plugin
+actions** for what does not fit. A session has no bar: its `sessions` placements are
+tiles in the **Session tools** panel, which the learner opens with **All tools** or
+`Ctrl+.` (`Cmd+.` on macOS). A tile always shows the icon and the action name,
+with or without `iconOnly`. The host moves focus to **All tools** and closes the
+panel before it calls `run`; a disabled or busy action leaves it open. The context is
+the same in both places.
+
 A community plugin's `sidebar` placements may appear as cards in the Activities catalog
 instead of as sidebar buttons. The user picks Sidebar or Activities on the plugin's
 detail page in Settings → Plugins, and the default is Activities. Open on the card runs the
@@ -688,14 +696,22 @@ width above 0 and at most 192. The host gives the control a 36px-high slot.
 `mount(container, { signal, surfaceTarget, readContext })` receives the live page's
 opaque target and may return cleanup (including asynchronously). `readContext()`
 reads a fresh, detached top-bar context when called, or `undefined` once retired.
-Only one slot mounts: the bar or, if it no longer fits, directly in **More plugin actions**
-while More is open. Moving between slots remounts the control with a new signal;
+In a plugin view only one slot mounts: the bar or, if it no longer fits, directly in
+**More plugin actions** while More is open. Moving between slots remounts the control with a new signal;
 keep any desired continuing state outside the mount. The signal ends on departure,
 More closure for its contents, unregister, or plugin disable. Use it for nested widgets.
 The returned unregister function is idempotent.
 
-The host does not add Tab navigation or register keyboard shortcuts for custom
-controls. Use a separate action with an explicit shortcut for any keyboard entry
+**In a session the control lives only while the Session tools panel is open.** It is not
+mounted before, each opening mounts it again, and closing the panel ends its signal and
+runs its cleanup. A timer or a counter must therefore keep its state and its clock in the
+plugin, not in the mount. Using the control does not close the panel, and a popover
+opened from it nests above the panel.
+
+In a plugin view the host does not add Tab navigation for custom controls. In the
+Session tools panel, Tab and Shift+Tab walk every control, yours included, unless an editor
+with a [Tab handler](#tab-in-a-custom-editor) claims the key. The host never registers
+keyboard shortcuts for custom controls. Use a separate action with an explicit shortcut for any keyboard entry
 point, and own the behavior of your focused controls. Standard overflow actions
 keep their existing keyboard behavior; in mixed More, arrow/Home/End navigation
 is scoped to the standard action buttons.
@@ -757,8 +773,8 @@ or a `(container, signal) => cleanup` mount like other host content. The title n
 an accessible nonmodal dialog; there is no visible title bar, close button or action
 inference. It opens down and aligns right by default, flips to the roomier side when
 needed, and scrolls internally when constrained. The host initially focuses an
-eligible editable field, then a control, then the popover itself. Otherwise it adds
-no local Tab loop or menu-key navigation. Escape dismisses and restores the original
+eligible editable field, then a control, then the popover itself. Tab and
+Shift+Tab wrap inside the popover. It adds no menu-key navigation. Escape dismisses and restores the original
 invoker if still eligible; outside pointerdown dismisses without stealing focus.
 Clicking inside, including owned child popups, doesn't dismiss it.
 
@@ -1016,6 +1032,8 @@ remain available; management Delete does not. This is not a backend graph-write 
 async cleanup. Both require accessible titles but render no host title row; plugins own
 visible headings/actions. A quiet X floats above scrolling content. Surfaces cover only
 the page body, not top bars/sidebar, and stack while keeping covered content mounted.
+A session has no top bar, so there a surface covers the whole chat and the host keeps the
+top 52px free for the floating sidebar, Pin and Close buttons.
 Use targetless `openSurface(props, {signal})` to capture the current boundary once, or
 pass the exact native `surfaceTarget`. Leaving the page expires it; never reconstruct or
 persist targets. `background` is `dimmed` (default tint/blur) or `opaque`.

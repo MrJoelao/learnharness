@@ -244,7 +244,8 @@ view. Missing/expired live boundaries throw `Surface target is no longer active`
 to the same session never revives a token. Already-aborted signals return inert handles before
 boundary resolution. Recheck expiry at mount commit; late expiry disposes/reports.
 
-Coverage is only the page body. Top bars/sidebar remain usable; Home/New Draft preserve
+Coverage is only the page body. Plugin-view top bars and the sidebar remain usable; a session has
+no bar, so its floating tools are covered with the transcript. Home/New Draft and sessions preserve
 floating sidebar toggle/window chrome while body graph/composer stay mounted but inactive.
 Surfaces stack, retaining covered DOM/state/paint. Only eligible foreground content receives
 body interaction. Ordinary siblings do not own one another's lifetime: removing a lower
