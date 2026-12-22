@@ -2,7 +2,9 @@ import React, { act, useLayoutEffect, useRef } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PluginSessionTopBarActions, PluginTopBarActions } from "../components/plugin-chrome.tsx";
+import { Conversation } from "../components/ai-elements/conversation.tsx";
+import { PluginTopBarActions } from "../components/plugin-chrome.tsx";
+import { SessionTools, type SessionToolsProps } from "../components/session-tools.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import type { NativeQuestionViewState, ViewReaderRef } from "../components/session-view-readers.ts";
 import { toClientQuestion } from "../src/core/question-core.ts";
@@ -14,24 +16,33 @@ import type { PluginFrontendContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 const surfaceTarget = {} as PluginSurfaceTarget;
+const pluginView = { placement: "top-bar", surface: "plugin-view", pluginId: "fixture", viewId: "overview" } as const;
+const fetch = async () => Response.json({});
+/** A session's tools, as the chat mounts them. */
+function Tools(props: Pick<SessionToolsProps, "readContext" | "captureContext"> & { refreshRef?: SessionToolsProps["refreshRef"] }) {
+  const own = useRef<(() => void) | null>(null);
+  return <Conversation><SessionTools chatId="one" kind="teach" surfaceTarget={undefined} phase="teach" dormant={false} isArchived={false} coverageTick={0} planSteps={0}
+    openPlan={() => {}} initialReferences={[]} referencesSync={{ status: "ready", references: [] }} refreshRef={own} {...props} /></Conversation>;
+}
+const openTools = (fixture: Awaited<ReturnType<typeof mountPluginChrome>>) => fixture.click(fixture.document.querySelector<HTMLElement>('[data-testid="session-tools-all"]')!);
 function source(): Parameters<typeof capturePluginSessionView>[0] {
   return { sessionId: "one", kind: "teaching", title: "Full session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach", contextTokens: null, queuedSteers: [], composer: { text: "first draft" },
     input: { type: "text", sessionId: "one", sessionKind: "teaching", surfaceTarget, channels: ["content"] } };
 }
-for (const overflow of [false, true]) test(`top-bar ${overflow ? "overflow" : "inline"} actions freshly capture the whole view before await`, async () => {
+test("session actions freshly capture the whole view before await", async () => {
   const data = source(); let context!: PluginFrontendContext, captured: PluginSessionViewContext | undefined, after: PluginSessionViewContext | undefined;
   let resolve!: () => void; const pending = new Promise<void>(yes => { resolve = yes; });
   const make = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget }, () => data);
   function Chrome() {
     usePlugins(); // Like Chat, consume host publication to refresh render-time predicates.
-    return <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" /><PluginTopBarActions context={make()} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} /></TopBar>;
+    return <Tools readContext={make} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} />;
   }
   const fixture = await mountPluginChrome({ activate(ctx) { context = ctx; ctx.registerAction({ id: "view", name: "Read full view", disabled(action) { return action.surface !== "session" || action.view.composer.text === "disabled"; }, async run(action) {
     assert.equal(action.surface, "session"); if (action.surface !== "session") return;
     captured = action.view; await pending; after = action.view;
-  } }); ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] }); } }, <Chrome />);
+  } }); ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] }); } }, <Chrome />, { fetch });
   try {
-    if (overflow) { await fixture.resize(120); await fixture.click(fixture.document.querySelector<HTMLElement>('[aria-label="More plugin actions"]')!); }
+    await openTools(fixture);
     (data.composer as { text: string }).text = "newer draft, without a render";
     await fixture.click(fixture.document.querySelector<HTMLElement>('[data-plugin-action="fixture/view"]')!);
     assert.equal(captured?.composer.text, "newer draft, without a render"); assert.equal(captured?.sessionId, "one");
@@ -42,7 +53,7 @@ for (const overflow of [false, true]) test(`top-bar ${overflow ? "overflow" : "i
   } finally { resolve(); await fixture.close(); }
 });
 
-for (const overflow of [false, true]) test(`question typing refreshes ${overflow ? "overflow" : "inline"} plugin actions after Strict Mode reconnection without rendering the session or transcript`, async () => {
+test("question typing refreshes plugin actions after Strict Mode reconnection without rendering the session or transcript", async () => {
   let ownerRenders = 0, transcriptRenders = 0;
   let refreshRefForTest!: React.RefObject<(() => void) | null>;
   const connections: Array<(() => void) | null> = [];
@@ -66,9 +77,7 @@ for (const overflow of [false, true]) test(`question typing refreshes ${overflow
       } : data.input };
     });
     return <>
-      <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" />
-        <PluginSessionTopBarActions readContext={make} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} refreshRef={refreshRef} />
-      </TopBar>
+      <Tools readContext={make} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} refreshRef={refreshRef} />
       <Transcript />
       <QuestionDock viewReader={reader} toolName="explain" toolCallId="question" input={input} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
     </>;
@@ -80,13 +89,13 @@ for (const overflow of [false, true]) test(`question typing refreshes ${overflow
       if (action.surface === "session" && action.view.input.type === "answer") captured.push(action.view.input.draft.text);
     } });
     ctx.placeAction({ id: "draft", actionId: "draft", location: "top-bar", sessions: ["teaching"] });
-  } }, <Session />, { strictMode: true });
+  } }, <Session />, { strictMode: true, fetch });
   try {
     assert.ok(connections.length >= 2, "Strict Mode must exercise effect reconnection");
     assert.ok(connections[0]);
     assert.ok(refreshRefForTest.current);
     assert.notEqual(refreshRefForTest.current, connections[0], "reconnection must register a fresh refresh callback");
-    if (overflow) { await fixture.resize(120); await fixture.click(fixture.document.querySelector<HTMLElement>('[aria-label="More plugin actions"]')!); }
+    await openTools(fixture);
     const button = () => fixture.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/draft"]')!;
     assert.equal(button().disabled, true);
     const baseline = { owner: ownerRenders, transcript: transcriptRenders };
@@ -112,45 +121,45 @@ for (const overflow of [false, true]) test(`question typing refreshes ${overflow
 test("disabled predicates receive view data and capture failures are contained by plugin action error handling", async () => {
   const data = source(); let calls = 0;
   const make = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget }, () => data);
-  const fixture = await mountPluginChrome({ activate(ctx) { ctx.registerAction({ id: "view", name: "Read view", disabled(context) { return context.surface === "session" && context.view.composer.text === "disabled"; }, run() { calls++; } }); ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] }); } }, <TopBar><h1>Session</h1><PluginTopBarActions context={make()} captureContext={() => { throw Error("Cannot capture current view"); }} /></TopBar>);
+  const fixture = await mountPluginChrome({ activate(ctx) { ctx.registerAction({ id: "view", name: "Read view", disabled(context) { return context.surface === "session" && context.view.composer.text === "disabled"; }, run() { calls++; } }); ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] }); } }, <Tools readContext={make} captureContext={() => { throw Error("Cannot capture current view"); }} />, { fetch });
   try {
+    await openTools(fixture);
     await fixture.click(fixture.document.querySelector<HTMLElement>('[data-plugin-action="fixture/view"]')!);
     assert.equal(calls, 0); assert.match(fixture.owner.manager.getSnapshot().plugins[0]!.error!, /Cannot capture current view/);
     (data.composer as { text: string }).text = "disabled";
-    await fixture.render(<TopBar><h1>Session</h1><PluginTopBarActions context={make()} /></TopBar>);
+    await fixture.render(<Tools readContext={make} captureContext={make} />);
     assert.equal(fixture.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/view"]')!.disabled, true);
   } finally { await fixture.close(); }
 });
 
 for (const mixed of [false, true]) test(`an overflow action in the ${mixed ? "More popover" : "More menu"} closes it on admission only, with focus on More before it runs`, async () => {
-  const data = source(); const order: string[] = [];
-  const make = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget }, () => data);
+  let refuse = false; const order: string[] = [];
   const more = () => fixture.document.querySelector<HTMLElement>('[aria-label="More plugin actions"]')!;
   const action = () => fixture.document.querySelector<HTMLElement>('[data-plugin-action="fixture/view"]');
   function Page() {
     const body = useRef<HTMLDivElement>(null);
     const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
-    const read = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget: target! }, () => data);
-    return <div ref={body}><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" />{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar></div>;
+    return <div ref={body}><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" />{target && <PluginTopBarActions context={pluginView} surfaceTarget={target} />}</TopBar></div>;
   }
   // The popover variant needs a surface page for its custom control; the menu variant has none.
-  const chrome = mixed ? <Page /> : <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" /><PluginTopBarActions context={make()} captureContext={make} /></TopBar>;
+  const chrome = mixed ? <Page /> : <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" /><PluginTopBarActions context={pluginView} /></TopBar>;
   const fixture = await mountPluginChrome({ activate(ctx) {
-    ctx.registerAction({ id: "view", name: "Open", disabled(context) { return context.surface === "session" && context.view.composer.text === "disabled"; },
+    ctx.registerAction({ id: "view", name: "Open", disabled: () => refuse,
       run() { order.push(fixture.document.activeElement === more() ? "run from More" : "run from elsewhere"); } });
-    ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] });
-    if (mixed) ctx.registerTopBarItem({ id: "tool", label: "Tool", width: 96, sessions: ["teaching"], mount() {} });
+    ctx.registerView({ id: "overview", name: "Overview", mount() {} });
+    ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", views: ["overview"] });
+    if (mixed) ctx.registerTopBarItem({ id: "tool", label: "Tool", width: 96, views: ["overview"], mount() {} });
   } }, chrome);
   try {
     await fixture.resize(120);
     await fixture.click(more());
     assert.ok(action());
     // Disabled after render: only the check at click time refuses it.
-    (data.composer as { text: string }).text = "disabled";
+    refuse = true;
     await fixture.click(action()!);
     assert.deepEqual(order, []);
     assert.ok(action(), "a refused action leaves the menu open");
-    (data.composer as { text: string }).text = "first draft";
+    refuse = false;
     await fixture.click(action()!);
     assert.deepEqual(order, ["run from More"]);
     assert.equal(action(), null);

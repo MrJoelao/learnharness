@@ -15,10 +15,8 @@ import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
  * SESSION-SCOPED OVERLAYS (owner wave, 2026-09-19): the "fullscreen"
  * expansions — the plan focus, this mermaid focus — do NOT cover the app
  * chrome. They mount ABSOLUTE INSIDE THE SESSION AREA (the `relative` div
- * below the top bar, right of the sidebar, where the transcript and dock
- * live), so the 60px drag bar stays sharp, visible, and draggable and the X
- * can never land in drag territory — the old `fixed inset-0` overlays put it
- * exactly there, which is what drove this redesign. Surface: 80% background +
+ * right of the sidebar, where the transcript and dock live), with their
+ * content below the window-drag band and the chat's floating controls. Surface: 80% background +
  * blur (user-decided) — the transcript ghosts through while the focus owns
  * the session area.
  *

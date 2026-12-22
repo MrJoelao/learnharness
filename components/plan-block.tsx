@@ -37,7 +37,7 @@ import { NATIVE_PLAN_IDENTITY } from "./session-plan-opening";
  *   so strokes/glow never clip), natural height, labels capped at the
  *   chat's reading size (textCap: fills the column, never oversizes text).
  * - Clicking opens the full plan in a session-scoped focus overlay
- *   (absolute inside the session area, below the drag bar — chrome-melt
+ *   (absolute inside the session area, right of the sidebar — chrome-melt
  *   wave, 2026-09-19; was a fixed inset-0 full-screen popup) —
  *   the LIVE plan: the latest tree from the transcript with statuses
  *   derived at click time (contracts/plan.ts derivePlanStatuses). Blocks
@@ -596,10 +596,9 @@ const POPUP_PAD = GLOW_REACH;
  * the zoom floor is the fit (panning locks at it — nothing to move).
  *
  * SESSION-SCOPED since the chrome-melt wave (2026-09-19): it mounts
- * ABSOLUTE inside the chat page's session-area div (chat.tsx) — below the
- * 60px drag bar, right of the sidebar — instead of a fixed inset-0 overlay.
- * The top bar stays sharp and draggable, and the X can never land in drag
- * territory. Surface 80% + blur (owner decision): the transcript ghosts
+ * ABSOLUTE inside the chat page's session-area div (chat.tsx), right of the
+ * sidebar, instead of a fixed inset-0 overlay. Its content starts below the
+ * window-drag band and the chat's floating controls. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
 interface PlanPopupProps {
@@ -630,7 +629,11 @@ export function SessionPlanPopup({ pageTarget, onDockChange, restored = false, .
 		const dock = createDockablePageWidget({ boundary, target, original, signal: lifetime.signal,
 			opener: !restored && opener instanceof HTMLElement ? opener : null, title: () => "Plan", close: onClose, report: console.error,
 			memory: { pinned: () => ({ id: NATIVE_PLAN_IDENTITY }), unpinned: () => undefined } });
-		const retire = () => { lifetime.abort(); dock?.dispose(); target.remove(); };
+		const retire = () => {
+			lifetime.abort(); dock?.dispose(); target.remove();
+			// The transcript is inert until the cover's layer has gone too.
+			if (!restored && opener instanceof HTMLElement) queueMicrotask(() => { if (doc.activeElement === doc.body) opener.focus({ preventScroll: true }); });
+		};
 		if (restored) {
 			const intent = boundary.rightPanel?.getLayout().entries.find(entry => entry.id[0] === NATIVE_PLAN_IDENTITY[0]);
 			if (!intent || !dock?.attachRestored(intent)) { retire(); return; }

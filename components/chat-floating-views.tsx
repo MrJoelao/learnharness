@@ -97,8 +97,8 @@ export function ChatSurfaceOverlays({ surfaceTarget, overlays, plan, messages, c
 		<>
 			{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 			    INSIDE the session area — absolute inset-0 siblings of the scroller,
-			    so they own the area below the drag bar, right of the sidebar, and
-			    the top bar stays sharp + draggable while a focus is open. */}
+			    so they own the area right of the sidebar while the floating
+			    controls stay above them. */}
 			<SurfaceRegion target={surfaceTarget}>
 			{mermaidFocus !== null && (
 				<MermaidOverlay chart={mermaidFocus} onClose={() => setMermaidFocus(null)} />

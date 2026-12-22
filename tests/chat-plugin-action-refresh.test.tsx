@@ -9,7 +9,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 // Exercise Chat -> DockOverlay -> QuestionDock, not a test-authored notification bridge.
-test("production Chat isolates answer edits with fresh inline and shortcut actions", async () => {
+test("production Chat isolates answer edits with fresh panel and shortcut actions", async () => {
   let ownerRenders = 0, controller!: InteractionLayersController;
   // Count the actual component function without replacing its hooks or children.
   const TrackedChat = new Proxy(Chat, { apply(target, self, args) { ownerRenders++; return Reflect.apply(target, self, args); } });
@@ -63,7 +63,8 @@ test("production Chat isolates answer edits with fresh inline and shortcut actio
     assert.ok(editor(), "production dock must expose the real field");
     await mounted.resize(2400);
     const button = () => mounted.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/draft"]')!;
-    assert.equal(button().closest('[role="menu"]') !== null, false);
+    const allTools = () => mounted.document.querySelector<HTMLElement>('[data-testid="session-tools-all"]')!;
+    await mounted.click(allTools());
     assert.equal(button().disabled, true);
     const baseline = ownerRenders;
     const type = async (value: string) => { await act(async () => { editor().textContent = value; editor().dispatchEvent(new window.Event("input", { bubbles: true })); }); };

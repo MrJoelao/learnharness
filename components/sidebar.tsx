@@ -247,11 +247,14 @@ export function SidebarToggleSpacer() {
  *  (w-0 -mr-3: width 0, the negative margin cancels the header's gap-3),
  *  so resting layouts are pixel-identical to the old conditional render.
  *  The icon fades with the slot and is clipped by it as it collapses —
- *  no popping in either direction. */
-export function SidebarToggle() {
+ *  no popping in either direction.
+ *
+ *  `floating` puts it on a plate, for a page whose text scrolls under it.
+ *  On macOS the plate also carries the traffic lights (globals.css). */
+export function SidebarToggle({ floating = false }: { floating?: boolean }) {
 	const { open, narrow, toggle } = useSidebar();
 	const docked = open && !narrow;
-	return (
+	const toggleSlot = (
 		<span className={cn(sidebarToggleFootprint(docked), "lh-no-drag relative flex overflow-hidden")}>
 			<Hint label="Open sidebar" action="toggle-sidebar">
 			<Button
@@ -271,6 +274,11 @@ export function SidebarToggle() {
 			</Hint>
 		</span>
 	);
+	if (!floating) return toggleSlot;
+	return <span className="relative flex">
+		<span aria-hidden="true" className={cn("lh-sidebar-toggle-plate sidebar-motion absolute rounded-lg border border-border lh-surface-floating duration-(--lh-duration-200)", docked && "opacity-0")} />
+		{toggleSlot}
+	</span>;
 }
 
 

@@ -28,9 +28,6 @@
  * the serif title names a session or a registered plugin view (plugin UI
  * ruling, 2026-11-01); chrome-less creation surfaces (home, both /chat/new
  * drafts) and the chain table render NO title.
- * `drag={false}` is the one escape hatch —
- * chat's rename mode (app-region:drag would eat the mousedown that
- * exits the input; owner ask).
  *
  * THE OVERLAY TWIN OF THE MASK LAW (owner, 2026-09-29 night): app-region
  * subtraction resolves by DOM order, not z-index — a surface containing
@@ -44,14 +41,10 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { SidebarToggle } from "@/components/sidebar";
 
 export function TopBar({
-	drag = true,
-	onMouseDown,
 	children,
 	sidebarToggle = true,
 	companionReveal,
 }: {
-	drag?: boolean;
-	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	children?: ReactNode;
 	/** Picker/companion chrome: native clearance without another sidebar toggle. */
 	sidebarToggle?: boolean;
@@ -102,8 +95,7 @@ export function TopBar({
 	return (
 		<header
 			ref={header}
-			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
+			className={`lh-drag ${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>
 			{companionReveal ? <>
 				<div ref={flow} data-top-bar-flow="" className="contents">{sidebarToggle && <SidebarToggle />}{children}</div>

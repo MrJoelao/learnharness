@@ -7,7 +7,7 @@ export function useChatOverlays() {
 	// The mermaid focus (chrome-melt wave, 2026-09-19): md-blocks' expand
 	// button registers the chart source here; the overlay (and the plan
 	// popup) mount INSIDE the session-area div — both are session-scoped, so
-	// the drag bar stays sharp and draggable while a focus owns the area.
+	// the floating controls stay above it while a focus owns the area.
 	const [mermaidFocus, setMermaidFocus] = useState<string | null>(null);
 	// Figure focus (2026-10-07): the figure card's fullscreen button — same
 	// overlay shell as mermaid, but carrying the raw svg + the card's invert

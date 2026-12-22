@@ -1225,6 +1225,14 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-electron[data-lh-platform="darwin"] .lh-closed-toggle {
 	margin-left: calc(var(--lh-traffic-lights-width) / var(--lh-zoom));
 }
+/* The plate behind a floating sidebar toggle; on macOS it reaches the lights. */
+.lh-sidebar-toggle-plate {
+	inset: 0;
+}
+.lh-electron[data-lh-platform="darwin"] .lh-sidebar-toggle-plate {
+	inset: calc(4px / var(--lh-zoom) - 0.5rem) 0 auto calc(4px / var(--lh-zoom) - 0.75rem);
+	height: calc((var(--lh-traffic-lights-height) - 8px) / var(--lh-zoom));
+}
 /* Picker headers have no sidebar-reopen control. Clear only the portion of
    the physical traffic-light gutter that actually overlaps their pane;
    an open sidebar already moves the main pane beyond the native buttons. */
@@ -1363,8 +1371,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
    leave the floating reveal its own hit target. During explicit Show the
    companion becomes eligible before its width expands from zero. Keep
    both reservations through the motion (including the collapsing reveal)
-   to avoid jumping the X into native controls at the start. Ordinary session
-   covers start below the titlebar; a settled companion owns the right edge. */
+   to avoid jumping the X into native controls at the start. A settled
+   companion owns the right edge. */
 [data-page-surface-corner-pin] {
 	--lh-surface-corner-right: 2.5rem;
 	right: var(--lh-surface-corner-right);
@@ -1372,8 +1380,22 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 [data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) :is([data-page-surface-corner-close], [data-page-surface-corner-pin]) {
 	right: calc(var(--lh-surface-corner-right, 0.5rem) + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
 }
-[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) :is([data-page-surface-corner-close], [data-page-surface-corner-pin]) {
+[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) :is([data-page-surface-corner-close], [data-page-surface-corner-pin], [data-session-tools-slot]) {
 	--lh-panel-reveal-offset: 3rem;
+}
+/* The session tools clear the native controls too, unless a settled
+   companion already stands between them and the window's edge. */
+[data-page-frame]:has(> [data-right-panel]:not([hidden]):not([data-right-panel-motion])) [data-session-tools-slot] {
+	--lh-wco-right: 0px;
+}
+/* The chat has no bar, so its covers keep their content below the floating
+   controls and out of the window-drag band. */
+[data-chat-column] [data-page-surface-frame] {
+	padding-top: 52px;
+}
+/* A cover's scrim is translucent: the capsule would show through its Pin and Close. */
+[data-chat-column]:has([data-page-surface-frame]) [data-session-tools-slot] {
+	visibility: hidden;
 }
 
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
@@ -1619,7 +1641,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */
 .lh-source-passage {
-	scroll-margin-top: 1rem;
+	scroll-margin-top: 56px;
 }
 .lh-source-highlight {
 	background-color: var(--accent);

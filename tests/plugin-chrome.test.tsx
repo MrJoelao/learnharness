@@ -22,6 +22,7 @@ const surfaceTarget = Object.freeze({}) as PluginSurfaceTarget;
 const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", surfaceTarget }, () => ({
 	sessionId: "session-1", kind: "teaching", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "text", sessionId: "session-1", sessionKind: "teaching", surfaceTarget, channels: ["content"] },
 }));
+const pluginView = { placement: "top-bar", surface: "plugin-view", pluginId: "fixture", viewId: "overview" } as const;
 function plugin(id = "fixture"): FrontendPlugin {
 	return { info: pluginInfo(id), phase: "active", views: [{ id: "overview", name: "Overview", mount() {} }],
 		actions: [{ id: "run", name: "Run", run() {} }], placements: [], actionBusy: [], selectionActions: [], busy: false };
@@ -76,7 +77,7 @@ describe("explicit plugin chrome", () => {
 		assert.ok(html.includes("grid-cols-1"));
 		assert.ok(html.indexOf("Teaching") < html.indexOf("Practice"));
 		assert.equal(renderToStaticMarkup(<PluginGraphActions />), "");
-		assert.equal(renderToStaticMarkup(<PluginTopBarActions context={session} />), "");
+		assert.equal(renderToStaticMarkup(<PluginTopBarActions context={pluginView} />), "");
 	});
 
 	it("graph actions stay below the closed sidebar toggle", async () => {
@@ -144,20 +145,19 @@ describe("explicit plugin chrome", () => {
 	it("custom top-bar items mount only in the winning slot, preserve local keys, and retire child popovers", async () => {
 		const mounts: PluginTopBarMountContext[] = [], cleaned: AbortSignal[] = [];
 		let unregister!: () => void, finish!: (cleanup: () => void) => void, externalKeys = 0, leafKeys = 0, userCloses = 0, runs = 0;
-		let title = "First snapshot";
+		let current = true;
 		function Page() {
 			const body = useRef<HTMLDivElement>(null);
 			const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
-			const read = () => createPluginSessionActionContext({ ...session, surfaceTarget: target! }, () => ({
-				...session.view, title, messages: [], transcript: [],
-			}));
+			const read = () => current ? pluginView : undefined;
 			return <div ref={body}><TopBar><h1 data-plugin-chrome-title>Fixture</h1><div className="min-w-4 flex-1" />
-				{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar><PluginWidgets /></div>;
+				{target && <PluginTopBarActions context={pluginView} captureContext={read} surfaceTarget={target} />}</TopBar><PluginWidgets /></div>;
 		}
 		const f = await mountPluginChrome({ activate(ctx) {
 			ctx.registerAction({ id: "run", name: "Standard action", run() { runs++; } });
-			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
-			unregister = ctx.registerTopBarItem({ id: "tool", label: "Custom tool", width: 96, sessions: ["teaching"], mount(slot, context) {
+			ctx.registerView({ id: "overview", name: "Overview", mount() {} });
+			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", views: ["overview"] });
+			unregister = ctx.registerTopBarItem({ id: "tool", label: "Custom tool", width: 96, views: ["overview"], mount(slot, context) {
 				const button = slot.ownerDocument.createElement("button");
 				button.textContent = "Real control"; button.dataset.realControl = "";
 				button.addEventListener("keydown", () => { leafKeys++; });
@@ -177,11 +177,11 @@ describe("explicit plugin chrome", () => {
 				node.dispatchEvent(event); return event;
 			};
 			assert.ok(control()); assert.equal(mounts.length, 1);
-			const [inline] = mounts, before = inline!.readContext();
-			title = "New snapshot";
-			assert.equal(before?.surface === "session" && before.view.title, "First snapshot");
-			const after = inline!.readContext();
-			assert.equal(after?.surface === "session" && after.view.title, "New snapshot");
+			const [inline] = mounts;
+			assert.deepEqual(inline!.readContext(), pluginView);
+			current = false;
+			assert.equal(inline!.readContext(), undefined, "read at call time, not captured at mount");
+			current = true;
 			f.document.addEventListener("keydown", () => { externalKeys++; });
 			await act(async () => {
 				control()!.focus();
@@ -224,15 +224,15 @@ describe("explicit plugin chrome", () => {
 		_setGeneralSettingsForTest({ autoUpdate: true, activities: false, sidebarPlugins: [] });
 		const f = await mountPluginChrome({ activate(ctx) {
 			context = ctx;
-			ctx.registerView({ id: "unplaced-view", name: "No automatic view link", mount() {} });
+			ctx.registerView({ id: "overview", name: "No automatic view link", mount() {} });
 			ctx.registerAction({ id: "run", name: "Fixture action", icon: '<svg viewBox="0 0 24 24"><path data-fixture-svg="true" d="M0 0h24v24H0z" /></svg>', run(value) { runs.push(value); return new Promise<void>(resolve => { release = resolve; }); } });
 			ctx.registerAction({ id: "unplaced", name: "Invisible action", run() {} });
 			for (let i = 0; i < 3; i++) ctx.placeAction({ id: `sidebar-${i}`, actionId: "run", location: "sidebar" });
 			ctx.placeAction({ id: "graph", actionId: "run", location: "graph" });
-			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"], iconOnly: true });
+			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", views: ["overview"], iconOnly: true });
 			ctx.registerAction({ id: "fallback", name: "Uses manifest icon", run() {} });
-			ctx.placeAction({ id: "fallback", actionId: "fallback", location: "top-bar", sessions: ["teaching"] });
-		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>,
+			ctx.placeAction({ id: "fallback", actionId: "fallback", location: "top-bar", views: ["overview"] });
+		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={pluginView} /></TopBar></>,
 		{ catalogFetch: async () => { const info = pluginInfo(); return Response.json({ plugins: [{ ...info, manifest: { ...info.manifest!, icon: "layers" } }], directory: "/in-memory-plugins" }); } });
 		try {
 			const grid = () => f.document.querySelector('[data-testid="sidebar-actions"]')!;
@@ -285,7 +285,7 @@ describe("explicit plugin chrome", () => {
 			assert.ok(overflow.querySelector("[data-fixture-svg]"));
 			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/fallback"] .lucide-layers')));
 			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="plugin-top-bar-menu"] button')!);
-			assert.deepEqual(runs[1], session);
+			assert.deepEqual(runs[1], pluginView);
 			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-menu"]'), null);
 			await act(async () => { release(); });
 			await f.resize(900);

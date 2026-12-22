@@ -3,26 +3,20 @@
 import { FileTextIcon, PlayIcon } from "lucide-react";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { pagesLabel } from "@/components/topic-cards";
-import { studyGroupLabel, type StudyGroupView } from "@/components/study-group";
+import { CHAT_TITLE_ID } from "@/components/chat-heading";
 import { Button } from "@/components/ui/button";
 import type { PendingStart, SourceDocumentRef } from "@/src/core";
 
 /** The dormant topic chat: nothing runs until the learner presses the button. */
-export function TopicStart({ title, pendingStart, group, sourceDocuments = [], starting, disabled, onStart }: {
-	title: string;
+export function TopicStart({ pendingStart, sourceDocuments = [], starting, disabled, onStart }: {
 	pendingStart: PendingStart;
-	group: StudyGroupView | null;
 	sourceDocuments?: readonly SourceDocumentRef[];
 	starting: boolean;
 	disabled: boolean;
 	onStart: () => void;
 }) {
 	return (
-		<section data-testid="topic-start" aria-labelledby="topic-start-title" className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-4 py-6">
-			<div className="text-center">
-				<h2 id="topic-start-title" className="break-words font-title text-3xl tracking-tight">{title}</h2>
-				{group && <p className="mt-1 text-sm text-muted-foreground">{studyGroupLabel(group)}</p>}
-			</div>
+		<section data-testid="topic-start" aria-labelledby={CHAT_TITLE_ID} className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-4 py-6">
 			{sourceDocuments.length > 0 && (
 				<ul className="flex flex-wrap justify-center gap-2">
 					{sourceDocuments.map((doc) => {

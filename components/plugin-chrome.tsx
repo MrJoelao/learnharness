@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
 import { hidesSidebarPlacements, isActivitiesEligible, type PluginAction, type PluginEntryPointSettings, type PluginActionContext, type PluginSurfaceTarget } from "@/src/core";
@@ -154,23 +154,6 @@ export function fitPluginTopBarActions(widths: readonly number[], available: num
 	return count;
 }
 
-/** Draft notifications refresh action predicates, not the owning session transcript. */
-export function PluginSessionTopBarActions({ readContext, captureContext, refreshRef }: {
-	readContext: () => Extract<PluginActionContext, { placement: "top-bar"; surface: "session" }> | undefined;
-	captureContext: () => PluginActionContext | undefined;
-	refreshRef: RefObject<(() => void) | null>;
-}) {
-	const [, refresh] = useState(0);
-	useLayoutEffect(() => {
-		const notify = () => refresh(value => value + 1);
-		refreshRef.current = notify;
-		return () => { if (refreshRef.current === notify) refreshRef.current = null; };
-	}, [refreshRef]);
-	// Each render needs a new context: its lazy view getter caches a snapshot.
-	const context = readContext();
-	return context ? <PluginTopBarActions context={context} captureContext={captureContext} /> : null;
-}
-
 const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const LOCAL_CONTROL_KEYS = /^(?:[0-9 ]|Arrow(?:Up|Down|Left|Right)|Home|End)$/;
 
@@ -225,10 +208,11 @@ function walkOverflowActions(event: ReactKeyboardEvent<HTMLDivElement>) {
 	buttons[next]?.focus();
 }
 
-export function PluginTopBarActions({ context, captureContext, surfaceTarget }: { context: TopBarContext; captureContext?: () => PluginActionContext | undefined; surfaceTarget?: PluginSurfaceTarget }) {
+/** A plugin view's top-bar actions. A session shows its own in `SessionTools`. */
+export function PluginTopBarActions({ context, captureContext, surfaceTarget }: { context: Extract<TopBarContext, { surface: "plugin-view" }>; captureContext?: () => PluginActionContext | undefined; surfaceTarget?: PluginSurfaceTarget }) {
 	const { snapshot } = usePlugins();
 	const actions = placedPluginActions(snapshot.plugins, context);
-	const page = findSurfaceBoundary(context.surface === "session" ? context.surfaceTarget : surfaceTarget);
+	const page = findSurfaceBoundary(surfaceTarget);
 	const items = page ? placedPluginTopBarItems(snapshot.plugins, context) : [];
 	const root = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
@@ -243,7 +227,13 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	const mixed = extraItems.length > 0;
 	const hasOverflow = excess.length > 0 || mixed;
 	// Focus moves first: the action records it as the point to return to.
-	const leaveMenu = () => { trigger.current?.focus(); setMenuOpen(false); };
+	const returning = useRef(false);
+	const leaveMenu = () => {
+		returning.current = true;
+		trigger.current?.focus();
+		returning.current = false;
+		setMenuOpen(false);
+	};
 	const signature = JSON.stringify([actions.map(item => [item.key, item.iconOnlyInTopBar ? null : item.action.name]), items.map(item => [item.key, item.width])]);
 	const itemWidths = useRef<number[]>([]);
 	itemWidths.current = items.map(item => item.width);
@@ -316,6 +306,8 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={topBarReader(page, context, captureContext)} />)}
 		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" aria-label="More plugin actions"
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
+			/* A prevented focus event keeps the tooltip shut: nobody asked for it after picking an action. */
+			onFocus={event => { if (returning.current) event.preventDefault(); }}
 			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
 		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title="More plugin actions" testid="plugin-top-bar-popover"
 			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus

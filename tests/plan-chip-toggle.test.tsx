@@ -54,7 +54,7 @@ function createPlanMessages(): LhMessage[] {
 	return [...turn, ...planBlocksFor([], turn, TREE, turn)];
 }
 
-test("clicking the Plan chip toggles the plan popup and aria-expanded state", async () => {
+test("the Plan tool opens the plan popup; Close and Escape close it, the canvas never does", async () => {
 	const messages = createPlanMessages();
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, {
@@ -68,7 +68,7 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 	try {
 		fixture = await mountPluginChrome(
 			{ activate() {} },
-			<Chat chatId="one" title="Plan chip toggle" initialMessages={messages} />,
+			<Chat chatId="one" title="Plan popup" initialMessages={messages} />,
 			{
 				strictMode: true,
 				pathname: "/chat/one",
@@ -124,50 +124,35 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		);
 
 		const doc = fixture.document;
-		const chip = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-chip"]');
+		const tool = () => doc.querySelector<HTMLButtonElement>('[data-testid="session-tool-plan"]')!;
+		const allTools = () => doc.querySelector<HTMLButtonElement>('[data-testid="session-tools-all"]')!;
 		const popup = () => doc.querySelector<HTMLElement>('[data-testid="plan-popup"]');
 		const closeBtn = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-popup-close"]');
 		const planBlock = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-block-full"]');
+		const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
 
-		// 1. Initial state: plan-chip rendered with aria-expanded="false", popup absent.
-		assert.ok(chip(), "plan-chip should render when planTree exists");
-		const chrome = chip()!.closest<HTMLElement>('header'); assert.ok(chrome);
-		const flow = chip()!.closest<HTMLElement>('[data-top-bar-flow]'); assert.ok(flow);
-		assert.equal(flow.parentElement, chrome);
-		assert.ok(chrome.classList.contains('min-w-0') && chrome.classList.contains('w-full'));
-		assert.equal(chrome.querySelector('[data-right-panel-reveal]')?.parentElement, chrome);
-		assert.ok(flow.querySelector('[data-testid="phase-chip"]'), "phase and plan share the bounded rail, not the reveal slot");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+		// 1. The capsule offers Plan inside the transcript a cover makes inert.
+		assert.ok(tool(), "the Plan tool should render when a plan exists");
+		assert.equal(tool().disabled, false);
 		assert.equal(popup(), null, "plan-popup should be absent initially");
 
-		// 2. First click opens plan-popup and sets aria-expanded="true".
-		await fixture.click(chip()!);
-		assert.ok(popup(), "first click on plan-chip should mount plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
-
-		// 3. Second click closes plan-popup and sets aria-expanded="false".
-		await fixture.click(chip()!);
-		assert.equal(popup(), null, "second click on plan-chip should unmount plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
-
-		// 4. Third click reopens; close button closes and resets aria-expanded="false".
-		await fixture.click(chip()!);
-		assert.ok(popup(), "third click on plan-chip should reopen plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
+		// 2. The tool opens the plan over its own button; Close returns to All tools.
+		await fixture.click(tool());
+		assert.ok(popup(), "clicking Plan should mount plan-popup");
+		assert.ok(tool().closest("[inert]"), "the capsule is covered while Plan is open");
 		assert.ok(closeBtn(), "plan-popup-close button should be present");
 		await fixture.click(closeBtn()!);
+		await settle();
 		assert.equal(popup(), null, "clicking plan-popup-close should close plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+		assert.equal(doc.activeElement === allTools(), true, "closing returns to All tools");
 
-		// 5. Opening via transcript PlanBlock then clicking plan-chip closes it.
-		assert.ok(planBlock(), "transcript PlanBlock should render");
-		await fixture.click(planBlock()!);
-		assert.ok(popup(), "clicking PlanBlock should open plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
-
-		await fixture.click(chip()!);
-		assert.equal(popup(), null, "clicking plan-chip should close popup opened from PlanBlock");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+		// 3. The panel's Plan tile opens it too, and the panel closes.
+		await fixture.click(allTools());
+		await fixture.click(doc.querySelector<HTMLButtonElement>('[data-testid="session-tool-tile-plan"]')!);
+		assert.ok(popup());
+		assert.equal(doc.querySelector('[data-testid="session-tools-panel"]'), null);
+		await fixture.click(closeBtn()!);
+		await settle();
 
 		// The full canvas and its overlays never act as a backdrop dismiss target.
 		await fixture.click(planBlock()!);
@@ -180,7 +165,6 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.ok(popup(), "zooming should not close Plan");
 		await fixture.click(popup()!);
 		assert.ok(popup(), "even a click on the frame itself does not dismiss Plan");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
 
 		// Escape closes popup.
 		const escapeEvent = new window.Event("keydown", { bubbles: true, cancelable: true });
@@ -189,7 +173,6 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 			doc.body.dispatchEvent(escapeEvent);
 		});
 		assert.equal(popup(), null, "Escape should close plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 	} finally {
 		await fixture?.close();
 		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);

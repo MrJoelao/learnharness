@@ -61,9 +61,12 @@ function walkTiles(event: ReactKeyboardEvent<HTMLDivElement>) {
 }
 
 const ICON = "size-[17px] shrink-0";
-const CAPSULE_BUTTON = "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground disabled:pointer-events-none disabled:opacity-40";
-const TILE = "lh-surface-subtle flex h-[82px] w-full min-w-0 cursor-pointer flex-col items-start justify-between rounded-lg p-[11px] text-left text-[13.5px] font-semibold leading-tight text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40";
-const HEADER_BUTTON = "flex h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded-md px-2 text-foreground transition-colors hover:bg-accent";
+/** On the raised panel the role's own tint is the panel's color. */
+const TILE_SURFACE = "lh-surface-subtle bg-accent/50 rounded-lg";
+const FOCUS = "focus-visible:ring-1 focus-visible:ring-ring";
+const CAPSULE_BUTTON = `${FOCUS} flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground disabled:pointer-events-none disabled:opacity-40`;
+const TILE = `${TILE_SURFACE} ${FOCUS} flex h-[82px] w-full min-w-0 cursor-pointer flex-col items-start justify-between p-[11px] text-left text-[13.5px] font-semibold leading-tight text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40`;
+const HEADER_BUTTON = `${FOCUS} flex h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded-md px-2 text-foreground transition-colors hover:bg-accent`;
 
 /** Coverage is read only while the panel shows it. */
 function CoverageStatus({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
@@ -78,7 +81,7 @@ function CoverageStatus({ chatId, refreshKey }: { chatId: string; refreshKey: nu
 				{Math.round(coverage.coveredTokens / total * 100)}% mapped
 			</button>
 			{expanded && (
-				<div data-testid="session-tools-coverage" className="order-last basis-full rounded-lg lh-surface-subtle p-3 text-xs">
+				<div data-testid="session-tools-coverage" className={`order-last basis-full ${TILE_SURFACE} p-3 text-xs`}>
 					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
 				</div>
 			)}
@@ -286,7 +289,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 					</div>
 					<div className="grid grid-cols-3 gap-2" onKeyDown={walkTiles}>
 						{tools.map(tool => tool.kind === "control"
-							? page && <div key={tool.id} data-session-control="" className="col-span-2 flex min-w-0 flex-col justify-between gap-1.5 rounded-lg lh-surface-subtle p-[11px]">
+							? page && <div key={tool.id} data-session-control="" className={`col-span-2 flex min-w-0 flex-col justify-between gap-1.5 ${TILE_SURFACE} p-[11px]`}>
 								<span className="truncate text-xs text-muted-foreground">{tool.name}</span>
 								<TopBarMount item={tool.item} page={page} readContext={topBarReader(page, context, captureContext)} />
 							</div>
@@ -294,7 +297,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 					</div>
 				</AnchoredPopover>
 			)}
-			{sourcesOpen && !isArchived && <SourcesPanel anchorRef={capsuleRef} onClose={closeSources} shelf={shelf} sourceDocuments={sourceDocuments} />}
+			{sourcesOpen && <SourcesPanel anchorRef={capsuleRef} onClose={closeSources} shelf={shelf} sourceDocuments={sourceDocuments} />}
 		</>
 	);
 }
