@@ -75,6 +75,7 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 	let target: PluginSurfaceTarget | undefined;
 	let current: Options = { ...options };
 	const resized: (() => void)[] = [];
+	const reflowed: (() => void)[] = [];
 	const frontend = {
 		activate(ctx: PluginFrontendContext) {
 			if (plugin === "session-notes") {
@@ -140,7 +141,10 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 			const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 			Object.assign(globalThis, { ResizeObserver: class {
 				constructor(private readonly callback: () => void) {}
-				observe(target: Element) { if (target.hasAttribute("data-session-tools-slot")) resized.push(this.callback); }
+				observe(target: Element) {
+					if (target.hasAttribute("data-session-tools-slot")) resized.push(this.callback);
+					else if (target.parentElement?.getAttribute("role") === "log") reflowed.push(this.callback);
+				}
 				unobserve() {}
 				disconnect() {}
 			} });
@@ -178,7 +182,7 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 		await settle();
 	};
 	return {
-		fixture, doc, log, state, find, get, panel, allTools, key, click, pointerDown, settle, rerender,
+		fixture, doc, log, state, find, get, panel, allTools, key, click, pointerDown, settle, rerender, reflowed,
 		target: () => target!,
 		async narrow(width: number) {
 			await fixture.resize(width);
@@ -474,5 +478,56 @@ test("a pinned Plan is selected in the right panel instead of opened again", asy
 		assert.equal(panel.getSnapshot().visible, true);
 		assert.equal(panel.getSnapshot().active, "plan-entry");
 		assert.equal(f.focused()?.id, `${panel.region.id}-tab-plan-entry`);
+	} finally { await f.fixture.close(); }
+});
+
+test("scrolling down hides the capsule and takes its focus; scrolling up, focus, the panel and toggle-tools bring it back", async () => {
+	const f = await setup();
+	try {
+		const scroller = f.get('[data-testid="session-tools"]').closest("[data-page-main-body]")!.querySelector<HTMLElement>('[role="log"] > div')!;
+		const box = { scrollTop: 500, scrollHeight: 2000, clientHeight: 500 };
+		for (const name of ["scrollTop", "scrollHeight", "clientHeight"] as const) {
+			Object.defineProperty(scroller, name, { configurable: true, get: () => box[name], set: (value: number) => { box[name] = value; } });
+		}
+		const scroll = async (top: number, height = box.scrollHeight) => {
+			Object.assign(box, { scrollTop: top, scrollHeight: height });
+			await act(async () => { scroller.dispatchEvent(new window.Event("scroll")); });
+			await f.settle();
+		};
+		/** A width change that moves nothing fires no scroll event, only the observer. */
+		const reflow = async (height: number) => {
+			box.scrollHeight = height;
+			await act(async () => { for (const notify of f.reflowed) notify(); });
+		};
+		const hidden = () => f.get('[data-testid="session-tools"]').hasAttribute("data-hidden");
+		await scroll(500);
+		await scroll(600);
+		await scroll(300, 2600);
+		assert.equal(hidden(), false, "following the end, as on opening a chat, is not the learner scrolling");
+		await scroll(300, 2000);
+		await scroll(400, 2400);
+		assert.equal(hidden(), false, "a growing reply is not the learner scrolling");
+		await reflow(3000);
+		await scroll(440, 2400);
+		assert.equal(hidden(), false, "undoing a reflow is not the learner scrolling");
+		// The DOM fixture moves focus on focus() only, so the call is what is observed.
+		let blurred = 0;
+		f.allTools().blur = () => { blurred++; };
+		await act(async () => { f.allTools().focus(); });
+		await scroll(450);
+		assert.equal(hidden(), true);
+		assert.equal(blurred, 1, "the retracted capsule gives up focus");
+		await scroll(350);
+		assert.equal(hidden(), false);
+		await scroll(420);
+		await act(async () => { f.allTools().focus(); });
+		assert.equal(hidden(), false, "focus shows it");
+		await scroll(480);
+		assert.equal(hidden(), true);
+		await f.key(f.doc.body, ".", { ctrlKey: true });
+		assert.ok(f.panel());
+		assert.equal(hidden(), false);
+		await scroll(560);
+		assert.equal(hidden(), false, "an open panel pins it");
 	} finally { await f.fixture.close(); }
 });

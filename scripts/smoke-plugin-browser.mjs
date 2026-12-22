@@ -617,10 +617,6 @@ export async function verifyPluginBrowser(url, options = {}) {
 		}
 		assert.ok(evidence.requests.some(entry => new URL(entry.url).pathname === `${PLUGIN}/assets/main.js` && new URL(entry.url).searchParams.has("revision")), "Entry module must use the server revision query");
 		evidence.assertions.push("Native external ESM + relative helper module + real browser-to-backend proof RPC");
-		evidence.pluginTitleStyle = await page.$eval('main header [data-plugin-chrome-title]', node => {
-			const style = getComputedStyle(node);
-			return { fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight, letterSpacing: style.letterSpacing };
-		});
 		await screenshot("enabled");
 
 		evidence.stage = "host widgets and dedicated plugin settings";
@@ -1003,19 +999,14 @@ export async function verifyPluginBrowser(url, options = {}) {
 
 		evidence.stage = "shared lesson renderers with stored native history";
 		await openTranscript();
-		await page.waitForSelector('[aria-label="More plugin actions"]', { visible: true });
-		await page.locator('[aria-label="More plugin actions"]').click();
-		await page.waitForSelector('[data-testid="plugin-top-bar-menu"]', { visible: true });
-		await page.keyboard.press("ArrowDown");
-		await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem");
+		await page.locator('[data-testid="session-tools-all"]').click();
+		await page.waitForSelector('[data-testid="session-tools-panel"] [data-plugin-action]', { visible: true });
+		await page.keyboard.press("ArrowRight");
+		await page.waitForFunction(() => !!document.activeElement?.closest("[data-session-tile]"));
 		await page.keyboard.press("Escape");
-		await page.waitForSelector('[data-testid="plugin-top-bar-menu"]', { hidden: true });
-		const sessionTitleStyle = await page.$eval('main header [data-plugin-chrome-title]', node => {
-			const style = getComputedStyle(node);
-			return { fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight, letterSpacing: style.letterSpacing };
-		});
-		assert.deepEqual(sessionTitleStyle, evidence.pluginTitleStyle, "Plugin view titles match session-title typography exactly");
-		evidence.assertions.push("Session top-bar actions use keyboard-accessible three-dot overflow; plugin titles match session typography exactly");
+		await page.waitForSelector('[data-testid="session-tools-panel"]', { hidden: true });
+		await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "session-tools-all");
+		evidence.assertions.push("Session plugin actions are keyboard-accessible tiles of the All tools panel");
 		for (const selector of ["[data-smoke-fence]", "[data-smoke-tool]", "[data-smoke-background]"]) {
 			await page.waitForSelector(selector, { visible: true });
 			assert.equal(await page.$$eval(selector, nodes => nodes.length), 1, `Expected one native renderer mount: ${selector}`);
@@ -1736,11 +1727,11 @@ async function verifySessionExtensions({ page, evidence, admissionCall: call, op
 		await page.waitForFunction(id => location.pathname === `/chat/${id}`, {}, id);
 	};
 	const openSurface = async () => {
-		await page.locator('[aria-label="More plugin actions"]').click();
-		await page.waitForSelector('[data-testid="plugin-top-bar-menu"]', { visible: true });
+		await page.locator('[data-testid="session-tools-all"]').click();
+		await page.waitForSelector('[data-testid="session-tools-panel"] [data-plugin-action]', { visible: true });
 		// Reuse the existing action and placements/counts. Session context alone
 		// changes its behavior: the host supplies the opaque surfaceTarget.
-		await page.$$eval('[data-testid="plugin-top-bar-menu"] [role="menuitem"]', items => items.find(item => item.textContent.trim() === "Runtime proof").click());
+		await page.$$eval('[data-testid="session-tools-panel"] [data-plugin-action]', items => items.find(item => item.textContent.trim() === "Runtime proof").click());
 		await page.waitForSelector(surface, { visible: true });
 	};
 	const arm = async fail => {
@@ -1821,7 +1812,7 @@ async function verifySessionExtensions({ page, evidence, admissionCall: call, op
 		return { region: box(node), overlay: box(node.querySelector('[data-plugin-session-surface-frame]')),
 			semanticDisplay: getComputedStyle(node.querySelector('[data-plugin-session-surface]')).display,
 			semanticBounds: box(node.querySelector('[data-plugin-session-surface]')),
-			topbar: box(document.querySelector("main header")), sidebar: box(document.querySelector("aside")),
+			sidebar: box(document.querySelector("aside")),
 			visibleTitle: node.querySelector("h2")?.textContent, closeVisible: !!node.querySelector('button[aria-label="Close"]'),
 			composerCovered: !!document.querySelector('[data-testid="composer"]')?.closest("[inert]") };
 	});
@@ -1830,7 +1821,6 @@ async function verifySessionExtensions({ page, evidence, admissionCall: call, op
 	assert.ok(regionBounds.overlay.width > 0 && regionBounds.overlay.height > 0 && regionBounds.region.width > 0 && regionBounds.region.height > 0, "Actual surface frame and body region must have nonzero painted bounds");
 	for (const dimension of ["x", "y", "width", "height", "bottom", "right"]) assert.ok(Math.abs(regionBounds.overlay[dimension] - regionBounds.region[dimension]) <= 1,
 		`Surface must fill the actual native session body boundary (${dimension}): ${JSON.stringify(regionBounds)}`);
-	assert.ok(regionBounds.region.y >= regionBounds.topbar.bottom - 1, "Surface must not cover native topbar");
 	assert.ok(regionBounds.region.x >= regionBounds.sidebar.right - 1, "Surface must not cover sidebar");
 	assert.equal(regionBounds.visibleTitle, "Session extension proof"); assert.equal(regionBounds.closeVisible, true);
 	assert.equal(regionBounds.composerCovered, true, "Covered native input must not remain interactive");

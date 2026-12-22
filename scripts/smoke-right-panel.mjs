@@ -116,6 +116,12 @@ export function activate(ctx) {
 	const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 	const deadline = Date.now() + 60_000;
 	while (!logs.includes("Ready in")) { if (startupError) throw startupError; if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
+	// Community plugins activate only after the user approved their revision, and with Activities on
+	// their sidebar buttons move into the Activities catalog.
+	for (const [route, body] of [["plugins/ui-showcase", { enabled: true }], ["plugins/panel-proof", { enabled: true }], ["settings/general", { activities: false }]]) {
+		const saved = await fetch(`${origin}/api/${route}`, { method: "PUT", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+		assert.equal(saved.status, 200, await saved.text());
+	}
 	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
 	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
 	await page.setViewport({ width: 1440, height: 900 });
@@ -141,11 +147,20 @@ export function activate(ctx) {
 	const moreActions = '[data-testid="plugin-top-bar-actions"] button[aria-label="More plugin actions"]';
 	const calculator = '[data-plugin-top-bar-item="ui-showcase/calculator"] button';
 	const calculatorPopup = '[data-testid="plugin-popover"][aria-label="Showcase calculator"]';
-	const actionReady = () => visible(`${action}, ${moreActions}`);
+	// Sessions keep their tools behind All tools; plugin views keep the top bar.
+	const allTools = '[data-testid="session-tools-all"]', toolsPanel = '[data-testid="session-tools-panel"]';
+	const openTools = async () => {
+		// The server paints All tools before its handler exists; plugin activation implies hydration.
+		await page.waitForFunction(() => window.__lhPluginWindow?.manager.getSnapshot().loading === false);
+		if (!(await page.$(toolsPanel))) await click(allTools);
+		await visible(toolsPanel);
+	};
+	const actionReady = () => visible(`${action}, ${moreActions}, ${allTools}`);
 	const clickPanelAction = async () => {
 		await actionReady();
 		await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-		if (!(await page.$(action))) await page.locator(moreActions).click();
+		if (await page.$(allTools)) await openTools();
+		else if (!(await page.$(action))) await page.locator(moreActions).click();
 		await page.locator(action).click();
 	};
 	const selectOther = () => page.$eval('[role="tab"][aria-selected="false"]', element => element.click());
@@ -221,8 +236,8 @@ export function activate(ctx) {
 		const { a, e, f } = new DOMMatrix(getComputedStyle(svg.parentElement).transform);
 		return [a, e, f];
 	});
-	const assertPlanFit = async () => {
-		await assertCoverCloseClear(planClose);
+	const assertPlanFit = async (overlay = 0, reveal = false) => {
+		await assertCoverCloseClear(planClose, overlay, reveal);
 		// Wait for real font measurement, ResizeObserver and animated fit.
 		await page.waitForFunction(selector => {
 			const svg = document.querySelector(selector);
@@ -242,11 +257,12 @@ export function activate(ctx) {
 			const hintHit = hintRect && document.elementFromPoint(hintRect.x + hintRect.width / 2, hintRect.y + hintRect.height / 2);
 			const obstructed = buttons.filter(button => {
 				const r = button.getBoundingClientRect();
-				return r.width <= 0 || !inside(r) || !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+				// Pin and close sit in the frame's corner, above a chat's padded canvas.
+				return r.width <= 0 || r.left < outer.left || r.right > outer.right || r.top < outer.top || r.bottom > outer.bottom || !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
 			}).map(button => button.getAttribute('aria-label'));
 			return { fit, ink: ink.toJSON(), canvas: area.toJSON(), frame: outer.toJSON(), obstructed,
 				unboxed: style.borderWidth === '0px' && style.borderRadius === '0px',
-				edgeToEdge: ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(area[edge] - outer[edge]) < 0.5),
+				edgeToEdge: ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(area[edge] - outer[edge] - (edge === 'top' ? parseFloat(getComputedStyle(frame).paddingTop) : 0)) < 0.5),
 				named: frame.getAttribute('role') === 'region' && frame.getAttribute('aria-label') === 'The full plan',
 				headerless: !frame.textContent.includes('live — statuses derive from your check outcomes') && ![...frame.querySelectorAll('span,h1,h2,h3')].some(node => node.textContent === 'The plan'),
 				controlsHit: buttons.length === 5 && buttons.some(button => button.hasAttribute('data-page-widget-pin')) && !obstructed.length,
@@ -432,103 +448,61 @@ export function activate(ctx) {
 	assert.deepEqual(await anchorCounts(), [beforeEscape[0] + 1, 1]);
 	console.log('Anchors follow position-only moves, retain across exact host covers, and silently expire on local hiding');
 
-	// The pre-portal inline coverage card used to follow its ring when the
-	// decoration next to it changed width. Test settled wide and narrow rows
-	// without changing the viewport, header or ring dimensions mid-move.
-	const coverageRing = '[data-testid="coverage-ring"]', coverageCard = '[data-testid="coverage-ring-popover"]';
-	const coverageGeometry = () => {
-		const trigger = document.querySelector('[data-testid="coverage-ring"]');
-		const card = document.querySelector('[data-testid="coverage-ring-popover"]');
-		const a = trigger.getBoundingClientRect(), c = card.getBoundingClientRect();
-		return { anchorRight: a.right, cardRight: c.right, gap: c.top - a.bottom, cardWidth: c.width, anchorWidth: a.width,
-			headerWidth: trigger.closest('header').getBoundingClientRect().width, viewport: innerWidth, focused: document.activeElement === trigger };
-	};
+	// The tools panel covers the capsule that opens it, at the same top and right
+	// edge. When something else owns the corner it opens below instead. It follows
+	// position-only moves without remounting its controls.
+	const capsule = '[data-testid="session-tools"]';
+	const toolsGeometry = () => page.evaluate((capsule, panel) => {
+		const a = document.querySelector(capsule).getBoundingClientRect(), p = document.querySelector(panel)?.getBoundingClientRect();
+		return { capsule: a.toJSON(), panel: p?.toJSON(), viewport: innerWidth };
+	}, capsule, toolsPanel);
+	// The entry animation translates the panel; geometry is read once it rests.
+	const rested = () => page.waitForFunction(selector => document.querySelector(selector).getAnimations().length === 0, {}, toolsPanel);
 	for (const width of [1440, 640]) {
-		await page.setViewport({ width, height: 900 }); await goto('/chat/chat_panel_teach');
-		await page.waitForSelector('[data-testid="plugin-top-bar-actions"]');
-		await click(coverageRing); await visible(coverageCard); await paint();
-		const before = await page.evaluate(coverageGeometry);
-		assert.ok(Math.abs(before.anchorRight - before.cardRight) <= 1, `Coverage starts aligned at ${width}: ${JSON.stringify(before)}`);
-		await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
-		await paint();
-		const after = await page.evaluate(coverageGeometry);
-		assert.deepEqual([after.anchorWidth, after.headerWidth, after.viewport], [before.anchorWidth, before.headerWidth, width], 'only position changes for the anchor');
-		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The phase reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
-		assert.ok(Math.abs(after.anchorRight - after.cardRight) <= 1, `Coverage follows the ring at ${width} without a scroll/resize: ${JSON.stringify({ before, after })}`);
-		assert.deepEqual([after.cardWidth, after.gap, after.focused], [256, 6, true], 'native width, gap and passive focus survive reflow');
-		await click(coverageRing); await page.waitForSelector(coverageCard, { hidden: true });
+		await page.setViewport({ width, height: 900 }); await goto('/chat/chat_panel_teach'); await actionReady();
+		await openTools(); await rested(); await paint();
+		const over = await toolsGeometry();
+		assert.ok(Math.abs(over.capsule.right - over.panel.right) <= 1 && Math.abs(over.capsule.top - over.panel.top) <= 1,
+			`The tools panel covers the capsule at ${width}: ${JSON.stringify(over)}`);
+		await syntheticWco(184);
+		await page.waitForFunction((capsule, panel) => {
+			const a = document.querySelector(capsule).getBoundingClientRect(), p = document.querySelector(panel).getBoundingClientRect();
+			return Math.abs(a.right - p.right) <= 1 && p.top >= a.bottom;
+		}, { timeout: 2000 }, capsule, toolsPanel);
+		const below = await toolsGeometry();
+		assert.ok(Math.abs(below.capsule.right - over.capsule.right) >= 32, `The capsule moved at ${width}: ${JSON.stringify({ over, below })}`);
+		await page.keyboard.press('Escape'); await page.waitForSelector(toolsPanel, { hidden: true });
+		assert.ok(await page.$eval(allTools, node => node === document.activeElement), 'Escape returns to All tools');
+		await syntheticWco(0);
 	}
 	await page.setViewport({ width: 1440, height: 900 });
-	console.log('Native extraction coverage follows adjacent phase reflow at 1440px and 640px');
+	console.log('The tools panel covers the capsule, yields an owned corner and follows it at 1440px and 640px');
 
-	// Identify only the recurring frame that reads this exact ring's rect;
-	// unrelated app and test frames don't count toward the modal cadence.
-	await goto('/chat/chat_panel_teach'); await visible(coverageRing);
-	await page.$eval(coverageRing, ring => {
-		const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
-		const pending = new Map(), trackers = new Set(), rect = ring.getBoundingClientRect.bind(ring);
-		let active, runs = 0;
-		ring.getBoundingClientRect = () => { if (active) trackers.add(active); return rect(); };
-		window.requestAnimationFrame = callback => {
-			const id = request(time => {
-				pending.delete(id);
-				if (trackers.has(callback)) runs++;
-				active = callback;
-				try { callback(time); } finally { active = undefined; }
-			});
-			pending.set(id, callback);
-			return id;
-		};
-		window.cancelAnimationFrame = id => { pending.delete(id); cancel(id); };
-		window.__coverageCadence = () => ({ pending: [...pending.values()].filter(fn => trackers.has(fn)).length, runs });
-	});
-	await click(coverageRing); await visible(coverageCard); await paint();
-	const savedRing = await page.$(coverageRing), savedCard = await page.$(coverageCard);
-	const savedRingParent = await savedRing.evaluateHandle(node => node.parentElement);
-	const cadence = () => page.evaluate(() => window.__coverageCadence());
-	const ringPresentation = () => savedCard.evaluate(node => {
-		const r = node.getBoundingClientRect();
-		return { connected: node.isConnected, painted: getComputedStyle(node).visibility === 'visible', inert: node.inert,
-			hits: node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
-	});
-	const shownCard = { connected: true, painted: true, inert: false, hits: true };
-	const parkedCard = { connected: true, painted: false, inert: true, hits: false };
-	assert.equal((await cadence()).pending, 1, 'visible ring has one recurring geometry frame');
-	assert.deepEqual(await ringPresentation(), shownCard);
-	const beforeModal = await page.evaluate(coverageGeometry);
-	// Programmatic opens model host layer changes, not outside pointer dismissal.
-	const ringModal = '[aria-modal="true"][aria-label="Panel proof modal"]';
-	await page.$eval('[aria-label="Panel proof modal"]', button => button.click()); await visible(ringModal); await paint();
-	assert.deepEqual(await ringPresentation(), parkedCard);
-	await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
-	const coveredCadence = await cadence(); await paint(); await paint(); const coveredLater = await cadence();
-	await page.keyboard.press('Escape'); await visible(coverageCard);
-	assert.deepEqual(await ringPresentation(), shownCard, 'modal cover retains the card');
-	const afterModal = await page.evaluate(coverageGeometry);
-	assert.ok(Math.abs(afterModal.anchorRight - beforeModal.anchorRight) >= 24, 'ring moved while covered');
-	assert.ok(Math.abs(afterModal.anchorRight - afterModal.cardRight) <= 1, 'uncover places the native card at the live anchor');
-	await paint(); assert.equal((await cadence()).pending, 1, 'exact uncover resumes the geometry frame');
-	assert.equal(await savedCard.evaluate(node => node.contains(document.activeElement)), false, 'uncover never focuses the native card');
+	// A modal parks the panel and its custom control; a surface covering the chat closes it.
+	await goto('/chat/chat_panel_teach'); await actionReady(); await openTools(); await visible(calculator);
+	const parked = await page.$(calculator);
+	const toolsModal = '[aria-modal="true"][aria-label="Panel proof modal"]';
+	await visible('[aria-label="Panel proof modal"]');
+	await page.$eval('[aria-label="Panel proof modal"]', button => button.click()); await visible(toolsModal);
+	assert.ok(await page.$(toolsPanel), 'a modal does not expire the panel');
+	await page.keyboard.press('Escape'); await page.waitForSelector(toolsModal, { hidden: true });
+	assert.ok(await parked.evaluate(node => node.isConnected), 'uncovering keeps the same control mounted');
+	// Nested popover: one Escape per level, and focus walks back.
+	await click(calculator); await visible(calculatorPopup);
+	assert.ok(await page.$(toolsPanel), 'a nested popover leaves the panel open');
+	assert.ok(await page.$eval(calculatorPopup, node => {
+		const b = node.getBoundingClientRect();
+		return node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+	}), 'the nested popover paints above the panel');
+	await page.keyboard.press('Escape'); await page.waitForSelector(calculatorPopup, { hidden: true });
+	assert.ok(await page.$(toolsPanel), 'one Escape closes only the child popup');
+	assert.ok(await page.$eval(calculator, node => node === document.activeElement));
 	const bodyCover = '[data-plugin-session-surface-frame][aria-label="Panel proof cover"]';
-	await page.$eval('[aria-label="Panel proof cover"]', button => button.click()); await visible(bodyCover); await paint();
-	assert.deepEqual(await ringPresentation(), shownCard, 'body cover does not cover the header origin');
-	assert.equal((await cadence()).pending, 1, 'body cover does not suspend header geometry');
-	await page.$eval(`${bodyCover} [aria-label^="Close"]`, button => button.click()); await page.waitForSelector(bodyCover, { hidden: true });
-	await savedRing.evaluate(node => { node.hidden = true; }); await paint();
-	const hiddenRing = await ringPresentation();
-	await page.keyboard.press('Escape'); await paint();
-	assert.equal(await savedCard.evaluate(node => node.isConnected), true, 'unavailable native card does not consume Escape or expire');
-	await savedRing.evaluate(node => { node.hidden = false; }); await paint();
-	assert.deepEqual(await ringPresentation(), shownCard, 'the same card can repaint when its native origin returns');
-	await savedRing.evaluate(node => node.remove()); await paint();
-	const detachedRing = await ringPresentation();
-	await savedRingParent.evaluate((parent, node) => parent.append(node), savedRing); await paint();
-	assert.deepEqual(await ringPresentation(), shownCard, 'reattaching the same origin keeps native lifecycle unchanged');
-	await page.keyboard.press('Escape'); await page.waitForSelector(coverageCard, { hidden: true }); await paint();
-	assert.equal((await cadence()).pending, 0, 'native close retires the scheduled geometry frame');
-	assert.deepEqual({ hiddenRing, detachedRing, coveredFrames: [coveredCadence.pending, coveredLater.pending], coveredRuns: coveredLater.runs - coveredCadence.runs },
-		{ hiddenRing: parkedCard, detachedRing: parkedCard, coveredFrames: [0, 0], coveredRuns: 0 }, 'Unavailable ring cards park without expiration; a modal stops native geometry frames');
-	console.log('Native coverage hides without expiring for hidden/detached anchors; geometry pauses only under modal cover');
+	await page.$eval('[aria-label="Panel proof cover"]', button => button.click()); await visible(bodyCover);
+	await page.waitForSelector(toolsPanel, { hidden: true });
+	await click(`${bodyCover} [aria-label^="Close"]`); await page.waitForSelector(bodyCover, { hidden: true });
+	assert.equal(await page.$(toolsPanel), null, 'uncovering does not reopen the panel');
+	console.log('A modal parks the tools panel and its control; a covering surface closes it; nested popovers keep their level');
 
 	// Native question still owns its own selection and rail, while real Showcase
 	// controls inside the companion own their focused keys.
@@ -538,7 +512,7 @@ export function activate(ctx) {
 	const nativeQuestionState = () => page.$eval(dock, root => ({ checked: [...root.querySelectorAll('[role="radio"]')].map(node => node.getAttribute('aria-checked')), rail: root.querySelector('[data-testid="confidence-slider"]')?.getAttribute('aria-valuetext') }));
 	const nativeBefore = await nativeQuestionState();
 	assert.equal(await page.$eval(dock, root => root.querySelectorAll('[data-kbdrow] kbd').length), 0, "no visible number hints on native question rows");
-	await visible(calculator);
+	await openTools(); await visible(calculator);
 	const blurOnKey = key => page.$eval(calculator, (button, key) => {
 		button.focus();
 		button.addEventListener('keydown', event => {
@@ -551,6 +525,7 @@ export function activate(ctx) {
 	assert.equal(await page.$eval(calculator, button => button.dataset.blurredOnKey), '2');
 	const afterBlurDigit = await nativeQuestionState();
 	await click(`${dock} [data-kbdrow="0"]`);
+	await openTools(); await visible(calculator);
 	const blockedBefore = forbidden.length;
 	await blurOnKey('Enter'); await page.keyboard.press('Enter'); await paint();
 	assert.equal(await page.$eval(calculator, button => button.dataset.blurredOnKey), 'Enter');
@@ -565,6 +540,7 @@ export function activate(ctx) {
 	await page.keyboard.press('Enter'); await visible(calculatorPopup);
 	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'Enter opens the custom control rather than submitting the selected answer');
 	await page.keyboard.press('Escape'); await page.waitForSelector(calculatorPopup, { hidden: true });
+	await page.keyboard.press('Escape'); await page.waitForSelector(toolsPanel, { hidden: true });
 	await clickPanelAction();
 	const activeEntry = "[data-right-panel-entry]:not([hidden])";
 	const panelControl = id => `${activeEntry} [data-example="${id}"]`;
@@ -590,13 +566,13 @@ export function activate(ctx) {
 	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "native keys leave the panel's controlled values untouched");
 	// The cover paints only the main body. Tab does not move panel focus,
 	// and Escape stays local even with a main view in the global stack.
-	await click('[aria-label="UI Showcase surface"]');
+	await openTools(); await click(`${toolsPanel} [aria-label="UI Showcase surface"]`);
 	const cover = '[data-plugin-session-surface-frame][aria-label="UI Showcase surface"]';
 	await visible(cover);
 	assert.ok(await page.$eval(cover, e => {
 		const r = e.getBoundingClientRect(), p = document.querySelector('[data-right-panel]').getBoundingClientRect();
-		return Math.abs(r.right - p.left) < 2 && r.top > p.top;
-	}), 'main cover ends at panel edge below main chrome');
+		return Math.abs(r.right - p.left) < 2 && r.top >= p.top;
+	}), 'main cover ends at the panel edge');
 	await page.focus(`${panelControl('panel-toggle')} [role="switch"]`); await page.keyboard.press('Space');
 	assert.equal((await panelState()).checked, false);
 	await page.keyboard.press('Tab');
@@ -875,7 +851,7 @@ export function activate(ctx) {
 	// Unlike the desktop, a browser can retain a companion in a very narrow
 	// split. Fit and the wrapping Plan controls must remain reachable there.
 	await goto('/chat/chat_panel_teach_plan'); await click('[aria-label="Panel proof"]'); await settleMotion();
-	await click('[data-testid="plan-chip"]'); await visible(planClose); await assertPlanFit();
+	await click('[data-testid="session-tool-plan"]'); await visible(planClose); await assertPlanFit();
 	await page.setViewport({ width: 640, height: 750 }); await check('Plan narrow browser split');
 	assert.ok((await bounds()).main.width <= 128.5, 'cramped main pane exercises wrapping controls');
 	await assertPlanFit();
@@ -949,9 +925,11 @@ export function activate(ctx) {
 				await assertCoverCloseClear(coverClose);
 			}
 		}
-		if (session) {
-			for (const selector of ['[data-testid="plan-chip"]', '[data-testid="phase-chip"]', '[data-testid="plugin-top-bar-actions"]']) await visible(selector);
-			await click('[data-testid="plan-chip"]'); await visible(planClose); await settleMotion(); await assertPlanFit();
+		// Practice has no Plan tool.
+		const planned = session && label !== 'Practice';
+		if (session) await visible(allTools);
+		if (planned) {
+			await click('[data-testid="session-tool-plan"]'); await visible(planClose); await settleMotion(); await assertPlanFit();
 			if (label === 'Teaching') {
 				await assertPlanInteraction();
 				await click('[aria-label="Panel proof cover"]'); await visible(coverClose);
@@ -965,56 +943,51 @@ export function activate(ctx) {
 		await syntheticWco(69); await page.setViewport({ width: 320, height: 600 }); await waitHidden(); await delay(500);
 		await assertRevealClear(69, graph);
 		if (session) {
-			// A retained plan/action button stays reachable by horizontal
-			// scrolling without moving the reserved reveal slot.
-			assert.ok(await page.$eval('[data-testid="plan-chip"]', button => {
-				const rail = button.closest('[data-top-bar-flow]');
-				button.scrollIntoView({ block: 'nearest', inline: 'center' });
+			// All tools stays whole and clickable beside the reserved reveal slot.
+			assert.ok(await page.$eval(allTools, button => {
 				const r = button.getBoundingClientRect();
-				return rail.scrollWidth > rail.clientWidth && rail.hasAttribute('data-top-bar-overflow') && getComputedStyle(rail).webkitAppRegion === 'no-drag' && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-			}), `${label}: overflow keeps plan reachable`);
+				return r.left >= 0 && r.right <= innerWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+			}), `${label}: All tools stays reachable`);
 			await assertRevealClear(69, graph);
-			// The native cover has the same pinned close, below main chrome,
-			// so no floating-header/WCO offset is needed even at high zoom.
-			await click('[data-testid="plan-chip"]'); await visible(planClose); await assertPlanFit();
-			const corners = await page.$eval(planCanvas, canvas => {
-				const r = canvas.getBoundingClientRect();
-				return [r.left + 2, r.right - 2].flatMap(x => [r.top + 2, r.bottom - 2].map(y =>
-					({ x, y, hitsCanvas: document.elementFromPoint(x, y) === canvas })));
-			});
-			for (const { x, y, hitsCanvas } of corners) {
-				assert.equal(hitsCanvas, true, 'the canvas receives clicks right up to each corner');
-				await page.mouse.click(x, y);
-				assert.ok(await page.$(planFrame), 'edge clicks never dismiss the Plan');
+			if (planned) {
+				// A chat's cover reaches the window's corner, so its pinned close steps
+				// left of the native controls and the reveal button.
+				await openTools(); await click('[data-testid="session-tool-tile-plan"]'); await visible(planClose); await assertPlanFit(69, true);
+				const corners = await page.$eval(planCanvas, canvas => {
+					const r = canvas.getBoundingClientRect();
+					return [r.left + 2, r.right - 2].flatMap(x => [r.top + 2, r.bottom - 2].map(y =>
+						({ x, y, hitsCanvas: document.elementFromPoint(x, y) === canvas })));
+				});
+				for (const { x, y, hitsCanvas } of corners) {
+					assert.equal(hitsCanvas, true, 'the canvas receives clicks right up to each corner');
+					await page.mouse.click(x, y);
+					assert.ok(await page.$(planFrame), 'edge clicks never dismiss the Plan');
+				}
+				await page.keyboard.press('Escape'); await page.waitForSelector(planFrame, { hidden: true });
 			}
-			await page.keyboard.press('Escape'); await page.waitForSelector(planFrame, { hidden: true });
+			await openTools();
+			assert.ok(await page.$eval(toolsPanel, node => {
+				const b = node.getBoundingClientRect();
+				return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight;
+			}), `${label}: the tools panel fits the narrow window`);
 			if (label === 'Teaching') {
-				const ring = '[data-testid="coverage-ring"]', detail = '[data-testid="coverage-ring-popover"]';
-				await click(ring); await visible(detail);
-				assert.ok(await page.$eval(detail, node => {
-					const b = node.getBoundingClientRect();
-					return b.width === 256 && node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
-				}), 'the same 256px native coverage card paints outside the clipped header rail');
-				assert.ok(await page.$eval(ring, button => document.activeElement === button), 'coverage does not autofocus content');
-				await click(ring); await page.waitForSelector(detail, { hidden: true });
+				const mapped = '[data-testid="session-tools-mapped"]';
+				await click(mapped); await visible('[data-testid="session-tools-coverage"]');
+				await click(mapped); await page.waitForSelector('[data-testid="session-tools-coverage"]', { hidden: true });
 			}
-			const mixed = '[data-testid="plugin-top-bar-popover"]';
-			const popup = calculatorPopup;
-			assert.equal(await page.$(calculator), null, 'overflowed control has no hidden duplicate mount');
-			await click(moreActions); await visible(mixed);
-			await click(`${mixed} ${calculator}`); await visible(popup);
-			await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, `${popup} input`);
+			await click(calculator); await visible(calculatorPopup);
+			await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, `${calculatorPopup} input`);
 			await page.keyboard.type('12 * 8'); await page.keyboard.press('Enter');
-			assert.equal(await page.$eval(`${popup} output`, output => output.value), '96');
-			assert.ok(await page.$eval(popup, node => {
+			assert.equal(await page.$eval(`${calculatorPopup} output`, output => output.value), '96');
+			assert.ok(await page.$eval(calculatorPopup, node => {
 				const b = node.getBoundingClientRect();
 				return b.x >= 7 && b.right <= innerWidth - 7 && b.y >= 7 && b.bottom <= innerHeight - 7 &&
 					node.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2));
 			}), `${label}: calculator remains painted and within narrow viewport`);
-			await page.keyboard.press('Escape'); await page.waitForSelector(popup, { hidden: true });
-			assert.ok(await page.$(mixed), 'one Escape closes only the child popup');
-			await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, `${mixed} ${calculator}`);
-			await page.keyboard.press('Escape'); await page.waitForSelector(mixed, { hidden: true });
+			await page.keyboard.press('Escape'); await page.waitForSelector(calculatorPopup, { hidden: true });
+			assert.ok(await page.$(toolsPanel), 'one Escape closes only the child popup');
+			await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, calculator);
+			await page.keyboard.press('Escape'); await page.waitForSelector(toolsPanel, { hidden: true });
 			await assertRevealClear(69, graph);
 		}
 		if (chromeLess) await assertCoverCloseClear(coverClose, 69, true);
@@ -1075,14 +1048,11 @@ export function activate(ctx) {
 		assert.ok(await page.$eval('[data-right-panel-tab-strip]', n => n.clientWidth >= 104 && n.scrollWidth === n.clientWidth), 'full useful tab and More fit at this zoom');
 	}
 	console.log('Reveal, worst-case native+More panel header and rerounding margin pass every synthetic desktop zoom');
-	// At ordinary width, a visible reveal must not turn the blank strip into
-	// a no-drag area, even after previously overflowing at high zoom.
+	// At ordinary width the chat keeps its drag strip, and the capsule over it stays clickable.
 	await syntheticWco(138); await page.setViewport({ width: 1440, height: 900 }); await delay(500);
 	await click('[aria-label="Hide right panel"]'); await waitHidden();
-	await page.waitForFunction(() => {
-		const rail = document.querySelector('[data-top-bar-flow]');
-		return rail && rail.clientWidth > 0 && rail.scrollWidth === rail.clientWidth && !rail.hasAttribute('data-top-bar-overflow') && getComputedStyle(rail).webkitAppRegion === 'drag';
-	});
+	assert.deepEqual(await page.evaluate(() => ['[data-chat-column] > .lh-drag', '[data-testid="session-tools"]']
+		.map(selector => getComputedStyle(document.querySelector(selector)).webkitAppRegion)), ['drag', 'no-drag']);
 	// A separate view opens two opt-in factories, one old-style ephemeral
 	// tab and a local draft. Only the registered layout survives a reload.
 	await syntheticWco(0); await page.setViewport({ width: 1440, height: 900 });
@@ -1179,7 +1149,7 @@ export function activate(ctx) {
 			await goto('/chat/chat_panel_teach_plan'); await visible(`html.${mode}`);
 			await visible('[aria-label="Panel proof"]'); // client activation, not just SSR paint
 			await page.waitForSelector(panel, { hidden: true });
-			await click('[data-testid="plan-chip"]'); await visible(planClose);
+			await click('[data-testid="session-tool-plan"]'); await visible(planClose);
 			const screenshot = async (width, height, open) => {
 				await page.setViewport({ width, height }); await settleMotion();
 				assert.equal(!!await page.$(panel), open);

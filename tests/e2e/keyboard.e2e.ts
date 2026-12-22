@@ -106,7 +106,7 @@ describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }
 		});
 	});
 
-	it("chat page: Tab enters the composer, Mod+F opens Find, F2 opens rename, Mod+N starts a new session", async () => {
+	it("chat page: Tab enters the composer, Mod+F opens Find, F2 opens rename (from the composer too), Mod+N starts a new session", async () => {
 		await withEvidence(ctx, "keyboard: chat page", async (page) => {
 			await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: scaled(120_000) });
 			await page.waitForSelector('[data-testid="user-message"]', { timeout: UI_TIMEOUT });
@@ -126,6 +126,12 @@ describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }
 			await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Session title", { timeout: UI_TIMEOUT });
 			await page.keyboard.press("Escape");
 			await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") !== "Session title", { timeout: UI_TIMEOUT });
+
+			await page.click(COMPOSER);
+			await page.keyboard.press("F2");
+			await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Session title", { timeout: UI_TIMEOUT });
+			await page.keyboard.press("Escape");
+			await page.waitForFunction((s) => document.activeElement === document.querySelector(s), { timeout: UI_TIMEOUT }, COMPOSER);
 
 			await pressMod(page, "n");
 			await page.waitForFunction(() => location.pathname === "/chat/new", { timeout: UI_TIMEOUT });

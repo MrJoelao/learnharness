@@ -140,6 +140,8 @@ try {
 	const absent = selector => page.waitForSelector(selector, { hidden: true });
 	const click = async selector => { await visible(selector); await page.click(selector); };
 	const action = label => click(`button[aria-label="${label}"]`);
+	// Session top-bar actions are tiles of the All tools panel.
+	const tool = async placement => { await click('[data-testid="session-tools-all"]'); await click(`[data-session-tile="action:${id}/${placement}"] > button`); };
 	const gotoChat = () => page.goto(`${origin}/chat/${chat}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
 	const float = '[data-testid="plugin-floating-window"]';
 	const cover = '[data-plugin-session-surface-frame]';
@@ -147,7 +149,7 @@ try {
 	const nativeFloat = '[data-testid="side-thread-popover"]';
 	const plan = '[data-testid="plan-popup"]';
 	await gotoChat();
-	await visible('[data-testid="plan-chip"]');
+	await visible('[data-testid="session-tool-plan"]');
 	await page.evaluate(() => document.fonts.ready.then(() => {}));
 	assert.ok(await page.evaluate(() => [...document.fonts].some(font => font.status === "loaded" && /Source Sans 3/.test(font.family)) && [...document.fonts].some(font => font.status === "loaded" && /JetBrains Mono/.test(font.family))), "Actual app prose and UI fonts loaded");
 	assert.equal(await page.evaluate(() => typeof Element.prototype.moveBefore), forceFallback ? 'undefined' : 'function');
@@ -274,7 +276,7 @@ try {
 	assert.equal(afterClose.mount, beforeClose.mount); assert.equal(afterClose.close, 1); assert.equal(afterClose.cleanup, beforeClose.cleanup + 1);
 	await close('Other tab'); if (!forceFallback) await close('Second tab'); await absent(panel);
 
-	await action('Capture dock target'); await action('Open dockable cover'); await visible(cover);
+	await tool('capture'); await action('Open dockable cover'); await visible(cover);
 	const coverCounts = await counts('Cover proof');
 	await save('Cover proof');
 	const proof = await page.evaluateHandle(() => window.__savedWidget);
@@ -307,11 +309,11 @@ try {
 	assert.equal((await counts('Cover proof')).close, 0);
 	assert.equal((await counts('Cover proof')).cleanup, coverCounts.cleanup + 1);
 
-	await click('[data-testid="plan-chip"]'); await visible(plan);
+	await click('[data-testid="session-tool-plan"]'); await visible(plan);
 	const link = `${plan} a[href="#message-teaching"]`;
 	await visible(link); await click(link); await absent(plan);
 	assert.equal(new URL(page.url()).hash, "#message-teaching");
-	await click('[data-testid="plan-chip"]'); await visible(link);
+	await click('[data-testid="session-tool-plan"]'); await visible(link);
 	const viewport = `${plan} [data-plan-viewport]`;
 	const graph = `${viewport} > div:first-child`;
 	const transform = () => page.$eval(graph, element => element.style.transform);
@@ -334,10 +336,10 @@ try {
 	await page.waitForFunction((graph, panned) => document.querySelector(graph).style.transform === panned, {}, graph, panned);
 	assert.ok(await page.evaluate(selector => document.querySelector(selector) === window.__planLink && document.activeElement === window.__planLink, link));
 	await page.keyboard.press('Escape'); await absent(plan);
-	await click('[data-testid="plan-chip"]'); await visible(plan); await pin('Plan'); await visible(`${panel} ${plan}`);
+	await click('[data-testid="session-tool-plan"]'); await visible(plan); await pin('Plan'); await visible(`${panel} ${plan}`);
 	await click(link); await visible(`${panel} ${plan}`);
 	await close('Plan'); await absent(plan);
-	await click('[data-testid="plan-chip"]'); await pin('Plan'); await visible(`${panel} ${plan}`);
+	await click('[data-testid="session-tool-plan"]'); await pin('Plan'); await visible(`${panel} ${plan}`);
 	await action('Open dockable cover'); await pin('Cover proof'); await visible(`${panel} ${cover}`);
 	const beforeLeave = await counts('Cover proof');
 	await click('[data-testid="sidebar-brand-home"]');
@@ -346,7 +348,7 @@ try {
 	assert.match(await page.evaluate(() => window.__dockSmoke.stale ?? ''), /Surface target is no longer active/);
 	assert.equal((await counts('Cover proof')).cleanup, beforeLeave.cleanup + 1);
 	assert.equal((await counts('Cover proof')).close, beforeLeave.close);
-	await click(`button[data-session-id="${chat}"]`); await visible('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`); await absent(cover);
+	await click(`button[data-session-id="${chat}"]`); await visible('[data-testid="session-tool-plan"]'); await visible(`${panel} ${plan}`); await absent(cover);
 	assert.ok(await page.evaluate(() => !document.querySelector('[data-testid="plan-popup"]').contains(document.activeElement)));
 	await close('Plan'); await absent(plan); await absent(panel);
 
@@ -374,7 +376,7 @@ try {
 	assert.ok(near(savedFrame, await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON())), 'registered float returns at saved frame');
 	assert.equal(await page.$eval(rememberedInput, input => input.value), '');
 	assert.ok(await page.$eval(rememberedFloat, el => !el.contains(document.activeElement)), 'restored float does not take focus');
-	await action('Open remembered cover'); await visible(rememberedCover);
+	await tool('remembered-cover'); await visible(rememberedCover);
 	await pin('Remembered cover'); await visible(`${panel} ${rememberedCover}`);
 	await action('Hide right panel'); await absent(panel);
 	await gotoChat(); await visible(rememberedFloat); await absent(panel);
@@ -388,12 +390,12 @@ try {
 	await unpin('Remembered float'); await visible(rememberedFloat);
 	assert.ok(near(savedFrame, await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON())));
 	await click(`${rememberedFloat} [data-floating-window-close]`); await absent(rememberedFloat);
-	await gotoChat(); await visible('[data-testid="plan-chip"]'); await absent(rememberedFloat);
+	await gotoChat(); await visible('[data-testid="session-tool-plan"]'); await absent(rememberedFloat);
 
 	// Synthetic Electron UA/WCO: exercise the existing desktop-only fit
 	// policy. This is Chromium, not an actual Windows/Linux desktop shell.
 	await page.setUserAgent(`${await browser.userAgent()} Electron/fixture`);
-	await gotoChat(); await visible('[data-testid="plan-chip"]');
+	await gotoChat(); await visible('[data-testid="session-tool-plan"]');
 	await action('Open dockable window'); await visible(float);
 	await page.evaluate(() => { document.documentElement.style.setProperty('--lh-wco-right', '184px'); });
 	await page.setViewport({ width: 640, height: 750 });
@@ -413,7 +415,7 @@ try {
 	assert.equal((await counts('Window proof')).cleanup, beforeDisable.cleanup + 1);
 	assert.ok(await page.evaluate(() => window.__savedWidget.signal.aborted));
 	await page.setUserAgent(await browser.userAgent());
-	await gotoChat(); await visible('[data-testid="plan-chip"]');
+	await gotoChat(); await visible('[data-testid="session-tool-plan"]');
 	// The server-rendered trigger can paint before hydrated handlers are ready.
 	await page.waitForFunction(() => window.__lhPluginWindow?.manager.getSnapshot().loading === false);
 	const nativeEntry = '.lh-transcript-action-rail [data-testid="side-conversation-button"]';
