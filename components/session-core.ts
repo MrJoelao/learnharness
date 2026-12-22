@@ -68,6 +68,7 @@ export interface SessionRecordSnapshot {
 	pricing?: SessionPricing;
 	title?: string;
 	references?: SessionReference[];
+	isArchived?: boolean;
 }
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 

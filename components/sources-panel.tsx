@@ -85,8 +85,8 @@ export function SourcesChip({
 	label = "Sources",
 }: SourcesChipProps) {
 	const [saved, setSaved] = useState<SessionReference[]>();
-	const editable = sync.status === "ready";
-	const references = saved ?? (editable ? sync.references : initialReferences);
+	const editable = !disabled && sync.status === "ready";
+	const references = saved ?? (sync.status === "ready" ? sync.references : initialReferences);
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState("");
 	const [urlDraft, setUrlDraft] = useState("");
@@ -95,17 +95,27 @@ export function SourcesChip({
 
 	const totalCount = sourceDocuments.length + references.length;
 
+	// Each save rewrites the whole list: they run one at a time, each edit on
+	// the last list the server acknowledged, so a failed one drops only itself.
+	const listRef = useRef(references);
+	if (!saved) listRef.current = references;
+	const queue = useRef(Promise.resolve());
 	const save = useCallback(
-		async (next: SessionReference[]) => {
-			try {
-				setSaved(await putReferences(chatId, next));
-				setError("");
-			} catch (err) {
-				setError(err instanceof Error ? err.message : "Could not save references");
-			}
+		(edit: (list: SessionReference[]) => SessionReference[]) => {
+			setError("");
+			queue.current = queue.current.then(async () => {
+				try {
+					listRef.current = await putReferences(chatId, edit(listRef.current));
+					setSaved(listRef.current);
+				} catch (err) {
+					setError(err instanceof Error ? err.message : "Could not save references");
+				}
+			});
 		},
 		[chatId],
 	);
+	const add = (fresh: SessionReference[]) =>
+		save((list) => [...list, ...fresh.filter((f) => !list.some((r) => r.kind === f.kind && r.value === f.value))]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -143,7 +153,7 @@ export function SourcesChip({
 			setError("That file is already on the shelf.");
 			return;
 		}
-		void save([...references, ...fresh]);
+		add(fresh);
 	};
 
 	const addUrl = () => {
@@ -154,11 +164,11 @@ export function SourcesChip({
 			return;
 		}
 		setUrlDraft("");
-		void save([...references, { id: randomHex(16), kind: "url", value, addedAt: new Date().toISOString() }]);
+		add([{ id: randomHex(16), kind: "url", value, addedAt: new Date().toISOString() }]);
 	};
 
 	const remove = (id: string) => {
-		void save(references.filter((r) => r.id !== id));
+		save((list) => list.filter((r) => r.id !== id));
 	};
 
 	return (

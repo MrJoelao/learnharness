@@ -47,8 +47,9 @@ export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | unde
 /** Keep the last known completeness during connection invalidation, but
  * follow ordinary slot repairs as soon as their shared snapshot arrives. */
 export function useModelSetup(initialConfigured: boolean) {
-	const { catalog, failed } = useModelCatalog();
-	const whenCatalogRead = useSettled(catalog !== undefined || failed);
+	const { catalog, failed, refreshing } = useModelCatalog();
+	// A cached catalog being refreshed is not settled: a start would take its old values.
+	const whenCatalogRead = useSettled((catalog !== undefined || failed) && !refreshing);
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);

@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-/** A promise for the first time `done` is committed as true. It resolves from
- *  an effect, so the render that made it true is already on screen. */
+/** A promise for the next commit in which `done` is true, this one included.
+ *  It resolves from an effect, so the render that made it true is on screen. */
 export function useSettled(done: boolean): () => Promise<void> {
-	const [deferred] = useState(() => {
-		let resolve!: () => void;
-		const promise = new Promise<void>((r) => { resolve = r; });
-		return { promise, resolve };
-	});
-	useEffect(() => { if (done) deferred.resolve(); }, [done, deferred]);
-	return useCallback(() => deferred.promise, [deferred]);
+	const [waiting] = useState<(() => void)[]>(() => []);
+	const [, setAsked] = useState(0);
+	useEffect(() => { if (done) for (const resolve of waiting.splice(0)) resolve(); });
+	return useCallback(() => new Promise<void>((resolve) => {
+		waiting.push(resolve);
+		setAsked((asked) => asked + 1); // Commit again, with any update still pending.
+	}), [waiting]);
 }

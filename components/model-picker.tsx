@@ -81,6 +81,12 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
+	/** Where Escape returns the focus from the model menu. */
+	const openerRef = useRef<HTMLElement | null>(null);
+	const rememberOpener = useCallback(() => {
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && !active.closest("[data-lh-menu]")) openerRef.current = active;
+	}, []);
 
 	// The record read — BOTH mount and the cross-surface signal land
 	// here (fix wave: another surface's models write re-reads into the
@@ -274,13 +280,14 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	useEffect(() => {
 		const onOpenPicker = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
+			rememberOpener();
 			setOpen("model");
 			setError(null);
 			refresh(); // mid-session key changes widen the menu (cache fix)
 		};
 		window.addEventListener("lh:kbd-open-model-picker", onOpenPicker);
 		return () => window.removeEventListener("lh:kbd-open-model-picker", onOpenPicker);
-	}, [refresh, interactions]);
+	}, [refresh, interactions, rememberOpener]);
 
 	useEffect(() => {
 		const onCycleThinking = () => {
@@ -315,6 +322,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
 	const openMenu = (kind: "model" | "thinking") => {
+		if (kind === "model") rememberOpener();
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
@@ -354,7 +362,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 			{open === "model" && (
 				<MenuShell
 					anchorRef={containerRef}
-					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
+					testid="model-menu" onClose={(reason) => { setOpen(null); if (reason === "escape") openerRef.current?.focus(); return "closed"; }}
 					preferredSide="up"
 					fitViewport
 					menuClass="flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col rounded-xl border lh-surface-raised p-2 text-xs"

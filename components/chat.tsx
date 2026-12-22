@@ -266,7 +266,7 @@ export function Chat({
 	sourceDocuments?: readonly SourceDocumentRef[];
 }) {
 	const router = useSafeRouter();
-	const { isArchived, restoring, restoreArchivedChat } = useArchivedChat(chatId, initialIsArchived, router);
+	const { isArchived, restoring, restoreArchivedChat, beginArchivedRead } = useArchivedChat(chatId, initialIsArchived, router);
 	// THE SESSION HOOK (Wave D, owner-approved 2026-09-26): the app-owned
 	// replacement for useChat + the AI-SDK transport. The record is native
 	// history; the VIEW (grouped, golden-master) is derived client-side
@@ -384,7 +384,7 @@ export function Chat({
 	// lesson, unless a turn already runs server-side.
 	const { mountRead, retryMountRead } = useMountRead({
 		chatId, setCompacting, seed: initialMessages, initiallyInFlight: initiallyInFlight ?? false, attached: localStream || turnInFlight,
-		readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead,
+		readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead,
 	});
 
 	// The practice dock's send (ONE lane, owner 2026-10-05): POSTs the
@@ -489,6 +489,8 @@ export function Chat({
 	 *  opens recovery with no replay. */
 	const draftRef = useRef<string | null>(null);
 	const openingDraftRef = useRef<string | null>(null);
+	/** The composer got the opening text once: it is never put there again. */
+	const openingPlacedRef = useRef(false);
 	// Stay above the morphing dock, and adopt a handed-off draft only after
 	// mounting. Neither the server render nor hydration reads browser state.
 	// A dormant topic chat takes no images (D4).
@@ -531,12 +533,17 @@ export function Chat({
 			if (!saved) setOpeningError(OPENING_PROMPT_FAILURE);
 			return saved;
 		}, options.captureImages);
-		if (options.captureNative) return;
+		if (options.captureNative) {
+			openingPlacedRef.current = true; // The composer's own text is what is sent.
+			return;
+		}
 		// An automatic send that was not accepted must leave its text to resend,
 		// also beside what the learner typed while the record was read.
 		void delivery.finally(() => afterPathInputComposition(composerInputRef.current, () => {
 			const opening = openingDraftRef.current;
-			if (opening !== null && submissionMounted.current && !textRef.current.includes(opening)) applyText(restoreSubmittedText(opening, textRef.current));
+			if (opening === null || openingPlacedRef.current || !submissionMounted.current) return;
+			openingPlacedRef.current = true;
+			applyText(restoreSubmittedText(opening, textRef.current));
 		}));
 	};
 
@@ -566,10 +573,11 @@ export function Chat({
 				}
 				openingDraftRef.current = prompt;
 				// Explicit resend only once attempted, or while a turn runs or the record is unknown.
-				const sends = !!record && !missingImages && !entry?.attempted && !record.turnInFlight && !busyRef.current;
+				const sends = !!record && !missingImages && !entry?.attempted && !record.turnInFlight && !record.isArchived && !busyRef.current;
 				// Keep what the learner typed while the record was being read.
+				openingPlacedRef.current = composerEditRevision.current === 0 || !sends;
 				if (composerEditRevision.current === 0) applyText(prompt);
-				else if (!sends) applyText(restoreSubmittedText(prompt, textRef.current));
+				else if (!sends && textRef.current.trim() !== prompt.trim()) applyText(restoreSubmittedText(prompt, textRef.current));
 				if (imageDraft) setComposerImageDraft(imageDraft);
 				if (missingImages) {
 					setOpeningError(OPENING_IMAGES_LOST);
@@ -592,9 +600,15 @@ export function Chat({
 		// A later canonical read may confirm a lost acknowledgment. Clear
 		// only the unchanged recovered draft, never the learner's newer work.
 		const opening = openingDraftRef.current;
-		if (opening !== null && textRef.current === opening) {
+		const placed = openingPlacedRef.current;
+		const withoutOpening = (text: string) => {
+			if (text === opening) return "";
+			if (placed && text.startsWith(`${opening}\n\n`)) return text.slice(`${opening}\n\n`.length);
+		};
+		if (opening !== null && withoutOpening(textRef.current) !== undefined) {
 			afterPathInputComposition(composerInputRef.current, () => {
-				if (submissionMounted.current && textRef.current === opening) applyText("");
+				const rest = withoutOpening(textRef.current);
+				if (submissionMounted.current && rest !== undefined) applyText(rest);
 			});
 		}
 		if (draftRef.current === opening) draftRef.current = null;

@@ -20,9 +20,9 @@ const owed: LhMessage[] = [
 	{ ...newAnswerResult("call_1", "ask", { answer: "Yes" }), id: "r1" },
 ];
 
-type Reply = { messages: LhMessage[]; title?: string; references?: SessionReference[]; turnInFlight?: boolean; compacting?: boolean } | "fail";
+type Reply = { messages: LhMessage[]; title?: string; references?: SessionReference[]; turnInFlight?: boolean; compacting?: boolean; isArchived?: boolean } | "fail";
 
-async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash?: string, { keyPresent = true, post }: { keyPresent?: boolean; post?: () => Response } = {}) {
+async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash?: string, { keyPresent = true, post, intercept }: { keyPresent?: boolean; post?: () => Response | Promise<Response>; intercept?: () => Promise<void> } = {}) {
 	const store = new Map<string, string>();
 	const globals: Record<string, unknown> = {
 		React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -35,7 +35,7 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 	let streams = 0;
 	const events = new Map<string, (data: string) => void>();
 	const reads: Array<(response: Response) => void> = [];
-	const mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Old title" initialMessages={[]} initialConfigured {...props} />, {
+	const mounted = await mountPluginChrome({ activate(ctx) { if (intercept) ctx.registerSubmissionInterceptor({ id: "slow", intercept }); } }, <Chat chatId="one" title="Old title" initialMessages={[]} initialConfigured {...props} />, {
 		pathname: "/chat/one",
 		connect: () => ({ close() {}, onOpen() {}, onEvent: (name, callback) => { events.set(name, callback); } }),
 		prepareDom(dom) {
@@ -55,6 +55,7 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 				return Response.json({ references });
 			}
 			if (url === "/api/chats/one" && init?.method === "PUT") return Response.json({ title: "Mine" });
+			if (url === "/api/chats/organization") return Response.json({});
 			if (url === "/api/chats/one/stream") { streams++; return new Response(new ReadableStream<Uint8Array>({ start() {} })); }
 			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
@@ -276,5 +277,102 @@ test("sends work again when the read fails", async () => {
 		await chat.answer("fail");
 		await chat.submit();
 		assert.deepEqual(chat.posts, [{ type: "text", text: "Opening question\n\nTyped meanwhile" }]);
+	} finally { await chat.close(); }
+});
+
+test("a chat archived since its page data is read-only and sends nothing on its own", async () => {
+	for (const [props, stash] of [[{}, "Opening question"], [{ initialMessages: owed }, undefined]] as const) {
+		const chat = await openChat(props, stash);
+		try {
+			await chat.click("sources-chip");
+			await chat.answer({ messages: "initialMessages" in props ? owed : [], references: [saved("x")], isArchived: true });
+			assert.ok(chat.find("archived-chat-banner"));
+			assert.ok(chat.find("sources-chip")?.hasAttribute("disabled"));
+			assert.ok(chat.find("references-add-file")?.hasAttribute("disabled"), "an already open panel");
+			assert.ok(chat.find("references-remove-ref_x")?.hasAttribute("disabled"));
+			await chat.emit("record-changed", { chatId: "one" });
+			await chat.answer({ messages: owed, isArchived: true });
+			await chat.type("Go on");
+			await chat.submit();
+			assert.deepEqual(chat.posts, [], "neither an automatic nor a typed send");
+		} finally { await chat.close(); }
+	}
+});
+
+test("a chat restored since its page data is editable again and continues", async () => {
+	const chat = await openChat({ initialMessages: owed, isArchived: true });
+	try {
+		await chat.answer({ messages: owed, isArchived: false });
+		assert.equal(chat.find("archived-chat-banner"), null);
+		assert.deepEqual(chat.posts, [{ type: "continue" }]);
+	} finally { await chat.close(); }
+});
+
+test("a restore made during the read wins over the archived flag it returns", async () => {
+	const chat = await openChat({ isArchived: true });
+	try {
+		await chat.click("restore-chat-banner-button");
+		await chat.answer({ messages: [], isArchived: true });
+		assert.equal(chat.find("archived-chat-banner"), null);
+	} finally { await chat.close(); }
+});
+
+test("an archive made during the read wins over the flag it returns", async () => {
+	const chat = await openChat({}, "Opening question");
+	try {
+		await chat.emit("chat-organization-changed", {});
+		await chat.answer({ messages: [], isArchived: false });
+		assert.deepEqual(chat.posts, []);
+		await chat.answer({ messages: [], isArchived: true });
+		assert.ok(chat.find("archived-chat-banner"));
+		assert.deepEqual(chat.posts, []);
+	} finally { await chat.close(); }
+});
+
+const refusal = () => new Response("Refused", { status: 400 });
+
+test("an opening message that only appears inside the typed text is still restored", async () => {
+	const chat = await openChat({}, "Algebra", { post: refusal });
+	try {
+		await chat.type("I know some Algebra basics");
+		await chat.answer({ messages: [] });
+		await chat.answer({ messages: [] });
+		assert.equal(chat.composer(), "Algebra\n\nI know some Algebra basics");
+	} finally { await chat.close(); }
+});
+
+test("an opening message edited while its send is prepared is not restored beside the edit", async () => {
+	let prepared!: () => void;
+	const chat = await openChat({}, "Opening question", { post: refusal, intercept: () => new Promise<void>(resolve => { prepared = resolve; }) });
+	try {
+		await chat.answer({ messages: [] });
+		assert.deepEqual(chat.posts, [], "the send is still being prepared");
+		await chat.type("Opening, edited question");
+		await act(async () => { prepared(); await new Promise(resolve => setTimeout(resolve, 5)); });
+		await chat.answer({ messages: [] });
+		assert.equal(chat.posts.length, 1);
+		assert.equal(chat.composer(), "Opening, edited question");
+	} finally { await chat.close(); }
+});
+
+test("a retyped opening message is not doubled when the read fails", async () => {
+	const chat = await openChat({}, "Opening question");
+	try {
+		await chat.type("Opening question");
+		await chat.answer("fail");
+		assert.equal(chat.composer(), "Opening question");
+	} finally { await chat.close(); }
+});
+
+test("a restored opening message leaves the draft once the conversation confirms it", async () => {
+	const chat = await openChat({}, "Opening question", { post: () => new Response("Lost", { status: 500 }) });
+	try {
+		await chat.type("Typed meanwhile");
+		await chat.answer({ messages: [] });
+		await chat.answer({ messages: [] });
+		assert.equal(chat.composer(), "Opening question\n\nTyped meanwhile");
+		await chat.emit("record-changed", { chatId: "one" });
+		await chat.answer({ messages: [user("u1", "Opening question"), assistant("a1", "First lesson")] });
+		assert.equal(chat.composer(), "Typed meanwhile");
 	} finally { await chat.close(); }
 });

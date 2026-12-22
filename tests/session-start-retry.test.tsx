@@ -27,7 +27,7 @@ function server(opts: { hold?: Read[]; fail?: Read[] } = {}) {
 		const wait = new Promise<void>((resolve) => { open = resolve; });
 		gates.set(read, { wait, open });
 	}
-	const state = { strong: "m", hangModels: false };
+	const state = { strong: "m", hangModels: false, keyPresent: true };
 	const read = async (name: Read, body: () => unknown) => {
 		await gates.get(name)?.wait;
 		return opts.fail?.includes(name) ? new Response("unavailable", { status: 500 }) : Response.json(body());
@@ -41,20 +41,26 @@ function server(opts: { hold?: Read[]; fail?: Read[] } = {}) {
 			if (state.hangModels) return new Promise<Response>(() => {});
 			return read("models", () => {
 				const pin = { model: { provider: "p", id: state.strong } };
-				return { models: [{ provider: "p", id: "m" }, { provider: "p", id: "n" }], defaults: null, rolePins: {}, slots: { strong: pin, cheap: pin, vision: pin }, providers: [{ keyPresent: true }] };
+				return { models: ["m", "n"].map((id) => ({ provider: "p", id, name: id, supportedLevels: ["off"] })), defaults: null, rolePins: {}, slots: { strong: pin, cheap: pin, vision: pin }, providers: [{ keyPresent: state.keyPresent }] };
 			});
 		}
 		if (url === "/api/chats" && method === "POST") {
 			creations.push(JSON.parse(String(init!.body)));
 			return Response.json({ id: `c_${creations.length}` });
 		}
+		if (url === "/api/keys") return Response.json({ providers: [], keys: [] });
 		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} });
 		if (url === "/api/graph/sources") return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
 		if (url === "/api/chats") return Response.json({ chats: [] });
 		if (url === "/api/graph/costs") return new Response("unavailable", { status: 503 });
 		return Response.json({});
 	}) as typeof fetch;
-	return { f, creations, state, open: (...reads: Read[]) => act(async () => { for (const r of reads) gates.get(r)!.open(); await tick(); }) };
+	const hold = (name: Read) => {
+		let open!: () => void;
+		const wait = new Promise<void>((resolve) => { open = resolve; });
+		gates.set(name, { wait, open });
+	};
+	return { f, creations, state, hold, open: (...reads: Read[]) => act(async () => { for (const r of reads) gates.get(r)!.open(); await tick(); }) };
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -176,6 +182,70 @@ for (const surface of ["home", "new teach"] as const) {
 			await act(async () => { notifySettingsSaved("models"); await tick(); });
 			await submit();
 			assert.equal(s.creations.length, 1);
+		});
+	});
+}
+
+for (const surface of ["home", "new teach"] as const) {
+	for (const fails of [false, true]) {
+		it(`${surface}: a start waits for the refresh of a cached catalog${fails ? ", and keeps the cached one when it fails" : ""}`, async () => {
+			const opts: { fail: Read[] } = { fail: [] };
+			const s = server(opts);
+			await withSurface(surface, s, async (storage) => {
+				storage.refuse = true;
+				await typeTopic("orbits");
+				s.hold("models");
+				s.state.strong = "n";
+				await act(async () => { notifySettingsSaved("models"); await tick(); });
+				await submit();
+				assert.equal(s.creations.length, 0, "the cached Strong model is not used yet");
+				if (fails) opts.fail.push("models");
+				await s.open("models");
+				assert.equal(s.creations.length, 1);
+				storage.refuse = false;
+				await submit();
+				assert.equal(s.creations.length, 1, "exactly one session");
+			});
+		});
+	}
+}
+
+for (const surface of ["home", "new teach"] as const) {
+	it(`${surface}: closing the setup dialog a waiting start opened returns the focus to the composer`, async () => {
+		const s = server({ hold: ["models"] });
+		s.state.keyPresent = false;
+		await withSurface(surface, s, async () => {
+			const field = q("[data-file-path-input]")!;
+			await typeTopic("orbits");
+			await act(async () => { field.focus(); });
+			await submit();
+			// The test DOM leaves the focus on an element that turns inert.
+			(document as unknown as { body: HTMLElement }).body.focus();
+			await s.open("models");
+			assert.ok(tid("setup-dialog"), "the setup dialog opened");
+			await click(tid("setup-close"));
+			await settle();
+			assert.equal(q('[data-testid="setup-dialog"]'), null);
+			assert.equal(document.activeElement, field);
+		});
+	});
+}
+
+for (const surface of ["home", "new teach"] as const) {
+	it(`${surface}: Escape on the model picker a waiting start opened returns the focus to the composer`, async () => {
+		const s = server({ hold: ["models"] });
+		s.state.strong = "gone";
+		await withSurface(surface, s, async () => {
+			const field = q("[data-file-path-input]")!;
+			await typeTopic("orbits");
+			await act(async () => { field.focus(); });
+			await submit();
+			(document as unknown as { body: HTMLElement }).body.focus();
+			await s.open("models");
+			assert.ok(tid("model-menu"), "the picker opened");
+			await act(async () => { document.activeElement!.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })); await tick(); });
+			assert.equal(q('[data-testid="model-menu"]'), null);
+			assert.equal(document.activeElement, field);
 		});
 	});
 }

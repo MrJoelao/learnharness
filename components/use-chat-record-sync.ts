@@ -17,7 +17,7 @@ export type MountRead =
  * title, sources or a running turn. Every automatic send waits for this read,
  * and a failed read sends nothing.
  */
-export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, setCompacting }: {
+export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead, setCompacting }: {
 	chatId: string;
 	seed: readonly LhMessage[];
 	/** The session hook is already replaying a running turn onto the seed. */
@@ -28,6 +28,7 @@ export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRe
 	continueIfOwed: Session["continueIfOwed"];
 	attachToRunningTurn: () => void;
 	beginTitleRead: () => (title: string) => void;
+	beginArchivedRead: () => (archived: boolean) => boolean;
 	setCompacting: (running: boolean) => void;
 }) {
 	const [mountRead, setMountRead] = useState<MountRead>({ status: "reading" });
@@ -39,20 +40,27 @@ export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRe
 	useServerEvent("compaction-changed", (p) => {
 		if (p.chatId === chatId) compactionAnnounced.current = true;
 	});
+	// An archive or restore announced while the record is read may not be in it.
+	const organizationChanges = useRef(0);
+	useServerEvent("chat-organization-changed", () => { organizationChanges.current++; });
 	const read = useCallback(async () => {
 		current.current?.abort();
 		const request = new AbortController();
 		current.current = request;
 		setMountRead({ status: "reading" });
 		const adoptTitle = beginTitleRead();
+		const adoptArchived = beginArchivedRead();
 		compactionAnnounced.current = false;
 		try {
 			let record: SessionRecordSnapshot | undefined;
 			// No record means a local action overtook this read: read again.
 			while (!record) {
+				const changes = organizationChanges.current;
 				record = await readRecord({ adoption: "idle", signal: request.signal });
 				if (request.signal.aborted) return;
+				if (changes !== organizationChanges.current) record = undefined;
 			}
+			const isArchived = adoptArchived(record.isArchived === true);
 			if (record.title !== undefined) adoptTitle(record.title);
 			// The event that ended a compaction may have fired while the chat was away.
 			if (record.compacting !== undefined && !compactionAnnounced.current) setCompacting(record.compacting);
@@ -62,12 +70,12 @@ export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRe
 				const { seed, initiallyInFlight, attached } = latest.current;
 				const known = new Set(seed.map((message) => message.id));
 				if (!attached || (initiallyInFlight && record.messages.some((message) => !known.has(message.id)))) attachToRunningTurn();
-			} else continueIfOwed(record.messages);
-			setMountRead({ status: "ready", record });
+			} else if (!isArchived) continueIfOwed(record.messages);
+			setMountRead({ status: "ready", record: { ...record, isArchived } });
 		} catch {
 			if (!request.signal.aborted) setMountRead({ status: "failed" });
 		}
-	}, [readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, setCompacting]);
+	}, [readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead, setCompacting]);
 	useEffect(() => {
 		void read();
 		return () => current.current?.abort();
@@ -124,7 +132,7 @@ export function useRecordSync({
 		// lastAssistantMessageIsCompleteWithToolCalls check.
 		// Current model truth also guards retained/live failures: canonical
 		// sync must never automatically replace a reply that failed to save.
-		continueIfOwed(record.messages);
+		if (!record.isArchived) continueIfOwed(record.messages);
 	}, [readRecord, continueIfOwed]);
 
 	// The settled terminal's other half (stream-reattach wave): the
