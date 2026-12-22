@@ -7,6 +7,8 @@ interface TranscriptViewSource {
 	readonly message: LhMessage;
 	readonly messageIndex: number;
 	readonly contentIndex?: number;
+	/** Tells a second view of one content block apart from the block's own. */
+	readonly variant?: "lesson";
 }
 const sources = new WeakMap<LhViewMessage | LhViewPart, TranscriptViewSource>();
 const provisional = new WeakMap<LhMessage, number>();
@@ -31,7 +33,7 @@ export function transcriptViewSource(view: LhViewMessage | LhViewPart) {
 	return sources.get(view);
 }
 
-export function withTranscriptViewSource<T extends LhViewMessage | LhViewPart>(view: T, message: LhMessage, messageIndex: number, contentIndex?: number): T {
-	sources.set(view, { message, messageIndex, contentIndex });
+export function withTranscriptViewSource<T extends LhViewMessage | LhViewPart>(view: T, message: LhMessage, messageIndex: number, contentIndex?: number, variant?: "lesson"): T {
+	sources.set(view, { message, messageIndex, contentIndex, variant });
 	return view;
 }

@@ -549,28 +549,8 @@ test("text capture reads the real host safety-link label but not link controls o
 	assert.equal(readTranscriptEntryText(document.querySelector<HTMLElement>(".row")!), "Visible tutor prose and a public link.");
 });
 
-test("production Chat admits real transcript rows and isolates a scoped refresh from its content and neighbors", async () => {
-	const messages: LhMessage[] = [
-		{ id: "learner", role: "user", timestamp: 1, content: "My synthetic question." },
-		assistant("lesson", [text("Visible **tutor** prose."), { type: "thinking", thinking: "PRIVATE_REASONING" }, call("read", { path: "test.txt" }), call("read", { path: "test2.txt" }), text("  ")]),
-		{ id: "context", role: "custom", customType: "compaction", display: true, content: "PRIVATE_SUMMARY", timestamp: 6, details: { firstKeptMessageId: "lesson", tokensBefore: 3000, at: "fixture" } },
-		{ id: "before-pending", role: "user", timestamp: 7, content: "A separate segment." },
-		{ ...assistant("pending", [{ type: "thinking", thinking: "A short step." }, { type: "toolCall", id: "question", name: "quiz", arguments: { type: "predict", question: "Choose a result", options: [{ label: "One", value: "one" }, { label: "Two", value: "two" }], correctAnswer: "one", explanation: "PRIVATE_DOCK" } }]), stopReason: "toolUse" },
-		...["next", "after-next"].map((id): LhMessage => ({ id, role: "custom", customType: "practice-next", content: "", display: true, timestamp: 7, details: {} })),
-	];
-	let renders = 0;
-	const TrackedChat = new Proxy(Chat, { apply(target, self, args) { renders++; return Reflect.apply(target, self, args); } });
-	const tree = <TrackedChat chatId="one" title="Synthetic transcript" initialMessages={messages} />;
-	const seen: PluginTranscriptEntryActionContext[] = [], inspected: PluginTranscriptEntry[] = [], other: string[] = [];
-	const observed: string[] = [];
-	let changed: string | undefined, handle!: PluginTranscriptEntryActionRegistration;
-	const f = await mountPluginChrome({ activate(ctx) {
-		handle = ctx.registerTranscriptEntryAction({ id: "inspect", button(entry) {
-			inspected.push(entry);
-			return { label: entry.id === changed ? "Updated" : `Inspect ${entry.kind}` };
-		}, run(context) { seen.push(context); } });
-		ctx.registerTranscriptEntryAction({ id: "silent", button(entry) { other.push(entry.id); return null; }, run() {} });
-	} }, tree, {
+function chatFixture(messages: LhMessage[], observed: string[] = []): NonNullable<Parameters<typeof mountPluginChrome>[2]> {
+	return {
 		strictMode: true, pathname: "/chat/one", prepareDom(dom) {
 			const restore: (() => void)[] = [];
 			function set(object: object, key: string, descriptor: PropertyDescriptor) {
@@ -609,6 +589,32 @@ test("production Chat admits real transcript rows and isolates a scoped refresh 
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
 			assert.fail(`Unexpected fixture request: ${url}`);
 		},
+	};
+}
+
+test("production Chat admits real transcript rows and isolates a scoped refresh from its content and neighbors", async () => {
+	const messages: LhMessage[] = [
+		{ id: "learner", role: "user", timestamp: 1, content: "My synthetic question." },
+		assistant("lesson", [text("Visible **tutor** prose."), { type: "thinking", thinking: "PRIVATE_REASONING" }, call("read", { path: "test.txt" }), call("read", { path: "test2.txt" }), text("  ")]),
+		{ id: "context", role: "custom", customType: "compaction", display: true, content: "PRIVATE_SUMMARY", timestamp: 6, details: { firstKeptMessageId: "lesson", tokensBefore: 3000, at: "fixture" } },
+		{ id: "before-pending", role: "user", timestamp: 7, content: "A separate segment." },
+		{ ...assistant("pending", [{ type: "thinking", thinking: "A short step." }, { type: "toolCall", id: "question", name: "quiz", arguments: { type: "predict", question: "Choose a result", options: [{ label: "One", value: "one" }, { label: "Two", value: "two" }], correctAnswer: "one", explanation: "PRIVATE_DOCK" } }]), stopReason: "toolUse" },
+		...["next", "after-next"].map((id): LhMessage => ({ id, role: "custom", customType: "practice-next", content: "", display: true, timestamp: 7, details: {} })),
+	];
+	let renders = 0;
+	const TrackedChat = new Proxy(Chat, { apply(target, self, args) { renders++; return Reflect.apply(target, self, args); } });
+	const tree = <TrackedChat chatId="one" title="Synthetic transcript" initialMessages={messages} />;
+	const seen: PluginTranscriptEntryActionContext[] = [], inspected: PluginTranscriptEntry[] = [], other: string[] = [];
+	const observed: string[] = [];
+	let changed: string | undefined, handle!: PluginTranscriptEntryActionRegistration;
+	const f = await mountPluginChrome({ activate(ctx) {
+		handle = ctx.registerTranscriptEntryAction({ id: "inspect", button(entry) {
+			inspected.push(entry);
+			return { label: entry.id === changed ? "Updated" : `Inspect ${entry.kind}` };
+		}, run(context) { seen.push(context); } });
+		ctx.registerTranscriptEntryAction({ id: "silent", button(entry) { other.push(entry.id); return null; }, run() {} });
+	} }, tree, {
+		...chatFixture(messages, observed),
 	});
 	try {
 		const column = f.document.querySelector<HTMLElement>("[data-session-find-root]")!;
@@ -667,5 +673,49 @@ test("production Chat admits real transcript rows and isolates a scoped refresh 
 		assert.equal(tutor.parentElement, row);
 		assert.ok(tutor.isConnected);
 		assert.equal(column.querySelectorAll(".lh-transcript-action-rail").length, 2, "only the native side rails are still mounted");
+	} finally { await f.close(); }
+});
+
+test("lesson prose and its question carry separate, stable actions, live and after reload", async () => {
+	const lesson = "Kruskal sorts the edges by cost.";
+	const question = "Which edge is taken first?";
+	const posed: LhMessage = { ...assistant("taught", [{ ...call("quiz", { type: "check", lesson, question,
+		options: [{ label: "Cheapest", value: "a" }, { label: "Dearest", value: "b" }], correctAnswer: "a", explanation: "Cheapest first." }), id: "asked" }]), stopReason: "toolUse" };
+	const ids = (messages: readonly LhMessage[], view = projectView(messages)) => {
+		const identity = transcriptEntryIdentity(messages);
+		const parts = view.flatMap(message => message.parts).filter(part => part.type === "text" || part.type === "tool-quiz");
+		return { actions: parts.map(part => identity.entry(part, "part")), keys: parts.map(part => identity.part(part)) };
+	};
+
+	const model = new SessionModel({ chatId: "one", initialMessages: [], onChange() {} });
+	const liveIds = () => ids(model.getState().canonicalMessages, model.getState().messages);
+	model.applyWireEvent({ type: "message_start", message: posed });
+	const live = liveIds();
+	model.applyWireEvent({ type: "message_end", message: posed });
+	assert.deepEqual(liveIds(), live);
+	assert.equal(live.actions.length, 2);
+	assert.ok(live.actions.every(Boolean));
+	assert.equal(new Set(live.actions).size, 2);
+	assert.equal(new Set(live.keys).size, 2);
+
+	const record: LhMessage[] = [posed, { id: "answered", role: "toolResult", toolName: "quiz", toolCallId: "asked", content: [], isError: false, timestamp: 3,
+		details: { kind: "quiz", questionText: question, dontKnow: false, answers: [{ index: 1, label: "Cheapest" }], correct: true } }];
+	const reloaded = ids(structuredClone(record));
+	assert.deepEqual(ids(structuredClone(record)), reloaded);
+	assert.equal(new Set(reloaded.actions).size, 2);
+	assert.equal(new Set(reloaded.keys).size, 2);
+	assert.equal(reloaded.actions[1], JSON.stringify(["entry", "taught", 0, "part"]), "the question keeps the ID saved plugin data refers to");
+
+	const seen: PluginTranscriptEntryActionContext[] = [];
+	const f = await mountPluginChrome({ activate(ctx) {
+		ctx.registerTranscriptEntryAction({ id: "inspect", button: entry => ({ label: `Inspect ${entry.kind}` }), run(context) { seen.push(context); } });
+	} }, <Chat chatId="one" title="Synthetic lesson" initialMessages={record} />, { ...chatFixture(record), strictMode: true, pathname: "/chat/one" });
+	try {
+		const column = f.document.querySelector<HTMLElement>("[data-session-find-root]")!;
+		for (const kind of ["message", "question"]) await f.click(column.querySelector<HTMLButtonElement>(`[aria-label="Inspect ${kind}"]`)!);
+		assert.deepEqual(seen.map(context => [context.entry.kind, context.entry.id]), [["message", reloaded.actions[0]], ["question", reloaded.actions[1]]]);
+		assert.equal(seen[0]!.text, lesson);
+		assert.equal("text" in seen[1]!, false, "only message entries carry display text");
+		assert.ok(column.textContent!.includes(question));
 	} finally { await f.close(); }
 });

@@ -14,6 +14,7 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Cycle thinking level | Shift+Tab |
 | Toggle sessions sidebar | Mod+B |
 | Toggle right panel | Mod+Shift+B |
+| Side question (side thread) | Mod+J |
 | Close right panel tab | Mod+W (while focused in a right-panel tab) |
 | Search sessions | Mod+Shift+F |
 | Graph view | Mod+G |
@@ -33,6 +34,20 @@ Reset, and Reset all controls. Overrides are stored on this device in
 localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
+
+## Side question shortcut
+
+**Mod+J** toggles the side question for the chat on screen, including from the
+composer. It does nothing while a dialog or other layer blocks the chat.
+
+- If a pinned side conversation is open in the right panel but hidden or behind
+  another tab, **Mod+J** shows it and focuses its input.
+- Otherwise, if a side conversation is open (floating or pinned), **Mod+J**
+  closes it.
+- Otherwise it opens one from the composer, for the waiting question's teaching
+  step, or for the current step if no question is waiting. It reopens that step's
+  saved conversation if there is one, floating or pinned according to your last
+  Pin or Unpin choice, which is kept in browser storage.
 
 ## Right panel shortcuts
 

@@ -76,13 +76,14 @@ export function transcriptEntryIdentity(canonical: readonly LhMessage[]) {
 		entry(view: LhViewMessage | LhViewPart, facet: string): string | undefined {
 			const source = transcriptViewSource(view);
 			if (!source) return;
-			const { message, messageIndex, contentIndex } = source;
+			const { message, messageIndex, contentIndex, variant } = source;
+			const facets = variant ? [facet, variant] : [facet];
 			if (canonical[messageIndex] === message) {
 				return unique.get(message.id) === true
-					? JSON.stringify(["entry", message.id, contentIndex ?? null, facet])
-					: JSON.stringify(["legacy", generation, messageIndex, contentIndex ?? null, facet]);
+					? JSON.stringify(["entry", message.id, contentIndex ?? null, ...facets])
+					: JSON.stringify(["legacy", generation, messageIndex, contentIndex ?? null, ...facets]);
 			}
-			return JSON.stringify(["view", provisionalTranscriptSource(message), messageIndex, contentIndex ?? null, facet]);
+			return JSON.stringify(["view", provisionalTranscriptSource(message), messageIndex, contentIndex ?? null, ...facets]);
 		},
 		group(view: LhViewMessage, index: number): string {
 			const source = transcriptViewSource(view);
@@ -96,12 +97,13 @@ export function transcriptEntryIdentity(canonical: readonly LhMessage[]) {
 		part(view: LhViewPart): string | undefined {
 			const source = transcriptViewSource(view);
 			if (!source) return;
-			const { message, messageIndex, contentIndex } = source;
+			const { message, messageIndex, contentIndex, variant } = source;
+			const facets = variant ? [variant] : [];
 			const inRecord = canonical[messageIndex] === message;
 			const mount = assistantMount(message, inRecord);
-			if (mount !== undefined) return JSON.stringify(["assistant-part", mount, contentIndex ?? null]);
+			if (mount !== undefined) return JSON.stringify(["assistant-part", mount, contentIndex ?? null, ...facets]);
 			const saved = inRecord && unique.get(message.id) === true;
-			return JSON.stringify([message.id, saved ? null : messageIndex, contentIndex ?? null]);
+			return JSON.stringify([message.id, saved ? null : messageIndex, contentIndex ?? null, ...facets]);
 		},
 	};
 }

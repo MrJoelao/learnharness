@@ -171,7 +171,7 @@ or enables a package in a learning-data directory.
 
 ### Choose a plugin icon
 
-LearnHarness 0.8.6 supports an optional manifest `icon` for the installed plugin. Pick
+LearnHarness 0.9.0 supports an optional manifest `icon` for the installed plugin. Pick
 a name from [Lucide](https://lucide.dev/icons/) and add it to `manifest.json`, for example
 `"icon": "book-open"`. Use lowercase kebab-case (ASCII letters and digits, up to 64
 characters), not SVG, an image path or a URL. Test it in the app version you target:
@@ -567,7 +567,7 @@ activation automatically removes its registrations.
 ### Transcript entry actions
 
 Use `ctx.registerTranscriptEntryAction()` to add an icon button to a row in the main
-teaching or practice transcript. It needs LearnHarness 0.8.6 or later, so set `minAppVersion` to at least `0.8.6`. It does not need an ordinary action, placement, or
+teaching or practice transcript. It needs LearnHarness 0.9.0 or later, so set `minAppVersion` to at least `0.9.0`. It does not need an ordinary action, placement, or
 shortcut. `button(entry)` is a pure synchronous predicate. It receives only the
 session-scoped opaque ID, kind, optional author, and streaming state. Return `null`
 for no button, or `{ label, icon?, disabled? }`. The nonblank label is also the

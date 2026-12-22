@@ -289,7 +289,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if ((LESSON_QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						const lesson = callProse(block);
 						if (lesson !== undefined && !failedCalls.has(block.id) && part.state !== "output-error") {
-							rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: lesson, state: "done", ...widgetSource });
+							rest.push(sourced({ type: "text", id: `${m.id}-t${textN++}`, text: lesson, state: "done", ...widgetSource }, m, mi, contentIndex, "lesson"));
 						}
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
