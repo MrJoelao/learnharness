@@ -344,6 +344,24 @@ body {
 	}
 }
 
+/* A docked panel on a phone can leave the chat pane too narrow for the
+   composer's single row, which put Send outside the card. Take back the
+   gutter there and give the field its own line above the buttons. */
+@container lh-chat-session (max-width: 12rem) {
+	.lh-chat-dock {
+		padding-inline: 1rem;
+	}
+
+	.lh-chat-dock .lh-composer-row {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
+	.lh-chat-dock .lh-composer-row > :first-child {
+		flex-basis: 100%;
+	}
+}
+
 /* Only this toolbar reflows. The queried width is the unmodified dock
    content box; neither the stacked row's height nor overhang feeds back. */
 .lh-composer-fit {

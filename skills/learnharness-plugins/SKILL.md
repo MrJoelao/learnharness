@@ -106,7 +106,7 @@ Publishing is separate from preparing and testing. Get the author’s explicit a
 before taking release actions, including pushing a release tag.
 
 **Icon:** Add a Lucide name such as `"icon": "book-open"` to `manifest.json` on
-LearnHarness 0.9.0 or later. Missing, invalid or unavailable names fall back to Puzzle.
+LearnHarness 0.8.6 or later. Missing, invalid or unavailable names fall back to Puzzle.
 Optional action icons are trusted SVG in the action registration, not a manifest name.
 Test the [installed icon](../../docs/plugin-authoring.md#choose-a-plugin-icon). Browse
 reads an optional icon from the listed release; discovery does not copy the manifest

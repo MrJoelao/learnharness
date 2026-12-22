@@ -171,7 +171,7 @@ or enables a package in a learning-data directory.
 
 ### Choose a plugin icon
 
-LearnHarness 0.9.0 supports an optional manifest `icon` for the installed plugin. Pick
+LearnHarness 0.8.6 supports an optional manifest `icon` for the installed plugin. Pick
 a name from [Lucide](https://lucide.dev/icons/) and add it to `manifest.json`, for example
 `"icon": "book-open"`. Use lowercase kebab-case (ASCII letters and digits, up to 64
 characters), not SVG, an image path or a URL. Test it in the app version you target:
