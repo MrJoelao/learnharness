@@ -13,11 +13,12 @@ import { NATIVE_PLAN_IDENTITY } from "../components/session-plan-opening.ts";
 import { capsuleHidden, SessionTools, type SessionToolsProps } from "../components/session-tools.tsx";
 import type { ReferencesSync } from "../components/sources-panel.tsx";
 import { createPluginSessionActionContext } from "../src/core/plugin-view-context.ts";
-import type { PluginFrontendContext, PluginSurfaceTarget } from "../src/core/index.ts";
+import type { PluginFrontendContext, PluginTopBarMountContext, PluginSurfaceTarget } from "../src/core/index.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 
 type Options = Partial<Pick<SessionToolsProps, "kind" | "phase" | "dormant" | "isArchived" | "planSteps">> & {
 	cover?: boolean;
+	sync?: ReferencesSync;
 	coverage?: { coveredTokens: number; uncoveredTokens: number } | null;
 	graph?: boolean;
 };
@@ -29,6 +30,7 @@ interface Log {
 	runs: string[];
 	focusAtRun: (Element | null)[];
 	admitted: boolean;
+	context?: PluginTopBarMountContext;
 }
 
 const READY: ReferencesSync = { status: "ready", references: [] };
@@ -52,6 +54,7 @@ function activate(ctx: PluginFrontendContext, log: Log, state: { refuse: boolean
 	ctx.registerTopBarItem({
 		id: "calc", label: "Calculator", width: 120, sessions: ["teaching", "practice"],
 		mount(slot, context) {
+			log.context = context;
 			log.mounts++;
 			const control = slot.ownerDocument.createElement("button");
 			control.textContent = "Calculate";
@@ -71,7 +74,7 @@ function activate(ctx: PluginFrontendContext, log: Log, state: { refuse: boolean
 
 async function setup(options: Options = {}, { plugin = "session-notes", keymap }: { plugin?: string; keymap?: Record<string, string> } = {}) {
 	const log: Log = { plan: [], mounts: 0, releases: 0, runs: [], focusAtRun: [], admitted: false };
-	const state = { refuse: false, popoverClosed: 0 };
+	const state = { refuse: false, popoverClosed: 0, title: "First title" };
 	let target: PluginSurfaceTarget | undefined;
 	let current: Options = { ...options };
 	const resized: (() => void)[] = [];
@@ -96,7 +99,7 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 		target = usePageSurfaceBoundary({ active: true, viewKey: "one", bodyRef: body, frameRef: frame, panelRef: panel });
 		const kind = current.kind ?? "teach";
 		const read = () => target && createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: kind === "teach" ? "teaching" : "practice", surfaceTarget: target }, () => ({
-			sessionId: "one", kind: kind === "teach" ? "teaching" : "practice", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach", contextTokens: null, queuedSteers: [],
+			sessionId: "one", kind: kind === "teach" ? "teaching" : "practice", title: state.title, messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach", contextTokens: null, queuedSteers: [],
 			composer: { text: "" }, input: { type: "text", sessionId: "one", sessionKind: "teaching", surfaceTarget: target!, channels: ["content"] },
 		}));
 		return <>
@@ -110,7 +113,7 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 						<SessionTools chatId="one" kind={kind} surfaceTarget={target} phase={current.phase ?? "plan"} dormant={current.dormant ?? false}
 							isArchived={current.isArchived ?? false} coverageTick={0} planSteps={current.planSteps ?? 4}
 							openPlan={() => { log.plan.push(document.activeElement); if (current.cover) void rerender({}); }}
-							sourceDocuments={[{ sourceId: "doc", name: "a.pdf", path: "/a" }]} initialReferences={[]} referencesSync={READY}
+							sourceDocuments={[{ sourceId: "doc", name: "a.pdf", path: "/a" }]} initialReferences={[]} referencesSync={current.sync ?? READY}
 							readContext={read} captureContext={read} refreshRef={refreshRef} />
 					</Conversation>
 					<SurfaceRegion target={target}>{log.plan.length > 0 && current.cover && <Cover />}</SurfaceRegion>
@@ -381,6 +384,12 @@ test("a custom control mounts once, Tab leaves it, and its popover nests one lev
 		await f.open();
 		await f.rerender({ phase: "teach" });
 		assert.equal(f.log.mounts, 1);
+		const title = (context: ReturnType<PluginTopBarMountContext["readContext"]>) => context?.surface === "session" ? context.view.title : undefined;
+		const before = f.log.context!.readContext();
+		f.state.title = "Second title";
+		assert.equal(title(before), "First title", "a read snapshot does not change");
+		assert.equal(title(f.log.context!.readContext()), "Second title");
+		assert.equal(title(before), "First title");
 		const control = f.get("[data-control]");
 		await act(async () => { control.focus(); });
 		await f.key(control, "ArrowLeft");
@@ -529,5 +538,18 @@ test("scrolling down hides the capsule and takes its focus; scrolling up, focus,
 		assert.equal(hidden(), false);
 		await scroll(560);
 		assert.equal(hidden(), false, "an open panel pins it");
+	} finally { await f.fixture.close(); }
+});
+
+test("retrying the saved sources keeps the focus inside the Sources panel", async () => {
+	let retries = 0;
+	const f = await setup({ sync: { status: "failed", retry: () => { retries++; } } });
+	try {
+		await f.click(f.get('[data-testid="session-tool-sources"]'));
+		await f.click(f.get('[data-testid="references-retry"]'), 0);
+		await f.rerender({ sync: { status: "reading" } });
+		assert.equal(retries, 1);
+		assert.equal(f.find('[data-testid="references-retry"]'), null);
+		assert.equal(f.focused(), f.get('[data-testid="references-url-input"]'));
 	} finally { await f.fixture.close(); }
 });

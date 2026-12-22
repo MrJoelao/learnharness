@@ -17,6 +17,8 @@ export function usePopupTabLoop(ref: RefObject<HTMLElement | null>, phase: "capt
 			if (controller.getTopLayer()?.rootRef.current !== host) return;
 			event.preventDefault();
 			event.stopPropagation();
+			// Bubbling, the popup's own content went first and may have moved focus.
+			if (phase === "bubble" && host.ownerDocument.activeElement !== event.target) return;
 			const controls = [...host.querySelectorAll<HTMLElement>(CONTROL)].filter(control =>
 				control.getAttribute("tabindex") !== "-1" && !control.matches(":disabled") && controller.isElementEligible(control));
 			const at = controls.indexOf(host.ownerDocument.activeElement as HTMLElement);

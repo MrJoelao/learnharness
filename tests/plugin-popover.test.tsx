@@ -170,3 +170,19 @@ it("owned popovers respect leaf Escape, close descendants with their mount, and 
 	assert.equal(parent.isConnected, false); assert.equal(f.popup(), null);
 	assert.deepEqual(calls, ["child"], "retirement of dialog content is silent");
 }));
+
+it("a popover that moves focus on Tab itself is not moved a second time", () => fixture(async f => {
+	await act(async () => {
+		f.anchor.focus();
+		f.ui.openPopover(f.anchor, { title: "Own order", content(container) {
+			const [first, middle, last] = ["First", "Middle", "Last"].map(text => Object.assign(document.createElement("button"), { textContent: text }));
+			first!.addEventListener("keydown", event => { if (event.key === "Tab") last!.focus(); });
+			container.append(first!, middle!, last!);
+		} }, { signal: f.caller.signal });
+	});
+	const [first, middle, last] = [...f.popup()!.querySelectorAll("button")];
+	await act(async () => { first!.focus(); f.event(first!, "keydown", { key: "Tab" }); });
+	assert.equal(document.activeElement, last);
+	await act(async () => { middle!.focus(); f.event(middle!, "keydown", { key: "Tab" }); });
+	assert.equal(document.activeElement, last, "without a handler the popup still walks");
+}));

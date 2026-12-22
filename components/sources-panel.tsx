@@ -130,6 +130,7 @@ export function SourcesPanel({
 }) {
 	const { references, editable, retry, error, setError, urlDraft, setUrlDraft, add, remove } = shelf;
 	const pickerRef = useRef<HTMLInputElement>(null);
+	const urlRef = useRef<HTMLInputElement>(null);
 	const totalCount = sourceDocuments.length + references.length;
 	const contentRef = useRef<HTMLDivElement>(null);
 	// Capture, not MenuShell's onTab: that one skips text fields, and focus starts in the URL field.
@@ -350,6 +351,7 @@ export function SourcesPanel({
 							</button>
 							<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border lh-field transition-colors focus-within:border-ring focus-within:bg-background">
 								<input
+									ref={urlRef}
 									data-testid="references-url-input"
 									value={urlDraft}
 									onChange={(e) => setUrlDraft(e.target.value)}
@@ -380,7 +382,8 @@ export function SourcesPanel({
 								<button
 									type="button"
 									data-testid="references-retry"
-									onClick={retry}
+									// This button goes away with the failure; focus stays in the panel.
+									onClick={() => { urlRef.current?.focus(); retry(); }}
 									className="flex h-8 shrink-0 cursor-pointer items-center rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
 								>
 									Retry

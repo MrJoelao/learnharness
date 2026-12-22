@@ -65,7 +65,7 @@ const ICON = "size-[17px] shrink-0";
 const TILE_SURFACE = "lh-surface-subtle bg-accent/50 rounded-lg";
 const FOCUS = "focus-visible:ring-1 focus-visible:ring-ring";
 const CAPSULE_BUTTON = `${FOCUS} flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground disabled:pointer-events-none disabled:opacity-40`;
-const TILE = `${TILE_SURFACE} ${FOCUS} flex h-[82px] w-full min-w-0 cursor-pointer flex-col items-start justify-between p-[11px] text-left text-[13.5px] font-semibold leading-tight text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40`;
+const TILE = `${TILE_SURFACE} ${FOCUS} flex h-full min-h-[82px] w-full min-w-0 cursor-pointer flex-col items-start justify-between p-[11px] text-left text-[13.5px] font-semibold leading-tight text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40`;
 const HEADER_BUTTON = `${FOCUS} flex h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded-md px-2 text-foreground transition-colors hover:bg-accent`;
 
 /** Coverage is read only while the panel shows it. */
@@ -123,6 +123,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	const [direction, setDirection] = useState<"up" | "down">("up");
 	const [room, setRoom] = useState(Infinity);
+	const [covered, setCovered] = useState(false);
 	const slotRef = useRef<HTMLDivElement>(null);
 	const capsuleRef = useRef<HTMLDivElement>(null);
 	const allToolsRef = useRef<HTMLButtonElement>(null);
@@ -238,7 +239,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const button = (tool: SessionTool, tile: boolean) => {
 		if (tool.kind === "control") return null;
 		if (tool.kind === "action") return context && <ActionButton item={tool.item} context={context} captureContext={captureContext}
-			iconOnly={!tile} className={tile ? `${TILE} [&>:first-child]:size-[17px] [&>span:last-child]:max-w-full` : `${CAPSULE_BUTTON} [&>:first-child]:size-[17px]`}
+			iconOnly={!tile} className={tile ? `${TILE} [&>:first-child]:size-[17px] [&>span:last-child]:line-clamp-2 [&>span:last-child]:max-w-full [&>span:last-child]:whitespace-normal [&>span:last-child]:wrap-anywhere` : `${CAPSULE_BUTTON} [&>:first-child]:size-[17px]`}
 			onAdmit={tile ? closePanel : close} />;
 		const Icon = tool.kind === "plan" ? WaypointsIcon : BookOpenIcon;
 		const line = status(tool);
@@ -262,7 +263,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 		<>
 			<div ref={slotRef} data-session-tools-slot="" className="lh-wco-floating pointer-events-none absolute top-2 z-10 flex w-full justify-end">
 				<div ref={capsuleRef} data-testid="session-tools" data-hidden={hidden || undefined} onFocus={() => setDirection("up")}
-					className={`lh-no-drag flex gap-0.5 rounded-lg border border-border p-[3px] lh-surface-floating transition-[opacity,translate] motion-reduce:transition-none ${hidden ? "-translate-y-2 opacity-0" : "pointer-events-auto"}`}>
+					className={`lh-no-drag flex gap-0.5 rounded-lg border border-border p-[3px] lh-surface-floating transition-[opacity,translate] motion-reduce:transition-none ${hidden ? "-translate-y-2 opacity-0" : "pointer-events-auto"} ${open && covered ? "opacity-0" : ""}`}>
 					{capsule.map(tool => <span key={tool.id} className="contents">{button(tool, false)}</span>)}
 					{capsule.length > 0 && <span aria-hidden="true" className="mx-0.5 my-1.5 w-px bg-border" />}
 					<Hint label="All tools" action="toggle-tools" side="bottom">
@@ -280,6 +281,8 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 						const slot = slotRef.current, box = capsuleRef.current?.getBoundingClientRect();
 						if (!slot?.parentElement || !box) return null;
 						const reserved = slot.parentElement.getBoundingClientRect().right - slot.getBoundingClientRect().right > 9;
+						// Its corner would show around the panel; focus still returns to it.
+						setCovered(!reserved);
 						return { left: box.left, right: box.right, top: box.top, bottom: reserved ? box.bottom + 4 : box.top };
 					}}
 					gap={0} align="right" followAnchor returnFocus tabLoop="capture" initialFocusSelector="[data-session-tile] > button"
