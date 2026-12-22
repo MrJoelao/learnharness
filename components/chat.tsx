@@ -374,11 +374,16 @@ export function Chat({
 		void resumeStream();
 	}, [resumeStream]);
 
+	// Compaction (owner round 14): the RUNNING state — compaction-changed
+	// flips it; the send paths, canSend, and the docks gate on it (the
+	// server's registry mutex is the structural gate; this is the
+	// affordance).
+	const [compacting, setCompacting] = useState(initiallyCompacting);
 	// Mount continuation: if the stored transcript ends with a fulfilled tool
 	// (a job result landed while no client was open), this read resumes the
 	// lesson, unless a turn already runs server-side.
 	const { mountRead, retryMountRead } = useMountRead({
-		seed: initialMessages, initiallyInFlight: initiallyInFlight ?? false, attached: localStream || turnInFlight,
+		chatId, setCompacting, seed: initialMessages, initiallyInFlight: initiallyInFlight ?? false, attached: localStream || turnInFlight,
 		readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead,
 	});
 
@@ -496,11 +501,6 @@ export function Chat({
 	});
 	const [openingError, setOpeningError] = useState<string>();
 
-	// Compaction (owner round 14): the RUNNING state — compaction-changed
-	// flips it; the send paths, canSend, and the docks gate on it (the
-	// server's registry mutex is the structural gate; this is the
-	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
 	const { builtinTarget, prepareBuiltin, thinkingTarget, prepareThinking, pluginProblemTarget, preparePluginProblem, pluginQuestionTarget, preparePluginQuestion, prepareText, prepareTextRef } =
 		useSubmissionPreparers({
 			chatId, kind, surfaceTarget, nativeMessages, runtime: { runSubmission, textTarget, submissionLive, submissionMounted },
@@ -521,7 +521,7 @@ export function Chat({
 		}
 		setOpeningError(undefined);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
-		void prepareText(options.captureNative ? undefined : prompt, () => {
+		const delivery = prepareText(options.captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
 			if (draftRef.current === submitted) draftRef.current = null;
@@ -531,9 +531,22 @@ export function Chat({
 			if (!saved) setOpeningError(OPENING_PROMPT_FAILURE);
 			return saved;
 		}, options.captureImages);
+		if (options.captureNative) return;
+		// An automatic send that was not accepted must leave its text to resend,
+		// also beside what the learner typed while the record was read.
+		void delivery.finally(() => afterPathInputComposition(composerInputRef.current, () => {
+			const opening = openingDraftRef.current;
+			if (opening !== null && submissionMounted.current && !textRef.current.includes(opening)) applyText(restoreSubmittedText(opening, textRef.current));
+		}));
 	};
 
 	const sentInitial = useRef(false);
+	// Until the read decides the opening, another message would take its place.
+	const [openingWaiting, setOpeningWaiting] = useState(false);
+	useEffect(() => {
+		const entry = readOpeningPromptEntry(chatId);
+		if (!sentInitial.current) setOpeningWaiting(entry ? !entry.attempted : initialPromptOwed(initialMessages, initialPrompt ?? "", false));
+	}, [chatId, initialMessages, initialPrompt]);
 	useEffect(() => {
 		if (sentInitial.current || !surfaceTarget || mountRead.status === "reading") return;
 		const record = mountRead.status === "ready" ? mountRead.record : undefined;
@@ -542,6 +555,7 @@ export function Chat({
 			() => !sentInitial.current && submissionMounted.current && submissionLive.current.surfaceTarget === surfaceTarget && !!findSurfaceBoundary(surfaceTarget),
 			() => {
 				sentInitial.current = true;
+				setOpeningWaiting(false);
 				const entry = readOpeningPromptEntry(chatId);
 				const imageDraft = entry?.imageDraft;
 				const missingImages = !imageDraft && !!entry?.imageCount;
@@ -695,7 +709,7 @@ export function Chat({
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const composable = !isArchived && !dormant && !pluginOwnsDock && reconciliation === "ready";
 	const settled = !pending && !activeProblem && !compacting;
-	const sendAllowed = composable && settled && !submissionRunner.occupied;
+	const sendAllowed = composable && settled && !submissionRunner.occupied && !openingWaiting;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -783,7 +797,7 @@ export function Chat({
 	});
 
 	const onSend = () => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || openingWaiting) return;
 		if (openingDraftRef.current !== null) {
 			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
 			return;

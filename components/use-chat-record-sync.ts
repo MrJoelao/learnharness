@@ -17,7 +17,8 @@ export type MountRead =
  * title, sources or a running turn. Every automatic send waits for this read,
  * and a failed read sends nothing.
  */
-export function useMountRead({ seed, initiallyInFlight, attached, readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead }: {
+export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, setCompacting }: {
+	chatId: string;
 	seed: readonly LhMessage[];
 	/** The session hook is already replaying a running turn onto the seed. */
 	initiallyInFlight: boolean;
@@ -27,17 +28,24 @@ export function useMountRead({ seed, initiallyInFlight, attached, readRecord, co
 	continueIfOwed: Session["continueIfOwed"];
 	attachToRunningTurn: () => void;
 	beginTitleRead: () => (title: string) => void;
+	setCompacting: (running: boolean) => void;
 }) {
 	const [mountRead, setMountRead] = useState<MountRead>({ status: "reading" });
 	const latest = useRef({ seed, initiallyInFlight, attached });
 	latest.current = { seed, initiallyInFlight, attached };
 	const current = useRef<AbortController | null>(null);
+	// An announcement made while the record is read is newer than the record.
+	const compactionAnnounced = useRef(false);
+	useServerEvent("compaction-changed", (p) => {
+		if (p.chatId === chatId) compactionAnnounced.current = true;
+	});
 	const read = useCallback(async () => {
 		current.current?.abort();
 		const request = new AbortController();
 		current.current = request;
 		setMountRead({ status: "reading" });
 		const adoptTitle = beginTitleRead();
+		compactionAnnounced.current = false;
 		try {
 			let record: SessionRecordSnapshot | undefined;
 			// No record means a local action overtook this read: read again.
@@ -46,6 +54,8 @@ export function useMountRead({ seed, initiallyInFlight, attached, readRecord, co
 				if (request.signal.aborted) return;
 			}
 			if (record.title !== undefined) adoptTitle(record.title);
+			// The event that ended a compaction may have fired while the chat was away.
+			if (record.compacting !== undefined && !compactionAnnounced.current) setCompacting(record.compacting);
 			if (record.turnInFlight === true) {
 				// Mid-turn the record holds only the history and the turn's input. A
 				// message the seed lacks means the replay started on an old base.
@@ -57,7 +67,7 @@ export function useMountRead({ seed, initiallyInFlight, attached, readRecord, co
 		} catch {
 			if (!request.signal.aborted) setMountRead({ status: "failed" });
 		}
-	}, [readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead]);
+	}, [readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, setCompacting]);
 	useEffect(() => {
 		void read();
 		return () => current.current?.abort();

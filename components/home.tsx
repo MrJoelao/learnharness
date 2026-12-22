@@ -172,7 +172,7 @@ export function Home({
 		setBusy(true);
 		setStartError(false);
 		setStyleGone(false);
-		const ready = await passStartGate(mode === "teach", start.signal);
+		const ready = await passStartGate(mode === "teach", start.signal, () => setBusy(false));
 		if (!ready) {
 			startingRef.current = null;
 			setBusy(false);

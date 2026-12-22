@@ -333,7 +333,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 		setBusy(true);
 		setStartError(false);
 		setStyleGone(false);
-		void passStartGate(mode === "teach", start.signal).then((ready) => {
+		void passStartGate(mode === "teach", start.signal, () => setBusy(false)).then((ready) => {
 			if (!ready) {
 				startingRef.current = null;
 				setBusy(false);

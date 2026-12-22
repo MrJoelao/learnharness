@@ -20,9 +20,9 @@ const owed: LhMessage[] = [
 	{ ...newAnswerResult("call_1", "ask", { answer: "Yes" }), id: "r1" },
 ];
 
-type Reply = { messages: LhMessage[]; title?: string; references?: SessionReference[]; turnInFlight?: boolean } | "fail";
+type Reply = { messages: LhMessage[]; title?: string; references?: SessionReference[]; turnInFlight?: boolean; compacting?: boolean } | "fail";
 
-async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash?: string) {
+async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash?: string, { keyPresent = true, post }: { keyPresent?: boolean; post?: () => Response } = {}) {
 	const store = new Map<string, string>();
 	const globals: Record<string, unknown> = {
 		React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -33,9 +33,11 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 	if (stash) stashOpeningPrompt("one", stash);
 	const posts: unknown[] = [], puts: SessionReference[][] = [];
 	let streams = 0;
+	const events = new Map<string, (data: string) => void>();
 	const reads: Array<(response: Response) => void> = [];
 	const mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Old title" initialMessages={[]} initialConfigured {...props} />, {
 		pathname: "/chat/one",
+		connect: () => ({ close() {}, onOpen() {}, onEvent: (name, callback) => { events.set(name, callback); } }),
 		prepareDom(dom) {
 			const local = new Map<string, string>();
 			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
@@ -45,7 +47,7 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 		},
 		fetch: async (input, init) => {
 			const url = String(input);
-			if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [model], slots: Object.fromEntries(["strong", "cheap", "vision"].map(slot => [slot, { model: { provider: model.provider, id: model.id } }])) });
+			if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent }], models: [model], slots: Object.fromEntries(["strong", "cheap", "vision"].map(slot => [slot, { model: { provider: model.provider, id: model.id } }])) });
 			if (url === "/api/chats/one" && !init?.method) return new Promise<Response>(resolve => { reads.push(resolve); });
 			if (url === "/api/chats/one/references") {
 				const { references } = JSON.parse(String(init?.body)) as { references: SessionReference[] };
@@ -56,7 +58,7 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 			if (url === "/api/chats/one/stream") { streams++; return new Response(new ReadableStream<Uint8Array>({ start() {} })); }
 			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
-			if (url === "/api/chat" && init?.method === "POST") { posts.push((JSON.parse(String(init.body)) as { input: unknown }).input); return new Promise<Response>(() => {}); }
+			if (url === "/api/chat" && init?.method === "POST") { posts.push((JSON.parse(String(init.body)) as { input: unknown }).input); return post ? post() : new Promise<Response>(() => {}); }
 			if (url === "/api/settings") return Response.json({});
 			return new Response(null, { status: 404 });
 		},
@@ -64,8 +66,12 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 	const body = mounted.document.body as unknown as HTMLElement;
 	const find = (testId: string) => body.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 	const click = async (testId: string) => { const el = find(testId); assert.ok(el, `${testId} is missing`); await mounted.click(el); };
+	const field = () => body.querySelector<HTMLElement>('[data-testid="composer"] [data-file-path-input]')!;
 	return {
 		posts, puts, find, click,
+		type: (value: string) => act(async () => { field().textContent = value; field().dispatchEvent(new window.Event("input", { bubbles: true })); }),
+		submit: () => act(async () => { field().closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); }),
+		emit: (name: string, payload: unknown) => act(async () => { events.get(name)!(JSON.stringify(payload)); }),
 		streams: () => streams,
 		text: () => body.textContent ?? "",
 		title: () => body.querySelector("[data-plugin-chrome-title]")?.textContent,
@@ -184,5 +190,91 @@ test("a mount that is already attached to the running reply keeps its stream", a
 	try {
 		await chat.answer({ messages: seed, turnInFlight: true });
 		assert.equal(chat.streams(), 1);
+	} finally { await chat.close(); }
+});
+
+test("a compaction that ended while the chat was away stops blocking the composer", async () => {
+	const chat = await openChat({ initiallyCompacting: true });
+	try {
+		await chat.answer({ messages: [assistant("a1", "First lesson")], compacting: false });
+		assert.doesNotMatch(chat.text(), /compacting context/i);
+		await chat.type("Go on");
+		await chat.submit();
+		assert.deepEqual(chat.posts, [{ type: "text", text: "Go on" }]);
+	} finally { await chat.close(); }
+});
+
+test("a compaction announced during the read wins over the read", async () => {
+	const chat = await openChat({});
+	try {
+		await chat.emit("compaction-changed", { chatId: "one", running: true });
+		await chat.answer({ messages: [assistant("a1", "First lesson")], compacting: false });
+		assert.match(chat.text(), /compacting context/i);
+		await chat.type("Go on");
+		await chat.submit();
+		assert.deepEqual(chat.posts, []);
+	} finally { await chat.close(); }
+});
+
+test("a turn error from the old page data is dropped when the read has none, and the owed lesson continues", async () => {
+	const chat = await openChat({ initialMessages: owed, initialError: "Old turn failure" });
+	try {
+		await chat.answer({ messages: owed });
+		assert.ok(!chat.text().includes("Old turn failure"));
+		assert.deepEqual(chat.posts, [{ type: "continue" }]);
+	} finally { await chat.close(); }
+});
+
+test("an error raised in this view stays after a later read", async () => {
+	const chat = await openChat({ initialError: "Old turn failure" }, undefined, { post: () => new Response("Refused here", { status: 400 }) });
+	try {
+		await chat.answer("fail");
+		await chat.type("Go on");
+		await chat.submit();
+		await chat.click("sources-chip");
+		await chat.click("references-retry");
+		await chat.answer({ messages: [] });
+		assert.ok(chat.text().includes("Refused here"));
+	} finally { await chat.close(); }
+});
+
+for (const [name, options, posted] of [
+	["a key guard", { keyPresent: false }, 0],
+	["a POST error", { post: () => new Response("Refused", { status: 400 }) }, 1],
+] as const) {
+	test(`an opening message refused by ${name} returns to the composer with the typed text`, async () => {
+		const chat = await openChat({}, "Opening question", options);
+		try {
+			await chat.type("Typed meanwhile");
+			await chat.answer({ messages: [] });
+			await chat.answer({ messages: [] });
+			assert.equal(chat.posts.length, posted);
+			assert.equal(chat.composer(), "Opening question\n\nTyped meanwhile");
+		} finally { await chat.close(); }
+	});
+}
+
+test("a message sent while the read runs waits, so the opening message is not discarded", async () => {
+	const chat = await openChat({}, "Opening question");
+	try {
+		await chat.type("Typed meanwhile");
+		await chat.submit();
+		assert.deepEqual(chat.posts, []);
+		assert.equal(chat.composer(), "Typed meanwhile");
+		await chat.answer({ messages: [] });
+		assert.deepEqual(chat.posts, [{ type: "text", text: "Opening question" }]);
+		assert.equal(chat.composer(), "Typed meanwhile");
+	} finally { await chat.close(); }
+});
+
+test("sends work again when the read fails", async () => {
+	const chat = await openChat({}, "Opening question");
+	try {
+		await chat.type("Typed meanwhile");
+		await chat.submit();
+		assert.deepEqual(chat.posts, []);
+		await chat.answer("fail");
+		await chat.submit();
+		assert.deepEqual(chat.posts, [{ type: "text", text: "Opening question\n\nTyped meanwhile" }]);
 	} finally { await chat.close(); }
 });

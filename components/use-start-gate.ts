@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { openModelPicker, selectedModelUnavailable, type useModelSetup } from "./setup-cta";
 import type { useTeachingStyles } from "./teaching-style-picker";
 
 /** What Home and New session check before creating a session. A start waits
  *  for the model catalog (and, when teaching, the styles) to be read, then
  *  takes the values of that moment: an unchanged retry must be the same start.
- *  Null means nothing may be created. */
+ *  Null means nothing may be created. `release` unlocks the composer. */
 export function useStartGate(
 	setup: ReturnType<typeof useModelSetup>,
 	styles: ReturnType<typeof useTeachingStyles>,
@@ -17,7 +18,14 @@ export function useStartGate(
 	const { styleId, whenRead } = styles;
 	const latest = useRef({ configured, zeroKeys, catalog, styleId });
 	useLayoutEffect(() => { latest.current = { configured, zeroKeys, catalog, styleId }; });
-	return useCallback(async (teach: boolean, signal: AbortSignal) => {
+	return useCallback(async (teach: boolean, signal: AbortSignal, release: () => void) => {
+		const from = document.activeElement;
+		// The inert composer lost the focus. A dialog returns to what is focused
+		// when it opens, so the composer takes it back first.
+		const handBack = () => {
+			flushSync(release);
+			if (from instanceof HTMLElement && document.activeElement === document.body) from.focus();
+		};
 		await Promise.all([whenCatalogRead(), teach ? whenRead() : undefined]);
 		if (signal.aborted) return null;
 		const now = latest.current;
@@ -26,11 +34,13 @@ export function useStartGate(
 		// or a refused first send leaves an orphan error-shell chat; the
 		// server's admission gate remains the belt.
 		if (!now.configured || now.zeroKeys) {
+			handBack();
 			openSetup();
 			return null;
 		}
 		const strong = now.catalog?.slots.strong?.model;
 		if (selectedModelUnavailable(now.catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			handBack();
 			openModelPicker(); // The learner replaces it explicitly, then sends again.
 			return null;
 		}

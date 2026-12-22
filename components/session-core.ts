@@ -63,6 +63,7 @@ export interface SessionRecordSnapshot {
 	turnError?: string;
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	turnInFlight?: boolean;
+	compacting?: boolean;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
 	title?: string;
@@ -364,6 +365,8 @@ export class SessionModel {
 	private errorValue: { message: string } | null = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
 	private automaticContinuationBlocked = false;
+	/** Only the notice seeded with the page data blocks: that data can be old. */
+	private blockedBySeed = false;
 	private lessonAlreadyStarted = false;
 	private readonly onMissing?: () => void;
 	/** A completed failure from THIS consume, not the previous attempt's record. */
@@ -385,7 +388,7 @@ export class SessionModel {
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
 		this.errorValue = opts.initialError === undefined ? null : { message: opts.initialError };
-		this.automaticContinuationBlocked = opts.initialError !== undefined;
+		this.automaticContinuationBlocked = this.blockedBySeed = opts.initialError !== undefined;
 		// BOUND: the browser's native fetch is a Window method — storing it
 		// unbound makes every call throw "Illegal invocation" in the browser
 		// (Node's undici doesn't care, so the tests never saw it). Always go
@@ -472,7 +475,7 @@ export class SessionModel {
 
 	private setError(message: string | null): void {
 		this.errorValue = message === null ? null : { message };
-		if (message !== null) this.automaticContinuationBlocked = true;
+		if (message !== null) { this.automaticContinuationBlocked = true; this.blockedBySeed = false; }
 		this.onChange?.();
 	}
 
@@ -532,6 +535,11 @@ export class SessionModel {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
 		} else if (mode === "replace" || mode === "replay") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
+			// The mount read is current truth: a seeded notice it no longer has is over.
+			if (options.adoption === "idle" && record.turnError === undefined && this.blockedBySeed) {
+				this.errorValue = null;
+				this.automaticContinuationBlocked = this.blockedBySeed = false;
+			}
 			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, mode === "replay");
 		}
 		return record;
@@ -1311,6 +1319,7 @@ export class SessionModel {
 			if (turnError !== undefined) {
 				this.errorValue = { message: turnError };
 				this.automaticContinuationBlocked = true;
+				this.blockedBySeed = false;
 			}
 			this.forgetResolvedDrafts(record);
 			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));
