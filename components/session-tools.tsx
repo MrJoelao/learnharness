@@ -1,20 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
-import { BookOpenIcon, ChevronUpIcon, LayoutGridIcon, WaypointsIcon } from "lucide-react";
+import { BookOpenIcon, ChevronUpIcon, LayoutGridIcon, PuzzleIcon, WaypointsIcon } from "lucide-react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
 import { arrangeTools, kbdEventForAction, type Phase3, type PluginActionContext, type PluginSurfaceTarget, type SessionReference, type SourceDocumentRef } from "@/src/core";
 import { AnchoredPopover } from "./anchored-popover";
 import { CoverageRingDetail, useSessionCoverage } from "./extraction-coverage";
 import { useInteractionLayers } from "./interaction-layers";
 import { CHIP_LABEL } from "./phase-divider";
-import { ActionButton, placedPluginActions, placedPluginTopBarItems, pluginActionDisabled, TopBarMount, topBarReader, type PlacedPluginAction } from "./plugin-chrome";
+import { ActionButton, ActionIcon, placedPluginActions, placedPluginTopBarItems, pluginActionDisabled, TopBarMount, topBarReader, type PlacedPluginAction } from "./plugin-chrome";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import type { RegisteredTopBarItem } from "./plugin-manager";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { usePlugins } from "./plugins";
 import { NATIVE_PLAN_IDENTITY } from "./session-plan-opening";
-import { readSessionToolsLayout, useSessionToolsLayout } from "./settings/session-tools-settings";
+import { FOCUS, SessionToolsEditor, TILE_BOX, TILE_SURFACE } from "./session-tools-edit";
+import { readSessionToolsLayout, saveSessionToolsLayout, useSessionToolsLayout } from "./settings/session-tools-settings";
 import { SourcesPanel, useSessionReferences, type ReferencesSync } from "./sources-panel";
 import { Hint } from "@/components/ui/hint";
 
@@ -40,6 +41,13 @@ function status(tool: SessionTool): string | undefined {
 	if (tool.kind === "sources") return tool.count ? `${tool.count} source${tool.count === 1 ? "" : "s"}` : "None yet";
 }
 
+function icon(tool: SessionTool) {
+	if (tool.kind === "plan") return <WaypointsIcon />;
+	if (tool.kind === "sources") return <BookOpenIcon />;
+	if (tool.kind === "action") return <ActionIcon action={tool.item.action} pluginIcon={tool.item.pluginIcon} />;
+	return <PuzzleIcon />;
+}
+
 /** Arrows, Home and End move between tiles; a custom control keeps its keys. */
 function walkTiles(event: ReactKeyboardEvent<HTMLDivElement>) {
 	if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -60,12 +68,9 @@ function walkTiles(event: ReactKeyboardEvent<HTMLDivElement>) {
 }
 
 const ICON = "size-[17px] shrink-0";
-/** On the raised panel the role's own tint is the panel's color. */
-const TILE_SURFACE = "lh-surface-subtle bg-accent/50 rounded-lg";
-const FOCUS = "focus-visible:ring-1 focus-visible:ring-ring";
 const CAPSULE_BUTTON = `${FOCUS} flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground disabled:pointer-events-none disabled:opacity-40`;
-const TILE = `${TILE_SURFACE} ${FOCUS} flex h-full min-h-[82px] w-full min-w-0 cursor-pointer flex-col items-start justify-between p-[11px] text-left text-[13.5px] font-semibold leading-tight text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40`;
-const HEADER_BUTTON = `${FOCUS} flex h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded-md px-2 text-foreground transition-colors hover:bg-accent`;
+const TILE = `${TILE_BOX} cursor-pointer hover:bg-accent disabled:pointer-events-none disabled:opacity-40`;
+const HEADER_BUTTON = `${FOCUS} flex h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded-md px-2 text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40`;
 
 /** Coverage is read only while the panel shows it. */
 function CoverageStatus({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
@@ -119,7 +124,8 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const { snapshot } = usePlugins();
 	const shelf = useSessionReferences(chatId, initialReferences, { sync: referencesSync, disabled: isArchived });
 	const layout = useSessionToolsLayout();
-	const [open, setOpen] = useState(false);
+	const [panel, setPanel] = useState<"closed" | "open" | "edit">("closed");
+	const open = panel !== "closed";
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	const [direction, setDirection] = useState<"up" | "down">("up");
 	const [room, setRoom] = useState(Infinity);
@@ -127,6 +133,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const slotRef = useRef<HTMLDivElement>(null);
 	const capsuleRef = useRef<HTMLDivElement>(null);
 	const allToolsRef = useRef<HTMLButtonElement>(null);
+	const cancelDragRef = useRef<(() => boolean) | null>(null);
 	const { scrollRef, contentRef, isAtBottom, state } = useStickToBottomContext();
 
 	// Draft edits redraw the tools only, never the session that owns them.
@@ -137,10 +144,10 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 		return () => { if (refreshRef.current === notify) refreshRef.current = null; };
 	}, [refreshRef]);
 
-	const close = useCallback(() => { setOpen(false); setSourcesOpen(false); }, []);
-	const openPanel = () => { void readSessionToolsLayout(); setSourcesOpen(false); setDirection("up"); setOpen(true); };
-	const closePanel = () => { setOpen(false); allToolsRef.current?.focus(); };
-	const openSources = () => { shelf.setError(""); setOpen(false); setSourcesOpen(true); };
+	const close = useCallback(() => { setPanel("closed"); setSourcesOpen(false); }, []);
+	const openPanel = () => { void readSessionToolsLayout(); setSourcesOpen(false); setDirection("up"); setPanel("open"); };
+	const closePanel = () => { setPanel("closed"); allToolsRef.current?.focus(); };
+	const openSources = () => { shelf.setError(""); setPanel("closed"); setSourcesOpen(true); };
 	const closeSources = useCallback((reason: "escape" | "outside") => {
 		setSourcesOpen(false);
 		if (reason === "escape") allToolsRef.current?.focus();
@@ -149,12 +156,12 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 	const openPlanTool = (keyboard: boolean) => {
 		close();
 		const boundary = findSurfaceBoundary(surfaceTarget);
-		const panel = boundary?.rightPanel;
-		const pinned = panel?.getSnapshot().entries.find(entry => entry.identity?.[0] === NATIVE_PLAN_IDENTITY[0]);
-		if (panel && pinned) {
-			panel.select(pinned.id, true);
-			panel.show();
-			document.getElementById(`${panel.region.id}-tab-${pinned.id}`)?.focus();
+		const rightPanel = boundary?.rightPanel;
+		const pinned = rightPanel?.getSnapshot().entries.find(entry => entry.identity?.[0] === NATIVE_PLAN_IDENTITY[0]);
+		if (rightPanel && pinned) {
+			rightPanel.select(pinned.id, true);
+			rightPanel.show();
+			document.getElementById(`${rightPanel.region.id}-tab-${pinned.id}`)?.focus();
 			return;
 		}
 		// Plan records the focused element as its return point.
@@ -230,7 +237,8 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 		...actions.map(item => ({ id: `action:${item.key}`, name: item.action.name, kind: "action" as const, item })),
 		...controls.map(item => ({ id: `control:${item.key}`, name: item.label, kind: "control" as const, item })),
 	];
-	const arranged = arrangeTools(tools.map(tool => ({ id: tool.id, capsule: tool.kind !== "control" })), layout.desired);
+	const available = tools.map(tool => ({ ...tool, capsule: tool.kind !== "control" }));
+	const arranged = arrangeTools(available, layout.desired);
 	const byId = new Map(tools.map(tool => [tool.id, tool]));
 	const placed = (ids: readonly string[]) => ids.flatMap(id => byId.get(id) ?? []);
 	// Until the saved layout is known, no icon: they would jump.
@@ -271,7 +279,7 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 					{capsule.length > 0 && <span aria-hidden="true" className="mx-0.5 my-1.5 w-px bg-border" />}
 					<Hint label="All tools" action="toggle-tools" side="bottom">
 						<button ref={allToolsRef} type="button" data-testid="session-tools-all" aria-label="All tools" aria-haspopup="dialog" aria-expanded={open}
-							onClick={() => { if (open) setOpen(false); else openPanel(); }} className={CAPSULE_BUTTON}>
+							onClick={() => { if (open) setPanel("closed"); else openPanel(); }} className={CAPSULE_BUTTON}>
 							<LayoutGridIcon className={ICON} aria-hidden="true" />
 						</button>
 					</Hint>
@@ -289,24 +297,37 @@ function Tools({ chatId, kind, surfaceTarget, phase, dormant, isArchived, covera
 						return { left: box.left, right: box.right, top: box.top, bottom: reserved ? box.bottom + 4 : box.top };
 					}}
 					gap={0} align="right" followAnchor returnFocus tabLoop="capture" initialFocusSelector="[data-session-tile] > button"
-					onClose={() => { setOpen(false); return "closed"; }}
-					className="w-[22.5rem] rounded-xl border border-border lh-surface-raised p-3 animate-[session-tools-drop_var(--lh-duration-180)_ease-out] motion-reduce:animate-none">
+					onClose={reason => {
+						if (reason === "escape" && cancelDragRef.current?.()) return "handled-without-close";
+						setPanel("closed");
+						return "closed";
+					}}
+					className="w-[22.5rem] rounded-xl border border-border lh-surface-raised p-3 has-data-dragging:cursor-grabbing animate-[session-tools-drop_var(--lh-duration-180)_ease-out] motion-reduce:animate-none">
 					<div className="mb-2.5 ml-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-						{!dormant && <span data-testid="session-tools-phase">{kind === "practice" ? "Practice" : CHIP_LABEL[phase]}</span>}
-						{!dormant && kind !== "practice" && <CoverageStatus chatId={chatId} refreshKey={coverageTick} />}
+						{panel === "edit" ? <span>Drag to rearrange</span> : <>
+							{!dormant && <span data-testid="session-tools-phase">{kind === "practice" ? "Practice" : CHIP_LABEL[phase]}</span>}
+							{!dormant && kind !== "practice" && <CoverageStatus chatId={chatId} refreshKey={coverageTick} />}
+						</>}
 						<span className="flex-1" aria-hidden="true" />
-						<button type="button" aria-label="Close" onClick={closePanel} className={HEADER_BUTTON}>
-							<ChevronUpIcon className="size-4" aria-hidden="true" />
+						{/* One button, so it keeps the focus; without a confirmed layout a save could erase the real one. */}
+						<button type="button" disabled={layout.status !== "ready"} onClick={() => setPanel(panel === "edit" ? "open" : "edit")} className={HEADER_BUTTON}>
+							{panel === "edit" ? "Done" : "Edit"}
 						</button>
+						{panel === "open" && <button type="button" aria-label="Close" onClick={closePanel} className={HEADER_BUTTON}>
+							<ChevronUpIcon className="size-4" aria-hidden="true" />
+						</button>}
 					</div>
-					<div className="grid grid-cols-3 gap-2" onKeyDown={walkTiles}>
+					{layout.saveFailed && <p role="alert" className="mx-1 mb-2.5 text-xs text-destructive">Couldn&apos;t save the layout. Try again.</p>}
+					{panel === "edit" ? <SessionToolsEditor tools={available.map(tool => ({ ...tool, status: status(tool), icon: icon(tool) }))}
+						layout={layout.desired} onMove={saveSessionToolsLayout} cancelDragRef={cancelDragRef} />
+					: <div className="grid grid-cols-3 gap-2" onKeyDown={walkTiles}>
 						{placed([...arranged.capsule, ...arranged.panel]).map(tool => tool.kind === "control"
 							? page && <div key={tool.id} data-session-control="" className={`col-span-2 flex min-w-0 flex-col justify-between gap-1.5 ${TILE_SURFACE} p-[11px]`}>
 								<span className="truncate text-xs text-muted-foreground">{tool.name}</span>
 								<TopBarMount item={tool.item} page={page} readContext={topBarReader(page, context, captureContext)} />
 							</div>
 							: <div key={tool.id} data-session-tile={tool.id} className="min-w-0">{button(tool, true)}</div>)}
-					</div>
+					</div>}
 				</AnchoredPopover>
 			)}
 			{sourcesOpen && <SourcesPanel anchorRef={capsuleRef} onClose={closeSources} shelf={shelf} sourceDocuments={sourceDocuments} />}

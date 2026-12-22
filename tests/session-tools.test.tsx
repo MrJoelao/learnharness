@@ -25,6 +25,10 @@ type Options = Partial<Pick<SessionToolsProps, "kind" | "phase" | "dormant" | "i
 	/** What GET /api/settings reports beside the graph switch; a promise holds every read. */
 	layout?: ToolLayout;
 	hold?: Promise<void>;
+	/** GET /api/settings finds a file it cannot read. */
+	unreadable?: boolean;
+	/** Answers PUT /api/settings/sessionTools with false for a failure; without it every save succeeds. */
+	save?: () => Promise<boolean>;
 };
 
 interface Log {
@@ -34,6 +38,7 @@ interface Log {
 	runs: string[];
 	focusAtRun: (Element | null)[];
 	admitted: boolean;
+	saves: ToolLayout[];
 	context?: PluginTopBarMountContext;
 }
 
@@ -77,7 +82,7 @@ function activate(ctx: PluginFrontendContext, log: Log, state: { refuse: boolean
 }
 
 async function setup(options: Options = {}, { plugin = "session-notes", keymap }: { plugin?: string; keymap?: Record<string, string> } = {}) {
-	const log: Log = { plan: [], mounts: 0, releases: 0, runs: [], focusAtRun: [], admitted: false };
+	const log: Log = { plan: [], mounts: 0, releases: 0, runs: [], focusAtRun: [], admitted: false, saves: [] };
 	const state = { refuse: false, popoverClosed: 0, title: "First title" };
 	_resetSessionToolsLayoutForTest();
 	let target: PluginSurfaceTarget | undefined;
@@ -130,11 +135,19 @@ async function setup(options: Options = {}, { plugin = "session-notes", keymap }
 	const fixture = await mountPluginChrome(frontend, <Harness />, {
 		pathname: "/chat/one",
 		catalogFetch: async () => Response.json({ plugins: [pluginInfo(plugin)], directory: "/in-memory-plugins" }),
-		fetch: async input => {
+		fetch: async (input, init) => {
 			const url = String(input);
 			if (url === "/api/settings") {
 				await current.hold;
+				if (current.unreadable) return Response.json({ readable: false, settings: null });
 				return Response.json({ readable: true, settings: { graph: { enabled: current.graph ?? true, chunkTokens: 1000 }, ...(current.layout ? { sessionTools: current.layout } : {}) } });
+			}
+			if (url === "/api/settings/sessionTools") {
+				const layout = JSON.parse(String(init?.body)) as ToolLayout;
+				log.saves.push(layout);
+				if (current.save && !await current.save()) return Response.json({ error: "disk full" }, { status: 500 });
+				current = { ...current, layout };
+				return Response.json({ settings: { sessionTools: layout } });
 			}
 			if (url === "/api/chats/one") {
 				return current.coverage === null ? new Response(null, { status: 404 }) : Response.json({ coverage: {
@@ -577,5 +590,254 @@ test("the capsule shows only All tools until the saved layout is read, and each 
 		assert.deepEqual(f.capsule(), ["Draw", "Plan", "All tools"], "nothing reads between openings");
 		await f.open();
 		assert.deepEqual(f.capsule(), ["Sources", "All tools"]);
+	} finally { await f.fixture.close(); }
+});
+
+const PLAN = "core:plan", SOURCES = "core:sources", NOTES = "action:session-notes/open-notes", DRAW = "action:session-notes/draw",
+	DICTIONARY = "action:session-notes/dialog", REFUSED = "action:session-notes/busy", CALC = "control:session-notes/calc";
+
+/** The panel in Edit mode, with a pointer whose target the test chooses. */
+async function edit(options: Options = {}) {
+	const f = await setup(options);
+	await f.open();
+	const button = (label: string) => [...f.panel()!.querySelectorAll<HTMLElement>("button")].find(element => (element.getAttribute("aria-label") ?? element.textContent) === label);
+	const press = (label: string, detail = 0) => { const found = button(label); assert.ok(found, label); return f.click(found, detail); };
+	await press("Edit");
+	const names = (element: Element | null | undefined) => [...element?.querySelectorAll<HTMLElement>("[data-edit-tool]") ?? []].map(tile => tile.dataset.editTool!);
+	const group = (label: string) => [...f.panel()!.querySelectorAll('[role="group"][aria-labelledby]')].find(element => element.querySelector("p")!.textContent === label);
+	const tool = (id: string) => f.get(`[data-edit-tool="${id}"]`);
+	const captured: Element[] = [];
+	let under: Element | null = null;
+	Object.assign(f.panel()!, { setPointerCapture() { captured.push(f.panel()!); } });
+	Object.assign(f.doc, { elementFromPoint: () => under });
+	Object.assign(window.HTMLElement.prototype, { scrollIntoView() {} });
+	const pointer = async (type: string, target: Element, x: number, fields: Record<string, unknown> = {}) => {
+		await act(async () => {
+			target.dispatchEvent(Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), { pointerId: 1, isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: 300, ...fields }));
+		});
+	};
+	return {
+		...f, press, button, tool, captured, pointer,
+		groups: () => ({ capsule: names(group("Always visible")), panel: names(group("In the panel")), hidden: names(group("Not shown")) }),
+		live: () => f.panel()!.querySelector("[aria-live]")!.textContent,
+		alert: () => f.panel()?.querySelector('[role="alert"]')?.textContent ?? null,
+		/** Presses a tile and carries it over another one, without letting go. */
+		async carry(id: string, over: string) {
+			await pointer("pointerdown", tool(id), 100);
+			under = tool(over);
+			await pointer("pointermove", f.panel()!, 140);
+		},
+		drop: async () => {
+			await pointer("pointerup", f.panel()!, 140, { buttons: 0 });
+			await pointer("lostpointercapture", f.panel()!, 140, { buttons: 0 });
+			await f.settle();
+		},
+	};
+}
+
+const START = { capsule: [PLAN, SOURCES, NOTES], panel: [DRAW, DICTIONARY, REFUSED, CALC], hidden: [] as string[] };
+
+test("Edit shows the groups, runs no tool, mounts no control, and closing the panel leaves it", async () => {
+	const f = await edit();
+	try {
+		assert.deepEqual(f.groups(), START);
+		assert.equal(f.log.releases, f.log.mounts, "a custom control shows only its name");
+		assert.match(f.tool(CALC).textContent!, /Calculator/);
+		await f.click(f.tool(DRAW));
+		await f.click(f.tool(PLAN));
+		await f.key(f.tool(DRAW), "Enter");
+		assert.deepEqual([f.log.runs, f.log.plan], [[], []]);
+		assert.equal(f.button("Hide All tools"), undefined);
+		await f.press("Done");
+		assert.equal(f.focused(), f.button("Edit"));
+		await f.press("Edit");
+		await f.key(f.panel()!, "Escape");
+		assert.equal(f.panel(), null);
+		await f.open();
+		assert.ok(f.button("Edit"));
+		assert.equal(f.find('[data-testid="session-tools-edit"]'), null);
+		assert.deepEqual(f.log.saves, []);
+	} finally { await f.fixture.close(); }
+});
+
+test("a drag reorders while it moves, saves once on release and stays after a reload", async () => {
+	const f = await edit();
+	try {
+		await f.carry(DRAW, PLAN);
+		const moved = { capsule: [DRAW, PLAN, SOURCES], panel: [NOTES, DICTIONARY, REFUSED, CALC], hidden: [] };
+		assert.deepEqual(f.groups(), moved);
+		assert.deepEqual(f.captured, [f.panel()]);
+		assert.deepEqual(f.log.saves, [], "nothing is saved before the release");
+		await f.drop();
+		assert.deepEqual(f.groups(), moved);
+		assert.deepEqual(f.log.saves, [moved]);
+		assert.deepEqual(f.capsule(), ["Draw", "Plan", "Sources", "All tools"]);
+		_resetSessionToolsLayoutForTest();
+		await f.press("Done");
+		await f.click(f.get('[aria-label="Close"]'));
+		await f.open();
+		assert.deepEqual(f.capsule(), ["Draw", "Plan", "Sources", "All tools"]);
+	} finally { await f.fixture.close(); }
+});
+
+test("a small movement, a button, another pointer or a drop in place moves nothing", async () => {
+	const f = await edit();
+	try {
+		await f.pointer("pointerdown", f.tool(DRAW), 100);
+		await f.pointer("pointermove", f.panel()!, 103);
+		await f.drop();
+		await f.pointer("pointerdown", f.button("Hide Draw")!, 100);
+		await f.pointer("pointermove", f.panel()!, 140);
+		await f.drop();
+		await f.pointer("pointerdown", f.tool(DRAW), 100);
+		await f.pointer("pointermove", f.panel()!, 140, { pointerId: 2 });
+		await f.pointer("pointermove", f.panel()!, 140, { buttons: 0 });
+		assert.deepEqual(f.captured, []);
+		// The layout to save now also lists the never-seen tools, but the learner moved nothing.
+		await f.carry(DRAW, DRAW);
+		await f.drop();
+		await f.carry(CALC, PLAN);
+		await f.drop();
+		assert.deepEqual(f.groups(), START);
+		assert.deepEqual(f.log.saves, []);
+	} finally { await f.fixture.close(); }
+});
+
+test("Esc, pointercancel and a lost capture cancel the drag and keep the panel", async () => {
+	const f = await edit();
+	try {
+		for (const cancel of [
+			() => f.key(f.panel()!, "Escape"),
+			() => f.pointer("pointercancel", f.panel()!, 140),
+			() => f.pointer("lostpointercapture", f.panel()!, 140),
+		]) {
+			await f.carry(DRAW, PLAN);
+			assert.equal(f.groups().capsule[0], DRAW);
+			await cancel();
+			assert.deepEqual(f.groups(), START);
+			await f.drop();
+			assert.deepEqual(f.groups(), START);
+			assert.ok(f.button("Done"), "still editing");
+		}
+		assert.deepEqual(f.log.saves, []);
+		await f.key(f.panel()!, "Escape");
+		assert.equal(f.panel(), null, "without a drag Esc closes");
+	} finally { await f.fixture.close(); }
+});
+
+test("holding a drag at the panel's edge keeps scrolling until the release", async () => {
+	const f = await edit();
+	try {
+		const root = f.panel()!;
+		let top = 500;
+		Object.defineProperty(root, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+		root.getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 0, right: 360, width: 360, height: 600, x: 0, y: 0, toJSON() {} });
+		const wait = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
+		await f.carry(DRAW, DICTIONARY);
+		await wait();
+		assert.equal(top, 500, "away from the edges it stays");
+		await f.pointer("pointermove", root, 140, { clientY: 10 });
+		await wait();
+		const first = top;
+		assert.ok(first < 500);
+		await wait();
+		assert.ok(top < first, "without moving the pointer");
+		await f.drop();
+		const released = top;
+		await wait();
+		assert.equal(top, released);
+	} finally { await f.fixture.close(); }
+});
+
+test("arrows carry the focused tile across the groups, with its focus and an announcement", async () => {
+	const f = await edit();
+	try {
+		await act(async () => { f.tool(DRAW).focus(); });
+		await f.key(f.tool(DRAW), "ArrowLeft");
+		assert.deepEqual(f.groups(), { capsule: [PLAN, SOURCES, DRAW], panel: [NOTES, DICTIONARY, REFUSED, CALC], hidden: [] });
+		assert.equal(f.focused(), f.tool(DRAW));
+		assert.equal(f.live(), "Draw, position 3 of 3, Always visible");
+		await f.key(f.tool(DRAW), "ArrowLeft");
+		assert.equal(f.live(), "Draw, position 2 of 3, Always visible");
+		await f.key(f.tool(DRAW), "ArrowDown");
+		assert.deepEqual(f.groups(), { capsule: [PLAN, SOURCES], panel: [NOTES, DRAW, DICTIONARY, REFUSED, CALC], hidden: [] });
+		assert.equal(f.focused(), f.tool(DRAW));
+		await f.key(f.tool(DRAW), "ArrowDown");
+		assert.equal(f.live(), "Draw, position 5 of 5, In the panel");
+		await f.key(f.tool(DRAW), "ArrowRight");
+		await f.key(f.tool(DRAW), "ArrowUp");
+		await f.key(f.tool(DRAW), "ArrowUp");
+		assert.deepEqual(f.groups().capsule, [PLAN, DRAW, SOURCES]);
+		await f.key(f.tool(SOURCES), "ArrowRight");
+		assert.equal(f.groups().panel[0], SOURCES);
+		const saves = f.log.saves.length;
+		await f.key(f.tool(CALC), "ArrowUp");
+		await f.key(f.tool(CALC), "ArrowUp");
+		assert.equal(f.groups().panel.includes(CALC), true, "a custom control stays out of the capsule");
+		await f.key(f.tool(PLAN), "ArrowLeft");
+		assert.equal(f.log.saves.length, saves + 1);
+	} finally { await f.fixture.close(); }
+});
+
+test("the minus hides a tool, Not shown adds it back to the panel, and hiding everything leaves All tools", async () => {
+	const f = await edit();
+	try {
+		await f.press("Hide Plan");
+		assert.deepEqual(f.groups(), { capsule: [SOURCES, NOTES], panel: START.panel, hidden: [PLAN] });
+		assert.equal(f.focused(), f.button("Add Plan"));
+		assert.equal(f.live(), "Plan, position 1 of 1, Not shown");
+		await f.press("Add Plan");
+		assert.deepEqual(f.groups(), { capsule: [SOURCES, NOTES], panel: [...START.panel, PLAN], hidden: [] });
+		assert.equal(f.focused(), f.tool(PLAN));
+		for (const name of ["Plan", "Sources", "Open Notes", "Draw", "Dictionary", "Refused", "Calculator"]) await f.press(`Hide ${name}`);
+		assert.deepEqual(f.capsule(), ["All tools"]);
+		await f.press("Done");
+		assert.deepEqual(f.tiles(), []);
+		await f.click(f.get('[aria-label="Close"]'));
+		await f.open();
+		await f.press("Edit");
+		await f.press("Add Sources");
+		await f.key(f.tool(SOURCES), "ArrowUp");
+		assert.deepEqual(f.capsule(), ["Sources", "All tools"]);
+	} finally { await f.fixture.close(); }
+});
+
+test("a failed save drops the pending move too and says so until the next move", async () => {
+	let answer!: (ok: boolean) => void;
+	const f = await edit({ save: () => new Promise<boolean>(resolve => { answer = resolve; }) });
+	try {
+		await f.press("Hide Plan");
+		await f.press("Hide Draw");
+		assert.deepEqual(f.groups().hidden, [PLAN, DRAW]);
+		await act(async () => { answer(false); });
+		await f.settle();
+		assert.deepEqual(f.groups(), START);
+		assert.equal(f.log.saves.length, 1, "the pending move is not sent");
+		assert.equal(f.alert(), "Couldn't save the layout. Try again.");
+		await f.press("Hide Sources");
+		assert.equal(f.alert(), null);
+		await act(async () => { answer(true); });
+		await f.settle();
+		assert.deepEqual(f.groups().hidden, [SOURCES]);
+	} finally { await f.fixture.close(); }
+});
+
+test("Edit stays off until a read succeeds; a later failed read keeps it on", async () => {
+	const f = await setup({ unreadable: true });
+	try {
+		const toggle = () => [...f.panel()!.querySelectorAll<HTMLElement>("button")].find(element => element.textContent === "Edit")!;
+		await f.open();
+		assert.equal(toggle().hasAttribute("disabled"), true);
+		assert.deepEqual(f.capsule(), ["Plan", "Sources", "Open Notes", "All tools"]);
+		await f.click(f.get('[aria-label="Close"]'));
+		await f.rerender({ unreadable: false, layout: { capsule: [DRAW], panel: [], hidden: [] } });
+		await f.open();
+		assert.equal(toggle().hasAttribute("disabled"), false);
+		await f.click(f.get('[aria-label="Close"]'));
+		await f.rerender({ unreadable: true });
+		await f.open();
+		assert.equal(toggle().hasAttribute("disabled"), false);
+		assert.deepEqual(f.capsule(), ["Draw", "All tools"]);
+		assert.deepEqual(f.log.saves, []);
 	} finally { await f.fixture.close(); }
 });
