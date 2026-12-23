@@ -235,7 +235,12 @@ export function sanitizeTopicFields<T extends ChatRecord>(record: T): { record: 
 		out.sourceDocuments = out.sourceDocuments.map(({ origin, ...doc }) => origin === undefined || Value.Check(originSchema, origin) ? { ...doc, ...(origin ? { origin } : {}) } : doc);
 		dropped.push("origin");
 	}
+	if (out.sourceDocuments?.some((d) => d.originNames !== undefined && !Value.Check(originNamesSchema, d.originNames))) {
+		out.sourceDocuments = out.sourceDocuments.map(({ originNames, ...doc }) => originNames !== undefined && Value.Check(originNamesSchema, originNames) ? { ...doc, originNames } : doc);
+		dropped.push("originNames");
+	}
 	return { record: dropped.length ? out : record, dropped };
 }
 
 const originSchema = Type.Array(materialRangeSchema);
+const originNamesSchema = Type.Array(Type.String({ minLength: 1 }), { minItems: 1 });

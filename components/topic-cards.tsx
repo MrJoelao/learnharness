@@ -2,11 +2,19 @@
 
 import { BookOpenIcon, CheckIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { parsePrepareTopicInput, type LhViewMessage, type LhViewPart, type MaterialRange } from "@/src/core";
+import { parsePrepareTopicInput, type LhViewMessage, type LhViewPart, type MaterialRange, type SourceDocumentRef } from "@/src/core";
 
 /** The page ranges of a topic's material, "pp. 12–40" (whole documents have none). */
 export function pagesLabel(material: readonly MaterialRange[]): string {
 	return material.flatMap((range) => (range.kind === "pages" ? [`pp. ${range.fromPage}\u2013${range.toPage}`] : [])).join(", ");
+}
+
+/** What the learner reads for a source: a topic slice goes by the documents it was cut from.
+ *  `detail` is what follows the name and must never be truncated away. */
+export function sourceLabel({ name, origin, originNames }: SourceDocumentRef): { name: string; detail: string } {
+	if (originNames && originNames.length > 1) return { name: originNames[0]!, detail: `+ ${originNames.length - 1} more` };
+	const pages = pagesLabel(origin ?? []);
+	return { name: originNames?.[0] ?? name, detail: pages && `· ${pages}` };
 }
 
 /** A tool result that succeeded: the topic tools answer `{ok:false,error}` for a refusal. */

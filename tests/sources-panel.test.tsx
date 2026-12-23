@@ -147,6 +147,18 @@ describe("Sources Panel: Interactive DOM & Semantic Structure", () => {
 		assert.equal(error.textContent, BROWSER_NOTICE);
 	});
 
+	it("names a topic slice after its origin documents, and leaves older rows as they were", async () => {
+		const origin = [{ kind: "pages" as const, sourceId: "s", fromPage: 14, toPage: 31 }];
+		const slice = (sourceId: string, originNames?: string[]): SourceDocumentRef => ({ sourceId, name: "Limits", path: "/x.md", origin, ...(originNames ? { originNames } : {}) });
+		await act(async () => {
+			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" sourceDocuments={[slice("one", ["calculus-notes.pdf"]), slice("two", ["calculus-notes.pdf", "b.pdf"]), slice("old")]} /></InteractionLayersProvider>);
+		});
+		await act(async () => (dom.document.querySelector('[data-testid="sources-chip"]') as HTMLElement).click());
+		const row = (id: string) => dom.document.querySelector(`[data-testid="session-doc-${id}"]`)!;
+		assert.deepEqual(["one", "two", "old"].map((id) => row(id).getAttribute("title")), ["calculus-notes.pdf · pp. 14–31", "calculus-notes.pdf + 1 more", "Limits"]);
+		assert.deepEqual(["one", "two", "old"].map((id) => row(id).textContent), ["calculus-notes.pdf· pp. 14–31", "calculus-notes.pdf+ 1 more", "Limits"]);
+	});
+
 	it("closes on Escape key without focusing the trigger button", async () => {
 		await act(async () => {
 			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" sourceDocuments={SAMPLE_DOCS} /></InteractionLayersProvider>);

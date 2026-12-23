@@ -115,6 +115,8 @@ export interface SourceDocumentRef {
 	path: string;
 	/** Topic chats: which parts of the original documents this slice was cut from. */
 	origin?: MaterialRange[];
+	/** Topic chats: the distinct names of those original documents, for display only. */
+	originNames?: string[];
 }
 
 /** The chat record format this build writes and understands. */

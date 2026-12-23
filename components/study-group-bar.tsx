@@ -11,9 +11,9 @@ function SiblingArrow({ id, label, children }: { id: string | undefined; label: 
 }
 
 /** The topic chat's place in its subject, with the way to its siblings. */
-export function StudyGroupBar({ group }: { group: StudyGroupView }) {
+export function StudyGroupBar({ group, centered = false }: { group: StudyGroupView; centered?: boolean }) {
 	return (
-		<nav aria-label="Topics" data-testid="study-group-bar" className="mt-1 -ml-1.5 flex items-center gap-1 font-ui text-xs text-muted-foreground">
+		<nav aria-label="Topics" data-testid="study-group-bar" className={`mt-1 flex items-center gap-1 font-ui text-xs text-muted-foreground ${centered ? "justify-center" : "-ml-1.5"}`}>
 			<SiblingArrow id={group.prevId} label="Previous topic"><ChevronLeftIcon aria-hidden="true" className="size-4" /></SiblingArrow>
 			<span className="min-w-0 truncate">{studyGroupLabel(group)}</span>
 			<SiblingArrow id={group.nextId} label="Next topic"><ChevronRightIcon aria-hidden="true" className="size-4" /></SiblingArrow>

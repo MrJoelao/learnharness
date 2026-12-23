@@ -86,7 +86,7 @@ import { ChatHeading, FloatingTitleField } from "./chat-heading";
 import { SessionTools } from "./session-tools";
 import { SidebarToggle } from "./sidebar";
 import type { ReferencesSync } from "./sources-panel";
-import { TopicStart } from "./topic-start";
+import { TopicStart, TopicStartDock } from "./topic-start";
 import { useStudyGroup } from "./study-group";
 import { ChatMessages, StepActionButtons, imagesOfParts, useTranscriptPluginActions } from "./chat-messages";
 import { chatTranscriptTail } from "./chat-transcript-tail";
@@ -620,6 +620,10 @@ export function Chat({
 		setOpeningError(undefined);
 	}, [chatId, hasConfirmedConversation, applyText, submissionMounted]);
 
+	// Wait for the dormant model control to mount before opening its picker.
+	const [dormantPickerRequests, setDormantPickerRequests] = useState(0);
+	useEffect(() => { if (dormantPickerRequests) openModelPicker(); }, [dormantPickerRequests]);
+
 	// THE BYOK REFUSAL (owner, 2026-09-22): a send that lands the server's
 	// 503 models_not_configured envelope renders as the SETUP FLOW, never
 	// the error banner. The gate refuses BEFORE the write-ahead persist,
@@ -656,7 +660,10 @@ export function Chat({
 					draftRef.current = null;
 				}
 				clearError();
-				if (keyRefused && catalogRef.current?.providers.some((p) => p.keyPresent)) openModelPicker();
+				if (keyRefused && catalogRef.current?.providers.some((p) => p.keyPresent)) {
+					if (dormant) setDormantPickerRequests((count) => count + 1);
+					else openModelPicker();
+				}
 				else setSetupOpen(true);
 			});
 		})();
@@ -664,8 +671,8 @@ export function Chat({
 			cancelled = true;
 		};
 		// (readRecord/clearError are stable per useChat instance — the
-		//  dep pair [error, chatId] is what the flow actually keys on.)
-	}, [error, chatId, readRecord, setSetupOpen]);
+		//  refusal and dormant state determine the recovery surface.)
+	}, [error, chatId, dormant, readRecord, setSetupOpen]);
 	const { cycleChatFields, recording, dictation } = useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef });
 	const sideComposer = useCallback(() => composerInputRef.current, []);
 	// The shell stays mounted through composer, quiz and practice variants.
@@ -828,11 +835,7 @@ export function Chat({
 	const transcriptPluginActions = useTranscriptPluginActions(chatId, surfaceTarget);
 	const transcriptTail = chatTranscriptTail({
 		start: dormant ? (
-			<TopicStart
-				pendingStart={pendingStart} sourceDocuments={sourceDocuments}
-				starting={busy} disabled={busy || compacting || isArchived}
-				onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
-			/>
+			<TopicStart pendingStart={pendingStart} />
 		) : messages.length === 0 && !busy && mountRead.status !== "reading" ? (
 			<ConversationEmptyState
 				title="New session"
@@ -887,7 +890,7 @@ export function Chat({
 		    transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (keep inline code/math whole when they fit, globals.css). */}
 		<div ref={pageFrameRef} data-page-frame="" data-session-surface="" className="flex h-dvh min-w-0">
-			<div data-chat-column="" className="relative flex min-w-0 flex-1 flex-col">
+			<div data-chat-column="" className="relative flex min-w-0 flex-1 flex-col" style={dormant ? { background: "var(--lh-code-well)" } : undefined}>
 				{/* Window-drag strip, first in the DOM: later no-drag controls subtract from it. */}
 				<div className="lh-drag absolute inset-x-0 top-0 h-8" aria-hidden="true" />
 				{/* In flow, below the floating controls; no height while empty. */}
@@ -903,7 +906,7 @@ export function Chat({
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 				<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
-						<ChatHeading titleState={titleState} group={studyGroup} className={COLUMN} />
+						<ChatHeading titleState={titleState} group={studyGroup} className={COLUMN} centered={dormant} />
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							<ChatMessages
 								chatId={chatId} messages={messages} canonicalMessages={canonicalMessages} nativeMessages={nativeMessages} phases={phases} newestTurnFrom={newestTurnFrom}
@@ -995,10 +998,12 @@ export function Chat({
 					pricing={pricing}
 					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={dormant || (pluginOwnsDock && !pluginMicAvailable)} />}
+					dormant={dormant}
+					showDormantModelControl={dormantPickerRequests > 0}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={<SetupCta zeroKeys={zeroKeys} configured={configured} onOpen={() => setSetupOpen(true)} />}
-					composer={
+					composer={dormant ? <TopicStartDock sourceDocuments={sourceDocuments ?? []} starting={busy} disabled={busy || compacting || isArchived} onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }} /> :
 						<ChatSessionComposer
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
@@ -1007,7 +1012,7 @@ export function Chat({
 							busy={busy}
 							value={textRef.current}
 							pendingInput={pendingTextInput}
-							clipboard={dormant ? false : composerClipboard}
+							clipboard={composerClipboard}
 							revision={composerDraftRevision}
 							onChange={recordComposerText}
 							inputRef={composerInputRef}
@@ -1021,8 +1026,7 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							disabled={dormant}
-							placeholder={dormant ? "Press “Prepare lesson” to start" : nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
 					}
 					onSkipQuestion={dismissPending}
@@ -1237,6 +1241,8 @@ export function DockOverlay({
 	dictationCancel,
 	setupCta,
 	queuedSteers,
+	dormant,
+	showDormantModelControl,
 }: {
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -1325,6 +1331,9 @@ export function DockOverlay({
 	/** The persistent setup CTA (BYOK, owner 2026-09-22): the same pill
 	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
+	/** A topic chat before its lesson: the stats row has no counter yet. */
+	dormant?: boolean;
+	showDormantModelControl?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
@@ -1827,8 +1836,8 @@ export function DockOverlay({
 
 	return (
 		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
-			<div data-glass="edge" className="h-24 bg-linear-to-t/oklch from-background via-background/85 to-transparent" />
-			<div data-glass="dock" ref={blockRef} className="relative bg-background pb-5">
+			<div data-glass="edge" className={`h-24 ${dormant ? "invisible" : "bg-linear-to-t/oklch from-background via-background/85 to-transparent"}`} />
+			<div data-glass="dock" ref={blockRef} className="relative bg-background pb-5" style={dormant ? { background: "var(--lh-code-well)" } : undefined}>
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
@@ -1944,7 +1953,7 @@ export function DockOverlay({
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
-					<StatsBar
+					{(!dormant || showDormantModelControl) && <StatsBar
 						portalHostRef={statsPortalHostRef}
 						turns={turns}
 						contextTokens={contextTokens}
@@ -1952,8 +1961,9 @@ export function DockOverlay({
 						pricing={pricing}
 						dictationSlot={dictationSlot}
 						chatId={chatId}
+						dormant={dormant}
 						onModelChange={onModelChange}
-					/>
+					/>}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in

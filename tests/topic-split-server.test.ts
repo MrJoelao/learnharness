@@ -25,6 +25,7 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { PATHS } = await import("../config.ts");
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { sourceDocumentsSegment } = await import("../src/agent/source-documents.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
@@ -109,6 +110,7 @@ describe("materializeSplit", () => {
 			const doc = chat.sourceDocuments![0]!;
 			assert.equal(doc.sourceId, topicMaterialIdFor(setup.id, `t${i + 1}`));
 			assert.deepEqual(doc.origin, commitOf(3).topics[i]!.material);
+			assert.deepEqual(doc.originNames, ["calculus.pdf"]);
 			const text = fs.readFileSync(doc.path, "utf-8");
 			assert.match(text, new RegExp(`doc page ${i * 2 + 1} text`));
 			assert.match(text, new RegExp(`doc page ${i * 2 + 2} text`));
@@ -123,6 +125,29 @@ describe("materializeSplit", () => {
 		const summaries = chatStore.listChats().filter((c) => c.replacesChatId === setup.id);
 		assert.ok(summaries.every((s) => s.dormant && s.studyGroupId === groupIdFor(setup.id)));
 		assert.ok(chatDirectory.read().chats.filter((c) => c.studyGroupId).every((c) => c.dormant === true));
+	});
+
+	it("names the distinct origin documents, and the model reads the same segment as before", () => {
+		const paged = (sourceId: string, fromPage: number) => ({ kind: "pages" as const, sourceId, fromPage, toPage: fromPage });
+		const commit: SplitCommit = { subject: "Calculus", topics: [{ ...topic(1), material: [paged("src_more", 1), paged("src_doc", 1), paged("src_more", 2)] }] };
+		const setup = preparationChat(commit);
+		const morePath = path.join(PATHS.materials, "src_more.md");
+		fs.writeFileSync(morePath, PAGES("more"), "utf-8");
+		const file = path.join(PATHS.chats, `${setup.id}.json`);
+		const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as { sourceDocuments: unknown[] };
+		raw.sourceDocuments.push({ sourceId: "src_more", name: "exercises.pdf", path: morePath });
+		fs.writeFileSync(file, JSON.stringify(raw));
+
+		const outcome = materializeSplit(setup.id);
+		assert.ok(outcome.ok);
+		const documents = chatStore.getChat(outcome.firstChatId)!.sourceDocuments!;
+		assert.deepEqual(documents[0]!.originNames, ["exercises.pdf", "calculus.pdf"]);
+		const before = documents.map(({ originNames: _originNames, ...doc }) => doc);
+		for (const kind of ["prober", "teacher", "practice"] as const) {
+			const segment = sourceDocumentsSegment(documents, { kind, maxTopics: 5 })!;
+			assert.equal(segment, sourceDocumentsSegment(before, { kind, maxTopics: 5 }));
+			assert.doesNotMatch(segment, /exercises\.pdf|calculus\.pdf/);
+		}
 	});
 
 	it("running again creates nothing new", () => {
