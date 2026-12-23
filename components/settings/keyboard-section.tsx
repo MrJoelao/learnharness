@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
+	coreBinding,
 	KEYBOARD_ACTIONS,
 	eventBinding,
 	formatBinding,
@@ -128,7 +129,7 @@ export function KeyboardSection() {
 						<p className="mb-1 text-xs text-muted-foreground/70">{label}</p>
 						<div className="flex flex-col gap-2">
 							{actions.map((def) => {
-								const effective = overrides[def.id] ?? def.binding;
+								const effective = coreBinding(def, overrides);
 								return (
 									<SettingsRow
 										key={def.id}

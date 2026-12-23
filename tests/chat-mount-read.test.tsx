@@ -75,9 +75,9 @@ async function openChat(props: Partial<React.ComponentProps<typeof Chat>>, stash
 		emit: (name: string, payload: unknown) => act(async () => { events.get(name)!(JSON.stringify(payload)); }),
 		streams: () => streams,
 		text: () => body.textContent ?? "",
-		title: () => body.querySelector("[data-plugin-chrome-title]")?.textContent,
+		title: () => body.querySelector("[data-chat-title]")?.textContent,
 		composer: () => body.querySelector('[data-testid="composer"] [data-file-path-input]')?.textContent,
-		/** Answer every record read issued so far. The coverage ring reads the same address. */
+		/** Answer every record read issued so far. The coverage reader reads the same address. */
 		answer: (reply: Reply) => act(async () => {
 			for (const resolve of reads.splice(0)) resolve(reply === "fail" ? new Response("offline", { status: 500 }) : Response.json({ id: "one", turnInFlight: false, ...reply }));
 			await new Promise(resolve => setTimeout(resolve, 5));
@@ -99,7 +99,8 @@ test("an old seed adopts the saved messages, title and sources, and the delivere
 		await chat.answer({ messages: [user("u1", "Teach me"), assistant("a1", "First lesson")], title: "New title", references: [saved("x")] });
 		assert.ok(chat.text().includes("First lesson"));
 		assert.equal(chat.title(), "New title");
-		assert.match(chat.find("sources-chip")?.textContent ?? "", /Sources · 1/);
+		await chat.click("session-tools-all");
+		assert.match(chat.find("session-tool-tile-sources")?.textContent ?? "", /1 source$/);
 		assert.deepEqual(chat.posts, []);
 	} finally { await chat.close(); }
 });
@@ -131,7 +132,7 @@ test("an owed continuation is decided on the read record, not on the seed", asyn
 test("a failed read sends nothing, keeps the opening text and turns source edits off until Retry works", async () => {
 	const chat = await openChat({ initialReferences: [saved("old")] }, "Opening question");
 	try {
-		await chat.click("sources-chip");
+		await chat.click("session-tool-sources");
 		assert.ok(chat.find("references-add-file")?.hasAttribute("disabled"), "edits wait for the read");
 		assert.equal(chat.find("references-sync-failed"), null);
 		await chat.answer("fail");
@@ -232,7 +233,7 @@ test("an error raised in this view stays after a later read", async () => {
 		await chat.answer("fail");
 		await chat.type("Go on");
 		await chat.submit();
-		await chat.click("sources-chip");
+		await chat.click("session-tool-sources");
 		await chat.click("references-retry");
 		await chat.answer({ messages: [] });
 		assert.ok(chat.text().includes("Refused here"));
@@ -284,10 +285,10 @@ test("a chat archived since its page data is read-only and sends nothing on its 
 	for (const [props, stash] of [[{}, "Opening question"], [{ initialMessages: owed }, undefined]] as const) {
 		const chat = await openChat(props, stash);
 		try {
-			await chat.click("sources-chip");
+			await chat.click("session-tool-sources");
 			await chat.answer({ messages: "initialMessages" in props ? owed : [], references: [saved("x")], isArchived: true });
 			assert.ok(chat.find("archived-chat-banner"));
-			assert.ok(chat.find("sources-chip")?.hasAttribute("disabled"));
+			assert.ok(chat.find("session-tool-sources")?.hasAttribute("disabled"));
 			assert.ok(chat.find("references-add-file")?.hasAttribute("disabled"), "an already open panel");
 			assert.ok(chat.find("references-remove-ref_x")?.hasAttribute("disabled"));
 			await chat.emit("record-changed", { chatId: "one" });

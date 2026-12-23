@@ -243,22 +243,8 @@
 			"surface": "chat-with-messages",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Dictate\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "dark",
-			"rule": "page-has-heading-one",
-			"target": "html",
-			"impact": "moderate"
 		},
 		{
 			"surface": "chat-with-messages",
@@ -355,28 +341,7 @@
 			"surface": "chat-with-messages",
 			"theme": "light",
 			"rule": "color-contrast",
-			"target": "button[data-testid=\"sources-chip\"] > span",
-			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "light",
-			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "light",
-			"rule": "color-contrast",
-			"target": "span[data-testid=\"phase-chip\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Dictate\"]",
 			"impact": "serious"
 		},
 		{
@@ -385,13 +350,6 @@
 			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
-		},
-		{
-			"surface": "chat-with-messages",
-			"theme": "light",
-			"rule": "page-has-heading-one",
-			"target": "html",
-			"impact": "moderate"
 		},
 		{
 			"surface": "delete-session-dialog",
@@ -614,13 +572,6 @@
 			"surface": "graph",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
@@ -761,13 +712,6 @@
 			"surface": "graph",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
@@ -874,13 +818,6 @@
 			"theme": "dark",
 			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph-chain-table",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
 			"impact": "serious"
 		},
 		{
@@ -1055,13 +992,6 @@
 			"surface": "graph-chain-table",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph-chain-table",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"mode-missing\"]",
 			"impact": "serious"
 		},
@@ -1161,13 +1091,6 @@
 			"theme": "dark",
 			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph-topics",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
 			"impact": "serious"
 		},
 		{
@@ -1329,13 +1252,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "graph-topics",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
 			"impact": "serious"
 		},
 		{
@@ -1419,28 +1335,14 @@
 			"surface": "long-content-chat",
 			"theme": "dark",
 			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Dictate\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"plugin-disabled\"]",
 			"impact": "serious"
 		},
 		{
 			"surface": "long-content-chat",
 			"theme": "dark",
-			"rule": "page-has-heading-one",
-			"target": "html",
-			"impact": "moderate"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "dark",
 			"rule": "scrollable-region-focusable",
-			"target": ".p-4",
+			"target": ".overflow-x-auto",
 			"impact": "serious"
 		},
 		{
@@ -1537,20 +1439,6 @@
 		{
 			"surface": "long-content-chat",
 			"theme": "light",
-			"rule": "color-contrast",
-			"target": "span[data-testid=\"phase-chip\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
-			"target": "button[aria-label=\"Dictate\"]",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
 			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"plugin-disabled\"]",
 			"impact": "serious"
@@ -1558,15 +1446,8 @@
 		{
 			"surface": "long-content-chat",
 			"theme": "light",
-			"rule": "page-has-heading-one",
-			"target": "html",
-			"impact": "moderate"
-		},
-		{
-			"surface": "long-content-chat",
-			"theme": "light",
 			"rule": "scrollable-region-focusable",
-			"target": ".p-4",
+			"target": ".overflow-x-auto",
 			"impact": "serious"
 		},
 		{
@@ -1616,13 +1497,6 @@
 			"theme": "dark",
 			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
 			"impact": "serious"
 		},
 		{
@@ -1762,13 +1636,6 @@
 			"surface": "long-content-graph",
 			"theme": "light",
 			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
-			"impact": "serious"
-		},
-		{
-			"surface": "long-content-graph",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
 			"target": "button[data-availability=\"plugin-disabled\"]",
 			"impact": "serious"
 		},
@@ -1840,13 +1707,6 @@
 			"theme": "dark",
 			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "dark",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
 			"impact": "serious"
 		},
 		{
@@ -1959,13 +1819,6 @@
 			"theme": "light",
 			"rule": "color-contrast",
 			"target": "kbd",
-			"impact": "serious"
-		},
-		{
-			"surface": "new-chat",
-			"theme": "light",
-			"rule": "label-content-name-mismatch",
-			"target": ".hover\\:text-muted-foreground",
 			"impact": "serious"
 		},
 		{

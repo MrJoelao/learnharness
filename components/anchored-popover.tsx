@@ -9,6 +9,7 @@ import {
 	type CloseOutcome, type CloseReason, type InteractionLayer, type InteractionLayersController,
 } from "./interaction-layers";
 import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
+import { usePopupTabLoop } from "./use-popup-tab-loop";
 
 const EDITABLE = "input:not([type]), input:is([type='text'], [type='number'], [type='search'], [type='email'], [type='url'], [type='tel'], [type='password']), textarea, [contenteditable]:not([contenteditable='false'])";
 const CONTROL = "a[href], button, input, select, textarea, summary, [contenteditable], [tabindex]";
@@ -45,7 +46,7 @@ function coveredByHost(anchor: HTMLElement, owner: InteractionLayer | null, cont
 export function AnchoredPopover({
 	anchorRef, getAnchorRect, owner, opener, onExpire, onClose, onFocusOut,
 	preferredSide = "down", align = "right", gap, legacyPlacement = false, followAnchor = false,
-	focus = "content", initialFocusSelector, returnFocus = false, outsideAnchor = false, insideRef,
+	focus = "content", initialFocusSelector, returnFocus = false, outsideAnchor = false, insideRef, tabLoop,
 	title, role = "dialog", testid, className, children,
 }: {
 	anchorRef: RefObject<HTMLElement | null>;
@@ -67,6 +68,8 @@ export function AnchoredPopover({
 	returnFocus?: boolean;
 	outsideAnchor?: boolean;
 	insideRef?: RefObject<HTMLElement | null>;
+	/** Tab and Shift+Tab walk this popup's controls; `capture` also leaves custom ones. */
+	tabLoop?: "capture" | "bubble";
 	title: string;
 	role?: "dialog" | "region";
 	testid: string;
@@ -76,6 +79,7 @@ export function AnchoredPopover({
 	const controller = useInteractionLayers();
 	const root = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement>(null);
+	usePopupTabLoop(root, tabLoop);
 	const [origin] = useState(() => owner === undefined ? controller.ownerOf(anchorRef.current) : owner);
 	const [invoker] = useState(() => opener === undefined ? anchorRef.current : opener);
 	const closeRef = useRef({ onClose, onExpire, onFocusOut });

@@ -26,7 +26,8 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
 		const rect = target.getBoundingClientRect();
 		const container = element.getBoundingClientRect();
 		const options: ScrollToOptions = { behavior: "instant" };
-		if (scrollY) options.top = element.scrollTop + rect.top - container.top - 16;
+		// The floating tools cover the top of the main transcript.
+		if (scrollY) options.top = element.scrollTop + rect.top - container.top - (element === main ? 56 : 16);
 		if (scrollMathX) {
 			const left = container.left + element.clientLeft;
 			const right = left + element.clientWidth;

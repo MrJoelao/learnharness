@@ -11,19 +11,17 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
-	CoverageRing,
 	CoverageRingDetail,
 	fetchGraphRead,
 	requestExtract,
-	ringFill,
 	type SessionCoverage,
 } from "../components/extraction-coverage.tsx";
 
 /**
  * The extraction-coverage surfaces (extraction-UX redesign, owner-locked
  * dispatch 2026-09-24): the sidebar context-menu block (numbers + the
- * manual Extract affordance) and the chat top bar's ring meter. The pure
- * folds and the presentational bodies are pinned here; the live fetch
+ * manual Extract affordance) and the session tools' coverage detail. The
+ * presentational bodies are pinned here; the live fetch
  * chains (menu-open read, the 2s running poll, the turn-settle bump, the
  * settings signal) are Playwright's beat.
  */
@@ -95,20 +93,6 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 	});
 });
 
-describe("ringFill (the donut's fold, pure)", () => {
-	it("fills uncovered/chunk, clamped to [0,1]", () => {
-		assert.equal(ringFill(0, 4096), 0);
-		assert.equal(ringFill(2048, 4096), 0.5);
-		assert.equal(ringFill(4096, 4096), 1);
-		assert.equal(ringFill(999_999, 4096), 1, "past the threshold reads full, never >1");
-	});
-
-	it("a non-positive threshold reads zero (never NaN, never a fake full)", () => {
-		assert.equal(ringFill(2048, 0), 0);
-		assert.equal(ringFill(2048, -5), 0);
-	});
-});
-
 describe("CoverageMenuBody — the context-menu block", () => {
 	it("fully extracted: the quiet line, Extract disabled (never a fake run)", () => {
 		const html = renderToStaticMarkup(
@@ -141,7 +125,7 @@ describe("CoverageMenuBody — the context-menu block", () => {
 	});
 });
 
-describe("CoverageRingDetail — the popover's exact numbers", () => {
+describe("CoverageRingDetail — the exact numbers", () => {
 	it("no fold yet renders '—' (never a fake timestamp)", () => {
 		const html = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} />);
 		assert.match(html, /Last extraction.*—/s);
@@ -416,45 +400,6 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 				root.unmount();
 			});
 			for (const [k, desc] of saved.entries()) {
-				if (desc) Object.defineProperty(globalThis, k, desc);
-				else delete (globalThis as Record<string, unknown>)[k];
-			}
-		}
-	});
-});
-
-describe("CoverageRing — the top bar's icon-only button", () => {
-	it("has an accessible name", async () => {
-		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-		const globals = {
-			window: dom.window,
-			document: dom.document,
-			HTMLElement: dom.window.HTMLElement,
-			Element: dom.window.Element,
-			Node: dom.window.Node,
-			SVGElement: dom.window.SVGElement,
-			IS_REACT_ACT_ENVIRONMENT: true,
-			fetch: async (input: unknown) => {
-				const url = String(input);
-				if (url === "/api/settings") return Response.json({ settings: null });
-				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage() });
-				throw new Error(`Unexpected fetch: ${url}`);
-			},
-		};
-		const saved = new Map(Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-		for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
-		const { createRoot } = await import("react-dom/client");
-		const root = createRoot(dom.document.getElementById("root")!);
-		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
-		try {
-			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
-			const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
-			assert.ok(ring, "the ring renders once graph settings and coverage load");
-			assert.equal(ring.getAttribute("aria-label"), "How much of this session isn't mapped yet");
-		} finally {
-			await act(async () => root.unmount());
-			for (const [k, desc] of saved) {
 				if (desc) Object.defineProperty(globalThis, k, desc);
 				else delete (globalThis as Record<string, unknown>)[k];
 			}

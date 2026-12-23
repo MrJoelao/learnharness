@@ -680,20 +680,18 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   await page.waitForSelector('main [data-testid="composer"] [contenteditable="true"]', { visible: true });
   const surface = '[data-showcase="surface"]', nested = '[data-showcase="surface-nested"]';
   const openSurface = async () => {
-    const direct = '[data-testid="plugin-top-bar-actions"] [data-plugin-action="ui-showcase/surface-topbar"]';
-    await page.waitForFunction(selector => !!document.querySelector(selector) || !!document.querySelector('[aria-label="More plugin actions"]'), {}, direct);
-    if (await page.$(direct)) await page.locator(direct).click();
-    else { await page.locator('[aria-label="More plugin actions"]').click(); await page.locator('[data-plugin-action="ui-showcase/surface-topbar"]').click(); }
+    await page.locator('[data-testid="session-tools-all"]').click();
+    await page.locator('[data-testid="session-tools-panel"] [data-plugin-action="ui-showcase/surface-topbar"]').click();
     await page.waitForSelector(surface, { visible: true });
   };
   await openSurface();
   const bounds = await page.$eval('[data-session-surface-region]', node => {
     const box = node => { const { x, y, width, height, right, bottom } = node.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
-    return { region: box(node), frame: box(node.querySelector('[data-plugin-session-surface-frame]')), semanticDisplay: getComputedStyle(node.querySelector('[data-plugin-session-surface]')).display, header: box(document.querySelector("main header")), sidebar: box(document.querySelector("aside")), nativeInputInert: !!document.querySelector('[data-testid="composer"]')?.closest('[inert]') };
+    return { region: box(node), frame: box(node.querySelector('[data-plugin-session-surface-frame]')), semanticDisplay: getComputedStyle(node.querySelector('[data-plugin-session-surface]')).display, sidebar: box(document.querySelector("aside")), nativeInputInert: !!document.querySelector('[data-testid="composer"]')?.closest('[inert]') };
   });
   assert.equal(bounds.semanticDisplay, "contents"); assert.ok(bounds.frame.width > 0 && bounds.frame.height > 0);
   for (const dimension of ["x", "y", "width", "height", "right", "bottom"]) assert.ok(Math.abs(bounds.frame[dimension] - bounds.region[dimension]) <= 1, `Actual surface frame must fill body region: ${dimension}`);
-  assert.ok(bounds.frame.y >= bounds.header.bottom - 1); assert.ok(bounds.frame.x >= bounds.sidebar.right - 1); assert.equal(bounds.nativeInputInert, true);
+  assert.ok(bounds.frame.x >= bounds.sidebar.right - 1); assert.equal(bounds.nativeInputInert, true);
   evidence.surfaceBounds = bounds;
   assertOverlayChrome(await overlayChrome(surface, 'UI Showcase surface', true));
   const surfaceRoot = await page.$(surface);
@@ -773,7 +771,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, button("surface-nested", surface));
   await page.locator('[data-plugin-session-surface] button[aria-label="Close"]').click(); await page.waitForSelector(surface, { hidden: true }); await retained.dispose();
   await openGallery(); await waitState("composer", { draft: "", sends: 0 });
-  evidence.assertions.push("Real native session toolbar supplies opaque target. Painted surface frame exactly fills body, excludes header/sidebar and inerts native composer. Nested surface/menu/dialog/Settings stack retains parent DOM/value, closes only top Escape and restores trigger focus; host X closes parent; navigation remounts clean gallery.");
+  evidence.assertions.push("Real native session toolbar supplies opaque target. Painted surface frame exactly fills body, excludes the sidebar and inerts native composer. Nested surface/menu/dialog/Settings stack retains parent DOM/value, closes only top Escape and restores trigger focus; host X closes parent; navigation remounts clean gallery.");
 
   evidence.stage = "direct gallery Surface";
   const gallerySurfaceBefore = await state('surfaces');
@@ -884,8 +882,8 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
     { id: 'home-minimal', route: '/', rendering: false, ready: '[data-testid="knowledge-summary"]', floating: true },
     { id: 'draft', route: '/chat/new', ready: 'main [data-testid="composer"] [contenteditable="true"]', floating: true },
     { id: 'draft-practice', route: '/chat/new?mode=practice', ready: 'main [data-testid="composer"] [contenteditable="true"]', floating: true, draftPicker: true },
-    { id: 'native-teach', route: `/chat/${fixture.chatId}`, ready: 'main [data-testid="composer"] [contenteditable="true"]' },
-    { id: 'native-practice', route: `/chat/${fixture.practiceChatId}`, ready: 'main [data-testid="composer"] [contenteditable="true"]' },
+    { id: 'native-teach', route: `/chat/${fixture.chatId}`, ready: 'main [data-testid="composer"] [contenteditable="true"]', floating: true },
+    { id: 'native-practice', route: `/chat/${fixture.practiceChatId}`, ready: 'main [data-testid="composer"] [contenteditable="true"]', floating: true },
     { id: 'plugin-route', route: '/plugins/ui-showcase/gallery', ready: gallery },
   ];
   evidence.publicSurfaceMatrix = [];
@@ -968,7 +966,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
         const header = node.closest('header').getBoundingClientRect(), frame = document.querySelector('[data-surface-proof="surface"]').closest('[data-plugin-session-surface-frame]').getBoundingClientRect();
         return { headerBottom: header.bottom, frameTop: frame.y, sidebarToggleVisible: true };
       });
-      if (!entry.floating) assert.ok(chrome.headerBottom <= chrome.frameTop + 1, 'Native/plugin top bar stays outside the body Surface');
+      if (!entry.floating) assert.ok(chrome.headerBottom <= chrome.frameTop + 1, 'A plugin view\'s top bar stays outside the body Surface');
       await screenshot(`public-surface-${entry.id}`, { fullPage: false });
       await page.locator(reopen).click(); await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().width > 250); await settleSurface();
       assert.equal(await currentSurface.evaluate(node => node.isConnected && node === document.querySelector('[data-surface-proof="surface"]')), true, 'Sidebar remains usable without replacing content');

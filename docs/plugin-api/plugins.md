@@ -260,7 +260,7 @@ views?: string[];
 
 ### PluginActionPlacement iconOnly
 
-Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag.
+Hide the inline label only. The accessible name, tooltip, More menu and Session tools panel still use the action name. Older hosts ignore this flag.
 
 ```ts
 iconOnly?: boolean;
@@ -987,8 +987,10 @@ placeAction(placement: PluginActionPlacement): () => void;
 
 ### PluginFrontendContext registerTopBarItem
 
-Place a compact custom mount on explicit top bars. Host owns the slot and
-overflow. Duplicate/invalid registrations throw; return unregister.
+Place a compact custom mount in the top bar of explicit plugin views and in
+the Session tools panel of explicit sessions, where it lives only while the
+panel is open. Host owns the slot and overflow. Duplicate/invalid
+registrations throw; return unregister.
 
 ```ts
 registerTopBarItem(item: PluginTopBarItem): () => void;
@@ -3125,7 +3127,9 @@ create(context: PluginToolContext): AgentTool<any>[];
 
 Public SDK type, exported as `PluginTopBarItem`. Import with `import type`; the SDK has no runtime exports.
 
-An explicitly placed compact top-bar control, not a registered action.
+An explicitly placed compact control, not a registered action. A plugin view
+shows it in the top bar. A session has no bar: it shows the control in its
+Session tools panel, so the control is mounted only while that panel is open.
 
 ```ts
 export interface PluginTopBarItem {
@@ -3157,7 +3161,7 @@ id: string;
 
 ### PluginTopBarItem label
 
-Accessible item name, also visible beside the control in overflow.
+Accessible item name, also visible with the control in More and in a session.
 
 ```ts
 label: string;
@@ -3188,7 +3192,8 @@ width: number;
 ### PluginTopBarItem mount
 
 Mount into the host-bounded slot; return optional sync/async cleanup.
-The same control can mount in the bar or in More, but never both.
+The same control can mount in the bar or in More, but never both. Each
+opening of the Session tools panel mounts it again.
 
 ```ts
 mount(container: HTMLElement, context: PluginTopBarMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;

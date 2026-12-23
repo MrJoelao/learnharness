@@ -7,7 +7,8 @@ matching type-only SDK.
 
 ## Public entry point
 
-A session top-bar action, or a shortcut action invoked on a session, receives readonly
+A session action placed with `location: "top-bar"`, which sessions show in the **Session tools**
+panel, or a shortcut action invoked on a session, receives readonly
 `context.view: PluginSessionViewContext`. Keyboard invocations use `placement: "keyboard"`;
 see [action shortcuts](plugin-authoring.md#action-shortcuts) for opt-in and scope rules:
 
@@ -145,5 +146,5 @@ is introduced.
 Test readonly/discriminated SDK types, complete context copying, custom payloads/editor
 states, unavailable input, native input-owner reads, untrimmed drafts, cleanup,
 inline/overflow action freshness, async capture stability, disabled predicates and
-capture-error containment. Exercise the plugin's actual top-bar actions and native/custom
+capture-error containment. Exercise the plugin's actual Session tools actions and native/custom
 inputs in an isolated app profile.

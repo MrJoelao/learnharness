@@ -164,7 +164,7 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 		return () => button.ownerDocument.removeEventListener("pointerdown", dismiss);
 	}, [showMenu, interactions]);
 
-	return <div ref={rail} className="lh-transcript-action-rail" data-at-anchor={atAnchor ? "" : undefined}
+	return <div ref={rail} className="lh-no-drag lh-transcript-action-rail" data-at-anchor={atAnchor ? "" : undefined}
 		onFocus={event => { lastFocused.current = event.target; }}
 		onBlur={event => {
 			const previous = event.target;

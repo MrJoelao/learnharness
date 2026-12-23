@@ -458,10 +458,12 @@ export interface PluginTopBarMountContext {
 	 * snapshots are detached at read time, not captured when the item mounts. */
 	readContext(): Extract<PluginActionContext, { placement: "top-bar" }> | undefined;
 }
-/** An explicitly placed compact top-bar control, not a registered action. */
+/** An explicitly placed compact control, not a registered action. A plugin view
+ * shows it in the top bar. A session has no bar: it shows the control in its
+ * Session tools panel, so the control is mounted only while that panel is open. */
 export interface PluginTopBarItem {
 	id: string;
-	/** Accessible item name, also visible beside the control in overflow. */
+	/** Accessible item name, also visible with the control in More and in a session. */
 	label: string;
 	sessions?: ("teaching" | "practice")[];
 	/** IDs of this plugin's own views only. At least one target is required. */
@@ -469,14 +471,15 @@ export interface PluginTopBarItem {
 	/** Reserved width in CSS pixels, positive and at most 192. Height is 36px. */
 	width: number;
 	/** Mount into the host-bounded slot; return optional sync/async cleanup.
-	 * The same control can mount in the bar or in More, but never both. */
+	 * The same control can mount in the bar or in More, but never both. Each
+	 * opening of the Session tools panel mounts it again. */
 	mount(container: HTMLElement, context: PluginTopBarMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
 	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[];
-		/** Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag. */
+		/** Hide the inline label only. The accessible name, tooltip, More menu and Session tools panel still use the action name. Older hosts ignore this flag. */
 		iconOnly?: boolean };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
 export interface PluginCodeBlockProps {
@@ -547,8 +550,10 @@ export interface PluginFrontendContext {
 	/** Place an already registered action in explicit host chrome. Invalid targets
 	 * or duplicate placement IDs throw. Returns unregister for this placement only. */
 	placeAction(placement: PluginActionPlacement): () => void;
-	/** Place a compact custom mount on explicit top bars. Host owns the slot and
-	 * overflow. Duplicate/invalid registrations throw; return unregister. */
+	/** Place a compact custom mount in the top bar of explicit plugin views and in
+	 * the Session tools panel of explicit sessions, where it lives only while the
+	 * panel is open. Host owns the slot and overflow. Duplicate/invalid
+	 * registrations throw; return unregister. */
 	registerTopBarItem(item: PluginTopBarItem): () => void;
 	/** Explicitly notify the host when dynamic action or selection-action
 	 * availability changes. */

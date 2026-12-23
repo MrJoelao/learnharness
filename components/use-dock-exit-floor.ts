@@ -40,7 +40,8 @@ export function useDockExitFloor({ transcriptElement, scrollContextRef, reclaim 
 		const updateFloor = () => {
 			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
 			const viewportEnd = Math.ceil(scrollTop + clientHeight);
-			const naturalHeight = column.getBoundingClientRect().height + dockReserve;
+			// From the content's top: the title and topic row sit above the column.
+			const naturalHeight = column.getBoundingClientRect().bottom - content.getBoundingClientRect().top + dockReserve;
 			// Use physical distance, not stick-to-bottom's near-bottom zone.
 			const reading = reclaim && scrollHeight - viewportEnd > bottomTolerance;
 			if (reading) {
@@ -68,6 +69,7 @@ export function useDockExitFloor({ transcriptElement, scrollContextRef, reclaim 
 		};
 		const observer = new ResizeObserver(updateFloor);
 		observer.observe(column);
+		if (column.previousElementSibling) observer.observe(column.previousElementSibling);
 		observer.observe(transcriptElement);
 		if (reclaim) observer.observe(content);
 		transcriptElement.addEventListener("scroll", updateFloor, { passive: true });

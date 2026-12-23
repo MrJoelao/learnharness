@@ -10,9 +10,9 @@ import { afterPathInputComposition } from "./path-input";
 import { ComposerModelDisplay } from "./model-picker";
 import { parseSessionSeed } from "./session-seed";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
-import { usePageSurfaceBoundary } from "./plugin-surfaces";
+import { usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
-import { RightPanelRegion } from "./right-panel";
+import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
 import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, type QuestionData } from "@/src/core";
@@ -81,7 +81,10 @@ import { useChatDictation, useComposerFocusAfterDictation } from "./use-chat-dic
 import { readChatDraft, writeChatDraft } from "./chat-draft";
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
-import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
+import { ArchivedBanner } from "./archived-banner";
+import { ChatHeading, FloatingTitleField } from "./chat-heading";
+import { SessionTools } from "./session-tools";
+import { SidebarToggle } from "./sidebar";
 import type { ReferencesSync } from "./sources-panel";
 import { TopicStart } from "./topic-start";
 import { useStudyGroup } from "./study-group";
@@ -288,6 +291,7 @@ export function Chat({
 	const panelContextReader = useRef<(() => Extract<PluginPageActionContext, { surface: "session" }> | undefined) | undefined>(undefined);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
 		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
+	const chromeStyle = useSurfaceChromeStyle(surfaceTarget, { allCovers: true });
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
 	const { submissionRunner, submissionModel, submissionMounted, submissionLive, inputViewReader, refreshPluginActions, preparationError, setPreparationError, runSubmission, textTarget } =
 		useSubmissionRuntime({ chatId, kind, surfaceTarget, pluginManager, nativeMessages });
@@ -445,7 +449,7 @@ export function Chat({
 	}, [pendingQuestionId, questionDraft, pluginQuestionDraft]);
 
 	// The phase at every message (one linear fold): the transcript draws a
-	// color-coded dotted divider at each boundary; the header chip reads the
+	// color-coded dotted divider at each boundary; the session tools read the
 	// session's current phase.
 	const phases = useMemo(() => phaseTimeline(messages), [messages]);
 
@@ -784,7 +788,7 @@ export function Chat({
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
-	// The session's live plan (drives the top-bar chip; the marginalia
+	// The session's live plan (drives the Plan tool; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
 	const { syncFromServer, jobs, turns, pricing, localStreamRef } = useRecordSync({
@@ -825,7 +829,7 @@ export function Chat({
 	const transcriptTail = chatTranscriptTail({
 		start: dormant ? (
 			<TopicStart
-				title={titleText} pendingStart={pendingStart} group={studyGroup} sourceDocuments={sourceDocuments}
+				pendingStart={pendingStart} sourceDocuments={sourceDocuments}
 				starting={busy} disabled={busy || compacting || isArchived}
 				onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
 			/>
@@ -876,42 +880,30 @@ export function Chat({
 		<JobsContext.Provider value={jobs}>
 		<SavedDispatchReturnsContext.Provider value={dispatchReturns}>
 		<CitationActionsContext.Provider value={citationActions}>
-		{/* The session surface: the transcript column (header + scroller) and
-		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
-		    bottom exactly like the left sidebar, and the header (name + phase
-		    chip) spans from the left sidebar's edge to the panel's edge. The
-		    dock overlays the column bottom (outside the scroller); a spacer in
-		    the transcript reserves its height. data-session-surface scopes the
+		{/* The session surface: the chat column and the right panel as
+		    full-height SIBLINGS. The column has no bar: its title scrolls with
+		    the conversation and its controls float, like Home's. The dock
+		    overlays the column bottom (outside the scroller); a spacer in the
+		    transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (keep inline code/math whole when they fit, globals.css). */}
 		<div ref={pageFrameRef} data-page-frame="" data-session-surface="" className="flex h-dvh min-w-0">
-			<div className="flex min-w-0 flex-1 flex-col">
-				{/* The top bar is its own block (owner, top-fade round 4): in flow
-				    above the scroller on the plain page background — no gradient. Its
-				    bottom outline (border-b border-border) matches the one that
-				    separates the left sidebar — same width, same color (owner, r5).
-				    h-15 (60px), not py-2: the toggle (a size-9 icon button) renders
-				    only while the sidebar is CLOSED — an auto-height row would
-				    collapse when it disappears and slide the title + chip up.
-				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
-				    LH wordmark band, so the header's border-b continues that
-				    band's bottom edge as one line across the app (owner, round 6). */}
-				<ChatTopBar
-					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
-					planOpen={planOpen} openPlan={openPlan} closePlan={closePlan} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
-					initialReferences={initialReferences} referencesSync={referencesSync} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
-					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
-				/>
+			<div data-chat-column="" className="relative flex min-w-0 flex-1 flex-col">
+				{/* Window-drag strip, first in the DOM: later no-drag controls subtract from it. */}
+				<div className="lh-drag absolute inset-x-0 top-0 h-8" aria-hidden="true" />
+				{/* In flow, below the floating controls; no height while empty. */}
+				<div className="shrink-0 pt-13 empty:hidden">
 				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat().then((restored) => {
 					// The mount read sent nothing for the archived chat: the owed reply is due now.
 					if (restored && !turnInFlight) void syncFromServer();
 				})} />}
-
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				</div>
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+				<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+						<ChatHeading titleState={titleState} group={studyGroup} className={COLUMN} />
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							<ChatMessages
 								chatId={chatId} messages={messages} canonicalMessages={canonicalMessages} nativeMessages={nativeMessages} phases={phases} newestTurnFrom={newestTurnFrom}
@@ -1054,6 +1046,12 @@ export function Chat({
 						send();
 					}}
 				/>
+				<SessionTools
+					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} phase={phases.at(-1) ?? "probe"} dormant={dormant} isArchived={isArchived}
+					coverageTick={coverageTick} planSteps={planTree?.nodes.length ?? 0} openPlan={openPlan}
+					sourceDocuments={sourceDocuments} initialReferences={initialReferences} referencesSync={referencesSync}
+					readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions}
+				/>
 				</Conversation>
 
 				<SideThreadPopoverView chatId={chatId} side={side} composer={sideComposer} dockAnchor={sideDockAnchor} />
@@ -1063,6 +1061,12 @@ export function Chat({
 					selectionActions={selectionActions} composerInputRef={composerInputRef} onSend={onSend} />
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
+				{/* Outside page-content coverage, at the rank of any view covering the chat. */}
+				<header style={chromeStyle} className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2">
+					<div className="pointer-events-auto"><SidebarToggle floating /></div>
+					<FloatingTitleField titleState={titleState} />
+					<RightPanelRevealButton target={surfaceTarget} floating />
+				</header>
 			</div>
 			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
 				nativeThread={sideThread.state?.mode === "panel" ? { threadId: sideThread.state.threadId, segmentId: sideThread.state.segmentId } : undefined}
@@ -1614,7 +1618,7 @@ export function DockOverlay({
 	const reportScrollbarInset = useCallback((inset: number) => {
 		setSbInset(inset);
 		const scroller = scrollRef.current;
-		const column = scroller?.querySelector<HTMLElement>(".lh-transcript-column");
+		const column = scroller?.querySelector<HTMLElement>("[data-session-find-root]");
 		if (!scroller || !column) return;
 		// If a cap leaves space outside the column, center in its padding
 		// alone. Otherwise include the native allowance in the right margin.

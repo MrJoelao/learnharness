@@ -163,9 +163,9 @@ export function KeyboardShortcuts() {
 			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
 
 			// The input guard: inside a typing surface only mod/alt combos
-			// fire (they never type a character). Bare keys — "?" included —
+			// and function keys fire (they never type a character). Bare keys — "?" included —
 			// pass through so the field keeps them. Tab already returned above.
-			if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey)) return;
+			if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey) && !/^F\d+$/.test(e.key)) return;
 
 			// Dispatch: global commands we own run here; surface commands
 			// ride the window event for the mounted surface to catch.
@@ -212,6 +212,7 @@ export function KeyboardShortcuts() {
 					break;
 				}
 				case "toggle-why":
+				case "toggle-tools":
 					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;

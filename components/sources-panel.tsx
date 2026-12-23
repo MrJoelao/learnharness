@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { BookOpenIcon, FileCodeIcon, FileTextIcon, GlobeIcon, LockIcon, PlusIcon, XIcon } from "lucide-react";
 import { MenuShell } from "@/components/menu-shell";
 import { pathsForFiles } from "@/components/attach-files-button";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
 import { Hint } from "@/components/ui/hint";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { usePopupTabLoop } from "@/components/use-popup-tab-loop";
 import { filePathLabel, randomHex, type SessionReference, type SourceDocumentRef } from "@/src/core";
 
 /**
@@ -64,37 +65,19 @@ export type ReferencesSync =
 	| { status: "failed"; retry: () => void }
 	| { status: "ready"; references: SessionReference[] };
 
-export interface SourcesChipProps {
-	chatId: string;
-	sourceDocuments?: readonly SourceDocumentRef[];
-	initialReferences?: SessionReference[];
-	/** Omit when `initialReferences` is known to be the saved list. */
-	sync?: ReferencesSync;
-	disabled?: boolean;
-	testId?: string;
-	label?: string;
-}
-
-export function SourcesChip({
-	chatId,
-	sourceDocuments = [],
-	initialReferences = [],
-	sync = { status: "ready", references: initialReferences },
-	disabled = false,
-	testId = "sources-chip",
-	label = "Sources",
-}: SourcesChipProps) {
+/** A session's additional references and their serialized saves. It lives in
+ *  the component that stays mounted, so the count, a save in flight and the
+ *  typed URL survive closing the panel. */
+export function useSessionReferences(
+	chatId: string,
+	initialReferences: SessionReference[] = [],
+	{ sync = { status: "ready", references: initialReferences }, disabled = false }: { sync?: ReferencesSync; disabled?: boolean } = {},
+) {
 	const [saved, setSaved] = useState<SessionReference[]>();
 	const editable = !disabled && sync.status === "ready";
 	const references = saved ?? (sync.status === "ready" ? sync.references : initialReferences);
-	const [open, setOpen] = useState(false);
 	const [error, setError] = useState("");
 	const [urlDraft, setUrlDraft] = useState("");
-	const buttonRef = useRef<HTMLButtonElement>(null);
-	const pickerRef = useRef<HTMLInputElement>(null);
-
-	const totalCount = sourceDocuments.length + references.length;
-
 	// Each save rewrites the whole list: they run one at a time, each edit on
 	// the last list the server acknowledged, so a failed one drops only itself.
 	const listRef = useRef(references);
@@ -116,19 +99,54 @@ export function SourcesChip({
 	);
 	const add = (fresh: SessionReference[]) =>
 		save((list) => [...list, ...fresh.filter((f) => !list.some((r) => r.kind === f.kind && r.value === f.value))]);
+	const remove = (id: string) => {
+		save((list) => list.filter((r) => r.id !== id));
+	};
+
+	return {
+		references,
+		editable,
+		retry: sync.status === "failed" ? sync.retry : undefined,
+		error,
+		setError,
+		urlDraft,
+		setUrlDraft,
+		add,
+		remove,
+	};
+}
+
+/** The Sources popup, anchored to any control; the anchor is left to toggle it. */
+export function SourcesPanel({
+	anchorRef,
+	onClose,
+	shelf,
+	sourceDocuments = [],
+}: {
+	anchorRef: RefObject<HTMLElement | null>;
+	onClose: (reason: "escape" | "outside") => void;
+	shelf: ReturnType<typeof useSessionReferences>;
+	sourceDocuments?: readonly SourceDocumentRef[];
+}) {
+	const { references, editable, retry, error, setError, urlDraft, setUrlDraft, add, remove } = shelf;
+	const pickerRef = useRef<HTMLInputElement>(null);
+	const urlRef = useRef<HTMLInputElement>(null);
+	const totalCount = sourceDocuments.length + references.length;
+	const contentRef = useRef<HTMLDivElement>(null);
+	// Capture, not MenuShell's onTab: that one skips text fields, and focus starts in the URL field.
+	usePopupTabLoop(contentRef, "capture");
 
 	useEffect(() => {
-		if (!open) return;
 		const onPointerDown = (e: PointerEvent) => {
 			const target = e.target as Node;
 			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
-			if (buttonRef.current?.contains(target)) return;
-			setOpen(false);
+			if (anchorRef.current?.contains(target)) return;
+			onClose("outside");
 		};
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
 				e.stopPropagation();
-				setOpen(false);
+				onClose("escape");
 			}
 		};
 		document.addEventListener("pointerdown", onPointerDown);
@@ -137,7 +155,7 @@ export function SourcesChip({
 			document.removeEventListener("pointerdown", onPointerDown);
 			document.removeEventListener("keydown", onKeyDown);
 		};
-	}, [open]);
+	}, [anchorRef, onClose]);
 
 	const addPicked = (files: File[]) => {
 		const resolve = window.lh?.getPathForFile;
@@ -167,12 +185,8 @@ export function SourcesChip({
 		add([{ id: randomHex(16), kind: "url", value, addedAt: new Date().toISOString() }]);
 	};
 
-	const remove = (id: string) => {
-		save((list) => list.filter((r) => r.id !== id));
-	};
-
 	return (
-		<div className="shrink-0">
+		<>
 			<input
 				ref={pickerRef}
 				type="file"
@@ -184,6 +198,237 @@ export function SourcesChip({
 					e.currentTarget.value = "";
 				}}
 			/>
+			<MenuShell
+				anchorRef={anchorRef}
+				testid="sources-panel"
+				preferredSide="down"
+				align="right"
+				menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-lg"
+			>
+				{/* Dual testid container so legacy references-panel assertions resolve */}
+				<div ref={contentRef} data-testid="references-panel" className="flex min-h-[264px] flex-1 min-w-0 flex-col overflow-hidden">
+					{/* Scrollable Content Area */}
+					<div className="flex flex-1 min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-4">
+						{/* Total Empty State (when 0 sources and 0 references) */}
+						{totalCount === 0 && (
+							<div
+								data-testid="sources-empty-all"
+								aria-label="No sources attached"
+								className="flex flex-1 flex-col items-center justify-center gap-2 py-6 text-center"
+							>
+								<div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/40 text-muted-foreground">
+									<BookOpenIcon className="size-4" aria-hidden="true" />
+								</div>
+								<p className="text-xs text-muted-foreground">Add files or links below</p>
+							</div>
+						)}
+
+						{/* Section A: Session Source Documents (Creation-time, Read-only Curriculum) */}
+						{sourceDocuments.length > 0 && (
+							<div className="flex flex-col gap-2" data-testid="session-documents-section">
+								<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+									<span>Session documents · {sourceDocuments.length}</span>
+									<Hint label="Curriculum documents are read-only" side="left">
+										<span
+											className="flex cursor-default items-center text-muted-foreground"
+											aria-label="Curriculum · Read-only"
+										>
+											<LockIcon className="size-3.5" aria-hidden="true" />
+											<span className="sr-only">Curriculum · Read-only</span>
+										</span>
+									</Hint>
+								</div>
+								<ul className="flex flex-col gap-1" data-testid="session-documents-list">
+									{sourceDocuments.map((doc) => {
+										const lower = doc.name.toLowerCase();
+										const isCodeOrMd =
+											lower.endsWith(".md") ||
+											lower.endsWith(".markdown") ||
+											lower.endsWith(".py") ||
+											lower.endsWith(".ts") ||
+											lower.endsWith(".js") ||
+											lower.endsWith(".json");
+										return (
+											<li
+												key={doc.sourceId}
+												data-testid={`session-doc-${doc.sourceId}`}
+												title={doc.name}
+												className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-muted/40"
+											>
+												{isCodeOrMd ? (
+													<FileCodeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+												) : (
+													<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+												)}
+												<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+													{doc.name}
+												</span>
+											</li>
+										);
+									})}
+								</ul>
+							</div>
+						)}
+
+						{/* Separator if session documents exist */}
+						{sourceDocuments.length > 0 && (
+							<div className="border-t border-border" aria-hidden="true" />
+						)}
+
+						{/* Section B: Additional References (Mutable session grounding shelf) */}
+						{totalCount > 0 && (
+							<div className="flex flex-col gap-2" data-testid="additional-references-section">
+								<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+									<span>Additional references{references.length > 0 ? ` · ${references.length}` : ""}</span>
+								</div>
+								{references.length === 0 ? (
+									<div
+										data-testid="references-empty"
+										className="px-2 py-2 text-xs text-muted-foreground"
+									>
+										<p>No additional references yet</p>
+									</div>
+								) : (
+									<ul className="flex flex-col gap-1" data-testid="references-list">
+										{references.map((reference) => {
+											const labelText = referenceLabel(reference);
+											const domain = reference.kind === "url" ? urlDomain(reference.value) : "";
+											return (
+												<li
+													key={reference.id}
+													data-testid={`reference-item-${reference.id}`}
+													className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent/40"
+												>
+													{reference.kind === "file" ? (
+														<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+													) : (
+														<GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+													)}
+													<div className="flex min-w-0 flex-1 flex-col justify-center">
+														<span className="truncate text-xs font-medium text-foreground" title={reference.value}>
+															{labelText}
+														</span>
+														{domain && (
+															<span className="truncate font-mono text-xs text-muted-foreground">
+																{domain}
+															</span>
+														)}
+													</div>
+													<button
+														type="button"
+														data-testid={`references-remove-${reference.id}`}
+														aria-label={`Remove ${labelText}`}
+														disabled={!editable}
+														onClick={() => remove(reference.id)}
+														className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-30"
+													>
+														<XIcon className="size-3.5" aria-hidden="true" />
+													</button>
+												</li>
+											);
+										})}
+									</ul>
+								)}
+							</div>
+						)}
+					</div>
+
+					{/* Fixed Footer: Add reference actions */}
+					<div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3">
+						<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+							<span>Add reference</span>
+						</div>
+						<div className="flex items-center gap-2">
+							<button
+								type="button"
+								data-testid="references-add-file"
+								disabled={!editable}
+								onClick={() => pickerRef.current?.click()}
+								className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
+							>
+								<PlusIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+								<span>Add file…</span>
+							</button>
+							<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border lh-field transition-colors focus-within:border-ring focus-within:bg-background">
+								<input
+									ref={urlRef}
+									data-testid="references-url-input"
+									value={urlDraft}
+									onChange={(e) => setUrlDraft(e.target.value)}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											addUrl();
+										}
+									}}
+									placeholder="https://… (article, docs)"
+									spellCheck={false}
+									className="min-w-0 flex-1 bg-transparent px-3 text-xs outline-none placeholder:text-muted-foreground/60"
+								/>
+								<button
+									type="button"
+									data-testid="references-add-url"
+									disabled={!editable || urlDraft.trim() === ""}
+									onClick={addUrl}
+									className="flex h-full shrink-0 cursor-pointer items-center rounded-r-md border-l border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
+								>
+									Add URL
+								</button>
+							</div>
+						</div>
+						{retry && (
+							<div data-testid="references-sync-failed" role="alert" className="flex items-center justify-between gap-2 text-xs leading-tight text-destructive">
+								<span>Couldn’t load the saved sources. Editing is off until they load.</span>
+								<button
+									type="button"
+									data-testid="references-retry"
+									// This button goes away with the failure; focus stays in the panel.
+									onClick={() => { urlRef.current?.focus(); retry(); }}
+									className="flex h-8 shrink-0 cursor-pointer items-center rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
+								>
+									Retry
+								</button>
+							</div>
+						)}
+						{error && (
+							<p data-testid="references-error" role="alert" className="text-xs leading-tight text-destructive">
+								{error}
+							</p>
+						)}
+					</div>
+				</div>
+			</MenuShell>
+		</>
+	);
+}
+
+export interface SourcesChipProps {
+	chatId: string;
+	sourceDocuments?: readonly SourceDocumentRef[];
+	initialReferences?: SessionReference[];
+	/** Omit when `initialReferences` is known to be the saved list. */
+	sync?: ReferencesSync;
+	disabled?: boolean;
+	testId?: string;
+	label?: string;
+}
+
+export function SourcesChip({
+	chatId,
+	sourceDocuments = [],
+	initialReferences = [],
+	sync = { status: "ready", references: initialReferences },
+	disabled = false,
+	testId = "sources-chip",
+	label = "Sources",
+}: SourcesChipProps) {
+	const shelf = useSessionReferences(chatId, initialReferences, { sync, disabled });
+	const [open, setOpen] = useState(false);
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const totalCount = sourceDocuments.length + shelf.references.length;
+
+	return (
+		<div className="shrink-0">
 			<Hint label="View session documents and additional references" side="bottom">
 				<button
 					ref={buttonRef}
@@ -194,7 +439,7 @@ export function SourcesChip({
 					disabled={disabled}
 					onClick={(e) => {
 						blurAfterPointerClick(e);
-						setError("");
+						shelf.setError("");
 						if (!disabled) setOpen(!open);
 					}}
 					data-icon="start"
@@ -212,206 +457,7 @@ export function SourcesChip({
 					</span>
 				</button>
 			</Hint>
-			{open && (
-				<MenuShell
-					anchorRef={buttonRef}
-					testid="sources-panel"
-					preferredSide="down"
-					align="right"
-					menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-lg"
-				>
-					{/* Dual testid container so legacy references-panel assertions resolve */}
-					<div data-testid="references-panel" className="flex min-h-[264px] flex-1 min-w-0 flex-col overflow-hidden">
-						{/* Scrollable Content Area */}
-						<div className="flex flex-1 min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-4">
-							{/* Total Empty State (when 0 sources and 0 references) */}
-							{totalCount === 0 && (
-								<div
-									data-testid="sources-empty-all"
-									aria-label="No sources attached"
-									className="flex flex-1 flex-col items-center justify-center gap-2 py-6 text-center"
-								>
-									<div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/40 text-muted-foreground">
-										<BookOpenIcon className="size-4" aria-hidden="true" />
-									</div>
-									<p className="text-xs text-muted-foreground">Add files or links below</p>
-								</div>
-							)}
-
-							{/* Section A: Session Source Documents (Creation-time, Read-only Curriculum) */}
-							{sourceDocuments.length > 0 && (
-								<div className="flex flex-col gap-2" data-testid="session-documents-section">
-									<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-										<span>Session documents · {sourceDocuments.length}</span>
-										<Hint label="Curriculum documents are read-only" side="left">
-											<span
-												className="flex cursor-default items-center text-muted-foreground"
-												aria-label="Curriculum · Read-only"
-											>
-												<LockIcon className="size-3.5" aria-hidden="true" />
-												<span className="sr-only">Curriculum · Read-only</span>
-											</span>
-										</Hint>
-									</div>
-									<ul className="flex flex-col gap-1" data-testid="session-documents-list">
-										{sourceDocuments.map((doc) => {
-											const lower = doc.name.toLowerCase();
-											const isCodeOrMd =
-												lower.endsWith(".md") ||
-												lower.endsWith(".markdown") ||
-												lower.endsWith(".py") ||
-												lower.endsWith(".ts") ||
-												lower.endsWith(".js") ||
-												lower.endsWith(".json");
-											return (
-												<li
-													key={doc.sourceId}
-													data-testid={`session-doc-${doc.sourceId}`}
-													title={doc.name}
-													className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-muted/40"
-												>
-													{isCodeOrMd ? (
-														<FileCodeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-													) : (
-														<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-													)}
-													<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-														{doc.name}
-													</span>
-												</li>
-											);
-										})}
-									</ul>
-								</div>
-							)}
-
-							{/* Separator if session documents exist */}
-							{sourceDocuments.length > 0 && (
-								<div className="border-t border-border" aria-hidden="true" />
-							)}
-
-							{/* Section B: Additional References (Mutable session grounding shelf) */}
-							{totalCount > 0 && (
-								<div className="flex flex-col gap-2" data-testid="additional-references-section">
-									<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-										<span>Additional references{references.length > 0 ? ` · ${references.length}` : ""}</span>
-									</div>
-									{references.length === 0 ? (
-										<div
-											data-testid="references-empty"
-											className="px-2 py-2 text-xs text-muted-foreground"
-										>
-											<p>No additional references yet</p>
-										</div>
-									) : (
-										<ul className="flex flex-col gap-1" data-testid="references-list">
-											{references.map((reference) => {
-												const labelText = referenceLabel(reference);
-												const domain = reference.kind === "url" ? urlDomain(reference.value) : "";
-												return (
-													<li
-														key={reference.id}
-														data-testid={`reference-item-${reference.id}`}
-														className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent/40"
-													>
-														{reference.kind === "file" ? (
-															<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-														) : (
-															<GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-														)}
-														<div className="flex min-w-0 flex-1 flex-col justify-center">
-															<span className="truncate text-xs font-medium text-foreground" title={reference.value}>
-																{labelText}
-															</span>
-															{domain && (
-																<span className="truncate font-mono text-xs text-muted-foreground">
-																	{domain}
-																</span>
-															)}
-														</div>
-														<button
-															type="button"
-															data-testid={`references-remove-${reference.id}`}
-															aria-label={`Remove ${labelText}`}
-															disabled={!editable}
-															onClick={() => remove(reference.id)}
-															className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-30"
-														>
-															<XIcon className="size-3.5" aria-hidden="true" />
-														</button>
-													</li>
-												);
-											})}
-										</ul>
-									)}
-								</div>
-							)}
-						</div>
-
-						{/* Fixed Footer: Add reference actions */}
-						<div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3">
-							<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-								<span>Add reference</span>
-							</div>
-							<div className="flex items-center gap-2">
-								<button
-									type="button"
-									data-testid="references-add-file"
-									disabled={!editable}
-									onClick={() => pickerRef.current?.click()}
-									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
-								>
-									<PlusIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-									<span>Add file…</span>
-								</button>
-								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border lh-field transition-colors focus-within:border-ring focus-within:bg-background">
-									<input
-										data-testid="references-url-input"
-										value={urlDraft}
-										onChange={(e) => setUrlDraft(e.target.value)}
-										onKeyDown={(e) => {
-											if (e.key === "Enter") {
-												e.preventDefault();
-												addUrl();
-											}
-										}}
-										placeholder="https://… (article, docs)"
-										spellCheck={false}
-										className="min-w-0 flex-1 bg-transparent px-3 text-xs outline-none placeholder:text-muted-foreground/60"
-									/>
-									<button
-										type="button"
-										data-testid="references-add-url"
-										disabled={!editable || urlDraft.trim() === ""}
-										onClick={addUrl}
-										className="flex h-full shrink-0 cursor-pointer items-center rounded-r-md border-l border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
-									>
-										Add URL
-									</button>
-								</div>
-							</div>
-							{sync.status === "failed" && (
-								<div data-testid="references-sync-failed" role="alert" className="flex items-center justify-between gap-2 text-xs leading-tight text-destructive">
-									<span>Couldn’t load the saved sources. Editing is off until they load.</span>
-									<button
-										type="button"
-										data-testid="references-retry"
-										onClick={sync.retry}
-										className="flex h-8 shrink-0 cursor-pointer items-center rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
-									>
-										Retry
-									</button>
-								</div>
-							)}
-							{error && (
-								<p data-testid="references-error" role="alert" className="text-xs leading-tight text-destructive">
-									{error}
-								</p>
-							)}
-						</div>
-					</div>
-				</MenuShell>
-			)}
+			{open && <SourcesPanel anchorRef={buttonRef} onClose={() => setOpen(false)} shelf={shelf} sourceDocuments={sourceDocuments} />}
 		</div>
 	);
 }

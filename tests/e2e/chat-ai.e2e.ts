@@ -242,7 +242,7 @@ describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, ()
 				await waitMainText(page, RECOVERED, FIRST_TURN_TIMEOUT);
 				await waitIdle(page, UI_TIMEOUT);
 				const addSource = async (url: string) => {
-					await page.locator('[data-testid="sources-chip"]').click();
+					await page.locator('[data-testid="session-tool-sources"]').click();
 					await page.locator('[data-testid="references-url-input"]').click();
 					await page.keyboard.type(url);
 					const [put] = await Promise.all([
