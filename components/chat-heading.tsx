@@ -42,21 +42,22 @@ function TitleField({ titleState, className }: { titleState: TitleState; classNa
 }
 
 /** The session's title and topic row: the first thing in the conversation, scrolling with it. */
-export function ChatHeading({ titleState, group, className }: { titleState: TitleState; group: StudyGroupView | null; className: string }) {
+export function ChatHeading({ titleState, group, className, centered = false }: { titleState: TitleState; group: StudyGroupView | null; className: string; centered?: boolean }) {
 	const { titleText, renaming, startRename } = titleState;
 	return (
-		<div data-testid="chat-heading" className={`${className} shrink-0 pt-14`}>
+		<div data-testid="chat-heading" className={`${className} shrink-0 pt-14 ${centered ? "text-center" : ""}`}>
 			<h1 id={CHAT_TITLE_ID} className="font-title text-3xl tracking-tight">
 				{renaming === "inline" ? <TitleField titleState={titleState} className="w-full" /> : (
 					<Hint label="Rename session" action="rename-session" side="bottom">
 						<button type="button" data-chat-title="" onClick={() => startRename("inline")}
-							className="lh-no-drag -mx-1.5 max-w-[calc(100%+0.75rem)]! cursor-text whitespace-normal! rounded-md px-1.5 text-left wrap-anywhere transition-colors hover:bg-accent">
+							className={`lh-no-drag -mx-1.5 max-w-[calc(100%+0.75rem)]! cursor-text whitespace-normal! rounded-md px-1.5 wrap-anywhere transition-colors hover:bg-accent ${centered ? "text-center" : "text-left"}`}>
 							{titleText}
 						</button>
 					</Hint>
 				)}
 			</h1>
-			{group && <StudyGroupBar group={group} />}
+			{group && <StudyGroupBar group={group} centered={centered} />}
+			{centered && <p className="mt-2 text-xs text-muted-foreground">Not started</p>}
 		</div>
 	);
 }
