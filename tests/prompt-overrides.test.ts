@@ -270,6 +270,20 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 		}
 	});
 
+	it("a saved-session doctrine override is only composed with the memory tools", () => {
+		const segment = "shared/18-saved-session-evidence.md";
+		const text = "SYNTHETIC SAVED-SESSION DOCTRINE";
+		promptOverrides.writeOverride(segment, text);
+		try {
+			for (const kind of ["teacher", "prober", "practice"] as const) {
+				const active = composeInstructions(kind, { [segment]: true }, { hasSessionMemory: true });
+				assert.ok(active.includes(text));
+				assert.doesNotMatch(active, /## Evidence from saved sessions/);
+				assert.equal(composeInstructions(kind, { [segment]: true }), composeInstructions(kind));
+			}
+		} finally { promptOverrides.deleteOverride(segment); }
+	});
+
 	it("promptSwitches threads through agent construction into the system prompt", () => {
 		promptOverrides.writeOverride("system-prompt.md", "TOTALLY CUSTOM BASE");
 		try {
@@ -385,7 +399,8 @@ describe("Practice settings API and effective prompt loading", () => {
 		}
 		assert.deepEqual(view.practice.map((s: { path: string }) => s.path), [
 			"practice/00-base.md", "practice/10-doctrine.md", "practice/20-widgets.md",
-			"shared/10-voice.md", "shared/15-accuracy.md", "shared/16-mental-model.md", "shared/35-side-conversations.md", "shared/40-formatting.md",
+			"shared/10-voice.md", "shared/15-accuracy.md", "shared/16-mental-model.md", "shared/17-learning-evidence.md",
+			"shared/18-saved-session-evidence.md", "shared/35-side-conversations.md", "shared/40-formatting.md",
 		]);
 		assert.ok(!view.practice.some((s: { path: string }) => s.path === "system-prompt.md"));
 	});
@@ -408,7 +423,8 @@ describe("Practice settings API and effective prompt loading", () => {
 				const row = view.practice.find((s: { path: string }) => s.path === segment);
 				assert.equal(row.enabled, on);
 				assert.equal(row.overrideText, text);
-				const expected = effectivePromptSegments("practice", {}).map((s) => (on && s.path === segment ? text : s.sourceText).trim()).filter(Boolean).join("\n\n---\n\n");
+				const expected = effectivePromptSegments("practice", {}).filter(s => s.path !== "shared/18-saved-session-evidence.md")
+					.map((s) => (on && s.path === segment ? text : s.sourceText).trim()).filter(Boolean).join("\n\n---\n\n");
 				assert.equal(loaded(), expected, "actual composed instructions replace exactly one source fragment");
 				for (const kind of ["teacher", "prober"] as const) {
 					assert.equal(teacherAgent.composeInstructions(kind, readSettingsRecord()?.agent?.prompts ?? {}), defaults[kind]);
@@ -488,7 +504,7 @@ describe("built-in teaching styles", () => {
 			const body = parseTeachingStyleFile(fs.readFileSync(`src/agent/prompts/styles/${id}/style.md`, "utf-8")).body;
 			assert.ok(body.length > 0);
 			assert.equal(style.body, [baseText(), body].join("\n\n---\n\n"));
-			const composed = composeInstructions("teacher", undefined, { styleBody: style.body });
+			const composed = composeInstructions("teacher", undefined, { styleBody: style.body, hasSessionMemory: true });
 			assert.equal(composed, [baseText(), body, ...fragmentsOf("src/agent/prompts/teacher"), ...sharedTexts()].join("\n\n---\n\n"));
 			assert.ok(fragmentsOf("src/agent/prompts/teacher")[0]!.startsWith("# Session contract"));
 			assert.ok(!composed.includes("# Teach — one step at a time"), "no Socratic doctrine leaks in");

@@ -16,6 +16,7 @@ import { ChatInputError, inputAppends, questionRecoveryAppends, retryDrops, type
 import { samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../../core/settings.ts";
+import { QUERY_SESSIONS_TOOL } from "../../core/pending.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
 import { isSealed } from "../../core/topic-split.ts";
 import { effectiveThresholdTokens, ensureCompacted, kickCompaction } from "../compaction.ts";
@@ -240,6 +241,7 @@ export function newTurnCtx(params: TurnParams, input: TurnInput, opened: OpenedM
 	const { callPurpose, dispatch, conversationEngine, compactionEngine } = engines;
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
+	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
 	return {
 		chatId, input, record, buildAgent, sideContext, deps,
 		capturedSession: { createdAt: record.createdAt, kind: record.kind },
@@ -252,9 +254,10 @@ export function newTurnCtx(params: TurnParams, input: TurnInput, opened: OpenedM
 		capturedConversation: JSON.stringify(conversation),
 		modelIdForCompaction, contextWindow,
 		thresholdTokens: effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow),
-		systemPromptTokens: Math.ceil(systemPromptFor(record, effective.agent.prompts).length / 4),
+		systemPromptTokens: Math.ceil(systemPromptFor(record, effective.agent.prompts, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 		estimateModel: effective.compaction.includeReasoning ? conversationEngine.model : undefined,
-		nativeConversation: !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER,
+		nativeConversation,
+		writeOptions: nativeConversation ? { nativeSettlement: true } : undefined,
 		nativePromptAdmitted: false,
 		beforeCompaction: record.messages,
 		pluginContributions: undefined,
@@ -360,7 +363,7 @@ function kickDeps(chatId: string) {
 			fresh.compaction?.thresholdTokens,
 			catalogContextLimits().get(kickModelId),
 		),
-		systemPromptTokens: Math.ceil(systemPromptFor(freshRecord, fresh.agent.prompts).length / 4),
+		systemPromptTokens: Math.ceil(systemPromptFor(freshRecord, fresh.agent.prompts, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 	};
 }
 

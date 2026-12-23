@@ -1247,10 +1247,6 @@ describe("resumeStream (the reattach path)", () => {
 		let releaseRest!: () => void;
 		const protocolGate = new Promise<void>((res) => (releaseProtocol = res));
 		const restGate = new Promise<void>((res) => (releaseRest = res));
-		let releaseText!: () => void;
-		const textGate = new Promise<void>((res) => (releaseText = res));
-		let releaseEnd!: () => void;
-		const endGate = new Promise<void>((res) => (releaseEnd = res));
 		const body = new ReadableStream<Uint8Array>({
 			async start(c) {
 				const enc = new TextEncoder();
@@ -1263,9 +1259,6 @@ describe("resumeStream (the reattach path)", () => {
 						sse({ type: "message_update", message: { role: "assistant", content: [{ type: "thinking", thinking: "pondering" }] } }),
 					),
 				);
-				await textGate;
-				c.enqueue(enc.encode(sse({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "Hello" }] } })));
-				await endGate;
 				c.enqueue(enc.encode(sse({ type: "agent_end", messages: [] }, "[DONE]")));
 				c.close();
 			},
@@ -1281,65 +1274,11 @@ describe("resumeStream (the reattach path)", () => {
 			"protocol events apply NOTHING — the placeholder holds through the connect gap",
 		);
 		releaseProtocol();
-		await new Promise((r) => setTimeout(r, 25)); // empty message_start consumed
-		assert.equal(m.getState().status, "submitted", "an empty assistant message keeps Preparing reply…");
+		await new Promise((r) => setTimeout(r, 25)); // message_start consumed
+		assert.equal(m.getState().status, "streaming", "the first APPLIED event flips streaming — the thinking row renders");
 		releaseRest();
-		await new Promise((r) => setTimeout(r, 25)); // thinking-only update consumed
-		assert.equal(m.getState().status, "submitted", "hidden thinking is not a visible reply");
-		releaseText();
-		await new Promise((r) => setTimeout(r, 25));
-		assert.equal(m.getState().status, "streaming", "the first non-empty text releases the placeholder");
-		releaseEnd();
 		await p;
 		assert.equal(m.getState().status, "ready");
-	});
-
-	it("ONE RUNNING INDICATOR PER TURN: hidden progress keeps the placeholder and projects no Thinking row", async () => {
-		const gates: Array<() => void> = [];
-		const gate = () => new Promise<void>((res) => gates.push(res));
-		const g = [gate(), gate(), gate(), gate(), gate()];
-		const send = (c: ReadableStreamDefaultController<Uint8Array>, ...events: unknown[]) => c.enqueue(new TextEncoder().encode(sse(...(events as Parameters<typeof sse>))));
-		const body = new ReadableStream<Uint8Array>({
-			async start(c) {
-				const assistant = (content: unknown[]) => ({ role: "assistant", id: "a1", content });
-				send(c, { type: "message_start", message: assistant([]) });
-				await g[0];
-				send(c, { type: "message_update", message: assistant([{ type: "thinking", thinking: "pondering" }]) });
-				await g[1];
-				send(c, { type: "message_end", message: assistant([{ type: "thinking", thinking: "pondering" }]) });
-				await g[2];
-				send(c, { type: "message_update", message: assistant([{ type: "thinking", thinking: "x" }, { type: "toolCall", id: "c1", name: "send_to_user", arguments: {} }]) });
-				await g[3];
-				send(c, { type: "message_update", message: assistant([{ type: "text", text: "Hello" }]) });
-				await g[4];
-				send(c, { type: "agent_end", messages: [] }, "[DONE]");
-				c.close();
-			},
-		});
-		globalThis.fetch = dietFetch({ userText: "q", stream: () => new Response(body) });
-		const m = model();
-		const p = m.send({ type: "text", text: "q" });
-		const tick = () => new Promise((r) => setTimeout(r, 25));
-		const assertOne = (label: string) => {
-			const s = m.getState();
-			assert.equal(s.status, "submitted", label);
-			assert.equal(s.activeMarkdownPartId, undefined, `${label}: no streaming Thinking row`);
-			assert.ok(!s.messages.some((v) => v.role === "assistant"), `${label}: nothing projected next to the placeholder`);
-		};
-		await tick();
-		assertOne("empty start");
-		for (const [i, label] of [[0, "thinking-only update"], [1, "hidden message end"], [2, "incomplete send_to_user"]] as const) {
-			gates[i]!();
-			await tick();
-			assertOne(label);
-		}
-		gates[3]!();
-		await tick();
-		const visible = m.getState();
-		assert.equal(visible.status, "streaming");
-		assert.ok(visible.messages.some((v) => v.role === "assistant" && v.parts.some((part) => part.type === "text")), "first text: the reply takes over");
-		gates[4]!();
-		await p;
 	});
 
 	it("SESSION START SURVIVES A STOP() RACING THE SUBMIT (owner, 2026-10-10 — the dead-practice-start postmortem)", async () => {
@@ -1543,10 +1482,11 @@ function userText(id: string, text: string): LhMessage {
 
 describe("adoptRecord — append-only adoption", () => {
 	it("splices a server-added steer between the record and the live tail", () => {
-		const m = model({ initialMessages: [userText("u1", "topic")] });
+		const u1 = userText("u1", "topic");
+		const m = model({ initialMessages: [u1] });
 		m.applyWireEvent({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "streaming" }] } });
 		const steer = { ...newUserMessage("steered content"), id: "steer_1" } as LhMessage & { role: "user" };
-		const record = [userText("u1", "topic"), steer];
+		const record = [u1, steer];
 		m.adoptRecord(record);
 		const ids = m.getState().nativeMessages.map((x) => x.id);
 		assert.deepEqual(ids.slice(0, 2), ["u1", "steer_1"], "the steer shows NOW");
@@ -1554,15 +1494,18 @@ describe("adoptRecord — append-only adoption", () => {
 	});
 
 	it("drops a staged steer from the live tail when adoption returns the same server id", () => {
-		const m = model({ initialMessages: [userText("u1", "topic")] });
+		const u1 = userText("u1", "topic");
+		const m = model({ initialMessages: [u1] });
 		const steer = userText("steer_probe_chat_1", "plan the next step");
 		m.applyWireEvent({ type: "message_start", message: steer });
 		m.applyWireEvent({ type: "message_end", message: steer });
 		m.applyWireEvent({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "planning" }] } });
 
-		m.adoptRecord([userText("u1", "topic"), steer]);
+		m.adoptRecord([u1, steer]);
 
-		const ids = m.getState().nativeMessages.map((x) => x.id);
+		const state = m.getState();
+		assert.deepEqual(state.canonicalMessages, [u1, steer], "the steer was adopted, not just left in the live tail");
+		const ids = state.nativeMessages.map((x) => x.id);
 		assert.deepEqual(ids.slice(0, 2), ["u1", "steer_probe_chat_1"], "the server-stamped steer appears exactly once");
 		assert.match(ids[2] ?? "", /^c_/, "the unrelated live assistant tail stays last");
 		assert.equal(ids.length, 3);

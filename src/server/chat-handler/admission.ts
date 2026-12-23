@@ -3,7 +3,7 @@ import { isSubscriptionProvider } from "../../agent/subscription-connections.ts"
 import { closeLiveAcpSession } from "../../agent/antigravity/acp-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
 import { emit } from "../../core/events.ts";
-import { assertPluginQuestionInputAllowed, inputAppends, retryDrops } from "../../core/input-events.ts";
+import { assertPluginQuestionInputAllowed, failedResponseAtEnd, inputAppends, retryDrops } from "../../core/input-events.ts";
 import { buildProbeHandoffSteer, steerDelivered } from "../../core/contracts.ts";
 import { hasUnresolvedQuestion, type LhMessage } from "../../core/native-messages.ts";
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
@@ -18,12 +18,13 @@ import { effectiveSettings, stores } from "../stores.ts";
 import { submissionImagePolicyKey } from "../submission-images.ts";
 import { beginTurn, endTurn, isTurnRunning } from "../turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "../turn-preparation.ts";
-import { settledTurnResponse } from "../turn-runs.ts";
+import { settledTurnResponse, turnFailure, turnRequiresForeground } from "../turn-runs.ts";
 import {
 	alreadyRunning,
 	assertInputTarget,
 	unknownChat,
 	inputErrorResponse,
+	isAutomaticTurn,
 	isPluginSubmission,
 	poseAdmission,
 	retentionForSlot,
@@ -165,13 +166,24 @@ export function deferParallelAnswer(ctx: TurnCtx, appends: readonly LhMessage[])
 	if (ctx.input.type !== "answer" && ctx.input.type !== "plugin-question-answer") return;
 	if (!hasUnresolvedQuestion([...ctx.record.messages, ...appends])) return;
 	const merged = [...ctx.record.messages, ...appends];
-	try { stores.chatStore.saveMessages(chatId, merged); ctx.inputSaved = true; }
+	try { stores.chatStore.saveMessages(chatId, merged, ctx.writeOptions); ctx.inputSaved = true; }
 	catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}
 	emit("record-changed", { chatId });
 	return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
+}
+
+/** A job wake or browser continuation may have entered preflight before an
+ * overlapping lesson refused replay. Gate both at actual turn entry. */
+export function foregroundGate(ctx: TurnCtx): Response | undefined {
+	const { chatId, input } = ctx;
+	if (!isAutomaticTurn(input) || !turnRequiresForeground(chatId)) return;
+	if (input.type === "steers") return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+	const saved = stores.chatStore.getChat(chatId);
+	const refusal = saved && failedResponseAtEnd(saved.messages)?.errorMessage;
+	return new Response(refusal ?? turnFailure(chatId) ?? "Switch this lesson to another provider to continue.", { status: 403 });
 }
 
 /** One turn per chat, ever. A second request while a turn runs means a
@@ -215,7 +227,7 @@ function persistInput(ctx: TurnCtx, merged: TurnRun["merged"], stagedAutomatic: 
 		// native session. Keep the saved hint; AGY re-proves it before reuse.
 		if (!ctx.buildAgent && ctx.conversation.provider !== ANTIGRAVITY_PROVIDER) void closeLiveAcpSession(chatId);
 		if (!stagedAutomatic) {
-			stores.chatStore.saveMessages(chatId, merged);
+			stores.chatStore.saveMessages(chatId, merged, ctx.writeOptions);
 			ctx.inputSaved = true;
 		}
 	} catch (err) {

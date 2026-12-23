@@ -200,7 +200,7 @@ describe("SETTINGS_SECTIONS.pluginSources & normalizeAndValidatePluginSourceUrl"
 
 describe("PUT /api/settings/pluginSources", () => {
 	it("persists repositories, preserves [], and deletes pluginSources on {} reset", async () => {
-		writeSettings({ version: 1, general: { notes: false } });
+		writeSettings({ version: 1, general: { activities: false } });
 
 		const saveRes = await putPluginSources({
 			repositories: [{ url: "acme/plugins", label: "Acme Plugins" }],
@@ -227,7 +227,7 @@ describe("PUT /api/settings/pluginSources", () => {
 		const afterReset = readSettings();
 		assert.ok(afterReset);
 		assert.equal("pluginSources" in afterReset, false);
-		assert.deepEqual(afterReset.general, { notes: false });
+		assert.deepEqual(afterReset.general, { activities: false });
 		assert.deepEqual(resolveSettings(afterReset).pluginSources.repositories, DEFAULT_PLUGIN_SOURCES);
 
 		const badRes = await putPluginSources({ repositories: [{ url: "http://localhost:8080/repo" }] });

@@ -53,7 +53,7 @@ const WARM_UP_FETCH_TIMEOUT_MS = scaled(240_000);
 
 // `next dev` compiles client chunks and API routes on first request; load each route once so tests run warm.
 // networkidle2, not networkidle0: the app keeps the /api/events SSE stream open.
-const NOTES_SWITCH = 'button[role="switch"][aria-label="Notes"]';
+const ACTIVITIES_SWITCH = 'button[role="switch"][aria-label="Activities"]';
 
 // concurrency 2 (networkidle2): the /api/events SSE stream (components/server-events.tsx) never closes, and after
 // page.reload() Puppeteer still counts the pre-reload stream as in flight. With 0 it waits ~25s for the streams to drop.
@@ -61,7 +61,7 @@ export async function settle(page: Page, timeout: number): Promise<void> {
 	await page.waitForNetworkIdle({ idleTime: 500, concurrency: 2, timeout });
 }
 
-/** Open the settings dialog (mod+,), select General and return the Notes switch. */
+/** Open the settings dialog (mod+,), select General and return the Activities switch. */
 export async function openSettingsGeneral(page: Page, timeout: number) {
 	await page.waitForSelector('[role="textbox"]', { timeout });
 	await settle(page, timeout);
@@ -75,7 +75,7 @@ export async function openSettingsGeneral(page: Page, timeout: number) {
 	}
 	if (!general) throw new Error("settings dialog (mod+,) with a General tab did not open");
 	await general.click();
-	const toggle = await page.waitForSelector(NOTES_SWITCH, { timeout });
+	const toggle = await page.waitForSelector(ACTIVITIES_SWITCH, { timeout });
 	await settle(page, timeout);
 	return toggle;
 }
@@ -89,14 +89,14 @@ async function warmUp(browser: Browser, baseUrl: string): Promise<void> {
 		body: "{}",
 	});
 	if (!put.ok) throw new Error(`warm-up PUT /api/settings/general failed: ${put.status} ${await put.text()}`);
-	// /chat/[id] and its chat-only APIs (notes, side-chats, jobs, stream) are not behind /chat/new; cold under CI load they
+	// /chat/[id] and its chat-only APIs (side-chats, jobs, stream) are not behind /chat/new; cold under CI load they
 	// stalled the first chat test's reload past the UI timeout. Warm them through an existing chat when the scenario has one.
 	const listed: { chats?: Array<{ id: string }> } = await (await fetch(`${baseUrl}/api/chats`)).json();
 	const firstChat = listed.chats?.[0]?.id;
 	if (firstChat) {
 		// Plain GETs, not a browser load: the chat page keeps /api/events open, so a navigation can outlast any timeout
 		// while Next compiles cold. Each response is only awaited, the compiled route is the point.
-		for (const route of [`/chat/${firstChat}`, `/api/chats/${firstChat}`, `/api/chats/${firstChat}/notes`, `/api/chats/${firstChat}/side-chats`]) {
+		for (const route of [`/chat/${firstChat}`, `/api/chats/${firstChat}`, `/api/chats/${firstChat}/side-chats`]) {
 			const res = await fetch(`${baseUrl}${route}`, { signal: AbortSignal.timeout(WARM_UP_FETCH_TIMEOUT_MS) });
 			await res.arrayBuffer();
 		}

@@ -1,4 +1,4 @@
-import type { PluginCleanup, PluginModeMetadata, PluginSelectionAction } from "@/src/core";
+import type { PluginCleanup, PluginModeMetadata, PluginSelectionAction, PluginTranscriptEntryAction, PluginTranscriptEntryActionRegistration } from "@/src/core";
 import type {
 	CodeBlockRegistration, PluginHost, PluginMount, SavedRendererRegistration, ToolRendererRegistration,
 } from "../plugin-manager.ts";
@@ -17,6 +17,7 @@ export interface ActivationOwner {
 	rendererMountsFor(registration: object): Set<() => void>;
 	registerSavedRenderer<T extends { id: string }>(life: Lifecycle, entries: Map<string, SavedRendererRegistration<T>>, renderer: T, failure?: { error: unknown }): () => void;
 	registerSelectionAction(life: Lifecycle, action: PluginSelectionAction): () => void;
+	registerTranscriptEntryAction(life: Lifecycle, action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
 	getCodeBlock(language: string): CodeBlockRegistration | undefined;
 	getToolRenderer(toolName: string): ToolRendererRegistration | undefined;
 }

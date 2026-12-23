@@ -12,6 +12,7 @@
 ## Development and maintenance
 
 - [Development](development.md) — setup, configuration, safe local work, debugging, and checks.
+- [Plugin authoring](plugin-authoring.md) — public API, local installation, and [release packaging and catalog discovery](plugin-authoring.md#get-your-plugin-discovered).
 - [Architecture](architecture.md) — runtime flows, storage, and integration boundaries.
 - [Activities](activities-workspaces.md) — catalog contents, plugin entry points, workspace storage, and recovery rules.
 - [Prompt composition](../src/agent/prompts/README.md) — source fragments and user overrides.

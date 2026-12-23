@@ -5,7 +5,7 @@
  *
  *   1. bridge-script injection (buildDemoSrcDoc) + the pure bridge-message
  *      reducer (reduceDemoBridgeState)
- *   2. card rendering (static markup): sandboxed iframe attrs, error chip,
+ *   2. card rendering (static markup): inline demo, error chip,
  *      failure notes, SVG image documents
  *   3. the demo-builder loop with a FAKE model + FAKE headless (success with
  *      a fix iteration, untested-final verification, never-clean failure,
@@ -32,6 +32,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { PATHS } from "../config.ts";
 import {
 	buildFrameSrcDoc as buildDemoSrcDoc,
@@ -43,6 +44,7 @@ const reduceDemoBridgeState = (state: typeof INITIAL_DEMO_BRIDGE_STATE, data: un
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
 import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobCard } from "../components/artifacts/job-card.tsx";
+import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
@@ -52,6 +54,7 @@ import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } 
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, setSteerUiInverted, type SteerMessage } from "../src/core/contracts.ts";
+import type { JobRecord } from "../src/core/contracts.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
@@ -241,6 +244,19 @@ const DEMO_HTML = "<!doctype html><html><body><h1>oscillator</h1><script>let t=0
 
 describe("dispatch card rendering (the tool-call ack box)", () => {
 	const ackPart = { type: "tool-research", state: "output-available", toolCallId: "call-1", input: { question: "q" }, output: "Dispatched (job j1)." };
+	const mkJob = (status: string, activity = "web_search: \"plato\""): JobRecord =>
+		({ id: "j1", kind: "research", chatId: "c", toolCallId: "call-1", status, activity, createdAt: new Date(Date.now() - 5000).toISOString(), updatedAt: new Date().toISOString() }) as JobRecord;
+
+	it("shows a static unknown status with no job or saved return", () => {
+		const html = renderToStaticMarkup(
+			<JobsContext.Provider value={[]}>
+				<JobCard part={ackPart as never} />
+			</JobsContext.Provider>,
+		);
+		assert.match(html, /Research agent/);
+		assert.match(html, /Status unavailable/);
+		assert.doesNotMatch(html, /braille-spinner/);
+	});
 	it("renders nothing for a still-streaming tool input", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[]}>
@@ -252,20 +268,16 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 });
 
 describe("steer card rendering (the delivered artifact)", () => {
-	it("renders a sandboxed demo iframe (allow-scripts, NO allow-same-origin) with the bridge injected", () => {
+	it("renders the demo inline without showing verification notes", () => {
 		const steer = buildSubagentSteer(
 			{ id: "jd", kind: "demo", toolCallId: "cd" },
-			{ title: "Damped oscillator", html: DEMO_HTML, tested: true },
+			{ title: "Damped oscillator", html: DEMO_HTML, tested: true, notes: "Verification notes for teacher" },
 		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /sandbox="allow-scripts"/);
-		assert.ok(!html.includes("allow-same-origin"), "never allow-same-origin");
-		assert.match(html, /demo-resize/);
-		assert.match(html, /demo-error/);
+		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0]!} />);
+		assert.match(html, /<iframe[^>]*data-testid="demo-iframe"/);
+		assert.match(html, /Interactive demo/);
 		assert.match(html, /Damped oscillator/);
-		assert.match(html, /interactive demo/i);
-		// the model-facing protocol text never renders for the learner
-		assert.ok(!html.includes("do NOT wait"), "no protocol glue in the bubble");
+		assert.doesNotMatch(html, /demo-preview|Verification notes for teacher|do NOT wait/);
 	});
 
 	it("renders the demo failure note with no iframe when the build FAILED", () => {
@@ -747,4 +759,34 @@ describe("tool + renderer registry wiring", () => {
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf" }), false, "pdf requires a question");
 	});
 
+	it("the tool-call card: the prober's graph tools — collapsed headline + their compact row output", () => {
+		// list_propositions: the session id is the call's subject
+		const propPart = {
+			type: "tool-list_propositions",
+			state: "output-available",
+			toolCallId: "g1",
+			input: { session: "chat_mtiudjao_776beada" },
+			output: "2 proposition(s) born in this session:\n- Kepler's laws — solid (as of 2026-09-20)\n- Tidal locking — shaky (as of 2026-09-21)",
+		};
+		const html = renderToStaticMarkup(<ToolCallCard part={propPart as never} />);
+		assert.match(html, /list_propositions/);
+		assert.match(html, /chat_mtiudjao_776beada/); // the collapsed headline
+		assert.match(html, /Kepler&#x27;s laws/); // the row output, verbatim (apostrophe HTML-escaped)
+		assert.ok(html.includes("<details"), "collapsed by default");
+
+		// list_sessions: no headline arg (empty input) — the tool name alone,
+		// exactly the ls-with-no-path discipline
+		const sessPart = {
+			type: "tool-list_sessions",
+			state: "output-available",
+			toolCallId: "g2",
+			input: {},
+			output: "3 session(s) in the knowledge graph, most recent first:\n1. Orbital mechanics (chat, 8 propositions, born 2026-09-18)",
+		};
+		const html2 = renderToStaticMarkup(<ToolCallCard part={sessPart as never} />);
+		assert.match(html2, /list_sessions/);
+		assert.match(html2, /Orbital mechanics/);
+		const headline = html2.split("<summary")[1]?.split("</summary>")[0] ?? "";
+		assert.doesNotMatch(headline, /Orbital/, "the collapsed line shows the tool name only — no noise");
+	});
 });

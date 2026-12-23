@@ -35,7 +35,6 @@ import {
 } from "react";
 import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
-import { PluginIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import { useOptionalServerEvent } from "@/components/server-events";
 import {
@@ -527,19 +526,6 @@ export function SettingsDialogBody({
 											label="Activities"
 											onChange={(on) =>
 												updateGeneral(general => ({ ...general, activities: on }))
-											}
-										/>
-									</SettingsRow>
-									<SettingsRow
-										label="Notes"
-										hint="Show the session notes panel in chat"
-										testid="row-notes"
-									>
-										<Toggle
-											checked={record.general?.notes ?? true}
-											label="Notes"
-											onChange={(on) =>
-												updateGeneral(general => ({ ...general, notes: on }))
 											}
 										/>
 									</SettingsRow>

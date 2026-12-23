@@ -1,4 +1,5 @@
 import type { Phase3 } from "@/src/core";
+import { TranscriptCut } from "@/components/transcript-entry";
 
 /**
  * The in-session phase presentation (owner, minimal-color round —
@@ -67,15 +68,7 @@ export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: 
 		phase === "plan" && nodeCount
 			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
 			: CHIP_LABEL[phase];
-	return (
-		<div className="my-4 flex w-full items-center gap-3" data-testid={`phase-divider-${phase}`}>
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border" aria-hidden />
-			<span className="lh-pill flex [--pill:1.25rem] items-center border border-border text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				{label}
-			</span>
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border" aria-hidden />
-		</div>
-	);
+	return <TranscriptCut testId={`phase-divider-${phase}`}><span className="uppercase tracking-wide">{label}</span></TranscriptCut>;
 }
 
 /**

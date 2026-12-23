@@ -49,7 +49,9 @@ export function syncSavedLayout(c: PanelCtx) {
 	c.order = mergeKeys(c, c.order, c.layout.entries.map(entry => panelIdentityKey(entry.id)));
 	c.recent = mergeKeys(c, c.recent, c.layout.recent.map(panelIdentityKey));
 	if (!c.widthDirty) c.preferredWidth = c.layout.width ?? c.layoutStore.legacyWidth;
-	if (c.layout.entries.length || !c.snapshot.entries.some(entry => !entry.identity)) c.wantsVisible = c.layout.visible;
+	// An ad hoc pin has no saved intent, so a stored preference cannot hide it.
+	const adHocPin = c.snapshot.entries.some(entry => entry.unpin && !entry.identity);
+	if (!adHocPin && (c.layout.entries.length || !c.snapshot.entries.some(entry => !entry.identity))) c.wantsVisible = c.layout.visible;
 	const active = passiveActiveFor(c, c.snapshot.entries);
 	const retirement = active !== c.snapshot.active || (c.snapshot.visible && !c.wantsVisible)
 		? captureRetirement(c, activeEntry(c), { wholeRegion: !c.wantsVisible, includeHeader: true, chromeChanges: active !== c.snapshot.active, retireTabsExcept: active }) : undefined;
@@ -75,7 +77,7 @@ function claimExplicitOpening(c: PanelCtx, entry: RightPanelEntry, key: string) 
 	finishMotion(c); c.wantsVisible = true; c.recent = touch(c.recent, key);
 	// A legacy opening has no saved identity, but its explicit Show
 	// still wins over an older hidden preference arriving asynchronously.
-	if (!entry.identity) saveVisibility(c, true);
+	if (!entry.identity && !entry.unpin) saveVisibility(c, true);
 	if (entry.opener && !c.region.contains(entry.opener) && c.interaction.isElementEligible(entry.opener)) c.lastPageOpener = entry.opener;
 }
 
@@ -89,7 +91,9 @@ export function attach(c: PanelCtx, entry: RightPanelEntry, explicit: boolean) {
 	const active = explicit ? activeFor(c, entries) : passiveActiveFor(c, entries);
 	const retirement = active !== c.snapshot.active ? captureRetirement(c, activeEntry(c), { chromeChanges: true, includeReveal: !c.snapshot.visible, includeHeader: true, retireTabsExcept: active }) : undefined;
 	publish(c, entries, active, c.wantsVisible);
-	if (retirement) retire(c, retirement, null, explicit);
+	// A move owns its own focus handoff. Retire the other tab's
+	// popups, but don't jump focus ahead of the moved content.
+	if (retirement) retire(c, retirement, null, explicit && !entry.unpin);
 }
 
 export function remove(c: PanelCtx, id: string, restoreFocus = true) {
@@ -112,9 +116,12 @@ export function remove(c: PanelCtx, id: string, restoreFocus = true) {
 	retire(c, retirement, entry.opener, restoreFocus && currentPage(c));
 }
 
-export function forgetIntent(c: PanelCtx, identity: PanelIdentity) {
+export function forgetIntent(c: PanelCtx, identity: PanelIdentity, bothPlacements = false) {
 	if (!currentPage(c)) return;
-	savedMutation(c, previous => forget(previous, identity));
+	savedMutation(c, previous => {
+		const next = forget(previous, identity);
+		return bothPlacements ? { ...next, floating: next.floating?.filter(entry => !sameIdentity(entry.id, identity)) } : next;
+	});
 	const key = panelIdentityKey(identity), attempt = c.attempts.get(key);
 	c.attempts.delete(key);
 	// Retire the live root before aborting its content; focus and picker

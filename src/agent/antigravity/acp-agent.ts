@@ -4,6 +4,7 @@ import type { AssistantMessage, ImageContent, JsonValue, ToolCall } from "@earen
 import type { AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import type { PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
 import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
+import type { LessonReplayRefusal } from "./acp-prompt.ts";
 import { AcpRun, defaultRunAcp, type RunAcpBinary } from "./acp-run.ts";
 import { closeLiveAcpSession, type AcpPendingExternalInput } from "./acp-resume.ts";
 import type { AcpHistoryHandoffOptions } from "./handoff.ts";
@@ -49,6 +50,10 @@ export interface AcpFrontendOptions {
 	 * historical indices its ordinary model projection already excludes. */
 	historyHandoff?: {
 		inputStart: number;
+		/** Main tutoring host only: budget text when the prompt replays history. */
+		tutoringReplay?: true;
+		/** Report this scoped local refusal before the host settles ownership. */
+		onReplayRefused?: (refusal: LessonReplayRefusal) => void;
 		omitHistoryIndices?: ReadonlySet<number>;
 		/** Main host's already validated sibling calls and real saved results. */
 		requiredBatch?: { calls: readonly PluginQuestionOccurrence[]; resultMessageIds: readonly string[] };

@@ -6,10 +6,11 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIconSwap } from "@/components/use-icon-swap";
 import { PathInput } from "@/components/path-input";
-import { AttachFilesButton } from "@/components/attach-files-button";
+import { AttachFilesButton, type SourceDocumentsConfig } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { LearnerImageStrip, type LearnerImageClipboard } from "./learner-image-clipboard";
+import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -71,7 +72,7 @@ export function ChatSessionComposer({
 	value: string;
 	revision: number;
 	onChange: (value: string) => void;
-	onSend: () => void;
+	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	onStop: () => void;
 	sendAllowed: boolean;
 	dictationActive: boolean;
@@ -82,13 +83,12 @@ export function ChatSessionComposer({
 	nextProblem?: boolean;
 	onNext?: () => void;
 	pendingInput?: boolean;
-	clipboard?: LearnerImageClipboard;
+	clipboard?: LearnerImageClipboard | false;
 	disabled?: boolean;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const hasContent = draft.trim().length > 0 || dictationActive || pendingInput || !!clipboard?.images.length;
-	const canSend = sendAllowed && hasContent;
+	const canSend = draft.trim().length > 0 || dictationActive || pendingInput;
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
@@ -102,6 +102,7 @@ export function ChatSessionComposer({
 			onSend={onSend}
 			onStop={onStop}
 			canSend={canSend}
+			sendAllowed={sendAllowed}
 			autoFocus={autoFocus}
 			inputRef={inputRef}
 			onEscape={onEscape}
@@ -120,7 +121,8 @@ export function Composer({
 	onChange,
 	onSend,
 	onStop,
-	canSend,
+	canSend: canSendWithoutImages,
+	sendAllowed = true,
 	autoFocus,
 	inputRef,
 	onEscape,
@@ -133,17 +135,20 @@ export function Composer({
 	fileInsertion = true,
 	clipboard,
 	disabled = false,
+	sourceDocuments,
 }: {
 	busy: boolean;
-	/** A session start is in flight: the submit button disables and reads Starting…. */
+	/** A session start is in flight: the form locks and the submit button reads
+	 * Starting…. */
 	starting?: boolean;
 	/** Accessible name of the idle submit button. */
 	submitLabel?: string;
 	value: string;
 	onChange: (v: string) => void;
-	onSend: () => void;
+	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	onStop: () => void;
 	canSend: boolean;
+	sendAllowed?: boolean;
 	autoFocus?: boolean;
 	/** The page's handle to the textarea — the dictation-end focus (owner,
 	 *  2026-10-01): a run ending hands the cursor to the bare composer. */
@@ -165,17 +170,25 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
-	/** Only the in-session native composer opts into learner image paste. */
-	clipboard?: LearnerImageClipboard;
+	/** Learner composers paste by default. Chat retains its draft above the
+	 * morphing dock; the plugin-only composer explicitly opts out, and a
+	 * dormant chat passes false. */
+	clipboard?: LearnerImageClipboard | false;
 	/** Nothing can be typed or attached (a dormant topic chat). */
 	disabled?: boolean;
+	/** New Teach session: the paperclip also offers lesson documents. */
+	sourceDocuments?: SourceDocumentsConfig;
 }) {
-	const swap = useIconSwap(busy && !canSend);
 	const controller = useOptionalInteractionLayers();
+	const local = useLearnerImageClipboard(clipboard === undefined && !starting && !disabled);
+	const images = clipboard === false || disabled ? undefined : clipboard ?? local;
+	const canSend = sendAllowed && (canSendWithoutImages || !!images?.images.length);
+	const swap = useIconSwap(busy && !canSend);
 	const act = () => {
+		if (starting) return;
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
-		else if (action === "send") onSend();
+		else if (action === "send") onSend(images?.capture);
 		else if (action === "next") onNext?.();
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
@@ -183,19 +196,21 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
+			aria-busy={starting || undefined}
+			inert={starting || undefined}
 			className="flex flex-col gap-1.5 p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
-			{clipboard && <LearnerImageStrip clipboard={clipboard} />}
-			<div className="flex items-end gap-1.5">
+			{images && <LearnerImageStrip clipboard={images} />}
+			<div className="lh-composer-row flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
 				value={value}
 				onValueChange={onChange}
-				onPasteImages={clipboard?.onPasteImages}
+				onPasteImages={images?.onPasteImages}
 				disabled={disabled}
 				defaultDropTarget={defaultDropTarget && !disabled}
 				fileInsertion={fileInsertion && !disabled}
@@ -224,7 +239,7 @@ export function Composer({
 				autoFocus={autoFocus}
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
-			{!disabled && <AttachFilesButton editorRef={editorRef} />}
+			{!disabled && <AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />}
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance
 				 (click = steer — steering must be clickable, not Enter-only);
@@ -244,6 +259,7 @@ export function Composer({
 						type="submit"
 						aria-label="Starting…"
 						aria-busy="true"
+						data-glass="primary"
 						disabled
 						className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-(--lh-radius-2xl-in6) bg-primary px-4 font-ui text-xs font-medium uppercase tracking-wide text-primary-foreground opacity-60"
 					>

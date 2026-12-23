@@ -24,7 +24,7 @@ export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";
 export * from "./commit-positions.ts";
 export * from "./jobs.ts";
-export { replacementFor, retireSetupChat, recoverTopicSplits, saveRetiredNotes } from "./topic-split.ts";
+export { replacementFor, retireSetupChat, recoverTopicSplits } from "./topic-split.ts";
 export { prepareSubmissionImages, prepareSubmissionImageChannels } from "./submission-images.ts";
 export * from "./stores.ts";
 export { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";

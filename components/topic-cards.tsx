@@ -43,7 +43,7 @@ export function PrepareTopicCard({ part }: { part: LhViewPart }) {
 	if (!topic) return null;
 	const pages = pagesLabel(topic.material);
 	return (
-		<div data-testid="prepare-topic-card" className="my-2 flex items-start gap-2 rounded-xl border lh-surface-subtle px-3 py-2 text-sm">
+		<div data-testid="prepare-topic-card" className="flex items-start gap-2 rounded-xl border lh-surface-subtle px-3 py-2 text-sm">
 			<CheckIcon aria-hidden="true" className="size-3.5 shrink-0 translate-y-[3px] text-success" />
 			<span className="min-w-0 break-words">Topic ready: {topic.title}</span>
 			{pages && <span className="ml-auto shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">{pages}</span>}
@@ -57,7 +57,7 @@ export function SplitTopicsCard({ part, prepared }: { part: LhViewPart; prepared
 	const running = part.state === "input-streaming" || part.state === "input-available";
 	if (!done && !(running && prepared > 0)) return null;
 	return (
-		<div data-testid="split-topics-card" role="status" className="my-2 flex items-center gap-2 rounded-xl border lh-surface-subtle px-3 py-2 text-sm">
+		<div data-testid="split-topics-card" role="status" className="flex items-center gap-2 rounded-xl border lh-surface-subtle px-3 py-2 text-sm">
 			{done ? <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" /> : <BrailleSpinner />}
 			<span>{done ? "Topics created" : `Creating ${prepared} topic ${prepared === 1 ? "chat" : "chats"}…`}</span>
 		</div>

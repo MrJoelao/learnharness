@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SourceDirectory, SourceFolder, SourceEntry } from "@/src/core";
 import type { OrganizationChange } from "../source-folder-tree";
+import { clearOpeningPrompt } from "../opening-prompt";
 
 export type SourceDeletion = { sources: SourceEntry[]; folders: SourceFolder[] };
 
@@ -98,6 +99,7 @@ export function useSourceDirectory(open: boolean) {
 		try {
 			const body = await requestDelete(deletion, deleteSessions);
 			graphRevision = body.graphRevision;
+			if (deleteSessions) for (const source of deletion?.sources ?? []) if (source.kind === "chat") clearOpeningPrompt(source.id);
 			adopt(opening, body as SourceDirectory);
 			onDeleted();
 		} finally {

@@ -1,5 +1,6 @@
 import { NewSession } from "@/components/new-session";
-import { readSettingsRecord } from "@/src/server";
+import { ComposerModelDisplay } from "@/components/model-picker";
+import { firstComposerModel, readSettingsRecord } from "@/src/server";
 import { slotsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -21,11 +22,10 @@ export default async function NewSessionPage({
 	searchParams: Promise<{ mode?: string; folderId?: string }>;
 }) {
 	const { mode, folderId } = await searchParams;
+	const record = readSettingsRecord();
 	return (
-		<NewSession
-			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
-			mode={mode === "practice" ? "practice" : "teach"}
-			folderId={folderId ?? null}
-		/>
+		<ComposerModelDisplay seed={firstComposerModel(record?.models)}>
+			<NewSession initialConfigured={slotsConfigured(record?.models)} mode={mode === "practice" ? "practice" : "teach"} folderId={folderId ?? null} />
+		</ComposerModelDisplay>
 	);
 }

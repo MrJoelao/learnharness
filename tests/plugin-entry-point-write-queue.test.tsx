@@ -102,15 +102,11 @@ it("a General toggle clicked while an entry point write is in flight keeps the e
 		await choose(click, "one");
 		await click('[data-testid="settings-nav-general"]');
 		await click('[data-testid="row-activities"] [role="switch"]');
-		await click('[data-testid="row-notes"] [role="switch"]');
 		assert.equal(writes.length, 1);
 		await act(async () => acknowledge());
-		assert.equal(writes.length, 3);
+		assert.equal(writes.length, 2);
 		assert.deepEqual(writes[1]!.sidebarPlugins, ["one"]);
 		assert.equal(writes[1]!.activities, false);
-		assert.deepEqual(writes[2]!.sidebarPlugins, ["one"]);
-		assert.equal(writes[2]!.activities, false);
-		assert.equal(writes[2]!.notes, false);
 	});
 });
 

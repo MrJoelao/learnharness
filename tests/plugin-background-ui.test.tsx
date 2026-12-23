@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { pluginBackgroundPart } from "../components/artifacts/plugin-worker-card.tsx";
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
+import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { ToolPartRenderer } from "../components/plugin-renderers.tsx";
 import { ActivitySection, toBlobs, type FeedJob } from "../components/activity-dock.tsx";
@@ -67,6 +68,12 @@ describe("default plugin worker transcript presentation", () => {
 		input: result.input, result: { content: [{ type: "text" as const, text: "Accepted; keep teaching" }], details: { jobId: job.id, dispatched: true }, isError: false },
 	};
 
+	it("uses native dispatch from ACK details even without a job record", () => {
+		const html = renderToStaticMarkup(<ToolPartRenderer part={ack} />);
+		assert.match(html, /dispatch-unavailable/); assert.match(html, /Plugin worker/); assert.match(html, /Status unavailable/);
+		assert.doesNotMatch(html, /tool-call-card|Accepted; keep teaching|Task details/);
+	});
+
 	it("matches plugin jobs by original toolCallId and reuses active/settled dispatch", () => {
 		for (const status of ["running", "done", "error"] as const) {
 			const html = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, status, activity: "Checking sources" }]}><ToolPartRenderer part={{ ...ack, result: undefined }} /></JobsContext.Provider>);
@@ -75,6 +82,19 @@ describe("default plugin worker transcript presentation", () => {
 		}
 		const unrelated = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, toolCallId: "another-call" }]}><ToolPartRenderer part={{ ...ack, result: undefined }} /></JobsContext.Provider>);
 		assert.match(unrelated, /tool-call-card/); assert.doesNotMatch(unrelated, /dispatch-card/);
+	});
+
+	it("uses ACK details first and indexes a jobs snapshot only once for tool cards that need it", () => {
+		let jobReads = 0;
+		const jobs = [{ ...job, get kind() { jobReads++; return job.kind; } }];
+		const render = (part: LhViewPart) => renderToStaticMarkup(<JobsContext.Provider value={jobs}><ToolPartRenderer part={part} /></JobsContext.Provider>);
+		assert.match(render(ack), /dispatch-card/);
+		assert.equal(jobReads, 0, "a matching ACK does not index the jobs snapshot");
+
+		const withoutAck = { ...ack, result: undefined };
+		assert.match(render(withoutAck), /dispatch-card/);
+		assert.match(render({ ...withoutAck, toolCallId: "unrelated" }), /tool-call-card/);
+		assert.equal(jobReads, 1, "separate cards index a shared snapshot only once");
 	});
 
 	it("keeps ordinary sync tools and unsuccessful/non-ACK details generic", () => {
@@ -99,5 +119,18 @@ describe("plugin background job labels", () => {
 		assert.doesNotMatch(html, /Researcher|Demo builder|Figure maker|PDF reader/);
 		assert.equal(toBlobs({ jobs: [{ ...job, plugin: { ...job.plugin!, label: undefined } }], extractions: [] })[0]!.title, "check_sources");
 		assert.equal(toBlobs({ jobs: [{ ...job, plugin: undefined }], extractions: [] })[0]!.title, "Plugin worker");
+	});
+
+	it("extends the dispatch label map without assuming a built-in worker shape", () => {
+		const pending = renderToStaticMarkup(<DispatchCard kind="plugin" toolCallId="original-call" />);
+		assert.match(pending, /Plugin worker/); assert.match(pending, /Status unavailable/);
+		const active = renderToStaticMarkup(<JobsContext.Provider value={[job]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
+		assert.match(active, /Source checker/);
+		for (const status of ["pending", "delivered"] as const) {
+			const completed: FeedJob = { ...job, status: "done", result, delivery: { kind: "result", status } };
+			const done = renderToStaticMarkup(<JobsContext.Provider value={[completed]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
+			assert.match(done, /Source checker/); assert.match(done, /finished/);
+			assert.doesNotMatch(done, /delivered|dispatch-card/);
+		}
 	});
 });

@@ -98,7 +98,7 @@ export function MenuShell({
 	children: ReactNode;
 	onClose?: (reason: CloseReason) => CloseOutcome | void;
 	/** Opt-in local Tab disposition; native Tab never navigates the host. */
-	onTab?: (backwards: boolean) => void;
+	onTab?: () => void;
 	ownerId?: string;
 	/** General content popovers (e.g. quotation cards) use the shell's
 	 * placement but must not inherit dropdown option styling. */
@@ -157,7 +157,7 @@ export function MenuShell({
 		const modifierFree = !e.metaKey && !e.ctrlKey && !e.altKey;
 			if (onTab && key === "Tab" && modifierFree) {
 			e.preventDefault(); e.stopPropagation();
-			onTab(e.shiftKey);
+			onTab();
 			return;
 		}
 		if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;

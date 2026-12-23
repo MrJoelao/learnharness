@@ -107,7 +107,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean; activities?: boolean; sidebarPlugins?: string[]; notes?: boolean } */
+/** general: { autoUpdate?: boolean; activities?: boolean; sidebarPlugins?: string[] } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -129,12 +129,6 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "sidebarPlugins must be an array of plugin ids" };
 		}
 		settings.sidebarPlugins = [...new Set(raw.sidebarPlugins as string[])];
-	}
-	if (raw.notes !== undefined) {
-		if (typeof raw.notes !== "boolean") {
-			return { ok: false, error: "notes must be a boolean" };
-		}
-		settings.notes = raw.notes;
 	}
 	return { ok: true, settings };
 }
@@ -228,10 +222,9 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 	if (tools.map) {
 		// Unknown tool keys are rejected at WRITE time (user decision
 		// 2026-09-19): the delta is inert while unread, but once the bridge
-		// honors it a persisted bogus key would drift. The writable set is
-		// the job tools + the quizzing-mechanics switch (explain, owner
-		// 2026-09-27). The read-side sanitizer stays lenient for
-		// forward-compat.
+		// honors it a persisted bogus key would drift. Accept the job tool,
+		// quizzing-mechanics and session-query switches. The read-side
+		// sanitizer stays lenient for forward compatibility.
 		const supported = WRITABLE_TOOL_KEYS as readonly string[];
 		for (const key of Object.keys(tools.map)) {
 			if (!supported.includes(key)) {

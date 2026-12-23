@@ -36,7 +36,8 @@ function chromeDisappears(entry: RightPanelEntry | undefined, focused: Element |
 	const slot = focused?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
 	const tabGoes = !!slot && (retireTabsExcept !== undefined ? slot !== retireTabsExcept : slot === entry?.id);
 	return tabGoes || !!focused?.closest?.("[data-right-panel-more]") ||
-		(entry?.id === NATIVE_SIDE_PANEL && !!focused?.closest?.("[data-right-panel-native-pin]"));
+		(entry?.id === NATIVE_SIDE_PANEL && !!focused?.closest?.("[data-right-panel-native-pin]")) ||
+		(!!entry?.unpin && !!focused?.closest?.("[data-right-panel-unpin]"));
 }
 
 // Capture ownership BEFORE publishing: a panel listener may dispose a

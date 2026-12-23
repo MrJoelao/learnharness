@@ -4,7 +4,8 @@ import type {
 } from "@/src/core";
 import type {
 	CodeBlockRegistration, ModeRendererRegistration, PluginActionLaunch, ProblemRendererRegistration, QuestionRendererRegistration,
-	RegisteredSidePanelSource, RegisteredTopBarItem, SelectionActionRegistration, ToolRendererRegistration,
+	RegisteredPageWindowSource, RegisteredSidePanelSource, RegisteredTopBarItem, SelectionActionRegistration, ToolRendererRegistration,
+	TranscriptEntryActionRegistration,
 } from "../plugin-manager.ts";
 import type { SubmissionInterceptorRegistration } from "../plugin-submission-runner.ts";
 
@@ -19,6 +20,7 @@ export interface Lifecycle {
 	teardown?: Promise<void>;
 	views: Map<string, PluginView>;
 	sidePanels: Map<string, RegisteredSidePanelSource>;
+	pageWindows: Map<string, RegisteredPageWindowSource>;
 	actions: Map<string, PluginAction>;
 	shortcuts: Map<string, PluginActionShortcut>;
 	placements: Map<string, PluginActionPlacement>;
@@ -28,6 +30,7 @@ export interface Lifecycle {
 	launches: Set<PluginActionLaunch>;
 	selectionActions: Map<string, SelectionActionRegistration>;
 	selectionBusy: Set<SelectionActionRegistration>;
+	transcriptEntryActions: Map<string, TranscriptEntryActionRegistration>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
 	questionRenderers: Map<string, QuestionRendererRegistration>;
@@ -46,8 +49,8 @@ export function createLifecycle(info: PluginInfo): Lifecycle {
 	return {
 		id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 		activation: Promise.resolve(), tasks: new Set(),
-		views: new Map(), sidePanels: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), topBarItems: new Map(), actionBusy: new Set(), launches: new Set(),
-		selectionActions: new Map(), selectionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), modeRenderers: new Map(), submissionInterceptors: new Map(),
+		views: new Map(), sidePanels: new Map(), pageWindows: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), topBarItems: new Map(), actionBusy: new Set(), launches: new Set(),
+		selectionActions: new Map(), selectionBusy: new Set(), transcriptEntryActions: new Map(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), modeRenderers: new Map(), submissionInterceptors: new Map(),
 		notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 	};
 }

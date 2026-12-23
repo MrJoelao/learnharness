@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>An AI tutor that starts from what you already understand.</strong><br>A community fork of LearnHarness with folders, session notes, widget questions and study tracking.</p>
+<p align="center"><strong>An AI tutor that starts from what you already understand.</strong><br>A community fork of LearnHarness with folders, widget questions and study tracking.</p>
 
 <p align="center">
   <a href="https://github.com/MrJoelao/learnharness/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/MrJoelao/learnharness?label=release&color=3d3d3d"></a>
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/fork-teaching-notes.png" alt="A lesson on how cells make ATP, with nested folders in the sidebar and a notes panel rendering a formula">
+  <img src="docs/assets/fork-teaching-notes.png" alt="An earlier version of the app: a lesson on how cells make ATP, with nested folders in the sidebar and the former notes panel rendering a formula">
 </p>
 
 ## What's different in this fork
@@ -31,8 +31,6 @@
 This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist. The tutor and the knowledge graph come from there. I added the things I kept wanting while studying, and merged community pull requests that hadn't landed upstream yet.
 
 **Folders inside folders.** Group sessions by subject, then by topic, as deep as you like. Drag chats and folders to move them.
-
-**Notes next to the lesson.** Every session has its own notes panel. Write Markdown, and `$...$` or `$$...$$` render as math while you type. The notes stay with the chat.
 
 **Study time.** The app counts time while a chat window is focused and you're actually doing something, and stops after 5 minutes without input. You get today, this week and all time, a split by chat, an hour-of-day chart and a year of activity.
 
@@ -120,7 +118,7 @@ Choose your models, then start a session with whatever you want to understand. A
 - an installed [Claude Code CLI](docs/claude-code.md)
 - a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a model server on your own machine
 
-Dictation can use a cloud service, your own transcription server, or on-device Parakeet once you download the speech model. Web research needs a separate key from Tavily, Brave, Exa, Firecrawl or Ollama, set in Settings → Providers → Search. Ollama search goes through Ollama's hosted service, not a local model.
+Dictation can use a cloud service, your own transcription server, or on-device Parakeet once you download the speech model. Web research needs a separate key from Tavily, Brave, Exa, Firecrawl, Ollama or DeepSeek Search, set in Settings → Providers → Search. Ollama search goes through Ollama's hosted service, not a local model. DeepSeek Search sends queries to DeepSeek and uses your account balance. Adding a DeepSeek model key alone does not activate search.
 
 Installing plugins from the plugin store needs Node.js and npm. On Windows they have to be on the PATH LearnHarness starts with. A version manager that only sets PATH inside a terminal won't be seen.
 
@@ -145,7 +143,7 @@ npm test           # fixtures and fake providers
 
 The [documentation index](docs/README.md) lists every guide. Good starting points are [development](docs/development.md), [architecture](docs/architecture.md), [keyboard shortcuts](docs/keyboard.md), [themes](docs/themes.md) and [desktop builds and releases](docs/desktop-release.md).
 
-To write a plugin, start with the [authoring guide](docs/plugin-authoring.md). Small runnable templates live in [`examples/plugins/`](examples/plugins/), the built-in features in [`plugins/`](plugins/), and the internals in [plugin architecture](docs/plugin-architecture.md).
+To write a plugin, start with the [authoring guide](docs/plugin-authoring.md), or open **Settings → Plugins → ⋯ → Advanced settings → Download** for the guide, examples and SDK in one ZIP. To publish a release ZIP for automatic catalog discovery, see [Get your plugin discovered](docs/plugin-authoring.md#get-your-plugin-discovered). Small runnable templates live in [`examples/plugins/`](examples/plugins/), the built-in features in [`plugins/`](plugins/), and the internals in [plugin architecture](docs/plugin-architecture.md).
 
 Bugs and feature requests for this fork go to [Issues](https://github.com/MrJoelao/learnharness/issues). Report security problems privately, as [SECURITY.md](SECURITY.md) explains, not in a public issue.
 

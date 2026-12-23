@@ -5,9 +5,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderWithInteractionLayers as render } from "./interaction-layer-render.tsx";
 import { TurnErrorNotice } from "../components/turn-error-notice.tsx";
-import { PendingTurnIndicator } from "../components/chat-transcript-tail.tsx";
+import { PendingTurnIndicator, chatTranscriptTail } from "../components/chat-transcript-tail.tsx";
 import { ChatMessages } from "../components/chat-messages.tsx";
-import { ChatTranscriptTail } from "../components/chat-transcript-tail.tsx";
 import { Composer } from "../components/composer.tsx";
 import { projectView } from "../src/core/view.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -35,13 +34,18 @@ describe("failed-turn notice", () => {
 });
 
 describe("session status", () => {
-	it("the single running label", () => {
-		const html = render(<PendingTurnIndicator />);
-		assert.match(html, /Preparing reply…/);
-		assert.doesNotMatch(html, /THINKING|EVALUATING|Probing/i);
+	// Q4: upstream's waiting cue. "Thinking" until the first applied event,
+	// "Evaluating" while optional plugin grading or processing runs.
+	it("the waiting label reads Thinking, or Evaluating while a submission is graded", () => {
+		const thinking = render(<PendingTurnIndicator evaluating={false} />);
+		assert.match(thinking, /THINKING…/);
+		assert.doesNotMatch(thinking, /EVALUATING|Preparing reply|Probing/i);
+		const evaluating = render(<PendingTurnIndicator evaluating />);
+		assert.match(evaluating, /EVALUATING…/);
+		assert.doesNotMatch(evaluating, /THINKING|Preparing reply/i);
 	});
 
-	it("exactly one running indicator per turn: submitted, thinking-only, first text", () => {
+	it("exactly one running indicator per turn: submitted, live thinking, first text", () => {
 		const live = (content: unknown[], status: "submitted" | "streaming") => {
 			const native = [
 				{ id: "u", role: "user", content: "q", timestamp: 1 },
@@ -50,16 +54,17 @@ describe("session status", () => {
 			const shown = status === "submitted" ? native.slice(0, 1) : native;
 			const messages = projectView(shown, { executions: new Map(), inFlight: true, streamingIds: new Set(status === "streaming" ? ["a"] : []) });
 			const last = messages.at(-1)!.parts.at(-1);
-			return render(<>
-				<ChatMessages chatId="c" messages={messages} nativeMessages={native} phases={[]} newestTurnFrom={0} sideEntries={new Map()} sourceTextParts={new Map()}
-					activeMarkdownPartId={status === "streaming" ? last?.id : undefined} pendingPluginQuestionId={undefined} pending={null as never} malformedQuestions={[]}
-					busy compacting={false} cutLocked={false} userActions={() => undefined} renderSideEntry={() => null} onRetryQuestion={() => {}} setPlanOpen={() => {}} />
-				<ChatTranscriptTail compacting={false} status={status} turnInFlight={false} openingError={false} error={null} failure={{}} retryable hasAlternativeModel={false} onRetry={() => {}} />
-			</>);
+			const tail = chatTranscriptTail({ lessonAlreadyStarted: false, compacting: false, status, turnInFlight: false, evaluating: false, openingError: undefined,
+				error: null, failure: {}, retryable: true, hasAlternativeModel: false, onRetry: () => {} });
+			return render(<ChatMessages chatId="c" messages={messages} canonicalMessages={native} nativeMessages={native} phases={[]} newestTurnFrom={0} sideEntries={new Map()} sourceTextParts={new Map()}
+				activeMarkdownPartId={status === "streaming" ? last?.id : undefined} status={status} pendingPluginQuestionId={undefined} pending={null as never} malformedQuestions={[]}
+				busy compacting={false} cutLocked={false} userActions={() => undefined} renderSideAction={() => null} openSideThread={() => {}} renderStepActions={() => null}
+				onRetryQuestion={() => {}} onOpenPlan={() => {}} tail={tail} />);
 		};
-		const running = (html: string) => (html.match(/Preparing reply…|Thinking\.\.\./g) ?? []).length;
+		const running = (html: string) => (html.match(/THINKING…|Thinking\.\.\./g) ?? []).length;
 		assert.equal(running(live([{ type: "thinking", thinking: "" }], "submitted")), 1, "submitted: placeholder only");
-		assert.equal(running(live([{ type: "thinking", thinking: "pondering" }], "submitted")), 1, "thinking-only: placeholder only");
+		assert.equal(running(live([{ type: "thinking", thinking: "pondering" }], "submitted")), 1, "thinking-only before the first event: placeholder only");
+		assert.equal(running(live([{ type: "thinking", thinking: "pondering" }], "streaming")), 1, "streaming thinking: the live Thinking block replaces the placeholder");
 		assert.equal(running(live([{ type: "text", text: "Hello" }], "streaming")), 0, "first text: no running label");
 	});
 

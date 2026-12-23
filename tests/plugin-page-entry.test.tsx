@@ -47,7 +47,7 @@ describe("plugin page entry", () => {
 	afterEach(() => _resetGeneralSettingsForTest());
 
 	const open = async (run: Parameters<typeof frontend>[0], options: RecorderOptions = {}) => {
-		_setGeneralSettingsForTest({ autoUpdate: true, notes: true, activities: true, sidebarPlugins: [] } as never);
+		_setGeneralSettingsForTest({ autoUpdate: true, activities: true, sidebarPlugins: [] } as never);
 		const rec = recorder([], options);
 		const f = await mountPluginChrome(frontend(run), <SettingsDialogProvider><ActivitiesCatalog modes={[]} modeRenderers={[]} plugins={[]} isLoading={false} /></SettingsDialogProvider>, { fetch: rec.fetcher });
 		await settle();
@@ -70,7 +70,7 @@ describe("plugin page entry", () => {
 	});
 
 	it("sidebar button run never creates an entry", async () => {
-		_setGeneralSettingsForTest({ autoUpdate: true, notes: true, activities: true, sidebarPlugins: ["fixture"] } as never);
+		_setGeneralSettingsForTest({ autoUpdate: true, activities: true, sidebarPlugins: ["fixture"] } as never);
 		const rec = recorder(["fixture"]);
 		const f = await mountPluginChrome(frontend(ctx => { ctx.app.openView("overview"); }), <PluginSidebarActions><span /></PluginSidebarActions>, { fetch: rec.fetcher });
 		try {

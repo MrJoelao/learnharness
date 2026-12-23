@@ -17,7 +17,6 @@
 
 export * from "./contracts.ts";
 export * from "./plugin-entry-points.ts";
-export * from "./notes.ts";
 export * from "./widgets.ts";
 export * from "./widget-answer.ts";
 export { composedFragment, widgetGrowth } from "./widget-kit.ts";
@@ -73,6 +72,7 @@ export type { ComposerToken } from "./composer-tokens.ts";
 // canon (one continuous assistant document, step separators) ported from
 // the deleted server projection to the client side. Pure, browser-safe.
 export * from "./view.ts";
+export { continueTranscriptSource, provisionalTranscriptSource, transcriptViewSource } from "./transcript-view-source.ts";
 export * from "./tool-parts.ts";
 export * from "./answer-presentation.ts";
 export * from "./prices.ts";

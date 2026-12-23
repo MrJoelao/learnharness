@@ -39,6 +39,11 @@ declare const SEARCH_ENGINES: readonly [
         readonly id: "ollama";
         readonly label: "Ollama";
         readonly envVar: "OLLAMA_API_KEY";
+    },
+    {
+        readonly id: "deepseek-search";
+        readonly label: "DeepSeek Search";
+        readonly envVar: "DEEPSEEK_SEARCH_API_KEY";
     }
 ];
 ```

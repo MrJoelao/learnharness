@@ -7,6 +7,8 @@ export interface RightPanelEntry {
 	root: HTMLElement;
 	opener: HTMLElement | null;
 	close(): void;
+	/** Only a live pinned widget has a return presentation. */
+	unpin?(): void;
 	/** Stable layout identity, distinct from this live DOM entry's ID. */
 	identity?: PanelIdentity;
 }

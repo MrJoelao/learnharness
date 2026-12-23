@@ -6,7 +6,7 @@ import { Toggle } from "@/components/settings/controls";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
-import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import type { ArtifactPartProps, DemoResult } from "@/src/core";
 import { buildFrameSrcDoc, INITIAL_FRAME_BRIDGE_STATE, reduceFrameBridgeState, type FrameBridgeState } from "@/components/artifacts/frame-bridge";
 
@@ -32,7 +32,7 @@ const DEMO_HEIGHT_BOUNDS = { min: 80, max: 2400 };
  * is the DispatchCard (live status via the chat view's jobs feed). The demo
  * itself renders from the steer message via DemoOutputCard. */
 export function DemoCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="demo" />;
 }
 

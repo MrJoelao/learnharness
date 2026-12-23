@@ -16,6 +16,7 @@ const core = await import("../src/core/index.ts");
 const { POST: rewind } = await import("../app/api/chats/[id]/rewind/route.ts");
 const { POST: branch } = await import("../app/api/chats/[id]/branch/route.ts");
 const { stores } = await import("../src/server/stores.ts");
+const { PATHS } = await import("../config.ts");
 const { chatDirectory } = await import("../src/server/chat-organization.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 import type { LhMessage, PlanTree, SideChatThread } from "../src/core/index.ts";
@@ -97,7 +98,9 @@ function seed() {
 	const chat = stores.chatStore.createChat("Limits");
 	stores.chatStore.saveMessages(chat.id, lesson());
 	stores.chatStore.saveTree(chat.id, tree("second"));
-	stores.chatStore.saveNotes(chat.id, "my notes");
+	// A `notes` field saved by the removed notes panel: rewrites and branches keep it.
+	const file = path.join(PATHS.chats, `${chat.id}.json`);
+	fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf-8")), notes: "my notes" }));
 	stores.chatStore.saveSettings(chat.id, { model: { provider: "openai", id: "x" } });
 	stores.chatStore.updateSideChats(chat.id, () => [thread("kept", "a3"), thread("gone", "a5")]);
 	stores.chatStore.appendTurnUsage(chat.id, { id: "t1", messageId: "a1", at: "2026-01-01", model: "openai:x", steps: [] });

@@ -152,7 +152,7 @@ export default defineConfig([
 		...js.configs.recommended,
 	},
 	{
-		files: ["scripts/smoke-*.mjs"],
+		files: ["scripts/smoke-*.mjs", "scripts/lib/narrow-composer-smoke.mjs"],
 		languageOptions: { globals: globals.browser },
 	},
 	{

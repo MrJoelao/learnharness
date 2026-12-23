@@ -24,6 +24,7 @@ import type { NativeConfirmedInputs } from "../pi/native-confirmed-inputs.ts";
 import { requirePluginProblemTarget, type ProblemTypeResolver } from "../plugin-problems.ts";
 import type { QuestionTypeResolver } from "../plugin-questions.ts";
 import type { SideChatService } from "../side-chat.ts";
+import type { ChatWriteOptions } from "../../core/ports.ts";
 import { effectiveSettings, stores } from "../stores.ts";
 import { catalogContextLimits } from "../model-catalog.ts";
 import { submissionImagePolicyKey } from "../submission-images.ts";
@@ -50,6 +51,11 @@ export type PluginQuestionInput = Extract<TurnInput, { type: "plugin-question-an
 
 export function isPluginSubmission(input: TurnInput): input is PluginSubmissionInput {
 	return input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
+}
+
+/** Job wakes and browser continuations: no learner action started them. */
+export function isAutomaticTurn(input: TurnInput): boolean {
+	return input.type === "steers" || input.type === "continue";
 }
 
 export function isFreshSubmission(input: TurnInput): boolean {
@@ -101,6 +107,8 @@ export interface TurnCtx {
 	readonly systemPromptTokens: number;
 	readonly estimateModel: PiEngine["model"] | undefined;
 	readonly nativeConversation: boolean;
+	/** Native turns make every input and settlement write atomic. */
+	readonly writeOptions: ChatWriteOptions | undefined;
 	nativePromptAdmitted: boolean;
 	readonly beforeCompaction: ChatRecord["messages"];
 	pluginContributions: AgentBuildOptions["pluginContributions"];
@@ -137,12 +145,13 @@ export function liveAgent(run: TurnRun): TeachingAgent {
 export function systemPromptFor(
 	record: Pick<ChatRecord, "kind" | "teachingStyle">,
 	switches: Record<string, boolean>,
+	hasSessionMemory = false,
 ): string {
 	const kind = record.kind === "practice" ? "practice" : "teacher";
 	const builtinPrompt = composeInstructions(
 		kind,
 		switches,
-		kind === "practice" ? undefined : { styleBody: teachingStyleBodyForRecord(record, switches) },
+		{ hasSessionMemory, ...(kind === "practice" ? {} : { styleBody: teachingStyleBodyForRecord(record, switches) }) },
 	);
 	const personal = readPersonalInstructions();
 	return personal ? `${builtinPrompt}\n\n---\n\n${personal}` : builtinPrompt;

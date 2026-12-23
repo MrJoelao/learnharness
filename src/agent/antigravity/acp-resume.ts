@@ -48,11 +48,13 @@ const LIVE_SESSIONS_KEY = Symbol.for("lh.antigravity.live-acp-sessions");
 const RETIRING_SESSIONS_KEY = Symbol.for("lh.antigravity.retiring-acp-sessions");
 const CANDIDATES_KEY = Symbol.for("lh.antigravity.resume-candidates");
 const EPHEMERAL_KEY = Symbol.for("lh.antigravity.ephemeral-resume");
-const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession>; [RETIRING_SESSIONS_KEY]?: Map<string, Promise<boolean>>; [CANDIDATES_KEY]?: Map<string, ResumeCandidate>; [EPHEMERAL_KEY]?: Map<string, AntigravityResumeReference> };
+const WORKSPACES_KEY = Symbol.for("lh.antigravity.claimed-workspaces");
+const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession>; [RETIRING_SESSIONS_KEY]?: Map<string, Promise<boolean>>; [CANDIDATES_KEY]?: Map<string, ResumeCandidate>; [EPHEMERAL_KEY]?: Map<string, AntigravityResumeReference>; [WORKSPACES_KEY]?: Set<string> };
 export const liveChatSessions = globalSessions[LIVE_SESSIONS_KEY] ??= new Map();
 export const retiringSessions = globalSessions[RETIRING_SESSIONS_KEY] ??= new Map();
 export const candidates = globalSessions[CANDIDATES_KEY] ??= new Map();
 export const ephemeralReferences = globalSessions[EPHEMERAL_KEY] ??= new Map();
+export const claimedWorkspaces = globalSessions[WORKSPACES_KEY] ??= new Set();
 
 export function canonicalMessages(messages: readonly AgentMessage[]): AgentMessage[] {
 	return messages.filter(message => message.role !== "system");

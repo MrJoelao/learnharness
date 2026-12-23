@@ -79,37 +79,37 @@ describe("e2e smoke", { timeout: scaled(600_000) }, () => {
 		});
 	});
 
-	it("settings: toggling Notes persists across reload and in settings.json", async () => {
+	it("settings: toggling Activities persists across reload and in settings.json", async () => {
 		const openGeneral = (page: Page) => openSettingsGeneral(page, UI_TIMEOUT);
 		const checked = (page: Page) =>
-			page.$eval('button[role="switch"][aria-label="Notes"]', (el) => el.getAttribute("aria-checked"));
+			page.$eval('button[role="switch"][aria-label="Activities"]', (el) => el.getAttribute("aria-checked"));
 
-		await withEvidence(ctx, "settings: toggling Notes persists across reload and in settings.json", async (page) => {
+		await withEvidence(ctx, "settings: toggling Activities persists across reload and in settings.json", async (page) => {
 			await page.goto(`${ctx.baseUrl}/chat/new`);
 			const toggle = await openGeneral(page);
 			assert.ok(toggle);
-			assert.equal(await checked(page), "true", "Notes should default to on");
+			assert.equal(await checked(page), "true", "Activities should default to on");
 			await toggle.click();
 			await page.waitForFunction(
-				() => document.querySelector('button[role="switch"][aria-label="Notes"]')?.getAttribute("aria-checked") === "false",
+				() => document.querySelector('button[role="switch"][aria-label="Activities"]')?.getAttribute("aria-checked") === "false",
 				{ timeout: UI_TIMEOUT },
 			);
 
 			const settingsFile = path.join(ctx.dataDir, "settings.json");
 			const deadline = Date.now() + UI_TIMEOUT;
-			let persisted: { general?: { notes?: boolean } } = {};
+			let persisted: { general?: { activities?: boolean } } = {};
 			while (Date.now() < deadline) {
 				if (fs.existsSync(settingsFile)) {
 					persisted = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-					if (persisted.general?.notes === false) break;
+					if (persisted.general?.activities === false) break;
 				}
 				await new Promise((r) => setTimeout(r, 250));
 			}
-			assert.equal(persisted.general?.notes, false, `settings.json did not record general.notes=false: ${JSON.stringify(persisted)}`);
+			assert.equal(persisted.general?.activities, false, `settings.json did not record general.activities=false: ${JSON.stringify(persisted)}`);
 
 			await page.reload();
 			await openGeneral(page);
-			assert.equal(await checked(page), "false", "Notes toggle did not survive reload");
+			assert.equal(await checked(page), "false", "Activities toggle did not survive reload");
 			await settle(page);
 		});
 	});

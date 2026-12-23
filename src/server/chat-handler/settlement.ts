@@ -51,7 +51,7 @@ function settleFailure(ctx: TurnCtx, run: TurnRun, error: unknown, reportedError
 	// POST only acknowledges acceptance; the submitter may attach
 	// after this turn has already failed and left the registry.
 	rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
-	try { applyParkedDismissal(stores.chatStore, chatId); }
+	try { applyParkedDismissal(stores.chatStore, chatId, ctx.writeOptions); }
 	catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
 	finally { releaseOwnership(ctx); unregisterLiveAgent(chatId); }
 	// The canonical save may have succeeded before later bookkeeping
@@ -88,7 +88,7 @@ function appendUsage(ctx: TurnCtx, run: TurnRun, stamped: readonly LhMessage[]):
 		// provider:id keys.
 		model: run.usageModel,
 		steps: run.steps,
-	});
+	}, ctx.writeOptions);
 }
 
 /** GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
@@ -111,7 +111,7 @@ function settleTurn(ctx: TurnCtx, run: TurnRun, turnMessages: TurnMessages, isAb
 	if (preparation && !preparation.isCurrent()) return;
 	// Wave B: append only messages past the temporary agent prefix.
 	// Retry's saved record still includes its earlier failed attempts.
-	const stamped = persistTurn(stores.chatStore, chatId, run.persistBaseCount, admittedMessages(ctx, run, turnMessages), isAborted);
+	const stamped = persistTurn(stores.chatStore, chatId, run.persistBaseCount, admittedMessages(ctx, run, turnMessages), isAborted, ctx.writeOptions);
 	run.stamped = stamped;
 	noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 	appendUsage(ctx, run, stamped);
@@ -124,7 +124,7 @@ function settleTurn(ctx: TurnCtx, run: TurnRun, turnMessages: TurnMessages, isAb
 	// real truth — BEFORE endTurn, so "turn-settled" guarantees a
 	// subsequent fetch reads the dismissal already in the record
 	// (the same ordering law as persistTurn itself).
-	applyParkedDismissal(stores.chatStore, chatId);
+	applyParkedDismissal(stores.chatStore, chatId, ctx.writeOptions);
 	// A warm ACP session is only a cache of the canonical transcript.
 	// Publish its verified identity after every durable settlement write
 	// and before relinquishing turn ownership.

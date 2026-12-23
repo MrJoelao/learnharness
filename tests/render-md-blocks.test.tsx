@@ -27,16 +27,34 @@ function render(md: string): string {
 	return renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
 }
 
+describe("md-blocks — code surface", () => {
+	it("inline and fenced code share only the existing block background and border", () => {
+		const css = readFileSync("app/globals.css", "utf8");
+		const surface = css.match(/(?:^|\n)\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\],\s*\[data-lh-md-code\],\s*\.lh-tool-payload\s*\{([^}]+)\}/)?.[1];
+		assert.ok(surface, "native inline and fenced code, editable code and tool payloads share one surface rule");
+		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
+			"--lh-md-code-radius: var(--lh-radius-lg)",
+			"border: 1px solid var(--border)",
+			"background: var(--lh-code-well)",
+		], "share the border and background and define the radius token without applying block geometry");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\],\s*\.lh-tool-payload\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*\}/, "block surfaces keep the shared radius");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*padding: 0\.375rem;\s*\}/, "fenced code keeps its existing padding");
+	});
+});
+
 describe("md-blocks — mermaid", () => {
-	it("renders synchronously as an app-owned SVG block, never a code block, source never leaks", () => {
-		const html = render("```mermaid\ngraph TD\nA --> B\n```");
+	it("renders synchronously as an app-owned SVG block, never a code block or visible chart source", () => {
+		const markdown = "```mermaid\ngraph TD\nA --> B\n```";
+		const html = render(markdown);
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
 		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
 		);
-		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
+		const { document } = parseHTML(`<html><body>${html}</body></html>`);
+		assert.doesNotMatch(document.body.textContent ?? "", /graph TD/, "chart source is not rendered as text");
+		assert.equal(document.querySelector('[data-testid="md-mermaid"]')?.getAttribute("data-selection-markdown"), markdown);
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
 	});

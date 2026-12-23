@@ -12,6 +12,7 @@ const {
 	catalogProviders,
 	clampChatLevel,
 	clampModelsLevels,
+	firstComposerModel,
 	modelCatalog,
 	rolePinsFor,
 	toModelDto,
@@ -39,6 +40,14 @@ const { providerKeyPresent } = await import("../src/server/keys.ts");
 // wave, 2026-09-20): pin openrouter's env key so its full catalog
 // federates in tests regardless of the developer shell's exports.
 process.env.OPENROUTER_API_KEY ??= "test-key-openrouter-catalog";
+
+/** The catalog's glm entry — the old factory pin's model, still the
+ *  best-known thinking-truth specimen (low|high|max). */
+function glmModel() {
+	const glm = piModels().getModel("openrouter", "z-ai/glm-5.3-flash");
+	assert.ok(glm, "glm-5.3-flash in catalog");
+	return glm!;
+}
 
 /** Another reasoning specimen with a different supported set. */
 function qwenModel() {
@@ -101,6 +110,19 @@ describe("the model catalog projection", () => {
 				assert.equal(slots[name], null, name);
 			}
 		}
+	});
+
+	it("seeds the composer with the displayed record and only its thinking ladder", () => {
+		assert.equal(firstComposerModel(undefined).model, undefined);
+		const strong = { model: { provider: "openrouter", id: glmModel().id }, thinkingLevel: "low" as const };
+		assert.deepEqual(firstComposerModel({ strong }), { ...strong, levels: ["low", "high", "max"] });
+		const session = { model: { provider: "openrouter", id: qwenModel().id } };
+		assert.deepEqual(firstComposerModel({ strong }, session), {
+			...session, thinkingLevel: "low", levels: getSupportedThinkingLevels(qwenModel()),
+		});
+		// Disconnected/retired selections still display the stored name.
+		const retired = { model: { provider: "openrouter", id: "retired-fixture" }, thinkingLevel: "off" as const };
+		assert.deepEqual(firstComposerModel({ strong }, retired), { ...retired, levels: undefined });
 	});
 
 	it("defaults: the strong slot verbatim; null when unset (BYOK, per-session models 2026-09-28)", () => {

@@ -283,7 +283,7 @@ teachingStyle?: TeachingStyleRef;
 
 ### ChatRecord notes
 
-Learner-authored Markdown notes, kept outside model history.
+Notes from the removed notes panel: never read by the app, kept on disk.
 
 ```ts
 notes?: string;

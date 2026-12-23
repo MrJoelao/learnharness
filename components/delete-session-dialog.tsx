@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import type { ChatDeleteMode, ChatListItem, WorkspaceDirectoryEntry, WorkspaceRecord } from "@/src/core";
 import { writeChatDraft } from "@/components/chat-draft";
+import { clearOpeningPrompt } from "@/components/opening-prompt";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
  *  the delete-nodes option's body in the two-button design): the
@@ -88,6 +89,7 @@ export function DeleteSessionDialog({
 				return;
 			}
 				writeChatDraft(window.localStorage, chat.id, "");
+				clearOpeningPrompt(chat.id);
 				onDeleted(chat.id, mode, body.graphRevision ?? 0);
 		} catch {
 			setFailure({ code: "network", error: "Delete failed — network error. Try again." });

@@ -206,7 +206,7 @@ export function createLauncher(state: ServiceState, authority: Authority, ops: S
 	};
 
 	return (s: Session, d: PluginAgentDefinition, purpose: PluginCallPurpose, inputStart: number, staged?: StagedNativeAnswer) => {
-		const run: Run = { controller: new AbortController(), cancelled: false, staged };
+		const run: Run = { controller: new AbortController(), native: d.model.provider === ANTIGRAVITY_PROVIDER, cancelled: false, staged };
 		s.run = run; // Reserve the writer before engine resolution or any other await.
 		adjustActivePluginAgentRuns(1);
 		const active = () => {

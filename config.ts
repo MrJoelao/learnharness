@@ -29,6 +29,8 @@ export const PATHS = {
 	/** Chat sessions (AI SDK UIMessage transcripts, one JSON file per chat). */
 	chats: path.join(/* turbopackIgnore: true */ DATA_ROOT, "chats"),
 	workspaces: path.join(/* turbopackIgnore: true */ DATA_ROOT, "workspaces"),
+	/** Writable data of the app-shipped plugins, one folder per plugin id. */
+	corePluginData: path.join(/* turbopackIgnore: true */ DATA_ROOT, "core-plugin-data"),
 	/** Sidebar plugin page entries (pages.json), one per plugin. */
 	pluginPages: path.join(/* turbopackIgnore: true */ DATA_ROOT, "plugin-pages"),
 	graph: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph"),

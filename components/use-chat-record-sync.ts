@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import type { JobRecord, TurnUsage, SessionPricing } from "@/src/core";
+import type { DispatchJobStatus, TurnUsage, SessionPricing } from "@/src/core";
 import type { useChatSession } from "@/components/session";
 
 type Session = ReturnType<typeof useChatSession>;
@@ -8,9 +8,11 @@ type Session = ReturnType<typeof useChatSession>;
 /** Record adoption, turn-liveness reactions, usage stats and the jobs feed: everything that keeps the view in step with the server record. */
 export function useRecordSync({
 	chatId, status, localStream, turnInFlight, setTurnInFlight, attachToRunningTurn, setCompacting, setCoverageTick,
-	readRecord, readStats, continueIfOwed, clearError, setReattachSettled,
+	readRecord, readStats, continueIfOwed, clearError, setReattachSettled, initialJobs,
 }: {
 	chatId: string;
+	/** Dispatch status from disk for the first paint, before the live feed. */
+	initialJobs?: DispatchJobStatus[];
 	status: Session["status"];
 	localStream: boolean;
 	turnInFlight: boolean;
@@ -232,7 +234,7 @@ export function useRecordSync({
 	// mid-stream, which breaks the SDK's in-place continuation merge
 	// (duplicate message ids). So: a settle during a busy turn defers the
 	// sync; the next idle fetch adopts the finished record.
-	const [jobs, setJobs] = useState<JobRecord[]>([]);
+	const [jobs, setJobs] = useState<DispatchJobStatus[]>(() => initialJobs ?? []);
 	const localStreamRef = useRef(false);
 	localStreamRef.current = localStream;
 	const jobStatusRef = useRef<Map<string, string>>(new Map());
@@ -254,7 +256,7 @@ export function useRecordSync({
 		try {
 			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`);
 			if (!res.ok) return;
-			const data = (await res.json()) as { jobs?: JobRecord[]; turnInFlight?: boolean };
+			const data = (await res.json()) as { jobs?: DispatchJobStatus[]; turnInFlight?: boolean };
 			const list = data.jobs ?? [];
 			for (const j of list) {
 				const prev = jobStatusRef.current.get(j.id);

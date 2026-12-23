@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
-import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
+import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, restoreSubmittedText, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission, type RestoreClearedThinking } from "./plugin-submission-adapters";
+import { afterPathInputComposition, isPathInputComposing } from "./path-input";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { activeProblemOccurrenceOf, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
@@ -80,14 +81,14 @@ export function useSubmissionRuntime({ chatId, kind, surfaceTarget, pluginManage
 export function useSubmissionPreparers({
 	chatId, kind, surfaceTarget, nativeMessages, runtime,
 	pending, pendingPlugin, pluginOwnsDock, activeProblem, activeProblemOccurrence, requiresReveal, compacting,
-	busyRef, pendingRef, activeProblemRef, readingThinkingRef, textRef, composerEditRevision, draftRef, applyText,
+	busyRef, pendingRef, activeProblemRef, readingThinkingRef, textRef, composerEditRevision, draftRef, applyText, composerInputRef,
 	saveQuestionDraft, send, steer, zeroKeys, catalog, selectedModel, setSetupOpen,
 }: {
 	chatId: string;
 	kind: Kind;
 	surfaceTarget: SurfaceTarget;
 	nativeMessages: Session["nativeMessages"];
-	runtime: Pick<SubmissionRuntime, "runSubmission" | "textTarget" | "submissionLive">;
+	runtime: Pick<SubmissionRuntime, "runSubmission" | "textTarget" | "submissionLive" | "submissionMounted">;
 	pending: PendingQuestion;
 	pendingPlugin: PendingPlugin;
 	pluginOwnsDock: boolean;
@@ -103,6 +104,8 @@ export function useSubmissionPreparers({
 	composerEditRevision: React.RefObject<number>;
 	draftRef: React.RefObject<string | null>;
 	applyText: (text: string) => void;
+	/** The composer field: a failed send restores its text only after an IME composition ends. */
+	composerInputRef: React.RefObject<HTMLDivElement | null>;
 	saveQuestionDraft: Session["saveQuestionDraft"];
 	send: Session["send"];
 	steer: Session["steer"];
@@ -111,7 +114,7 @@ export function useSubmissionPreparers({
 	selectedModel: string | undefined;
 	setSetupOpen: (open: boolean) => void;
 }) {
-	const { runSubmission, textTarget, submissionLive } = runtime;
+	const { runSubmission, textTarget, submissionLive, submissionMounted } = runtime;
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {
 		if (!surfaceTarget || !pending) return;
 		return { type: "answer", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
@@ -166,7 +169,19 @@ export function useSubmissionPreparers({
 			const input = { type: "thinking" as const, problemCallId: target.problem.occurrence.toolCallId, occurrence: target.problem.occurrence, text: prepared.content.text, ...(widgetAnswer ? { widgetAnswer } : {}), ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			attempt.deliver();
-			return send(input, () => { clear(captured); clipboard?.accepted(); attempt.accepted(); }, undefined, attempt.refused);
+			let accepted = false;
+			let restoreText: RestoreClearedThinking | void;
+			return send(input, () => {
+				accepted = true;
+				clipboard?.accepted();
+				attempt.accepted();
+			}, undefined, () => {
+				if (!accepted) {
+					clipboard?.restore();
+					if (restoreText) { restoreText(attempt.refused); return; }
+				}
+				attempt.refused();
+			}, () => { restoreText = clear(captured); clipboard?.hide(); });
 		});
 	};
 	const pluginProblemTarget = (): Extract<PluginSubmissionTarget, { type: "plugin-problem-submission" }> | undefined => {
@@ -233,10 +248,48 @@ export function useSubmissionPreparers({
 			const input = { type: "text" as const, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			draftRef.current = captured;
-			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); clipboard?.accepted(); openingAccepted?.(); attempt.accepted(); };
+			const clearText = () => {
+				if (isPathInputComposing(composerInputRef.current) || composerEditRevision.current !== capturedRevision || textRef.current.trim() !== captured) return;
+				const previous = textRef.current;
+				applyText("");
+				return previous;
+			};
+			let previewed = false, delivered = false;
+			let clearedText: string | undefined;
+			const preview = () => {
+				previewed = true;
+				clearedText = clearText();
+				clipboard?.hide();
+			};
+			const accepted = () => {
+				delivered = true;
+				// A queued steer has no optimistic transcript row. Its existing
+				// ACK clears the draft unless it fell back to an ordinary send.
+				if (!previewed) clearText();
+				clipboard?.accepted();
+				openingAccepted?.();
+				attempt.accepted();
+			};
+			const settled = () => {
+				if (previewed && !delivered && submissionMounted.current) {
+					clipboard?.restore();
+					const previous = clearedText;
+					if (previous) {
+						// This restore owns the failed text, including for BYOK refusal.
+						// Do not queue a stale external reset over the learner's IME.
+						if (draftRef.current === captured) draftRef.current = null;
+						afterPathInputComposition(composerInputRef.current, () => {
+							if (submissionMounted.current) applyText(restoreSubmittedText(previous, textRef.current));
+							attempt.refused();
+						});
+						return;
+					}
+				}
+				attempt.refused();
+			};
 			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
-			return send(input, accepted, undefined, attempt.refused);
+			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, settled, preview);
+			return send(input, accepted, undefined, settled, preview);
 		});
 	};
 	const prepareTextRef = useRef(prepareText);

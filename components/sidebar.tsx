@@ -226,6 +226,16 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	);
 }
 
+const sidebarToggleFootprint = (docked: boolean) => cn("sidebar-motion h-9 shrink-0 duration-(--lh-duration-200)",
+	docked ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle");
+
+/** Reserve the toggle's animated width and native traffic-light gutter
+ * in a separate paint layer without adding a second control or drag mask. */
+export function SidebarToggleSpacer() {
+	const { open, narrow } = useSidebar();
+	return <span aria-hidden="true" className={sidebarToggleFootprint(open && !narrow)} />;
+}
+
 /** Hamburger for page headers — only visible when the sidebar is closed.
  *
  *  Owner, round 6c: the toggle is ALWAYS MOUNTED, owning a slot whose
@@ -242,12 +252,7 @@ export function SidebarToggle() {
 	const { open, narrow, toggle } = useSidebar();
 	const docked = open && !narrow;
 	return (
-		<span
-			className={cn(
-				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-(--lh-duration-200)",
-				docked ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
-			)}
-		>
+		<span className={cn(sidebarToggleFootprint(docked), "lh-no-drag relative flex overflow-hidden")}>
 			<Hint label="Open sidebar" action="toggle-sidebar">
 			<Button
 				variant="ghost"

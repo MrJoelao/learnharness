@@ -39,7 +39,6 @@ const { groupIdFor, materializeSplit, topicSeedMessages, recoverTopicSplits, rep
 const { branchChatSession, rewindChatSession } = await import("../src/server/chat-cuts.ts");
 const { sideChats } = await import("../src/server/side-chat.ts");
 const { chatDirectory } = await import("../src/server/chat-organization.ts");
-const notesRoute = await import("../app/api/chats/[id]/notes/route.ts");
 const { setTurnRunner, deliverJobResult } = await import("../src/server/jobs.ts");
 const { listJobs } = await import("../src/server/jobs.ts");
 
@@ -336,67 +335,68 @@ describe("the seal", () => {
 	});
 });
 
-describe("notes of the preparation chat", () => {
-	it("move to the first topic chat, once, even when a crash already copied them", async () => {
-		for (const [count, alreadyCopied] of [[2, false], [1, false], [2, true]] as const) {
-			const setup = preparationChat(commitOf(count));
+describe("Session Notes of the preparation chat", () => {
+	const directory = path.join(PATHS.corePluginData, "session-notes");
+	const noteFile = (id: string) => path.join(directory, `${id}.md`);
+	const writeNote = (id: string, text: string) => {
+		fs.mkdirSync(directory, { recursive: true });
+		fs.writeFileSync(noteFile(id), text);
+	};
+
+	it("are copied to the first topic chat, once, keeping what it already holds and the source", async () => {
+		for (const [held, expected] of [[null, "chain rule"], ["chain rule", "chain rule"], ["mine", "mine\n\nchain rule"]] as const) {
+			const setup = preparationChat(commitOf(2));
 			const first = topicChatIdFor(setup.id, "t1");
-			chatStore.saveNotes(setup.id, "remember the chain rule");
-			if (alreadyCopied) {
-				materializeSplit(setup.id);
-				chatStore.saveNotes(first, "remember the chain rule");
-			}
+			writeNote(setup.id, "chain rule");
+			if (held !== null) writeNote(first, held);
 			assert.equal(await retireSetupChat(setup.id), "retired");
-			assert.equal(chatStore.getChat(first)!.notes, "remember the chain rule");
+			assert.equal(fs.readFileSync(noteFile(first), "utf-8"), expected);
+			assert.equal(fs.readFileSync(noteFile(setup.id), "utf-8"), "chain rule");
 		}
 	});
 
-	it("are appended to what the topic chat already holds", async () => {
+	it("without a file the split retires and writes nothing", async () => {
 		const setup = preparationChat(commitOf(2));
-		const first = topicChatIdFor(setup.id, "t1");
-		materializeSplit(setup.id);
-		chatStore.saveNotes(first, "mine");
-		chatStore.saveNotes(setup.id, "from setup");
-		await retireSetupChat(setup.id);
-		assert.equal(chatStore.getChat(first)!.notes, "mine\n\nfrom setup");
+		assert.equal(await retireSetupChat(setup.id), "retired");
+		assert.equal(fs.existsSync(noteFile(topicChatIdFor(setup.id, "t1"))), false);
+	});
+
+	it("a failed copy keeps the source and still retires the chat", async () => {
+		const setup = preparationChat(commitOf(2));
+		writeNote(setup.id, "keep me");
+		fs.mkdirSync(noteFile(topicChatIdFor(setup.id, "t1")));
+		const errors = mock.method(console, "error", () => {});
+		try {
+			assert.equal(await retireSetupChat(setup.id), "retired");
+			assert.equal(errors.mock.callCount(), 1);
+		} finally { errors.mock.restore(); }
+		assert.equal(fs.readFileSync(noteFile(setup.id), "utf-8"), "keep me");
 	});
 });
 
-describe("a notes save that arrives after the retirement", () => {
-	const put = (id: string, text: string) => notesRoute.PUT(new Request("http://test", { method: "PUT", body: JSON.stringify({ text }) }), { params: Promise.resolve({ id }) });
-
-	it("lands on the topic chat that received the notes, once, keeping what was written there", async () => {
-		const setup = preparationChat(commitOf(2));
-		const first = topicChatIdFor(setup.id, "t1");
-		chatStore.saveNotes(setup.id, "chain rule");
-		await retireSetupChat(setup.id);
-		chatStore.saveNotes(first, `${chatStore.getChat(first)!.notes}\n\nmine`);
-		assert.equal((await put(setup.id, "chain rule and product rule")).status, 200);
-		assert.equal(chatStore.getChat(first)!.notes, "chain rule and product rule\n\nmine");
-		await put(setup.id, "chain rule");
-		assert.equal(chatStore.getChat(first)!.notes, "chain rule\n\nmine");
-	});
-
-	it("keeps notes typed for the first time, and still refuses an unknown chat", async () => {
-		const setup = preparationChat(commitOf(2));
-		await retireSetupChat(setup.id);
-		assert.equal((await put(setup.id, "typed late")).status, 200);
-		assert.equal(chatStore.getChat(topicChatIdFor(setup.id, "t1"))!.notes, "typed late");
-		assert.equal((await put("chat_unknown", "x")).status, 404);
-	});
+it("a `notes` field saved by the removed panel moves with the split and survives a rewrite", async () => {
+	const setup = preparationChat(commitOf(2));
+	const record = chatStore.getChat(setup.id)!;
+	fs.writeFileSync(path.join(PATHS.chats, `${setup.id}.json`), JSON.stringify({ ...record, notes: "old note" }));
+	await retireSetupChat(setup.id);
+	const first = topicChatIdFor(setup.id, "t1");
+	chatStore.renameChat(first, "Renamed");
+	assert.equal(chatStore.getChat(first)!.notes, "old note");
 });
 
-it("a first topic deleted before retirement: the announcement names the chat that got the notes", async () => {
+it("a first topic deleted before retirement: the announcement and the notes go to the same chat", async () => {
 	const setup = preparationChat(commitOf(3));
 	materializeSplit(setup.id);
 	const [first, second] = ["t1", "t2"].map((t) => topicChatIdFor(setup.id, t)) as [string, string];
-	chatStore.saveNotes(setup.id, "keep me");
+	const directory = path.join(PATHS.corePluginData, "session-notes");
+	fs.mkdirSync(directory, { recursive: true });
+	fs.writeFileSync(path.join(directory, `${setup.id}.md`), "keep me");
 	assert.ok(chatStore.deleteChat(first));
 	const targets: string[] = [];
 	const off = subscribe((event) => { if (event.type === "chat-replaced") targets.push(event.to); });
 	try { await retireSetupChat(setup.id); } finally { off(); }
 	assert.deepEqual(targets, [second]);
-	assert.equal(chatStore.getChat(second)!.notes, "keep me");
+	assert.equal(fs.readFileSync(path.join(directory, `${second}.md`), "utf-8"), "keep me");
 });
 
 describe("a retirement that must be retried", () => {

@@ -23,7 +23,7 @@
 
 import { emit } from "../core/events.ts";
 import { isRestoreBlocked } from "../core/restore-gate.ts";
-import { clearTurnFailure } from "./turn-runs.ts";
+import { clearTurnFailureNotice } from "./turn-runs.ts";
 
 interface TurnOwner {
 	token: object;
@@ -60,7 +60,7 @@ const MAX_TURN_MS = 30 * 60_000;
 export function beginTurn(chatId: string, preparationOwner?: object): boolean {
 	if (isRestoreBlocked()) return false;
 	if (isTurnRunning(chatId)) return false;
-	clearTurnFailure(chatId);
+	clearTurnFailureNotice(chatId);
 	if (preparationOwner) owners().set(chatId, { token: preparationOwner, preparing: true });
 	else owners().delete(chatId);
 	inFlight.set(chatId, Date.now());

@@ -1,7 +1,8 @@
 import { notFound, redirect } from "next/navigation";
-import { Chat } from "@/components/chat";
+import { ChatFromSeed } from "@/components/chat";
+import { serializeSessionSeed } from "@/components/session-seed";
 import { isChatArchived, slotsConfigured, tryEnterAdmittedWrite } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, replacementFor, stores, turnFailure, widgets } from "@/src/server";
+import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, replacementFor, stores, turnFailure, widgets } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +35,15 @@ export default async function ChatPage({
 			release();
 		}
 	}
+	const inFlight = isTurnRunning(chat.id);
+	const seedJson = serializeSessionSeed({
+		// Same projection and JSON representation as GET /api/chats/[id].
+		messages: projectNativePoseMessages(chat, inFlight),
+		jobs: readDispatchJobStatuses(chat.id),
+		modelDisplay: firstComposerModel(record?.models, chat.settings),
+	});
 	return (
-		<Chat
+		<ChatFromSeed
 			key={chat.id}
 			chatId={chat.id}
 			title={chat.title}
@@ -45,18 +53,14 @@ export default async function ChatPage({
 			pendingStart={chat.pendingStart}
 			studyGroupId={chat.studyGroup?.groupId}
 			initialReferences={chat.references}
-			initialNotes={chat.notes ?? ""}
-			// Wave D: the record IS native agent history — the client view is
-				// derived app-side (core/view.ts projectView; GET serves the same
-				// native messages).
-				initialMessages={chat.messages}
+			seedJson={seedJson}
 			initialWidgets={chat.widgets}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
 			initialPrompt={prompt}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.
-			initiallyInFlight={isTurnRunning(chat.id)}
+			initiallyInFlight={inFlight}
 			initiallyCompacting={compactionInFlight(chat.id)}
 		/>
 	);
