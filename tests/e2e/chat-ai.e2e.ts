@@ -139,7 +139,9 @@ describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, ()
 	it("error: the scripted failure shows the error UI and the next turn recovers (Mod+Enter sends)", async () => {
 		await withEvidence(ctx, "chat-ai: error and recovery", async (page) => {
 			await startChat(page, "please boom");
-			await waitMainText(page, "rate_limit: Too many requests (scripted)", FIRST_TURN_TIMEOUT);
+			await waitMainText(page, "is receiving too many requests", FIRST_TURN_TIMEOUT);
+			await page.click('[data-testid="turn-error-details"] summary');
+			await waitMainText(page, "rate_limit: Too many requests (scripted)", UI_TIMEOUT);
 			await page.waitForSelector('[data-testid="retry-failed-turn"]', { timeout: UI_TIMEOUT });
 			await waitIdle(page, UI_TIMEOUT);
 			await send(page, "now recover", true);
