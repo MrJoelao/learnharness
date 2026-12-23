@@ -43,7 +43,7 @@ describe("stats bar", () => {
 		// model button label: SSR (record fetch not run yet) reads "—" —
 		// the strong slot arrives client-side via GET /api/settings; the
 		// turn log below still folds the ACTUAL models billed
-		assert.match(html, /data-testid="stats-model"[^>]*>\s*<span[^>]*>—<\/span>/);
+		assert.match(html, /data-testid="stats-model"[^>]*>\s*<span[^>]*>Select model<\/span>/);
 	});
 
 	it("shows — for legacy usage on a retired model, not the former $0 free rate", () => {

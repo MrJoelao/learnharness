@@ -25,7 +25,7 @@ export function ComposerModelDisplay({ seed, children }: { seed: ModelDisplaySee
 }
 
 export function composerModelLabel(id?: string) {
-	return id ? prettyModel(id) : "—";
+	return id ? prettyModel(id) : "Select model";
 }
 
 /** The UI uses a monospace font. For an id that needs font fallback, budget
@@ -61,7 +61,7 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
  * writes PUT /api/settings/models via composeSlotModel — the same seam
  * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
+ * changing the new-session default. Unpicked reads "Select model" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
 const NO_LEVELS: never[] = [];
@@ -161,7 +161,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		? defaultOrderLevel(seed.levels) : undefined;
 	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
 	const displayLabel = composerModelLabel(displayId);
-	const thinkingLabel = displayLevel === undefined ? "—" : (THINKING_LABEL[displayLevel] ?? displayLevel);
+	const thinkingLabel = displayLevel === undefined ? "Thinking" : (THINKING_LABEL[displayLevel] ?? displayLevel);
 	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
 	useLayoutEffect(() => {
 		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}` : undefined;
@@ -273,10 +273,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		[chatId, models, save, saveChat],
 	);
 
-	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
-	// universal command convention); Shift+Tab cycles the thinking level
-	// up the ladder (wrapping) — the owner's replacement for browser
-	// tab-focus. Both work from any focus, including mid-typing.
+	// Model picker and thinking commands use the configured shortcuts.
 	useEffect(() => {
 		const onOpenPicker = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
@@ -336,23 +333,20 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				action="open-model-picker"
 				side="top"
 			>
-				<button type="button" data-testid="stats-model" data-glass="segment" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+				<button type="button" data-testid="stats-model" aria-label={displayId ? `Model: ${displayLabel}` : displayLabel} data-glass="segment" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
 					<span className="truncate max-w-[140px]">{displayLabel}</span>
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>
 			</Hint>
 			<span className="lh-composer-model-divider h-3 w-px bg-border mx-0.5" aria-hidden="true" />
 			<Hint
-				// "Thinking" + its real shortcut via the registry (owner interlude
-				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
-				// rebind-live like every Hint suffix.
 				label="Thinking"
 				action="cycle-thinking"
 				side="top"
 			>
-				<button type="button" data-testid="stats-thinking" data-glass="segment" onClick={() => { if (entry === undefined) return; openMenu("thinking"); }} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+				<button type="button" data-testid="stats-thinking" aria-label={displayLevel === undefined ? "Thinking level" : `Thinking level: ${thinkingLabel}`} data-glass="segment" disabled={!entry} onClick={() => openMenu("thinking")} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer disabled:cursor-default disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
 					<span>{thinkingLabel}</span>
-					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
+					{entry && <span aria-hidden className="text-xs text-muted-foreground/80">▾</span>}
 				</button>
 			</Hint>
 

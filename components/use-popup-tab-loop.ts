@@ -3,9 +3,8 @@ import { useInteractionLayers } from "./interaction-layers";
 
 const CONTROL = "a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable='false']), [tabindex]";
 
-/** The app turns native Tab off, so a popup walks its own controls: Tab and
- *  Shift+Tab wrap inside the topmost popup holding `ref`. `defaultPrevented`
- *  is ignored on purpose: the app sets it on every Tab. */
+/** Tab and Shift+Tab wrap inside the topmost popup holding `ref`.
+ *  Its layer may already have canceled native traversal. */
 export function usePopupTabLoop(ref: RefObject<HTMLElement | null>, phase: "capture" | "bubble" | undefined) {
 	const controller = useInteractionLayers();
 	// No dependency list: a portaled popup can appear on any render.

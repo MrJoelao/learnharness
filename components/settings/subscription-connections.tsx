@@ -294,9 +294,9 @@ export function NativeSubscriptionConnection({ providerId, labelClassName }: { p
 	const accounts = status.accounts ?? [];
 	const isConnected = !!status.connectionId || accounts.length > 0;
 	return <div className="flex flex-col gap-2" data-testid={`${providerId}-connection`}>
-		<ConnectionRow label={descriptor.label} labelClassName={labelClassName} action={isConnected ? "Manage…" : "Connect"} disabled={ui.busy || !status.available || ui.statuses.some((s) => s.pending)} onAction={() => ui.open(providerId, active?.id)}>
+		<ConnectionRow label={descriptor.label} labelClassName={labelClassName} action={status.desktopOnly ? "Desktop app only" : isConnected ? "Manage…" : "Connect"} disabled={ui.busy || !status.available || ui.statuses.some((s) => s.pending)} onAction={() => ui.open(providerId, active?.id)}>
 			{isAntigravity && active && accounts.length > 1 && (
-				<select aria-label="Google Antigravity account" value={active.id} disabled={ui.busy || status.pending} onChange={(event) => ui.select(providerId, event.target.value)} className="min-w-0 rounded-sm border border-border bg-background px-2 py-1 text-xs text-foreground">
+				<select aria-label="Google Antigravity account" value={active.id} disabled={ui.busy || status.pending || !status.available} onChange={(event) => ui.select(providerId, event.target.value)} className="min-w-0 rounded-sm border border-border bg-background px-2 py-1 text-xs text-foreground">
 					{accounts.map((a) => <option key={a.id} value={a.id}>{a.email || "Google account"}</option>)}
 				</select>
 			)}

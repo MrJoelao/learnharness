@@ -91,6 +91,10 @@ export function KeyboardSection() {
 			const binding = eventBinding(e);
 			const isModifierKey = ["Control", "Meta", "Alt", "Shift"].includes(e.key);
 			if (isModifierKey || !binding) return;
+			if (binding === "tab" || binding === "shift+tab") {
+				setRebindError("Tab and Shift+Tab are reserved for keyboard navigation.");
+				return;
+			}
 			const next = nextOverrides(loadOverrides(), rebinding, binding);
 			if (rebinding.startsWith("plugin:")) {
 				if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }

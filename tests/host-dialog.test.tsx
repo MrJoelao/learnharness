@@ -163,7 +163,7 @@ it("resolves an app-root widget popup's modal ownership from its DOM anchor", as
 	assert.equal(popup.closest(".animated-overflow-frame"), null);
 });
 
-it("routes React leaf Escape before modal dismissal and still delivers prevented Tab", async () => {
+it("routes leaf Escape before dismissal and delivers Tab to the dialog field", async () => {
 	const f = fixture();
 	let closes = 0;
 	const keys: string[] = [];
@@ -186,9 +186,8 @@ it("routes React leaf Escape before modal dismissal and still delivers prevented
 	await key(field, "Escape");
 	assert.equal(closes, 0);
 	const tab = await key(field, "Tab");
-	assert.equal(tab.defaultPrevented, true);
+	assert.equal(tab.defaultPrevented, false);
 	assert.deepEqual(keys, ["Escape", "Tab"]);
-	assert.ok(document.activeElement === field, "FocusScope does not loop or move focus on Tab");
 	const escape = await key(document.querySelector<HTMLElement>("[data-testid='leaf-heading']")!, "Escape");
 	assert.equal(closes, 1);
 	assert.equal(escape.defaultPrevented, true);

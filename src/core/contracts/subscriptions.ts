@@ -44,6 +44,7 @@ export interface NativeSubscriptionAccount {
 export interface NativeSubscriptionStatus {
 	providerId: NativeSubscriptionProviderId;
 	available: boolean;
+	desktopOnly?: boolean;
 	connected: boolean;
 	pending: boolean;
 	committing?: boolean;

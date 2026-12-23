@@ -599,8 +599,7 @@ function QuestionDockForm({
 	   like a click (multi toggles, single displaces; Other also focuses
 	   its input for typing), Enter submits once an answer exists.
 	   Tab toggles FOCUS between the thinking field and the answer rows
-	   (owner round 3) — nothing else; Shift+Tab is NOT ours (the global
-	   thinking-level cycle owns it). Two guards keep native behavior
+	   (owner round 3). Two guards keep native behavior
 	   intact: keys from a TYPING SURFACE keep their meaning (arrows move
 	   the caret, space types), and modifier combos are never ours
 	   (Alt+arrows cycle sessions — they must not ALSO walk the rows).
@@ -661,8 +660,7 @@ function QuestionDockForm({
 			const key = e.code || e.key;
 			// A fresh press is also a release boundary if keyup was missed.
 			if (!e.repeat && otherFocusKey.current === key) otherFocusKey.current = null;
-			// Tab is already default-prevented by provider capture; do not
-			// treat that as a claim. Eligibility, not focus alone, owns rows.
+			// Eligibility, not focus alone, owns the question rows.
 			if (rightPanelOrigin(e.target) || !isInteractionScopeEligible(rootRef.current, controller)) return;
 			const t = e.target as HTMLElement | null;
 			// A TYPING field is where keys mean text (owner round 4): the
@@ -687,9 +685,8 @@ function QuestionDockForm({
 			// Plain Tab toggles focus: rows → thinking. The confidence
 			// slider takes NO focus at all (owner, UI round 2026-10-01) —
 			// global ←/→ own its keyboard, so it never joins the chain.
-			// Shift+Tab falls through (the global thinking-level cycle owns
-			// it), so the shift check matters.
-			if (e.key === "Tab" && !e.shiftKey && !modded) {
+			// Shift+Tab uses native backward focus traversal.
+			if (e.key === "Tab" && !e.shiftKey && !modded && !e.defaultPrevented && !composingQuestionKey(e)) {
 				e.preventDefault();
 				e.stopPropagation();
 				if (t?.closest?.("[data-kbdrow]")) thinkingRef.current?.focus();
