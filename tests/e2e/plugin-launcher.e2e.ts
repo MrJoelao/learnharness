@@ -66,8 +66,7 @@ describe("e2e plugin launcher", { timeout: scaled(900_000) }, () => {
 		try {
 			const page = await openPage(browser);
 			await page.goto(workspace.url, { waitUntil: "networkidle2", timeout: UI_TIMEOUT });
-			await page.waitForSelector("main, [role='main'], body", { timeout: UI_TIMEOUT });
-			await new Promise((r) => setTimeout(r, 2000));
+			await page.waitForSelector(".recall-lab-container", { timeout: UI_TIMEOUT });
 			const text = await page.evaluate(() => document.body.innerText);
 			assert.ok(!text.includes("Plugin Error"), `workspace shows a plugin error:\n${text.slice(0, 500)}`);
 		} finally {

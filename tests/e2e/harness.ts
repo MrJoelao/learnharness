@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import puppeteer, { type Browser, type BrowserContext, type Page } from "puppeteer-core";
 import { findChrome } from "../../scripts/isolated-env.mjs";
 import { needsNoSandbox } from "../../scripts/ui/chrome.mjs";
 import { buildEvidence, scratchName, writeEvidence } from "../../scripts/ui/evidence.mjs";
@@ -17,7 +17,7 @@ export const TIMEOUT_SCALE = Number.isFinite(rawScale) && rawScale > 0 ? rawScal
 export const scaled = (ms: number): number => Math.round(ms * TIMEOUT_SCALE);
 
 /** Puppeteer's default wait and navigation timeouts are 30 s; scale them like every other timeout. */
-export async function openPage(browser: Browser): Promise<Page> {
+export async function openPage(browser: Browser | BrowserContext): Promise<Page> {
 	const page = await browser.newPage();
 	page.setDefaultTimeout(scaled(30_000));
 	page.setDefaultNavigationTimeout(scaled(30_000));
@@ -33,6 +33,8 @@ export type E2EContext = {
 	scratch: string;
 	chromePath: string;
 	browser: Browser;
+	browserContext?: BrowserContext;
+	readOnlyExceptStudy?: boolean;
 	stop: () => Promise<void>;
 };
 
@@ -309,7 +311,7 @@ export async function withEvidence(
 }
 
 export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
-	const page = await openPage(ctx.browser);
+	const page = await openPage(ctx.browserContext ?? ctx.browser);
 	await page.setViewport({ width: 1280, height: 900 });
 	const problems: string[] = [];
 	const evidence = { console: [] as string[], httpErrors: [] as string[], jsErrors: [] as string[] };
@@ -336,7 +338,12 @@ export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
 	const pending = new Map<unknown, string>();
 	page.on("request", (req) => {
 		const url = new URL(req.url());
-		if (url.origin === origin) pending.set(req, `${req.method()} ${url.pathname}`);
+		if (url.origin === origin) {
+			pending.set(req, `${req.method()} ${url.pathname}`);
+			if (ctx.readOnlyExceptStudy && !["GET", "HEAD", "OPTIONS"].includes(req.method()) && !(req.method() === "POST" && url.pathname === "/api/study")) {
+				problems.push(`unexpected shared-server mutation: ${req.method()} ${url.pathname}`);
+			}
+		}
 	});
 	page.on("requestfinished", (req) => pending.delete(req));
 	page.on("requestfailed", (req) => pending.delete(req));

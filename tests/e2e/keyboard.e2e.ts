@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { startDemoSuite } from "./shared-demo.ts";
 import type { Page } from "puppeteer-core";
-import { type E2EContext, pressMod, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
+import { type E2EContext, pressMod, settle as harnessSettle, withEvidence, scaled } from "./harness.ts";
 
 // Conventions under test are the ones in docs/keyboard.md: native Tab traversal, Esc closes the topmost layer,
 // "Mod" shortcuts (Meta on macOS, Control elsewhere). Shortcuts that do nothing observable in a plain browser (Mod+B, Mod+G) are not asserted.
@@ -13,7 +14,7 @@ describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }
 	let chatId = "";
 
 	before(async () => {
-		ctx = await startContext("demo");
+		ctx = await startDemoSuite();
 		const { chats } = (await (await fetch(`${ctx.baseUrl}/api/chats`)).json()) as { chats: Array<{ id: string }> };
 		assert.ok(chats[0], "demo profile must contain a chat");
 		chatId = chats[0].id;

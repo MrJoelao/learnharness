@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { type E2EContext, openSettingsFromSidebar, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
+import { type E2EContext, openSettingsFromSidebar, settle as harnessSettle, withEvidence, scaled } from "./harness.ts";
+import { startDemoSuite } from "./shared-demo.ts";
 import type { Page } from "puppeteer-core";
 
 const UI_TIMEOUT = scaled(30_000);
@@ -9,7 +10,7 @@ describe("e2e flows (demo profile)", { timeout: scaled(600_000) }, () => {
 	let ctx: E2EContext;
 
 	before(async () => {
-		ctx = await startContext("demo");
+		ctx = await startDemoSuite();
 	}, { timeout: scaled(540_000) });
 
 	after(async () => {

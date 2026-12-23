@@ -81,18 +81,20 @@ test("wrapCommand builds a capped, OOM-grouped systemd scope argv", () => {
 	const w = wrapCommand("6G", "/usr/bin/node", ["a", "--b"], "lh-tests-1");
 	assert.equal(w.command, "systemd-run");
 	assert.deepEqual(w.args, [
-		"--user", "--scope", "--quiet", "--unit=lh-tests-1",
+		"--user", "--scope", "--quiet", "--slice=lh-tests.slice", "--unit=lh-tests-1",
 		"-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill", "-p", "TimeoutStopSec=5",
 		"--", "/usr/bin/node", "a", "--b",
 	]);
 	assert.ok(scopeArgs("6G").includes("--collect"));
 });
 
-test("oomMessage names the cap, concurrency and the remedy", () => {
-	const m = oomMessage("4G", 3);
-	assert.match(m, /4G/);
+test("oomMessage distinguishes scope and shared limits and accounts for aggregate pressure", () => {
+	const m = oomMessage("12G", 3);
+	assert.match(m, /scope limit is 12G/);
+	assert.match(m, /share an 8 GiB limit/);
 	assert.match(m, /3 test worker/);
-	assert.match(m, /TEST_MEMORY_MAX/);
+	assert.match(m, /other guarded suites/);
+	assert.match(m, /raising TEST_MEMORY_MAX cannot raise the shared limit/);
 });
 
 test("probeScope is silent and false off Linux", () => {

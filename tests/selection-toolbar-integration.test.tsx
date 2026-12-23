@@ -84,8 +84,13 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		await act(async () => {
 			dom.select(text(id), start, end);
 			f.document.dispatchEvent(new window.Event("selectionchange"));
-			await new Promise(resolve => setTimeout(resolve, 20));
 		});
+		if (id !== "c_live") {
+			for (let i = 0; i < 100 && !toolbar(); i++) {
+				await act(() => new Promise(resolve => setTimeout(resolve, 10)));
+			}
+			assert.ok(toolbar(), "selection toolbar did not appear");
+		} else await act(() => new Promise(resolve => setTimeout(resolve, 20)));
 	}
 	async function key(target: EventTarget, value: string, extra: Partial<KeyboardEvent> = {}) {
 		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: value, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...extra });
@@ -214,8 +219,10 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 			await act(async () => {
 				dom.select(prose("Opening"), 2, 6, prose("Ending"), cell, mermaid, mounted);
 				f.document.dispatchEvent(new window.Event("selectionchange"));
-				await new Promise(resolve => setTimeout(resolve, 20));
 			});
+			for (let i = 0; i < 100 && !f.document.querySelector('[data-testid="selection-toolbar"]'); i++) {
+				await act(() => new Promise(resolve => setTimeout(resolve, 10)));
+			}
 			const button = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="selection-toolbar"] button')].find(button => button.textContent === name);
 			assert.ok(button, name);
 			await f.click(button);
