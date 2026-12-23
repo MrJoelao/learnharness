@@ -9,6 +9,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { MenuShell } from "@/components/menu-shell";
 import { overflowXRef } from "@/components/overflow-x-ref";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { useSettled } from "@/components/use-settled";
 import { ThinSelect, Toggle } from "@/components/settings/controls";
 import { cn } from "@/lib/utils";
 import { TEACHING_STYLE_ICONS, validateTeachingStyleInput, type TeachingStyleIcon } from "@/src/core";
@@ -50,13 +51,18 @@ function fallbackStyleId(list: TeachingStyleCard[]): string | undefined {
 /** The teaching-style list + the learner's selection. `styleId` stays
  *  undefined until the list loads (the server then applies its own default);
  *  a stale or unknown selection always resolves to the default style (or first
- *  available style if Socratic was deleted). */
+ *  available style if Socratic was deleted). `startStyleId` is what a start
+ *  sends: no fallback while the last used style is unread, or the server would
+ *  save the fallback over it. `whenRead` settles once both the
+ *  list and the last used style have been read, or have failed. */
 export function useTeachingStyles(enabled: boolean) {
 	const [styles, setStyles] = useState<TeachingStyleCard[]>([]);
 	const [hiddenBuiltins, setHiddenBuiltins] = useState<TeachingStyleCard[]>([]);
 	const [loaded, setLoaded] = useState(false);
 	const [selected, setSelected] = useState<string | null>(null);
 	const loadedRef = useRef(false);
+	const [read, setRead] = useState(false);
+	const whenRead = useSettled(read);
 
 	const reload = useCallback(async (): Promise<TeachingStyleCard[]> => {
 		try {
@@ -76,7 +82,7 @@ export function useTeachingStyles(enabled: boolean) {
 	useEffect(() => {
 		if (!enabled || loadedRef.current) return;
 		loadedRef.current = true;
-		let cancelled = false;
+		// Never cancelled: the read happens once, so leaving Teach must not lose it.
 		void (async () => {
 			const [list, last] = await Promise.all([
 				reload(),
@@ -84,16 +90,17 @@ export function useTeachingStyles(enabled: boolean) {
 					(d: { settings?: { teaching?: { lastStyleId?: string } } } | null) => d?.settings?.teaching?.lastStyleId,
 				).catch(() => undefined),
 			]);
-			if (cancelled) return;
 			setSelected((current) => current ?? (last && list.some((s) => s.id === last) ? last : fallbackStyleId(list) ?? null));
+			setRead(true);
 		})();
-		return () => { cancelled = true; };
 	}, [enabled, reload]);
 
 	const effective = styles.length === 0 ? undefined
 		: styles.some((s) => s.id === selected) ? selected! : fallbackStyleId(styles);
 
-	return { styles, hiddenBuiltins, loaded, styleId: effective, select: setSelected, reload };
+	const startStyleId = read || selected !== null ? effective : undefined;
+
+	return { styles, hiddenBuiltins, loaded, styleId: effective, startStyleId, select: setSelected, reload, whenRead };
 }
 
 type EditorState = { mode: "create" | "edit" | "duplicate"; sourceId?: string };

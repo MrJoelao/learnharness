@@ -41,6 +41,7 @@ import {
 	type QuestionDraft,
 	type TurnUsage,
 	type SessionPricing,
+	type SessionReference,
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
@@ -62,14 +63,19 @@ export interface SessionRecordSnapshot {
 	turnError?: string;
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	turnInFlight?: boolean;
+	compacting?: boolean;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
+	title?: string;
+	references?: SessionReference[];
+	isArchived?: boolean;
 }
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
-	/** "replay" replaces before a stream replay, so the live tail is not matched against the record. */
-	adoption?: "replace" | "append" | "replay" | "none";
+	/** "replay" replaces before a stream replay, so the live tail is not matched against the record.
+	 * "idle" replaces unless a turn runs here or on the server; it returns the record either way. */
+	adoption?: "replace" | "append" | "replay" | "idle" | "none";
 	signal?: AbortSignal;
 	/** Local React cancellation must be checked after the complete body read. */
 	isCurrent?: () => boolean;
@@ -360,6 +366,8 @@ export class SessionModel {
 	private errorValue: { message: string } | null = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
 	private automaticContinuationBlocked = false;
+	/** Only the notice seeded with the page data blocks: that data can be old. */
+	private blockedBySeed = false;
 	private lessonAlreadyStarted = false;
 	private readonly onMissing?: () => void;
 	/** A completed failure from THIS consume, not the previous attempt's record. */
@@ -381,7 +389,7 @@ export class SessionModel {
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
 		this.errorValue = opts.initialError === undefined ? null : { message: opts.initialError };
-		this.automaticContinuationBlocked = opts.initialError !== undefined;
+		this.automaticContinuationBlocked = this.blockedBySeed = opts.initialError !== undefined;
 		// BOUND: the browser's native fetch is a Window method — storing it
 		// unbound makes every call throw "Illegal invocation" in the browser
 		// (Node's undici doesn't care, so the tests never saw it). Always go
@@ -468,7 +476,7 @@ export class SessionModel {
 
 	private setError(message: string | null): void {
 		this.errorValue = message === null ? null : { message };
-		if (message !== null) this.automaticContinuationBlocked = true;
+		if (message !== null) { this.automaticContinuationBlocked = true; this.blockedBySeed = false; }
 		this.onChange?.();
 	}
 
@@ -515,16 +523,24 @@ export class SessionModel {
 		const record = JSON.parse(text) as SessionRecordSnapshot;
 		if (!Array.isArray(record.messages)) throw new Error("Could not sync the saved session.");
 		if (epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged || options.signal?.aborted || options.isCurrent?.() === false) return undefined;
-		const mode = options.adoption ?? "replace";
+		const busy = this.statusValue === "submitted" || this.statusValue === "streaming";
+		const mode = options.adoption === "idle"
+			? (busy || this.imagePostOwner || record.turnInFlight === true ? "none" : "replace")
+			: options.adoption ?? "replace";
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
 		if (mode !== "none" && this.imagePostOwner) return undefined;
-		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
+		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && busy) return undefined;
 		if (mode === "append") {
 			if (this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability) !== "full") return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
 		} else if (mode === "replace" || mode === "replay") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
+			// The mount read is current truth: a seeded notice it no longer has is over.
+			if (options.adoption === "idle" && record.turnError === undefined && this.blockedBySeed) {
+				this.errorValue = null;
+				this.automaticContinuationBlocked = this.blockedBySeed = false;
+			}
 			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, mode === "replay");
 		}
 		return record;
@@ -1304,6 +1320,7 @@ export class SessionModel {
 			if (turnError !== undefined) {
 				this.errorValue = { message: turnError };
 				this.automaticContinuationBlocked = true;
+				this.blockedBySeed = false;
 			}
 			this.forgetResolvedDrafts(record);
 			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));

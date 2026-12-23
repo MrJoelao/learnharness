@@ -10,7 +10,8 @@ import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { useModelSetup, selectedModelUnavailable, openModelPicker } from "@/components/setup-cta";
+import { useModelSetup } from "@/components/setup-cta";
+import { useStartGate } from "@/components/use-start-gate";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -67,8 +68,10 @@ export function Home({
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
 	// a topic opens the setup dialog WITH THE DRAFT PRESERVED (Save
 	// stores slots only; the learner sends the message themselves).
-	const { catalog, configured, zeroKeys, providerNeeded } = useModelSetup(initialConfigured);
+	const modelSetup = useModelSetup(initialConfigured);
+	const { configured, providerNeeded } = modelSetup;
 	const [setupOpen, setSetupOpen] = useState(false);
+	const openSetup = useCallback(() => setSetupOpen(true), []);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
@@ -137,6 +140,7 @@ export function Home({
 	}, [mode]);
 	const teachingStyles = useTeachingStyles(mode === "teach");
 	const styleId = teachingStyles.styleId;
+	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
 	const [documents, setDocuments] = useState<File[]>([]);
 	const documentsRef = useRef<File[]>([]);
 	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
@@ -163,33 +167,17 @@ export function Home({
 		const t = topicRef.current.trim();
 		const files = captureImages?.().files ?? [];
 		if (!t && !files.length) return;
-		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
-		// stays in the textarea; the learner sends it after Save).
-		if (!configured) {
-			setSetupOpen(true);
-			return;
-		}
-		// The pre-send KEY guards (owner interlude, no-orphan-chats): the
-		// models case guards BEFORE creation; the key cases must too — a
-		// refused first send would otherwise leave an orphan error-shell
-		// chat in the sidebar (the 503 lands only after POST /api/chats
-		// already created the record). Zero providers opens connection setup;
-		// an unavailable selection with another provider opens its ordinary
-		// picker. The server's admission gate remains the belt.
-		if (zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // Preserve the draft and never create an orphan session.
-		}
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		setStyleGone(false);
+		const ready = await passStartGate(mode === "teach", start.signal, () => setBusy(false));
+		if (!ready) {
+			startingRef.current = null;
+			setBusy(false);
+			return;
+		}
 		try {
 			// The map context (owner, 2026-10-04): picks in EITHER mode ride
 			// the CREATION as graphContext — the server writes a
@@ -198,16 +186,16 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : styleId ? { styleId } : {}),
+				...(mode === "practice" ? { kind: "practice" } : ready.styleId ? { styleId: ready.styleId } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal, mode === "teach" ? documentsRef.current : []);
+			}, fetch, JSON.stringify(ready.strong), files, start.signal, mode === "teach" ? documentsRef.current : []);
 			start.signal.throwIfAborted();
 			router.push(target);
 		} catch {
 			startingRef.current = null;
 			setBusy(false);
 			if (start.signal.aborted) return;
-			if (mode === "teach" && styleId && !(await teachingStyles.reload()).some((style) => style.id === styleId)) {
+			if (ready.styleId && !(await teachingStyles.reload()).some((style) => style.id === ready.styleId)) {
 				setStyleGone(true);
 				return;
 			}

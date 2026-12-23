@@ -4,7 +4,7 @@ import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
-import { type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
+import { restoreSubmittedText, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { afterPathInputComposition } from "./path-input";
 import { ComposerModelDisplay } from "./model-picker";
@@ -73,7 +73,7 @@ import { useArchivedChat } from "./use-archived-chat";
 import { useChatTitle } from "./use-chat-title";
 import { useChatOverlays } from "./use-chat-overlays";
 import { useSubmissionRuntime, useSubmissionPreparers } from "./use-chat-submissions";
-import { useRecordSync } from "./use-chat-record-sync";
+import { useMountRead, useRecordSync } from "./use-chat-record-sync";
 import { useChatSideThread } from "./use-chat-side-thread";
 import { useChatRewind } from "./use-chat-rewind";
 import { useChatAbort } from "./use-chat-abort";
@@ -82,6 +82,7 @@ import { readChatDraft, writeChatDraft } from "./chat-draft";
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
+import type { ReferencesSync } from "./sources-panel";
 import { TopicStart } from "./topic-start";
 import { useStudyGroup } from "./study-group";
 import { ChatMessages, StepActionButtons, imagesOfParts, useTranscriptPluginActions } from "./chat-messages";
@@ -265,7 +266,7 @@ export function Chat({
 	sourceDocuments?: readonly SourceDocumentRef[];
 }) {
 	const router = useSafeRouter();
-	const { isArchived, restoring, restoreArchivedChat } = useArchivedChat(chatId, initialIsArchived, router);
+	const { isArchived, restoring, restoreArchivedChat, beginArchivedRead } = useArchivedChat(chatId, initialIsArchived, router);
 	// THE SESSION HOOK (Wave D, owner-approved 2026-09-26): the app-owned
 	// replacement for useChat + the AI-SDK transport. The record is native
 	// history; the VIEW (grouped, golden-master) is derived client-side
@@ -305,7 +306,7 @@ export function Chat({
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
 
 	const titleState = useChatTitle({ chatId, title, controller, sessionFindScopeRef });
-	const { titleText } = titleState;
+	const { titleText, beginTitleRead } = titleState;
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -317,21 +318,6 @@ export function Chat({
 		readingThinkingRef.current = "";
 		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
-	// Mount continuation: if the stored transcript ends with a fulfilled tool
-	// (a job result landed while no client was open), resume the lesson — the
-	// SDK's sendAutomaticallyWhen only fires inside addToolOutput, so reloads
-	// need this nudge. Once per mount; the turn that follows ends in text (or
-	// a pending question), so no loop. NEVER while a turn is already running
-	// server-side — that would double-run the teacher (the server would 409
-	// it; the poll below resumes instead).
-	const mountContinuation = useRef(false);
-	useEffect(() => {
-		if (mountContinuation.current) return;
-		mountContinuation.current = true;
-		if (!turnInFlight) continueIfOwed(initialMessages);
-		// mount-only by design (turnInFlight read at initial value)
-	}, []);
-
 	const pendingPlugin = pendingPluginQuestionOf(canonicalMessages);
 	const unreadablePlugin = pluginQuestionCallsOf(canonicalMessages).find(call => call.status === "unreadable");
 	const pluginOwnsDock = !!pendingPlugin || !!unreadablePlugin;
@@ -387,6 +373,19 @@ export function Chat({
 		setTurnInFlight(true);
 		void resumeStream();
 	}, [resumeStream]);
+
+	// Compaction (owner round 14): the RUNNING state — compaction-changed
+	// flips it; the send paths, canSend, and the docks gate on it (the
+	// server's registry mutex is the structural gate; this is the
+	// affordance).
+	const [compacting, setCompacting] = useState(initiallyCompacting);
+	// Mount continuation: if the stored transcript ends with a fulfilled tool
+	// (a job result landed while no client was open), this read resumes the
+	// lesson, unless a turn already runs server-side.
+	const { mountRead, retryMountRead } = useMountRead({
+		chatId, setCompacting, seed: initialMessages, initiallyInFlight: initiallyInFlight ?? false, attached: localStream || turnInFlight,
+		readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead,
+	});
 
 	// The practice dock's send (ONE lane, owner 2026-10-05): POSTs the
 	// thinking against the ACTIVE problem — whether it claims an answer is
@@ -490,6 +489,8 @@ export function Chat({
 	 *  opens recovery with no replay. */
 	const draftRef = useRef<string | null>(null);
 	const openingDraftRef = useRef<string | null>(null);
+	/** The composer got the opening text once: it is never put there again. */
+	const openingPlacedRef = useRef(false);
 	// Stay above the morphing dock, and adopt a handed-off draft only after
 	// mounting. Neither the server render nor hydration reads browser state.
 	// A dormant topic chat takes no images (D4).
@@ -502,11 +503,6 @@ export function Chat({
 	});
 	const [openingError, setOpeningError] = useState<string>();
 
-	// Compaction (owner round 14): the RUNNING state — compaction-changed
-	// flips it; the send paths, canSend, and the docks gate on it (the
-	// server's registry mutex is the structural gate; this is the
-	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
 	const { builtinTarget, prepareBuiltin, thinkingTarget, prepareThinking, pluginProblemTarget, preparePluginProblem, pluginQuestionTarget, preparePluginQuestion, prepareText, prepareTextRef } =
 		useSubmissionPreparers({
 			chatId, kind, surfaceTarget, nativeMessages, runtime: { runSubmission, textTarget, submissionLive, submissionMounted },
@@ -527,7 +523,7 @@ export function Chat({
 		}
 		setOpeningError(undefined);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
-		void prepareText(options.captureNative ? undefined : prompt, () => {
+		const delivery = prepareText(options.captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
 			if (draftRef.current === submitted) draftRef.current = null;
@@ -537,38 +533,66 @@ export function Chat({
 			if (!saved) setOpeningError(OPENING_PROMPT_FAILURE);
 			return saved;
 		}, options.captureImages);
+		if (options.captureNative) {
+			openingPlacedRef.current = true; // The composer's own text is what is sent.
+			return;
+		}
+		// An automatic send that was not accepted must leave its text to resend,
+		// also beside what the learner typed while the record was read.
+		void delivery.finally(() => afterPathInputComposition(composerInputRef.current, () => {
+			const opening = openingDraftRef.current;
+			if (opening === null || openingPlacedRef.current || !submissionMounted.current) return;
+			openingPlacedRef.current = true;
+			applyText(restoreSubmittedText(opening, textRef.current));
+		}));
 	};
 
 	const sentInitial = useRef(false);
+	// Until the read decides the opening, another message would take its place.
+	const [openingWaiting, setOpeningWaiting] = useState(false);
 	useEffect(() => {
-		if (sentInitial.current || !surfaceTarget) return;
+		const entry = readOpeningPromptEntry(chatId);
+		if (!sentInitial.current) setOpeningWaiting(entry ? !entry.attempted : initialPromptOwed(initialMessages, initialPrompt ?? "", false));
+	}, [chatId, initialMessages, initialPrompt]);
+	useEffect(() => {
+		if (sentInitial.current || !surfaceTarget || mountRead.status === "reading") return;
+		const record = mountRead.status === "ready" ? mountRead.record : undefined;
+		const savedMessages = record?.messages ?? initialMessages;
 		return scheduleOpeningSubmission(
 			() => !sentInitial.current && submissionMounted.current && submissionLive.current.surfaceTarget === surfaceTarget && !!findSurfaceBoundary(surfaceTarget),
 			() => {
 				sentInitial.current = true;
+				setOpeningWaiting(false);
 				const entry = readOpeningPromptEntry(chatId);
 				const imageDraft = entry?.imageDraft;
 				const missingImages = !imageDraft && !!entry?.imageCount;
 				const prompt = entry && (imageDraft || missingImages) ? entry.text : initialPrompt || entry?.text || "";
-				if (!initialPromptOwed(initialMessages, prompt, missingImages || !!imageDraft?.images.length)) {
-					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
+				if (!initialPromptOwed(savedMessages, prompt, missingImages || !!imageDraft?.images.length)) {
+					if (savedMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
 				openingDraftRef.current = prompt;
-				applyText(prompt);
+				// Explicit resend only once attempted, or while a turn runs or the record is unknown.
+				const sends = !!record && !missingImages && !entry?.attempted && !record.turnInFlight && !record.isArchived && !busyRef.current;
+				// Keep what the learner typed while the record was being read.
+				openingPlacedRef.current = composerEditRevision.current === 0 || !sends || textRef.current.trim() === prompt.trim();
+				if (composerEditRevision.current === 0) applyText(prompt);
+				else if (!sends && textRef.current.trim() !== prompt.trim()) applyText(restoreSubmittedText(prompt, textRef.current));
 				if (imageDraft) setComposerImageDraft(imageDraft);
 				if (missingImages) {
 					setOpeningError(OPENING_IMAGES_LOST);
 					return; // A document fallback must not send an incomplete draft.
 				}
-				if (entry?.attempted || initiallyInFlight) return; // Explicit resend only.
+				// Without a record only the handover proves the message was never accepted.
+				if (!record && entry) setOpeningError(OPENING_PROMPT_FAILURE);
+				if (!sends) return;
 				// Automatic opening sends only the source snapshot. It must not
 				// pick up the learner's subsequent edits on the destination page.
 				const openingImages = imageDraft && composerClipboard.captureFrom(imageDraft);
 				deliverOpeningPrompt(prompt, { imageDraft, captureImages: openingImages ? () => openingImages : undefined });
 			},
 		);
-	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, composerClipboard, submissionLive, submissionMounted]);
+	}, [chatId, initialPrompt, initialMessages, mountRead, surfaceTarget, deliverOpeningPrompt, applyText, composerClipboard, submissionLive, submissionMounted]);
 
 	useEffect(() => {
 		if (!hasConfirmedConversation) return;
@@ -576,9 +600,15 @@ export function Chat({
 		// A later canonical read may confirm a lost acknowledgment. Clear
 		// only the unchanged recovered draft, never the learner's newer work.
 		const opening = openingDraftRef.current;
-		if (opening !== null && textRef.current === opening) {
+		const placed = openingPlacedRef.current;
+		const withoutOpening = (text: string) => {
+			if (text === opening) return "";
+			if (placed && text.startsWith(`${opening}\n\n`)) return text.slice(`${opening}\n\n`.length);
+		};
+		if (opening !== null && withoutOpening(textRef.current) !== undefined) {
 			afterPathInputComposition(composerInputRef.current, () => {
-				if (submissionMounted.current && textRef.current === opening) applyText("");
+				const rest = withoutOpening(textRef.current);
+				if (submissionMounted.current && rest !== undefined) applyText(rest);
 			});
 		}
 		if (draftRef.current === opening) draftRef.current = null;
@@ -693,7 +723,7 @@ export function Chat({
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const composable = !isArchived && !dormant && !pluginOwnsDock && reconciliation === "ready";
 	const settled = !pending && !activeProblem && !compacting;
-	const sendAllowed = composable && settled && !submissionRunner.occupied;
+	const sendAllowed = composable && settled && !submissionRunner.occupied && !openingWaiting;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -781,13 +811,16 @@ export function Chat({
 	});
 
 	const onSend = () => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || openingWaiting) return;
 		if (openingDraftRef.current !== null) {
 			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
 			return;
 		}
 		void prepareText(undefined, undefined, undefined, composerClipboard.capture);
 	};
+	const referencesSync = useMemo<ReferencesSync>(() => mountRead.status === "ready"
+		? { status: "ready", references: mountRead.record.references ?? [] }
+		: mountRead.status === "failed" ? { status: "failed", retry: () => void retryMountRead() } : mountRead, [mountRead, retryMountRead]);
 	const transcriptPluginActions = useTranscriptPluginActions(chatId, surfaceTarget);
 	const transcriptTail = chatTranscriptTail({
 		start: dormant ? (
@@ -796,7 +829,7 @@ export function Chat({
 				starting={busy} disabled={busy || compacting || isArchived}
 				onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
 			/>
-		) : messages.length === 0 && !busy ? (
+		) : messages.length === 0 && !busy && mountRead.status !== "reading" ? (
 			<ConversationEmptyState
 				title="New session"
 				icon={<span className="font-medium text-xs text-foreground">{kind === "practice" ? "Practice" : "Teach"}</span>}
@@ -865,10 +898,13 @@ export function Chat({
 				<ChatTopBar
 					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
 					planOpen={planOpen} openPlan={openPlan} closePlan={closePlan} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
-					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
+					initialReferences={initialReferences} referencesSync={referencesSync} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
-				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}
+				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat().then((restored) => {
+					// The mount read sent nothing for the archived chat: the owed reply is due now.
+					if (restored && !turnInFlight) void syncFromServer();
+				})} />}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">

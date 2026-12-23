@@ -8,7 +8,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { latestTree } from "@/components/plan-block";
 import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
 import type { SessionReference, SourceDocumentRef } from "@/src/core";
-import { SourcesChip } from "@/components/sources-panel";
+import { SourcesChip, type ReferencesSync } from "@/components/sources-panel";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { PhaseChip } from "@/components/phase-divider";
@@ -52,7 +52,7 @@ type TopBarActions = React.ComponentProps<typeof PluginSessionTopBarActions>;
 
 export function ChatTopBar({
 	chatId, kind, surfaceTarget, controller, titleState, planTree, planOpen, openPlan, closePlan, coverageTick, phases,
-	sourceDocuments, initialReferences, studyGroup, dormant, isArchived, actionContext, captureActionContext, refreshPluginActions,
+	sourceDocuments, initialReferences, referencesSync, studyGroup, dormant, isArchived, actionContext, captureActionContext, refreshPluginActions,
 }: {
 	chatId: string;
 	kind: "teach" | "practice";
@@ -67,6 +67,7 @@ export function ChatTopBar({
 	phases: ReturnType<typeof phaseTimeline>;
 	sourceDocuments?: readonly SourceDocumentRef[];
 	initialReferences: SessionReference[];
+	referencesSync: ReferencesSync;
 	studyGroup: StudyGroupView | null;
 	/** Nothing has run yet: no coverage and no phase to report. */
 	dormant: boolean;
@@ -197,7 +198,7 @@ export function ChatTopBar({
 				) : (
 					!dormant && <PhaseChip phase={phases.at(-1) ?? "probe"} />
 				)}
-				<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} disabled={isArchived} />
+				<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} sync={referencesSync} disabled={isArchived} />
 			</div>
 			<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 		</TopBar>

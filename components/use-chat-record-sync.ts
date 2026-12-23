@@ -1,9 +1,87 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import type { DispatchJobStatus, TurnUsage, SessionPricing } from "@/src/core";
+import type { DispatchJobStatus, LhMessage, TurnUsage, SessionPricing } from "@/src/core";
 import type { useChatSession } from "@/components/session";
+import type { SessionRecordSnapshot } from "@/components/session-core";
 
 type Session = ReturnType<typeof useChatSession>;
+
+export type MountRead =
+	| { status: "reading" }
+	| { status: "failed" }
+	| { status: "ready"; record: SessionRecordSnapshot };
+
+/**
+ * Read the record once per mount. The browser's Back restores the page data of
+ * the first visit, however old, so the seed proves nothing about messages,
+ * title, sources or a running turn. Every automatic send waits for this read,
+ * and a failed read sends nothing.
+ */
+export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead, setCompacting }: {
+	chatId: string;
+	seed: readonly LhMessage[];
+	/** The session hook is already replaying a running turn onto the seed. */
+	initiallyInFlight: boolean;
+	/** A turn is running in this view, or it is attached to one. */
+	attached: boolean;
+	readRecord: Session["readRecord"];
+	continueIfOwed: Session["continueIfOwed"];
+	attachToRunningTurn: () => void;
+	beginTitleRead: () => (title: string) => void;
+	beginArchivedRead: () => (archived: boolean) => boolean;
+	setCompacting: (running: boolean) => void;
+}) {
+	const [mountRead, setMountRead] = useState<MountRead>({ status: "reading" });
+	const latest = useRef({ seed, initiallyInFlight, attached });
+	latest.current = { seed, initiallyInFlight, attached };
+	const current = useRef<AbortController | null>(null);
+	// An announcement made while the record is read is newer than the record.
+	const compactionAnnounced = useRef(false);
+	useServerEvent("compaction-changed", (p) => {
+		if (p.chatId === chatId) compactionAnnounced.current = true;
+	});
+	// An archive or restore announced while the record is read may not be in it.
+	const organizationChanges = useRef(0);
+	useServerEvent("chat-organization-changed", () => { organizationChanges.current++; });
+	const read = useCallback(async () => {
+		current.current?.abort();
+		const request = new AbortController();
+		current.current = request;
+		setMountRead({ status: "reading" });
+		const adoptTitle = beginTitleRead();
+		const adoptArchived = beginArchivedRead();
+		compactionAnnounced.current = false;
+		try {
+			let record: SessionRecordSnapshot | undefined;
+			// No record means a local action overtook this read: read again.
+			while (!record) {
+				const changes = organizationChanges.current;
+				record = await readRecord({ adoption: "idle", signal: request.signal });
+				if (request.signal.aborted) return;
+				if (changes !== organizationChanges.current) record = undefined;
+			}
+			const isArchived = adoptArchived(record.isArchived === true);
+			if (record.title !== undefined) adoptTitle(record.title);
+			// The event that ended a compaction may have fired while the chat was away.
+			if (record.compacting !== undefined && !compactionAnnounced.current) setCompacting(record.compacting);
+			if (record.turnInFlight === true) {
+				// Mid-turn the record holds only the history and the turn's input. A
+				// message the seed lacks means the replay started on an old base.
+				const { seed, initiallyInFlight, attached } = latest.current;
+				const known = new Set(seed.map((message) => message.id));
+				if (!attached || (initiallyInFlight && record.messages.some((message) => !known.has(message.id)))) attachToRunningTurn();
+			} else if (!isArchived) continueIfOwed(record.messages);
+			setMountRead({ status: "ready", record: { ...record, isArchived } });
+		} catch {
+			if (!request.signal.aborted) setMountRead({ status: "failed" });
+		}
+	}, [readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead, setCompacting]);
+	useEffect(() => {
+		void read();
+		return () => current.current?.abort();
+	}, [read]);
+	return { mountRead, retryMountRead: read };
+}
 
 /** Record adoption, turn-liveness reactions, usage stats and the jobs feed: everything that keeps the view in step with the server record. */
 export function useRecordSync({
@@ -54,7 +132,7 @@ export function useRecordSync({
 		// lastAssistantMessageIsCompleteWithToolCalls check.
 		// Current model truth also guards retained/live failures: canonical
 		// sync must never automatically replace a reply that failed to save.
-		continueIfOwed(record.messages);
+		if (!record.isArchived) continueIfOwed(record.messages);
 	}, [readRecord, continueIfOwed]);
 
 	// The settled terminal's other half (stream-reattach wave): the
