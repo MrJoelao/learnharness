@@ -43,6 +43,7 @@ import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { isThemeId } from "./themes.ts";
+import { uniqueToolLayout, type ToolLayout } from "./tool-layout.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
@@ -766,6 +767,8 @@ export interface UserSettings {
 	studyTime?: StudyTimeSettings;
 	sync?: SyncSettings;
 	pluginSources?: PluginSourcesSettings;
+	/** Its own section, so saving it can never overwrite `general`. */
+	sessionTools?: ToolLayout;
 	[key: string]: unknown;
 }
 
@@ -1194,6 +1197,15 @@ function sanitizePluginSources(raw: Record<string, unknown>): PluginSourcesSetti
  * UNKNOWN KEYS PRESERVED VERBATIM (a newer record must survive an older
  * app). Never throws. Non-objects → null.
  */
+/** Undefined unless all three sections are lists; bad entries and repeats drop. */
+function sanitizeSessionTools(raw: unknown): ToolLayout | undefined {
+	if (raw === null || typeof raw !== "object") return undefined;
+	const { capsule, panel, hidden } = raw as Record<string, unknown>;
+	if (!Array.isArray(capsule) || !Array.isArray(panel) || !Array.isArray(hidden)) return undefined;
+	const ids = (list: unknown[]) => list.filter((id): id is string => typeof id === "string" && id.length > 0);
+	return uniqueToolLayout({ capsule: ids(capsule), panel: ids(panel), hidden: ids(hidden) });
+}
+
 export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const r = raw as Record<string, unknown>;
@@ -1268,13 +1280,15 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.pluginSources !== undefined && r.pluginSources !== null && typeof r.pluginSources === "object" && !Array.isArray(r.pluginSources)) {
 		out.pluginSources = sanitizePluginSources(r.pluginSources as Record<string, unknown>);
 	}
+	const sessionTools = sanitizeSessionTools(r.sessionTools);
+	if (sessionTools) out.sessionTools = sessionTools;
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
 	// default-settings section) died with per-session models (owner,
 	// 2026-09-28) — a fossil copy on disk must never resurrect through
 	// reads (and any later write flushes it from the file for good).
 	for (const [key, value] of Object.entries(r)) {
-		if (key === "chat" || key === "pluginSources") continue;
+		if (key === "chat" || key === "pluginSources" || key === "sessionTools") continue;
 		if (!(key in out)) out[key] = value;
 	}
 	return out;

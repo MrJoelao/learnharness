@@ -5,7 +5,7 @@
  * discipline, same as the per-chat and defaults routes); sections are
  * independent, so partial writes can never clobber each other.
  *
- *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation
+ *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation | sessionTools | …
  *   Body: the complete desired section object. Parse + validate strictly
  *   (server/settings-body.ts): a bad shape/type is a 400 carrying the
  *   supported list where one exists. The chat and models sections
@@ -43,6 +43,7 @@ import {
 	getSyncEngine,
 	promptOverrides,
 	readSettingsRecord,
+	readSettingsSnapshot,
 	refreshWorkerRequestAdmission,
 	themeStore,
 	validateChatSettings,
@@ -73,8 +74,14 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	if (!parsed.ok) {
 		return Response.json({ error: parsed.error }, { status: 400 });
 	}
+	// Writing over an unreadable file would erase every other section. The
+	// layout refuses; the older sections keep their historical repair-on-write.
+	const snapshot = section === "sessionTools" ? readSettingsSnapshot() : undefined;
+	if (snapshot && !snapshot.readable) {
+		return Response.json({ error: "The settings file cannot be read. Nothing was saved." }, { status: 500 });
+	}
 	// Compare against the same record that this whole-section write replaces.
-	const record = readSettingsRecord() ?? { version: CURRENT_SETTINGS_VERSION };
+	const record = (snapshot ? snapshot.settings : readSettingsRecord()) ?? { version: CURRENT_SETTINGS_VERSION };
 	let agentHealed: AgentSettings | undefined;
 
 	// Section-specific cross-validation (against the catalog / the prompt
