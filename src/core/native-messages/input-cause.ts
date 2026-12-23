@@ -30,6 +30,7 @@ const CUSTOM_CAUSES = new Map<string, NativeInputCause>([
 	["side-question", "neutral"],
 	["side-question-told", "neutral"],
 	["check-continuation", "neutral"],
+	["topic-seed", "neutral"],
 ]);
 
 function hasAnswerShape(details: Partial<QuestionAnswerData>): boolean {

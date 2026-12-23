@@ -17,6 +17,7 @@ import { samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../../core/settings.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
+import { isSealed } from "../../core/topic-split.ts";
 import { effectiveThresholdTokens, ensureCompacted, kickCompaction } from "../compaction.ts";
 import { providerKeyPresent } from "../keys.ts";
 import { catalogContextLimits } from "../model-catalog.ts";
@@ -59,6 +60,15 @@ export interface TurnParams {
 export interface SubmissionResolvers {
 	questionResolver?: QuestionTypeResolver;
 	problemResolver?: ProblemTypeResolver;
+}
+
+/** A sealed chat (dormant, or its split not yet retired) takes no turns; the one
+ * way out of dormancy is start-lesson, which a started chat refuses as a repeat. */
+export function sealedRefusal(record: StoredChat, input: TurnInput): Response | undefined {
+	if (input.type === "start-lesson") {
+		return record.pendingStart ? undefined : Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
+	}
+	if (isSealed(record)) return Response.json({ code: "sealed", error: "This session is waiting to be started or replaced." }, { status: 409 });
 }
 
 /** The saved record and whether the input is a fresh submission. */
@@ -105,6 +115,8 @@ export function retryRefusal(record: StoredChat, input: TurnInput): Response | u
 export function openingGate(chatId: string, input: TurnInput): Opening | Response {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return unknownChat();
+	const sealed = sealedRefusal(record, input);
+	if (sealed) return sealed;
 	const freshSubmission = isFreshSubmission(input);
 	return targetRefusal(chatId, record, input, freshSubmission) ?? { record, freshSubmission };
 }

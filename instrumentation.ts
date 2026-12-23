@@ -22,6 +22,9 @@ export async function register() {
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+		const { recoverTopicSplits } = await import("./src/server/topic-split.ts");
+		try { await recoverTopicSplits(); }
+		catch (error) { console.error("[topic-split] Recovery failed:", error); }
 		try { void getSyncEngine().start(); }
 		catch (error) { console.error("[sync] SyncEngine startup failed:", error); }
 	}

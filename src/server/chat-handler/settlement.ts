@@ -11,6 +11,8 @@ import { runPiTurn } from "../pi/ui-stream.ts";
 import { stores } from "../stores.ts";
 import { rememberTurnFailure } from "../turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "../turn-service.ts";
+import { endsInCommittedSplit } from "../../core/topic-split.ts";
+import { retireSetupChat } from "../topic-split.ts";
 import { kickSettledCompaction } from "./gates.ts";
 import { liveAgent, releaseOwnership, type TurnCtx, type TurnRun } from "./context.ts";
 
@@ -113,7 +115,9 @@ function settleTurn(ctx: TurnCtx, run: TurnRun, turnMessages: TurnMessages, isAb
 	run.stamped = stamped;
 	noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 	appendUsage(ctx, run, stamped);
-	maybeExtract(ctx);
+	// A saved split ends this chat: nothing downstream of the turn is worth running on it.
+	const splitSaved = endsInCommittedSplit(stores.chatStore.getChat(chatId)?.messages ?? stamped);
+	if (!splitSaved) maybeExtract(ctx);
 	// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 	// mid-turn was parked by the dismiss route (202); now that
 	// persistTurn has landed the turn's messages, apply it against
@@ -143,7 +147,8 @@ function settleTurn(ctx: TurnCtx, run: TurnRun, turnMessages: TurnMessages, isAb
 	// ones stay parked for the chat's next run (the registry is the
 	// stranding safety net — the agent's undrained copy died above).
 	reconcileUserSteers(chatId, stamped);
-	if (process.env.NODE_ENV !== "test" && !run.pendingSideBudgetError && (!ctx.dispatch.requestCycle || ctx.dispatch.requestCycle.dispatched))
+	if (splitSaved) void retireSetupChat(chatId);
+	else if (process.env.NODE_ENV !== "test" && !run.pendingSideBudgetError && (!ctx.dispatch.requestCycle || ctx.dispatch.requestCycle.dispatched))
 		kickSettledCompaction(chatId);
 }
 

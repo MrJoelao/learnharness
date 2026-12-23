@@ -87,7 +87,8 @@ export interface LhMarkerMessage {
 		| "problem-dismissed"
 		| "compaction"
 		| "side-question"
-		| "side-question-told";
+		| "side-question-told"
+		| "topic-seed";
 	/** The model-facing text ("" for plan blocks — UI-only). */
 	content: string;
 	display: boolean;
@@ -267,6 +268,20 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 		content: HANDOFF_TEXT,
 		display: true,
 		details: { chatId },
+		timestamp: Date.now(),
+	};
+}
+
+/** The first message of a started topic chat: the topic the lesson is about.
+ *  Scaffolding, not learner speech; the id is deterministic from the chat. */
+export function topicSeedMarker(chatId: string, topic: { topicTitle: string; goal: string }): LhMarkerMessage {
+	return {
+		id: `topic_seed_${chatId}`,
+		role: "custom",
+		customType: "topic-seed",
+		content: `Lesson topic: ${topic.topicTitle}. Goal: ${topic.goal}`,
+		display: true,
+		details: { topicTitle: topic.topicTitle, goal: topic.goal },
 		timestamp: Date.now(),
 	};
 }

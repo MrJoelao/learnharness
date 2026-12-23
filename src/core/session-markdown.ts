@@ -18,6 +18,7 @@
 import { citationsToReadableText } from "./citations.ts";
 import { widgetValueText } from "./widget-answer.ts";
 import type { LhMessage } from "./native-messages.ts";
+import { topicSeedMarkdown } from "./topic-split.ts";
 import {
 	failedOutputCallIds,
 	PRACTICE_CONCLUDE_TOOL,
@@ -328,6 +329,9 @@ export function messageMarkdown(
 	if (message.role === "custom" && message.customType === "plugin-problem-submission") {
 		const submitted = readPluginProblemSubmission(message.details);
 		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
+	} else if (message.role === "custom" && message.customType === "topic-seed") {
+		const seed = topicSeedMarkdown(message.details);
+		if (seed) parts.push(anchors ? seed.replace("\n\n", `${anchor}\n\n`) : seed);
 	} else if (learnerRecord && message.role === "custom" && message.customType === "practice-thinking") {
 		const details = message.details as { text?: unknown; widgetAnswer?: { value?: unknown; summary?: unknown } } | null;
 		const text = details?.text;

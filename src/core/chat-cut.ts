@@ -4,6 +4,7 @@
 import type { ChatRecord, PlanTree, SideChatThread } from "./contracts.ts";
 import { hasUnresolvedQuestion, needsContinuation, probeHandoffOwed, type LhMessage } from "./native-messages.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
+import { SEED_PROBE_DONE_MODEL } from "./topic-split.ts";
 import type { LhViewPart } from "./view.ts";
 
 /** The message-owned fields of a cut record. Everything else is the caller's. */
@@ -41,6 +42,7 @@ export function branchCut(record: Pick<ChatRecord, "messages" | "sideChats">, me
 	const { messages } = record;
 	const at = messages.findIndex((message) => message.id === messageId && message.role === "assistant");
 	if (at < 0) throw new ChatCutError("This reply can no longer be branched. Refresh the session.");
+	if ((messages[at] as { model?: string }).model === SEED_PROBE_DONE_MODEL) throw new ChatCutError("The opening of a topic cannot be branched.");
 	let end = at + 1;
 	while (end < messages.length && belongsToStep(messages[end]!)) end++;
 	return cutAt(record, end);

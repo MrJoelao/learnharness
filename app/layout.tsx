@@ -6,6 +6,7 @@ import "./globals.css";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
+import { ChatReplaced } from "@/components/chat-replaced";
 import { AppearanceProvider } from "@/components/settings/appearance";
 import AsciiVideo from "@/components/ascii-video";
 import GlassRefraction from "@/components/glass-refraction";
@@ -51,6 +52,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 						</SidebarProvider>
 					</AppearanceProvider>
 				</PluginsProvider>
+				<ChatReplaced />
 			</ServerEventsProvider>
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
 			<UpdateBanner />

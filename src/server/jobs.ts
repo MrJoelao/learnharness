@@ -74,6 +74,8 @@ import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
+import { isSealed, endsInCommittedSplit } from "../core/topic-split.ts";
+import { retireSetupChat } from "./topic-split.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { isRestoreBlocked, registerActiveWorkProbe } from "../core/restore-gate.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -622,7 +624,7 @@ async function pump(chatId: string): Promise<void> {
 			// derived from the tail, so any user message un-holds by construction.
 			// An interrupted question-recovery request also waits for explicit
 			// input; a queued job must not restart its replacement turn.
-			if (endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
+			if (isSealed(fresh) || endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
 				parked = true;
 				return;
 			}
@@ -862,7 +864,8 @@ function restoreProbeHandoff(chatId: string, messages: LhMessage[], ignoreFailed
 export function listJobs(chatId: string): JobRecord[] {
 	if (!isTurnRunning(chatId) && !state().failedHandoffs.has(chatId)) {
 		const record = stores.chatStore.getChat(chatId);
-		if (record && restoreProbeHandoff(chatId, record.messages)) {
+		if (record && endsInCommittedSplit(record.messages)) void retireSetupChat(chatId);
+		else if (record && restoreProbeHandoff(chatId, record.messages)) {
 			restorePendingDeliveries(chatId);
 			void pump(chatId);
 		}

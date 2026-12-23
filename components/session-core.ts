@@ -103,6 +103,8 @@ export const TURN_WAIT_MAX_MS = 30_000;
 export interface SessionModelDeps {
 	/** Injectable fetch (tests); defaults to the global. */
 	fetch?: typeof globalThis.fetch;
+	/** The record is gone (404): the chat was deleted or replaced. */
+	onMissing?: () => void;
 	/** Injectable retry timing (tests). */
 	pollMs?: number;
 	waitMaxMs?: number;
@@ -275,6 +277,8 @@ export interface SessionState {
 	reconciliation: "ready" | "syncing" | "failed";
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	error: { message: string } | null;
+	/** A start-lesson was refused because another view had already started the chat. */
+	lessonAlreadyStarted: boolean;
 	/** Steers sent but not yet drained (composer steering, 2026-10-03):
 	 *  the queued indicator's truth. An entry dies when its id lands in
 	 *  the messages (the drain's verbatim events upsert the real card) —
@@ -366,6 +370,8 @@ export class SessionModel {
 	private errorValue: { message: string } | null = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
 	private automaticContinuationBlocked = false;
+	private lessonAlreadyStarted = false;
+	private readonly onMissing?: () => void;
 	/** A completed failure from THIS consume, not the previous attempt's record. */
 	private liveFailureId: string | null = null;
 	// The single live consume (POST response or reattach stream): a newer
@@ -391,6 +397,7 @@ export class SessionModel {
 		// (Node's undici doesn't care, so the tests never saw it). Always go
 		// through a receiver-preserving wrapper.
 		this.fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
+		this.onMissing = opts.onMissing;
 		this.pollMs = opts.pollMs ?? TURN_POLL_MS;
 		this.waitMaxMs = opts.waitMaxMs ?? TURN_WAIT_MAX_MS;
 		this.onChange = opts.onChange;
@@ -446,6 +453,7 @@ export class SessionModel {
 			pluginQuestionAvailability: this.pluginQuestionAvailability,
 			pluginProblemAvailability: this.pluginProblemAvailability,
 			error: this.errorValue ?? providerError,
+			lessonAlreadyStarted: this.lessonAlreadyStarted,
 			steerQueue: this.steerQueueValue,
 		};
 	}
@@ -509,6 +517,7 @@ export class SessionModel {
 		const epoch = this.canonicalEpoch;
 		const response = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}`, options.signal, options.recoveringDrop === true);
 		if (!response.ok) {
+			if (response.status === 404) this.onMissing?.();
 			const detail = await response.text();
 			if (options.tolerateHttpFailure) return undefined;
 			throw new Error(detail || "Could not sync the saved session.");
@@ -655,7 +664,7 @@ export class SessionModel {
 			finally { onPostPending?.(false); }
 		};
 		let response = await post();
-		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
+		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" || input.type === "start-lesson") return response;
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
@@ -1049,6 +1058,12 @@ export class SessionModel {
 			const res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
 			if (res.status === 409) {
 				settleDelivery();
+				if (input.type === "start-lesson" && ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code === "already-started") {
+					// Another view started it: adopt its transcript and follow its turn.
+					this.lessonAlreadyStarted = true;
+					if (this.consumeAbort === controller) await this.resumeStream(true);
+					return false;
+				}
 				throw new Error("A turn is already running — try again in a moment.");
 			}
 			if (!res.ok) {
@@ -1066,6 +1081,7 @@ export class SessionModel {
 				throw new Error(message);
 			}
 			accepted = true;
+			if (this.lessonAlreadyStarted) this.mutate(() => { this.lessonAlreadyStarted = false; });
 			// Acceptance fences reads belonging to THIS action, but a delayed
 			// detached POST cannot invalidate a replacement stream's terminal GET.
 			if (this.latestRequest === controller) this.invalidateCanonicalReads();

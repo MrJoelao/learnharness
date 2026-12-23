@@ -1,5 +1,5 @@
 import { NotesInputError, parseNotesInput, isChatArchived, tryEnterAdmittedWrite } from "@/src/core";
-import { assertNotRestoring, readChatNotes, saveChatNotes, stores } from "@/src/server";
+import { assertNotRestoring, readChatNotes, saveChatNotes, saveRetiredNotes, stores } from "@/src/server";
 
 /** The saved notes — re-read on mount, since Back/Forward can replay a stale page payload. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -23,7 +23,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 			if (e instanceof NotesInputError) return Response.json({ error: e.message }, { status: 400 });
 			throw e;
 		}
-		if (!saveChatNotes(id, text)) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		if (!saveChatNotes(id, text) && !saveRetiredNotes(id, text)) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		return Response.json({ ok: true });
 	} finally {
 		release();

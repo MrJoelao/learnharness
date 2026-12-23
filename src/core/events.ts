@@ -33,6 +33,8 @@ export interface ServerEvents {
 	 *  Same notify-then-fetch contract as the turn events: open views of
 	 *  the chat refetch and adopt the durable record. */
 	"record-changed": { chatId: string };
+	/** A preparation chat was retired after its split: open views of `from` move to `to`. */
+	"chat-replaced": { from: string; to: string };
 	/** Context compaction started or finished for this chat. While running is
 	 * true, the server gates model interaction and the client disables related
 	 * composer/dock submission. This is live state, not a persisted marker. */
@@ -72,6 +74,7 @@ export const SERVER_EVENT_TYPES = [
 	"topics-changed",
 	"subscriptions-changed",
 	"record-changed",
+	"chat-replaced",
 	"compaction-changed",
 	"side-chats-changed",
 	"widget-changed",

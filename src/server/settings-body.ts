@@ -30,6 +30,7 @@ import type {
 	PluginSourcesSettings,
 	StudyTimeSettings,
 	SyncSettings,
+	TeachingSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
@@ -41,7 +42,9 @@ import {
 	DISCLOSURE_KINDS,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
 	isTranscriptMaxWidth,
+	MAX_MAX_TOPICS,
 	MAX_PLUGIN_SOURCES,
+	MIN_MAX_TOPICS,
 	MODEL_SLOTS,
 	normalizeAndValidatePluginSourceUrl,
 	normalizePluginSourceId,
@@ -499,6 +502,29 @@ export function parseStudyTimeSettingsBody(body: unknown): SettingsBodyResult<St
 	return { ok: true, settings };
 }
 
+/** teaching: { maxTopics?: int 2..20; lastStyleId?: string; hiddenBuiltinStyles?: string[] } */
+export function parseTeachingSettingsBody(body: unknown): SettingsBodyResult<TeachingSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: TeachingSettings = {};
+	if (raw.maxTopics !== undefined) {
+		if (typeof raw.maxTopics !== "number" || !Number.isInteger(raw.maxTopics) || raw.maxTopics < MIN_MAX_TOPICS || raw.maxTopics > MAX_MAX_TOPICS) {
+			return { ok: false, error: `maxTopics must be a whole number from ${MIN_MAX_TOPICS} to ${MAX_MAX_TOPICS}` };
+		}
+		settings.maxTopics = raw.maxTopics;
+	}
+	if (raw.lastStyleId !== undefined) {
+		if (typeof raw.lastStyleId !== "string") return { ok: false, error: "lastStyleId must be a string" };
+		settings.lastStyleId = raw.lastStyleId;
+	}
+	if (raw.hiddenBuiltinStyles !== undefined) {
+		const hidden = raw.hiddenBuiltinStyles;
+		if (!Array.isArray(hidden) || !hidden.every((id): id is string => typeof id === "string")) return { ok: false, error: "hiddenBuiltinStyles must be a list of strings" };
+		settings.hiddenBuiltinStyles = hidden;
+	}
+	return { ok: true, settings };
+}
+
 /** Dictation preferences replace the whole section, like other settings. */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
 	const raw = asRecord(body);
@@ -635,6 +661,7 @@ export const SETTINGS_SECTIONS = {
 	sync: parseSyncSettingsBody,
 	pluginSources: parsePluginSourcesSettingsBody,
 	antigravity: parseAntigravitySettingsBody,
+	teaching: parseTeachingSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

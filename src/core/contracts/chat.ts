@@ -11,6 +11,7 @@ import type { Phase3 } from "../phases.ts";
 import type { WidgetAnswer } from "../widget-answer.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { MaterialRange, PendingStart, StudyGroupLink } from "../topic-split.ts";
 
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
@@ -66,6 +67,14 @@ export interface ChatRecord {
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+	/** Dormant topic chat: no transcript until the learner starts the lesson. */
+	pendingStart?: PendingStart;
+	/** Membership of a topic folder (groupId is the folder id). Absent for a lone topic. */
+	studyGroup?: StudyGroupLink;
+	/** On every topic chat: the preparation chat it replaces. */
+	replacesChatId?: string;
+	/** On the preparation chat: when its split was materialized into topic chats. */
+	topicSplitMaterializedAt?: string;
 }
 
 /** sha256 identity of one widget fence (core/widgets.ts widgetId). */
@@ -104,6 +113,8 @@ export interface SourceDocumentRef {
 	sourceId: string;
 	name: string;
 	path: string;
+	/** Topic chats: which parts of the original documents this slice was cut from. */
+	origin?: MaterialRange[];
 }
 
 /** The chat record format this build writes and understands. */
@@ -363,6 +374,10 @@ export interface ChatSummary {
 	pendingProblem: boolean;
 	/** Saved per-session model/thinking choices included in the list payload. */
 	settings?: ChatSettings;
+	/** Dormant topic chat awaiting "start the lesson" (record has pendingStart). */
+	dormant: boolean;
+	studyGroupId?: string;
+	replacesChatId?: string;
 }
 
 /** Session-list row combining a saved summary with live server state.

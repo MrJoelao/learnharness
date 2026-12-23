@@ -8,10 +8,11 @@ import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-wo
 import { pluginProblemForCall } from "../plugin-problems.ts";
 import { readPluginQuestionCancellation, readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 import type { LhMessage } from "../native-messages.ts";
-import { isNeutralTailMarker, tailIgnoringNeutralMarkers } from "./record-primitives.ts";
+import { tailIgnoringNeutralMarkers, trailingToolResultStart } from "./record-primitives.ts";
 import { nativeInputCause } from "./input-cause.ts";
 import { pluginQuestionCallsOf, pluginQuestionResultMatches } from "./question-calls.ts";
 import { PRACTICE_PROBLEM_TOOL } from "./problem-scan.ts";
+import { endsInCommittedSplit } from "../topic-split.ts";
 
 type AssistantRecord = LhMessage & AssistantMessage;
 type ToolResultRecord = LhMessage & ToolResultMessage;
@@ -75,17 +76,6 @@ export function probeDoneResultIds(messages: readonly LhMessage[]): Set<string> 
  *  only a concluded call plus a matching successful result means teach. */
 export function hasProbeDone(messages: readonly LhMessage[]): boolean {
 	return probeDoneResultIds(messages).size > 0;
-}
-
-// The trailing results batch (contiguous modulo neutral record markers such as
-// compaction dividers, UI-only plan blocks, and closed side-question notes).
-function trailingToolResultStart(messages: readonly LhMessage[]): number | undefined {
-	if (messages.at(-1)?.role !== "toolResult") return undefined;
-	let start = messages.length - 1;
-	while (start > 0 && (messages[start - 1]?.role === "toolResult" || isNeutralTailMarker(messages[start - 1]))) {
-		start--;
-	}
-	return start;
 }
 
 /** A clean conclusion at the tail owes the server's handoff, not an
@@ -164,5 +154,5 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const owner = messages[start - 1];
 	if (owner?.role !== "assistant" || !Array.isArray(owner.content)) return false;
 	const results = messages.slice(start).filter((m): m is ToolResultRecord => m.role === "toolResult");
-	return !probeHandoffOwed(messages) && !acksPosedProblem(messages, owner, results) && allCallsAnswered(owner, results);
+	return !probeHandoffOwed(messages) && !endsInCommittedSplit(messages) && !acksPosedProblem(messages, owner, results) && allCallsAnswered(owner, results);
 }

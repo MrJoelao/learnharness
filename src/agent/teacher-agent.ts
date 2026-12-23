@@ -42,6 +42,8 @@ import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 import type { AnyAgentTool } from "./tool-execute.ts";
+import { PREPARE_TOPIC_TOOL, SPLIT_INTO_TOPICS_TOOL } from "../core/contracts/topic-split.ts";
+import { DEFAULT_MAX_TOPICS } from "../core/settings.ts";
 
 /**
  * The two teaching-side agents: the PROBER and
@@ -73,7 +75,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "demo" /* retired; old transcripts still render it */, "probe_done", "read", "ls", "find", "grep",
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "demo" /* retired; old transcripts still render it */, "probe_done", PREPARE_TOPIC_TOOL, SPLIT_INTO_TOPICS_TOOL, "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -197,6 +199,8 @@ export interface AgentBuildOptions {
 	chatId?: string;
 	references?: readonly SessionReference[];
 	sourceDocuments?: import("../core/contracts/chat.ts").SourceDocumentRef[];
+	/** Prober with documents only: the most topics it may offer when splitting. */
+	maxTopics?: number;
 }
 
 /**
@@ -222,7 +226,9 @@ export interface AgentBuildOptions {
  * `details.ok !== false`), the turn ends immediately so the queued handoff
  * steer wakes the teacher without a redundant closing turn. A batch with
  * only refused or errored `probe_done` calls can still retry; any matching
- * clean result has already concluded the probe. maxTurns is gone
+ * clean result has already concluded the probe. A successful prober
+ * `split_into_topics` (`details.ok === true`) ends the session the same way;
+ * a refused one retries. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
@@ -233,15 +239,18 @@ function makeQuestionStopper(kind: AgentKind) {
 	}): boolean => {
 		const questionCalled = new Set<string>();
 		const probeDoneCalled = new Set<string>();
+		const splitCalled = new Set<string>();
 		for (const c of context.message.content) {
 			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
 				questionCalled.add(c.id);
 			} else if (kind === "prober" && c.name === "probe_done") {
 				probeDoneCalled.add(c.id);
+			} else if (kind === "prober" && c.name === SPLIT_INTO_TOPICS_TOOL) {
+				splitCalled.add(c.id);
 			}
 		}
-		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
+		if (questionCalled.size === 0 && probeDoneCalled.size === 0 && splitCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
 		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
 			const result = resultsById.get(id);
@@ -251,7 +260,11 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		const anySplitClean = [...splitCalled].some((id) => {
+			const result = resultsById.get(id);
+			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok === true;
+		});
+		return allQuestionsClean || anyProbeDoneClean || anySplitClean;
 	};
 }
 
@@ -394,7 +407,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: composedInstructions[kind]!;
 	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const references = sessionReferencesSegment(opts.references ?? []);
-	const sources = sourceDocumentsSegment(opts.sourceDocuments);
+	const sources = sourceDocumentsSegment(opts.sourceDocuments, { kind, maxTopics: opts.maxTopics ?? DEFAULT_MAX_TOPICS });
 	const builtinPrompt = [basePrompt, references, sources].filter(Boolean).join("\n\n---\n\n");
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.

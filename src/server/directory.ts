@@ -127,6 +127,8 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 				messageCount: s.messageCount,
 				pendingQuestion: s.pendingQuestion,
 				pendingProblem: s.pendingProblem,
+				...(s.dormant ? { dormant: true } : {}),
+				...(s.studyGroupId ? { studyGroupId: s.studyGroupId } : {}),
 			};
 			items.push(entry);
 		}

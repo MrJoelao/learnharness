@@ -20,6 +20,7 @@ import type { JobStore } from "../core/ports.ts";
 import { jobTools, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
+import { limitTopicOptions, topicSplitTools, type TopicSplitContext } from "./tools/topic-split.ts";
 import { proberGraphTools } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
@@ -32,6 +33,7 @@ import type { AnyAgentTool } from "./tool-execute.ts";
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";
+export type { TopicSplitContext } from "./tools/topic-split.ts";
 
 /**
  * The agent-split tool composition: the
@@ -284,6 +286,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	/** Present for a teach session with source documents: prepare_topic + split_into_topics. */
+	topicSplit?: TopicSplitContext;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -298,7 +302,7 @@ export function createProberTools(
 ): Record<string, AnyAgentTool> {
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
-	const done = probeDoneTool(ctx);
+	const done = probeDoneTool({ ...ctx, liveMessages: ctx.topicSplit?.liveMessages });
 	// The job tools build over the SAME context/gates as the teacher's
 	// (one builder, one gating semantic); the prober carries a SUBSET:
 	const jobs = jobTools({
@@ -326,7 +330,7 @@ export function createProberTools(
 		...filterEnabledTools(
 			{
 				...quizzing,
-				ask_user_question: askUserQuestionTool,
+				ask_user_question: ctx.topicSplit ? limitTopicOptions(askUserQuestionTool, ctx.topicSplit.maxTopics) : askUserQuestionTool,
 				// The learner-filesystem set is always-on (user-decided 2026-09,
 				// sources v1): the prober inspects and LOCATES learner-referenced
 				// files while assessing the edge. Read-only by construction.
@@ -347,7 +351,8 @@ export function createProberTools(
 				...(ctx.graphStore
 					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
 					: {}),
-				...done,
+				...(ctx.topicSplit ? topicSplitTools(ctx.topicSplit) : {}),
+		...done,
 			},
 				withoutMechanics(enabled),
 			),

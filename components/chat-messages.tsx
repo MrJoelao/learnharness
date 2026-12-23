@@ -22,6 +22,7 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import type { QuestionAnswerData } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseDivider } from "@/components/phase-divider";
+import { countPreparedTopics, PrepareTopicCard, SplitTopicsCard, TopicSeedCard } from "@/components/topic-cards";
 import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerData } from "@/components/compaction-divider";
 import { Button } from "@/components/ui/button";
 import { pendingQuestionOf, malformedQuestionsOf, phaseTimeline, teachStepIndex } from "@/src/core";
@@ -139,6 +140,8 @@ export function ChatMessages({
 				<Fragment key={m.id || `m-${mi}`}>
 					{m.parts.map((part, pi) => {
 						switch (part.type) {
+							case "data-topic-seed":
+								return <TopicSeedCard key={pi} data={part.data} />;
 							case "data-graph-context":
 								return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
 							case "data-compaction":
@@ -277,6 +280,10 @@ export function ChatMessages({
 												onOpen={() => setPlanOpen(true)}
 											/>
 										);
+									case "tool-prepare_topic":
+										return <PrepareTopicCard key={pi} part={part} />;
+									case "tool-split_into_topics":
+										return <SplitTopicsCard key={pi} part={part} prepared={countPreparedTopics(messages)} />;
 									case "tool-quiz":
 									case "tool-probe":
 									case "tool-ask_user_question":

@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
+import Link from "next/link";
+import { studyGroupLabel, type StudyGroupView } from "@/components/study-group";
 import { RightPanelRevealButton } from "./right-panel";
 import { Hint } from "@/components/ui/hint";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { latestTree } from "@/components/plan-block";
-import { ArchiveIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
+import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, DumbbellIcon, WaypointsIcon } from "lucide-react";
 import type { SessionReference, SourceDocumentRef } from "@/src/core";
 import { SourcesChip } from "@/components/sources-panel";
 import { NotesChip } from "@/components/notes-panel";
@@ -51,7 +53,7 @@ type TopBarActions = React.ComponentProps<typeof PluginSessionTopBarActions>;
 
 export function ChatTopBar({
 	chatId, kind, surfaceTarget, controller, titleState, planTree, planOpen, setPlanOpen, coverageTick, phases,
-	sourceDocuments, initialReferences, isArchived, notesEnabled, actionContext, captureActionContext, refreshPluginActions,
+	sourceDocuments, initialReferences, studyGroup, dormant, isArchived, notesEnabled, actionContext, captureActionContext, refreshPluginActions,
 }: {
 	chatId: string;
 	kind: "teach" | "practice";
@@ -65,6 +67,9 @@ export function ChatTopBar({
 	phases: ReturnType<typeof phaseTimeline>;
 	sourceDocuments?: readonly SourceDocumentRef[];
 	initialReferences: SessionReference[];
+	studyGroup: StudyGroupView | null;
+	/** Nothing has run yet: no coverage and no phase to report. */
+	dormant: boolean;
 	isArchived: boolean;
 	notesEnabled: boolean;
 	actionContext: TopBarActions["readContext"];
@@ -74,6 +79,7 @@ export function ChatTopBar({
 	const chipsRef = useChipFade();
 	const { titleText, renaming, setRenaming, titleDraft, setTitleDraft, titleInputRef, commitRename } = titleState;
 	return (
+		<>
 		<TopBar
 			companionReveal={<RightPanelRevealButton target={surfaceTarget} />}
 			// While renaming the bar is NOT a drag surface: app-region:drag
@@ -175,7 +181,7 @@ export function ChatTopBar({
 				{/* Practice (owner, 2026-10-04): the coverage ring hides —
 			    practice never extracts, so an ever-filling ring with no
 			    run behind it would lie. */}
-				{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+				{kind !== "practice" && !dormant && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 				{/* Practice sessions: no phase arc — a quiet Practice tag
 				    instead of the phase chip. */}
 				{kind === "practice" ? (
@@ -190,13 +196,33 @@ export function ChatTopBar({
 						Practice
 					</span>
 				) : (
-					<PhaseChip phase={phases.at(-1) ?? "probe"} />
+					!dormant && <PhaseChip phase={phases.at(-1) ?? "probe"} />
 				)}
 				<SourcesChip chatId={chatId} sourceDocuments={sourceDocuments} initialReferences={initialReferences} disabled={isArchived} />
 				{notesEnabled && <NotesChip />}
 			</div>
 			<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 		</TopBar>
+		{studyGroup && <StudyGroupBar group={studyGroup} />}
+		</>
+	);
+}
+
+const ARROW = "flex size-7 shrink-0 items-center justify-center rounded-md";
+
+function SiblingArrow({ id, label, children }: { id: string | undefined; label: string; children: React.ReactNode }) {
+	if (!id) return <span role="link" aria-label={label} aria-disabled="true" className={`${ARROW} text-muted-foreground/30`}>{children}</span>;
+	return <Link href={`/chat/${id}`} aria-label={label} title={label} className={`${ARROW} text-muted-foreground hover:bg-accent hover:text-foreground`}>{children}</Link>;
+}
+
+/** The topic chat's place in its subject, with the way to its siblings. */
+function StudyGroupBar({ group }: { group: StudyGroupView }) {
+	return (
+		<nav aria-label="Topics" data-testid="study-group-bar" className="flex shrink-0 items-center justify-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+			<SiblingArrow id={group.prevId} label="Previous topic"><ChevronLeftIcon aria-hidden="true" className="size-4" /></SiblingArrow>
+			<span className="min-w-0 truncate text-foreground/80">{studyGroupLabel(group)}</span>
+			<SiblingArrow id={group.nextId} label="Next topic"><ChevronRightIcon aria-hidden="true" className="size-4" /></SiblingArrow>
+		</nav>
 	);
 }
 

@@ -33,7 +33,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent } from "@/components/server-events";
-import { isProviderKeyRefusal, firstSourceTextParts, cliContextWindowOf, sideEntryPoints, kbdEventForAction as kbdEventForChat, DISCLOSURE_KINDS, DISCLOSURES, type ChatInput, type LhMessage, type ModelSlotName, chatHasStarted } from "@/src/core";
+import { isProviderKeyRefusal, firstSourceTextParts, cliContextWindowOf, sideEntryPoints, kbdEventForAction as kbdEventForChat, DISCLOSURE_KINDS, DISCLOSURES, type ChatInput, type LhMessage, type ModelSlotName, chatHasStarted, type PendingStart } from "@/src/core";
 import { latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { SessionMermaidContext } from "@/components/session-overlay";
@@ -82,6 +82,8 @@ import { readChatDraft, writeChatDraft } from "./chat-draft";
 import { useChatCitations } from "./use-chat-citations";
 import { usePluginSessionActions } from "./use-plugin-session-actions";
 import { ChatTopBar, ArchivedBanner } from "./chat-top-bar";
+import { TopicStart } from "./topic-start";
+import { useStudyGroup } from "./study-group";
 import { ChatMessages, SideEntryButtons, imagesOfParts } from "./chat-messages";
 import { ChatTranscriptTail } from "./chat-transcript-tail";
 import { SetupCta } from "./chat-setup-cta";
@@ -214,7 +216,12 @@ export function Chat({
 	initialReferences = [],
 	sourceDocuments,
 	initialWidgets,
+	pendingStart,
+	studyGroupId,
 }: {
+	/** Set while a topic chat is dormant: no turn runs until the learner starts it. */
+	pendingStart?: PendingStart;
+	studyGroupId?: string;
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
@@ -254,8 +261,10 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
+	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, error, lessonAlreadyStarted, stop, clearError, resumeStream, setReattachSettled } =
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => router.refresh() });
+	const dormant = pendingStart !== undefined && nativeMessages.length === 0;
+	const studyGroup = useStudyGroup(chatId, studyGroupId);
 	useStudyTracker(chatId, !isArchived && chatHasStarted(nativeMessages));
 
 	const controller = useOptionalInteractionLayers();
@@ -596,7 +605,7 @@ export function Chat({
 		// (readRecord/clearError are stable per useChat instance — the
 		//  dep pair [error, chatId] is what the flow actually keys on.)
 	}, [error, chatId, readRecord, setSetupOpen]);
-	const { cycleChatFields, recording, dictation, composerInputRef } = useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText, textRef });
+	const { cycleChatFields, recording, dictation, composerInputRef } = useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef });
 
 	const citations = useChatCitations({ chatId, router, cycleChatFields, composerInputRef, scrollContextRef });
 	const { setTranscriptElement, citeAction, citationActions } = citations;
@@ -644,7 +653,7 @@ export function Chat({
 	const idle = !busy && !compacting;
 	const retryable = !pluginOwnsDock && retryStatus && idle && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	const composable = !isArchived && !pluginOwnsDock && reconciliation === "ready";
+	const composable = !isArchived && !dormant && !pluginOwnsDock && reconciliation === "ready";
 	const settled = !pending && !activeProblem && !compacting;
 	const sendAllowed = composable && settled && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
@@ -777,7 +786,7 @@ export function Chat({
 				<ChatTopBar
 					chatId={chatId} kind={kind} surfaceTarget={surfaceTarget} controller={controller} titleState={titleState} planTree={planTree}
 					planOpen={planOpen} setPlanOpen={setPlanOpen} coverageTick={coverageTick} phases={phases} sourceDocuments={sourceDocuments}
-					initialReferences={initialReferences} isArchived={isArchived} notesEnabled={notesEnabled} actionContext={actionContext}
+					initialReferences={initialReferences} studyGroup={studyGroup} dormant={dormant} isArchived={isArchived} notesEnabled={notesEnabled} actionContext={actionContext}
 					captureActionContext={captureActionContext} refreshPluginActions={refreshPluginActions}
 				/>
 				{isArchived && <ArchivedBanner restoring={restoring} onRestore={() => void restoreArchivedChat()} />}
@@ -789,7 +798,13 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{messages.length === 0 && !busy && (
+							{dormant ? (
+								<TopicStart
+									title={titleText} pendingStart={pendingStart} group={studyGroup} sourceDocuments={sourceDocuments}
+									starting={busy} disabled={busy || compacting || isArchived}
+									onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }}
+								/>
+							) : messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
 									icon={<span className="font-medium text-xs text-foreground">{kind === "practice" ? "Practice" : "Teach"}</span>}
@@ -811,6 +826,7 @@ export function Chat({
 									void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 								}}
 							/>
+							{lessonAlreadyStarted && <p role="alert" className="text-sm text-muted-foreground">This lesson has already been started.</p>}
 							<ChatTranscriptTail compacting={compacting} status={status} turnInFlight={turnInFlight} openingError={openingError} error={error} failure={failedResponseAtEnd(nativeMessages) ?? {}} retryable={retryable} hasAlternativeModel={(catalog?.models.length ?? 0) > 1} onRetry={retryFailedTurn} />
 						</div>
 
@@ -883,7 +899,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={setDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+					dictationSlot={<DictationBar dictation={dictation} disabled={dormant || (pluginOwnsDock && !pluginMicAvailable)} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={<SetupCta zeroKeys={zeroKeys} configured={configured} onOpen={() => setSetupOpen(true)} />}
@@ -896,7 +912,7 @@ export function Chat({
 							busy={busy}
 							value={textRef.current}
 							pendingInput={pendingTextInput}
-							clipboard={openingDraftRef.current === null ? composerClipboard : undefined}
+							clipboard={openingDraftRef.current === null && !dormant ? composerClipboard : undefined}
 							revision={composerDraftRevision}
 							onChange={recordComposerText}
 							inputRef={composerInputRef}
@@ -910,7 +926,8 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							disabled={dormant}
+							placeholder={dormant ? "Press “Prepare lesson” to start" : nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
 					}
 					onSkipQuestion={dismissPending}
