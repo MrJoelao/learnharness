@@ -7,7 +7,6 @@ import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
-import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
@@ -136,12 +135,6 @@ export function DraftShell({
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// draft text (via the parent's onChange — the truth lives there); the
 	// strip lives in the stats bar's middle slot.
-	// Tab navigates INTO the composer (owner, keyboard round 2026-10-06):
-	// the only text field on this surface — the cycle's whole chain.
-	const cycleComposer = useCallback((): readonly HTMLElement[] =>
-		Array.from(document.querySelectorAll<HTMLElement>('[data-testid="composer"] [data-file-path-input]')),
-		[]);
-	useFieldCycle(cycleComposer);
 	const dictation = useDictation({
 		append: (t) => onChange(joinDictation(text, t)),
 	});

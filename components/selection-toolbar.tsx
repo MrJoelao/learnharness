@@ -179,8 +179,7 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				event.preventDefault(); event.stopPropagation();
 				return;
 			}
-			// Provider capture always prevents native Tab. This is an explicit
-			// local binding, not native tab traversal.
+			// Selection actions have their own entry point from the transcript.
 			if (event.key !== "Tab" || event.shiftKey || event.altKey) return;
 			if (event.ctrlKey || event.metaKey || !toolbar) return;
 			if (!eligible() || toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return;

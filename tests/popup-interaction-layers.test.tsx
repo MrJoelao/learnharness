@@ -40,7 +40,7 @@ async function withDom(run: (controller: () => InteractionLayersController, rend
 const click = async (selector: string) => { await act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click(); }); };
 async function key(controller: InteractionLayersController, target: Element, value: string, shiftKey = false) {
 	const event = new window.Event("keydown", { bubbles: true, cancelable: true });
-	Object.assign(event, { key: value, shiftKey });
+	Object.assign(event, { key: value, shiftKey, target });
 	await act(async () => {
 		// linkedom does not implement the browser's window capture route.
 		controller.captureKeyDown(event as KeyboardEvent);

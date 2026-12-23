@@ -13,7 +13,6 @@ import { ComposerActions, NodePickerControl } from "@/components/composer-action
 import { useModelSetup } from "@/components/setup-cta";
 import { useStartGate } from "@/components/use-start-gate";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
-import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
@@ -94,13 +93,6 @@ export function Home({
 	 * the keyboard from the stop. Falling edge only; this surface's only
 	 * dictation target IS this textarea, so no case-split is needed. */
 	const topicInputRef = useRef<HTMLDivElement>(null);
-	// Tab navigates INTO the topic composer (owner, keyboard round
-	// 2026-10-06): the only text field on this surface.
-	const cycleTopicField = useCallback(
-		(): readonly HTMLElement[] => (topicInputRef.current ? [topicInputRef.current] : []),
-		[],
-	);
-	useFieldCycle(cycleTopicField);
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
 		if (dictation.active) {

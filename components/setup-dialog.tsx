@@ -170,7 +170,7 @@ export function SetupKeysBody({
 				<div ref={menuAnchor} className="relative max-w-96">
 					<button
 						type="button"
-						aria-label="Provider"
+						aria-label={provider ? `Provider: ${provider.label}` : undefined}
 						data-testid="setup-key-provider"
 						aria-expanded={menuOpen}
 						onClick={onToggleMenu}

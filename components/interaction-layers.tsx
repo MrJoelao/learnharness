@@ -408,22 +408,19 @@ export function createInteractionLayers() {
 			return anchor?.ownerDocument.body ?? (typeof document === "undefined" ? null : document.body);
 		},
 		captureKeyDown(event: KeyboardEvent) {
-			// Observe original ownership for action shortcuts too: a leaf closing
-			// a foreground must not expose the background to the same key.
-			snapshotEscape(event);
-			if (event.key !== "Tab") { capturePluginQuestionKey(event); return; }
-			try {
-				// One gate before any host Tab action, including capture and
-				// delegated handlers. A claim consumes this physical keydown.
-				if (!event.ctrlKey && !event.metaKey && !event.altKey && !composingQuestionKey(event) && claimEditorTab(event)) {
-					event.stopImmediatePropagation();
-					return;
-				}
-				capturePluginQuestionKey(event);
-			} finally {
-				// Never rely on the event bubbling to cancel native traversal.
+			// Keep the original owner when a leaf dismisses its layer.
+			const { owner } = snapshotEscape(event);
+			const localTab = event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !composingQuestionKey(event);
+			if (localTab && claimEditorTab(event)) {
 				event.preventDefault();
+				event.stopImmediatePropagation();
+				return;
 			}
+			capturePluginQuestionKey(event);
+			// Menus retain their local keyboard navigation, including in portals.
+			const target = event.target as Node | null;
+			if (localTab && owner?.kind === "popup" && target?.nodeType === 1 &&
+				(owner.rootRef.current?.contains(target) || owner.anchorRef?.current?.contains(target))) event.preventDefault();
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },
 		isEscapeOwned(event: KeyEvent): boolean {
@@ -477,7 +474,7 @@ export function InteractionLayersProvider({ children }: { children: ReactNode })
 		const capture = (event: KeyboardEvent) => controller.captureKeyDown(event);
 		const bubble = (event: KeyboardEvent) => { if (event.key === "Escape") controller.dispatchEscape(event); };
 		const focus = () => controller.observeFocus();
-		// Capture observes original ownership. Native Tab prevention never stops propagation.
+		// Capture observes original ownership before local key handlers run.
 		window.addEventListener("keydown", capture, true);
 		document.addEventListener("keydown", bubble);
 		document.addEventListener("focusin", focus, true);

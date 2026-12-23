@@ -3,7 +3,7 @@ import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
 import { type E2EContext, pressMod, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
-// Conventions under test are the ones in docs/keyboard.md: custom Tab cycling over text fields, Esc closes the topmost layer,
+// Conventions under test are the ones in docs/keyboard.md: native Tab traversal, Esc closes the topmost layer,
 // "Mod" shortcuts (Meta on macOS, Control elsewhere). Shortcuts that do nothing observable in a plain browser (Mod+B, Mod+G) are not asserted.
 const UI_TIMEOUT = scaled(30_000);
 const COMPOSER = '[role="textbox"]';
@@ -37,12 +37,16 @@ describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }
 		await settle(page);
 	}
 
-	it("composer: autofocused, Tab stays in the only text field, Shift+Enter inserts a newline instead of sending", async () => {
+	it("composer: autofocused, Tab and Shift+Tab follow the focus order, Shift+Enter inserts a newline instead of sending", async () => {
 		await withEvidence(ctx, "keyboard: composer", async (page) => {
 			await openNewChat(page);
 			await page.waitForFunction((s) => document.activeElement === document.querySelector(s), { timeout: UI_TIMEOUT }, COMPOSER);
 			await page.keyboard.press("Tab");
-			assert.equal((await active(page)).role, "textbox", "Tab left the only text field");
+			assert.equal((await active(page)).label, "Attach files");
+			await page.keyboard.down("Shift");
+			await page.keyboard.press("Tab");
+			await page.keyboard.up("Shift");
+			assert.equal((await active(page)).role, "textbox");
 			await page.keyboard.type("first");
 			await page.keyboard.down("Shift");
 			await page.keyboard.press("Enter");
@@ -106,14 +110,12 @@ describe("e2e keyboard conventions (demo profile)", { timeout: scaled(600_000) }
 		});
 	});
 
-	it("chat page: Tab enters the composer, Mod+F opens Find, F2 opens rename (from the composer too), Mod+N starts a new session", async () => {
+	it("chat page: Mod+F opens Find, F2 opens rename (from the composer too), Mod+N starts a new session", async () => {
 		await withEvidence(ctx, "keyboard: chat page", async (page) => {
 			await page.goto(`${ctx.baseUrl}/chat/${chatId}`, { timeout: scaled(120_000) });
 			await page.waitForSelector('[data-testid="user-message"]', { timeout: UI_TIMEOUT });
 			await settle(page);
-			await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-			await page.keyboard.press("Tab");
-			assert.equal((await active(page)).role, "textbox", "Tab from neutral focus did not enter the composer");
+			await page.click(COMPOSER);
 			await page.keyboard.press("Escape");
 
 			await pressMod(page, "f");

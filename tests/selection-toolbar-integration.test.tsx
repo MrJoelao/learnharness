@@ -100,7 +100,7 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		assert.ok(buttons()[3]?.querySelector("[data-selection-icon]"), "explicit selection SVG wins over the manifest icon");
 		const transcript = f.document.querySelector<HTMLElement>('[data-testid="transcript"]')!;
 		const tab = await key(transcript, "Tab");
-		assert.ok(tab.defaultPrevented, "provider prevents native Tab");
+		assert.ok(tab.defaultPrevented, "the selection toolbar claims its entry key");
 		assert.ok(f.document.activeElement === buttons()[0], "explicit toolbar binding still enters visible selection actions");
 		await key(buttons()[0]!, "End"); assert.ok(f.document.activeElement === buttons()[2], "disabled final button skipped");
 		await key(buttons()[2]!, "ArrowLeft"); assert.ok(f.document.activeElement === buttons()[1]);

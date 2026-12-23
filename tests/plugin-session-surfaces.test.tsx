@@ -930,7 +930,7 @@ it("covered main-origin popups cannot own companion Tab or Escape, while visible
 	Object.defineProperties(tab, { key: { value: "Tab" }, target: { value: panelField } });
 	f.controller.captureKeyDown(tab as KeyboardEvent);
 	assert.equal(f.controller.getEventOwner(tab as KeyboardEvent), null, "covered popup does not intercept Tab");
-	assert.equal(tab.defaultPrevented, true);
+	assert.equal(tab.defaultPrevented, false, "an unobstructed companion keeps native focus traversal");
 	const escape = new window.Event("keydown", { bubbles: true, cancelable: true });
 	Object.defineProperties(escape, { key: { value: "Escape" }, target: { value: panelField } });
 	await act(async () => { f.controller.captureKeyDown(escape as KeyboardEvent); f.controller.dispatchEscape(escape as KeyboardEvent); });

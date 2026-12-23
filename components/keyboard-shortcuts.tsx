@@ -4,9 +4,6 @@
  * Keyboard shortcuts — window-bubble fallback and registry dispatch.
  * Shared interaction layers own early event snapshots and dismissal:
  *
- * - Tab is DEAD: browser tab-focus navigation is abandoned by owner decision
- *   (2026-09-17). Provider capture prevents native defaults without stopping
- *   leaf handlers. Explicit field/row and thinking cycles remain scoped.
  * - Escape reaches dictation cancellation / turn abort only if no original
  *   layer or leaf editor owned it. Closing a layer never exposes this
  *   fallback to the same physical key.
@@ -105,30 +102,17 @@ export function KeyboardShortcuts() {
 			if (pluginQuestionKeySuppressed(e) || isComposingKey(e)) return;
 			const panel = rightPanelOrigin(e.target);
 			if (panel && (panel.hidden || (e.target as Element).closest?.("[data-right-panel-entry][hidden]"))) return;
-			// Provider capture already suppressed native Tab without stopping
-			// target propagation. Keep the legacy unprovided fixture fallback.
 			if (e.key === "Tab") {
-				if (!controller) e.preventDefault();
-				if (panel) {
-					// Never cycle the main page's fields from a companion.
-					if (!e.metaKey && !e.altKey && !controller?.getEventOwner(e)) {
-						if (e.ctrlKey) cycleRightPanelTabs(e.target, e.shiftKey);
-						else if (e.shiftKey) dispatchFocusedPluginShortcut("cycle-thinking", controller);
-					}
+				const owner = controller?.getEventOwner(e);
+				if (panel && e.ctrlKey && !e.metaKey && !e.altKey && !owner && !e.defaultPrevented) {
+					e.preventDefault();
+					cycleRightPanelTabs(e.target, e.shiftKey);
 					return;
 				}
-				if (e.shiftKey) {
-					if (!dispatchFocusedPluginShortcut("cycle-thinking", controller))
-						window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
-				}
-				// Plain Tab cycles the active surface's text fields (owner,
-				// keyboard round 2026-10-06) — forward-only, wrapping; each
-				// composer-bearing page answers with its own chain. The quiz
-				// dock's rows↔thinking claim stops propagation at document
-				// level, so a claimed Tab never reaches this dispatch.
-				else if (!e.metaKey && !e.ctrlKey && !e.altKey)
-					window.dispatchEvent(new CustomEvent("lh:kbd-cycle-fields"));
-				return;
+				if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &&
+					((panel && !owner && !e.defaultPrevented) || owner?.kind === "popup") &&
+					dispatchFocusedPluginShortcut("cycle-thinking", controller)) e.preventDefault();
+				if (!e.ctrlKey && !e.metaKey && !e.altKey) return;
 			}
 
 			if (e.key === "Escape") {
@@ -164,7 +148,7 @@ export function KeyboardShortcuts() {
 
 			// The input guard: inside a typing surface only mod/alt combos
 			// and function keys fire (they never type a character). Bare keys — "?" included —
-			// pass through so the field keeps them. Tab already returned above.
+			// pass through so the field keeps them.
 			if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey) && !/^F\d+$/.test(e.key)) return;
 
 			// Dispatch: global commands we own run here; surface commands

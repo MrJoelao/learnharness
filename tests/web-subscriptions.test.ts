@@ -36,6 +36,32 @@ function request(command?: Record<string, unknown>, origin = "http://192.168.1.1
 }
 after(async () => { webSubscriptionOwner().close(); globalThis.fetch = originalFetch; await fs.rm(directory, { recursive: true, force: true }); });
 
+test("web reports the desktop-only provider without a false storage warning and keeps genuine read failures", async () => {
+	const owner = webSubscriptionOwner();
+	const status = (await owner.native.status()).find((value: { providerId: string }) => value.providerId === "google-antigravity");
+	assert.equal(status?.desktopOnly, true);
+	assert.equal(status?.available, false);
+	assert.equal(status?.error, undefined);
+	for (const op of ["login", "consent", "disconnect"]) {
+		const response = await subscriptionControlsResponse(request({ providerId: "google-antigravity", op, enabled: false }));
+		assert.equal(response.status, 400);
+	}
+	await assert.rejects(fs.stat(path.join(directory, "google-antigravity-credentials.json")), { code: "ENOENT" });
+
+	const invalidProfile = await fs.mkdtemp(path.join(os.tmpdir(), "lh-web-sub-invalid-"));
+	await fs.writeFile(path.join(invalidProfile, "google-antigravity-credentials.json"), "{", { mode: 0o600 });
+	const invalid = createWebSubscriptionOwner({ directory: invalidProfile });
+	try {
+		const invalidStatus = (await invalid.native.status()).find((value: { providerId: string }) => value.providerId === "google-antigravity");
+		assert.equal(invalidStatus?.desktopOnly, undefined);
+		assert.equal(invalidStatus?.available, false);
+		assert.match(invalidStatus?.error ?? "", /saved connection could not be read/i);
+	} finally {
+		invalid.close();
+		await fs.rm(invalidProfile, { recursive: true, force: true });
+	}
+});
+
 test("ordinary web restores configured sibling credentials, private runtime leases work for LAN-owned requests", async () => {
 	await refreshConnectionCatalog();
 	assert(chat.chatGPTConnected()); assert(native.nativeSubscriptionConnected("github-copilot")); assert(native.nativeSubscriptionConnected("xai"));

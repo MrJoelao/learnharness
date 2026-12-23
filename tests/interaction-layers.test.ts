@@ -85,7 +85,7 @@ describe("interaction layer ordering and close ownership", () => {
 		assert.equal(parentCloses, 0);
 	});
 
-	it("prevents native Tab without stopping target propagation", () => {
+	it("leaves unclaimed Tab to the browser and delivers it to the target", () => {
 		const { store, document, key } = fixture();
 		const target = document.getElementById("invoker")!;
 		let reachedLeaf = false;
@@ -93,7 +93,7 @@ describe("interaction layer ordering and close ownership", () => {
 		const event = key("Tab");
 		store.captureKeyDown(event);
 		target.dispatchEvent(event);
-		assert.equal(event.defaultPrevented, true);
+		assert.equal(event.defaultPrevented, false);
 		assert.equal(reachedLeaf, true);
 	});
 

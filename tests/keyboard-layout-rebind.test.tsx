@@ -91,6 +91,17 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 		assert.deepEqual(loadOverrides(), { find: "л" });
 	});
 
+	it("reserves Tab and Shift+Tab for navigation, including previously saved overrides", async () => {
+		storage.set("lh:keymap", JSON.stringify({ find: "tab", "cycle-thinking": "shift+tab" }));
+		assert.deepEqual(loadOverrides(), {});
+		const host = await mount();
+		await click(host, "kbd-rebind-find");
+		await press({ key: "Tab", code: "Tab" });
+		await press({ key: "Tab", code: "Tab", shiftKey: true });
+		assert.deepEqual(loadOverrides(), {});
+		assert.ok(host.textContent!.includes("Tab and Shift+Tab are reserved for keyboard navigation."));
+	});
+
 	for (const [id, label, defaultBinding] of [
 		["toggle-right-panel", "Toggle right panel", "mod+shift+b"],
 		["close-right-panel-tab", "Close right panel tab", "mod+w"],

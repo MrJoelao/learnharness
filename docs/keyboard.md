@@ -11,7 +11,7 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Toggle dictation | Mod+D |
 | Open settings | Mod+, |
 | Model selector | Mod+K |
-| Cycle thinking level | Shift+Tab |
+| Cycle thinking level | Unbound by default |
 | Toggle sessions sidebar | Mod+B |
 | Toggle right panel | Mod+Shift+B |
 | Side question (side thread) | Mod+J |
@@ -77,15 +77,11 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
 
 ## Focus and Esc
 
-- **Tab** does not use the browser's normal focus traversal. On composer-bearing
-  pages it cycles the live text fields forward, wrapping to the first. In a
-  session the order is reading-thinking → active dock fields → composer,
-  including only fields currently mounted. From elsewhere it enters the first
-  field. The expanded select-question dock has its own rows↔thinking cycle below.
-- **Shift+Tab** cycles the model's thinking level, including while typing; it is
-  not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- **Tab** moves focus forward through page controls. **Shift+Tab** moves focus
+  backward. Dialogs keep traversal within the active dialog, and menus retain
+  their local keyboard controls.
 - A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
-  such as indentation, instead of a host field, row, or thinking action.
+  such as indentation.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the
@@ -99,8 +95,8 @@ fallback Esc cancellation. If the recorder cannot confirm it received the end
 of the audio, it keeps any transcript it recovered in the draft and pauses the
 pending action so you can review the text before continuing.
 
-Tab and Shift+Tab do not move focus in the right panel. A focused host input can
-still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
+Tab and Shift+Tab traverse controls in the right panel. A focused host input can
+claim Shift+Tab to cycle its thinking level. Inactive tabs cannot receive focus.
 An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
@@ -160,7 +156,7 @@ While a select question is expanded and active:
 - **←/→** adjust quiz confidence through its stops, except on **I don't know**.
 - **Tab** toggles between the thinking field and walked (or first) answer row.
   Focus follows the arrow walk while in the rows. The confidence slider is not
-  part of this cycle. **Shift+Tab** remains the thinking-level shortcut.
+  part of this cycle. **Shift+Tab** follows the browser’s backward focus order.
 - Arrows and Space keep their text-editing meaning in typing fields; Alt/Ctrl/⌘
   combinations do not walk the dock. In Other, **Esc** leaves the input but
   keeps the answer selected.

@@ -97,7 +97,7 @@ export function MenuShell({
 	menuClass: string;
 	children: ReactNode;
 	onClose?: (reason: CloseReason) => CloseOutcome | void;
-	/** Opt-in local Tab disposition; native Tab never navigates the host. */
+	/** Opt-in local Tab behavior while the menu owns focus. */
 	onTab?: () => void;
 	ownerId?: string;
 	/** General content popovers (e.g. quotation cards) use the shell's
