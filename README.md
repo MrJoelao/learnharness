@@ -32,6 +32,12 @@ This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/l
 
 **Folders inside folders.** Group sessions by subject, then by topic, as deep as you like. Drag chats and folders to move them.
 
+**Session tools.** Open the toolbar in the upper-right of a lesson to find the plan, sources, notes, and controls from enabled plugins. Use **Edit** to choose which shortcuts stay in the toolbar and which appear in the expanded panel.
+
+<p align="center">
+  <img src="docs/assets/fork-session-tools.png" alt="The expanded session toolbar with Plan, Sources, Open Notes, plugin actions, a calculator control, and an Edit button" width="88%">
+</p>
+
 **Study time.** The app counts time while a chat window is focused and you're actually doing something, and stops after 5 minutes without input. You get today, this week and all time, a split by chat, an hour-of-day chart and a year of activity.
 
 <p align="center">
