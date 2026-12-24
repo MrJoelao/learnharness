@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-
 /** Plugins use the documented per-server initialization hook. A plugin failure
  * must not prevent access to existing learning data or teaching/practice.
  *
@@ -11,8 +8,13 @@ import path from "node:path";
 export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
 		// Node's 250 ms per-address default abandons slow IPv4 connects on DNS64 networks with no IPv6 route.
-		(await import("node:net")).setDefaultAutoSelectFamilyAttemptTimeout(2000);
-		const { PATHS } = await import("./config.ts");
+		const [{ setDefaultAutoSelectFamilyAttemptTimeout }, fs, path, { PATHS }] = await Promise.all([
+			import("node:net"),
+			import("node:fs"),
+			import("node:path"),
+			import("./config.ts"),
+		]);
+		setDefaultAutoSelectFamilyAttemptTimeout(2000);
 		const journalPath = path.join(/* turbopackIgnore: true */ PATHS.data, "sync", "restore-journal.json");
 
 		if (fs.existsSync(/* turbopackIgnore: true */ journalPath)) {
