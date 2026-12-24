@@ -302,7 +302,11 @@ export function createProberTools(
 ): Record<string, AnyAgentTool> {
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
-	const done = probeDoneTool({ ...ctx, liveMessages: ctx.topicSplit?.liveMessages });
+	const done = probeDoneTool({
+		...ctx,
+		liveMessages: ctx.topicSplit?.liveMessages,
+		topicSplitRequired: !!ctx.topicSplit,
+	});
 	// The job tools build over the SAME context/gates as the teacher's
 	// (one builder, one gating semantic); the prober carries a SUBSET:
 	const jobs = jobTools({

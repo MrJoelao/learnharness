@@ -129,6 +129,25 @@ describe("topic split tools", () => {
 		assert.equal("prepare_topic" in plain || "split_into_topics" in plain, false);
 	});
 
+	it("allows probe_done when no topic split is needed", async () => {
+		const set = toolSet([]);
+		const result = await set.run("probe_done", { assessment: { strands: [{ strand: "limits", assessment: "No prior knowledge" }] } });
+		assert.equal(result.ok, true);
+	});
+
+	it("allows probe_done after the learner chooses no topic", async () => {
+		const set = toolSet(answered(["t1", "t2"], []));
+		const result = await set.run("probe_done", { assessment: { strands: [{ strand: "limits", assessment: "No prior knowledge" }] } });
+		assert.equal(result.ok, true);
+	});
+
+	it("refuses probe_done after chosen topics until they are split", async () => {
+		const set = toolSet(answered(["t1", "t2"], ["t1"]));
+		const result = await set.run("probe_done", { assessment: { strands: [{ strand: "limits", assessment: "No prior knowledge" }] } });
+		assert.equal(result.ok, false);
+		assert.match(result.error!, /chosen topics.*split/i);
+	});
+
 	it("prepare_topic needs an answered topic question and a chosen id", async () => {
 		const unasked = toolSet([]);
 		assert.match((await unasked.run("prepare_topic", prepareArgs(1))).error!, /has not answered a topic question/);
@@ -186,6 +205,8 @@ describe("source documents segment", () => {
 		assert.match(prober, /Splitting broad material/);
 		assert.match(prober, /at most 5 topics/);
 		assert.match(prober, /`src_doc` is calculus\.pdf/);
+		assert.match(prober, /Do not describe the plan or begin the lesson before `split_into_topics` succeeds/);
+		assert.match(prober, /No assistant text may appear between the learner's topic answer and a successful split/);
 		assert.doesNotMatch(teacher, /Splitting broad material/);
 		assert.ok(prober.startsWith(teacher));
 	});
