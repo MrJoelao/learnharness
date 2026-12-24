@@ -653,16 +653,12 @@ test("production Chat admits real transcript rows and isolates a scoped refresh 
 		const [firstNotice, nextNotice] = column.querySelectorAll<HTMLElement>('[data-testid="practice-next-line"]');
 		const native = column.querySelector<HTMLButtonElement>('[data-side-segment-id="pending"]');
 		assert.ok(native, `Expected pending dock anchor; got ${Array.from(column.querySelectorAll("[data-side-segment-id]")).map(button => button.getAttribute("data-side-segment-id")).join(", ")}`);
-		const trigger = firstNotice!.parentElement!.querySelector<HTMLButtonElement>("[data-transcript-action-trigger]")!;
-		assert.ok(native.hasAttribute("data-shared-dock-action"));
+		assert.equal(native.hasAttribute("data-shared-dock-action"), false);
+		assert.equal(native.closest(".lh-transcript-action-rail"), null);
+		assert.equal(firstNotice!.parentElement!.querySelector("[data-transcript-action-trigger]"), null);
 		assert.equal(nextNotice!.parentElement!.querySelector("[data-transcript-action-trigger]"), null);
 		assert.ok(nextNotice!.parentElement!.querySelector("[data-transcript-plugin-action]"));
-		await f.click(trigger);
-		const menu = f.document.querySelector('[data-testid="transcript-action-menu"]')!;
-		const [nativeItem, pluginItem] = menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
-		assert.equal(nativeItem?.textContent, "Ask a side question");
-		assert.equal(pluginItem?.textContent, "Inspect notice");
-		await f.click(pluginItem!);
+		await f.click(firstNotice!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Inspect notice"]')!);
 		assert.equal(seen[2]?.entry.kind, "notice");
 		assert.equal("text" in seen[2]!, false);
 		await act(async () => handle.dispose());
@@ -672,7 +668,8 @@ test("production Chat admits real transcript rows and isolates a scoped refresh 
 		assert.equal(row.querySelector('[data-transcript-plugin-action]'), null);
 		assert.equal(tutor.parentElement, row);
 		assert.ok(tutor.isConnected);
-		assert.equal(column.querySelectorAll(".lh-transcript-action-rail").length, 2, "only the native side rails are still mounted");
+		assert.equal(column.querySelectorAll(".lh-transcript-action-rail").length, 0, "plugin rails are removed when the plugin is disposed");
+		assert.ok(native.isConnected, "the side action remains available after plugin disposal");
 	} finally { await f.close(); }
 });
 

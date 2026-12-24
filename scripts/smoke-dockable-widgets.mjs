@@ -418,7 +418,7 @@ try {
 	await gotoChat(); await visible('[data-testid="session-tool-plan"]');
 	// The server-rendered trigger can paint before hydrated handlers are ready.
 	await page.waitForFunction(() => window.__lhPluginWindow?.manager.getSnapshot().loading === false);
-	const nativeEntry = '.lh-transcript-action-rail [data-testid="side-conversation-button"]';
+	const nativeEntry = '[data-testid="side-conversation-button"]';
 	await click(nativeEntry); await visible(nativeFloat);
 	await page.type(helper, "Retained native draft");
 	const start = await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON());

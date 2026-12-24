@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { UserMessage } from "./user-message";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
@@ -30,7 +30,6 @@ import { rawMessageMarkdown } from "@/components/chat-draft";
 import { usePlugins } from "./plugins";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote } from "./transcript-entry";
-import { TranscriptEntryActions } from "./transcript-entry-actions";
 import { transcriptEntryIdentity } from "./transcript-entry-identity";
 import type { TranscriptEntryDescriptor, TranscriptPluginActionScope } from "./transcript-plugin-entry-actions";
 import { readingThinkingEntry } from "./thinking-block";
@@ -43,17 +42,16 @@ export function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
 type Session = ReturnType<typeof useChatSession>;
 type MalformedQuestion = ReturnType<typeof malformedQuestionsOf>[number];
 
-/** The step-end buttons that stay below a teaching step: copy the message
- * (message end only) and branch into a new session. The side question lives
- * in the transcript's action rail instead. */
-export function StepActionButtons({ stepId, copyText, branchDisabled, onBranch }: {
+/** The actions below a teaching step. Copy applies at message end only. */
+export function StepActionButtons({ stepId, copyText, sideAction, branchDisabled, onBranch }: {
 	/** Set when this step can be branched from. */
 	stepId: string | undefined;
 	copyText: string | undefined;
+	sideAction?: ReactNode;
 	branchDisabled: boolean;
 	onBranch: (stepId: string) => void;
 }) {
-	if (!copyText && !stepId) return null;
+	if (!copyText && !stepId && !sideAction) return null;
 	return (
 		<div className="mt-1 flex justify-end gap-1">
 			{copyText && <Button type="button" variant="ghost" size="icon-xs" data-testid="copy-message-button" aria-label="Copy message" title="Copy message"
@@ -65,6 +63,7 @@ export function StepActionButtons({ stepId, copyText, branchDisabled, onBranch }
 				className="text-muted-foreground/40 hover:text-muted-foreground" onClick={() => onBranch(stepId)}>
 				<GitBranchIcon aria-hidden className="size-3.5" />
 			</Button>}
+			{sideAction}
 		</div>
 	);
 }
@@ -87,7 +86,7 @@ export function useTranscriptPluginActions(chatId: string, surfaceTarget: Plugin
 export function ChatMessages({
 	chatId, messages, canonicalMessages, nativeMessages, phases, newestTurnFrom, sideEntries, sourceTextParts, activeMarkdownPartId, status,
 	pendingPluginQuestionId, pending, malformedQuestions, busy, compacting, cutLocked, pluginActions, userActions,
-	renderSideAction, openSideThread, renderStepActions, onRetryQuestion, onOpenPlan, tail = [],
+	renderStepActions, onRetryQuestion, onOpenPlan, tail = [],
 }: {
 	chatId: string;
 	messages: Session["messages"];
@@ -108,16 +107,12 @@ export function ChatMessages({
 	cutLocked: boolean;
 	pluginActions?: TranscriptPluginActionScope;
 	userActions: (message: Session["messages"][number]) => React.ComponentProps<typeof UserMessage>["actions"];
-	/** The side question control for a teaching segment, placed in the action rail. */
-	renderSideAction: (sourceMessageId: string, id?: string) => ReactNode;
-	openSideThread: (sourceMessageId: string, element: HTMLElement) => void;
-	/** Copy and branch, kept below the step (null when neither applies). */
+	/** Copy, branch and side question, kept below the step. */
 	renderStepActions: (sourceMessageId: string | undefined, stepId: string | undefined, copyText?: string) => ReactNode;
 	onRetryQuestion: (call: MalformedQuestion) => void;
 	onOpenPlan: () => void;
 	tail?: readonly TranscriptEntry[];
 }) {
-	const dockActionPrefix = useId();
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 	const transcriptIds = useMemo(() => transcriptEntryIdentity(canonicalMessages), [canonicalMessages]);
 	const describeEntry = (source: LhViewMessage | LhViewPart, kind: PluginTranscriptEntry["kind"], facet: string,
@@ -202,7 +197,7 @@ export function ChatMessages({
 		}
 	};
 
-	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean, groupKey: string): TranscriptEntry[] => {
+	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean): TranscriptEntry[] => {
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
 		const teachingCut = (source: LhViewMessage | LhViewPart): TranscriptEntry => ({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" />,
@@ -243,29 +238,11 @@ export function ChatMessages({
 			}
 		};
 
-		let segmentStart = 0;
-		// Copy and branch stay below the step they belong to (Q3).
+		// Actions stay below the step they belong to.
 		const stepActions = (segment: string | undefined, index: number, copyText?: string) => {
 			const node = renderStepActions(segment, stepBefore(m.parts, index), copyText);
 			if (node) entries.push({ key: `step-actions:${index}`, kind: "attached", node });
 		};
-		const attachSide = (segment: string) => {
-			const visible = entries.slice(segmentStart);
-			const host = visible.findLast(entry => entry.kind === "prose") ?? visible.findLast(entry => entry.kind === "block");
-			if (host) host.actions = renderSideAction(segment);
-			// A pending question may have no prose or card in the transcript.
-			// Keep its action at its own anchor, not on the previous segment.
-			else {
-				const id = `${dockActionPrefix}-dock-action-${encodeURIComponent(JSON.stringify([groupKey, segment]))}`;
-				entries.push({ key: `side:${segment}`, kind: "attached", dockOnlyAction: {
-					id, open: (element) => openSideThread(segment, element),
-				}, node: <div className="relative" data-transcript-anchor="">
-					<TranscriptEntryActions atAnchor>{renderSideAction(segment, id)}</TranscriptEntryActions>
-				</div> });
-			}
-			segmentStart = entries.length;
-		};
-
 		for (const [pi, part] of m.parts.entries()) {
 			if (part.type === "step-start") {
 				sourceId = part.sourceMessageId;
@@ -277,7 +254,6 @@ export function ChatMessages({
 				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceStepKey}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
 				if (segment) {
 					stepActions(segment, pi);
-					attachSide(segment);
 				}
 				if (teach === pi) add(teachingCut(part));
 				continue;
@@ -296,7 +272,7 @@ export function ChatMessages({
 		flushThinking(true);
 		const tailSegment = side?.get(m.parts.length);
 		if (m.role === "assistant") stepActions(tailSegment, m.parts.length, rawMessageMarkdown(m.parts.filter((part) => part.type === "text").map((part) => part.text)) || undefined);
-		if (tailSegment) attachSide(tailSegment);
+		else if (tailSegment) stepActions(tailSegment, m.parts.length);
 		return entries;
 	};
 
@@ -309,7 +285,7 @@ export function ChatMessages({
 			const teach = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
 				? teachStepIndex(m.parts) : null;
 			return {
-				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
+				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
 					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
