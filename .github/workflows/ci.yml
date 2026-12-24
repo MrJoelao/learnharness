@@ -176,12 +176,36 @@ jobs:
           else
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
+      # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
+      - name: Restore verify caches (ESLint, tsgo, test-cache)
+        id: verify-cache
+        if: needs.plan.outputs.reused != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/eslintcache
+            .cache/test-cache-v1.json
+            tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-${{ runner.arch }}-node26-verify-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node26-verify-${{ hashFiles('package-lock.json') }}-
       # verify_args is empty, or --skip=tests for a docs-only pull request.
       - if: needs.plan.outputs.reused != 'true'
         run: npm run verify -- --full --stream $VERIFY_ARGS
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
           VERIFY_ARGS: ${{ needs.plan.outputs.verify_args }}
+          TEST_CONCURRENCY: "4"
+          LH_TEST_CACHE: ${{ inputs.ref == '' && '1' || '0' }}
+      - name: Save verify caches
+        if: needs.plan.outputs.reused != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.verify-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/eslintcache
+            .cache/test-cache-v1.json
+            tsconfig.tsbuildinfo
+          key: ${{ steps.verify-cache.outputs.cache-primary-key }}
       # Reused run: only the ratchet and the plugin validation are recomputed, because both compare with a base
       # that can differ for this push (origin/dev or the pushed branch's previous tip) from the release run's.
       - if: needs.plan.outputs.reused == 'true'
@@ -279,11 +303,13 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
-      # next build type-checks the whole app; macOS ran out of the default ~2 GB heap (0.8.4 release).
+      # Typecheck already ran in quality (tsgo), and standalone packaging is verified in the standalone job.
       - name: Build
         run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          LH_SKIP_NEXT_TYPECHECK: "1"
+          LH_NO_STANDALONE: "1"
       - name: Save Next build cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -397,11 +423,11 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
-      # Next type-checks the whole app inside next build; on macos-15 that ran out
-      # of the default ~2 GB heap (0.8.4 release). Linux and Windows fit today.
+      # Typecheck already ran in quality (tsgo); keep output: "standalone" for server packaging verification.
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          LH_SKIP_NEXT_TYPECHECK: "1"
       - name: Save Next build cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

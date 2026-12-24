@@ -17,7 +17,8 @@ after(() => {
 });
 
 function git(cwd: string, ...args: string[]): string {
-	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+	const prefix = args[0] === "commit" ? ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false"] : [];
+	return execFileSync("git", [...prefix, ...args], { cwd, encoding: "utf8" }).trim();
 }
 
 /** A repo whose `dev` branch holds `files`; HEAD is a feature branch on top of it. */
@@ -25,9 +26,6 @@ function makeRepo(files: Record<string, string>, { devBranch = true } = {}): str
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-ratchet-test-")));
 	tmpRoots.push(dir);
 	git(dir, "init", "-q", "-b", devBranch ? "dev" : "main");
-	git(dir, "config", "user.email", "t@example.com");
-	git(dir, "config", "user.name", "t");
-	git(dir, "config", "commit.gpgsign", "false");
 	write(dir, { "README.md": "base\n", ...files });
 	git(dir, "add", "-A");
 	git(dir, "commit", "-q", "-m", "base");

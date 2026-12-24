@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { crc32 } from "node:zlib";
@@ -154,7 +155,60 @@ export function buildPluginAuthoring({ root = path.resolve(import.meta.dirname, 
 	} finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 
+function hashAuthoringInputs(root) {
+	const hash = createHash("sha256");
+	const addFile = (rel) => {
+		const full = path.join(root, rel);
+		const st = fs.lstatSync(full, { throwIfNoEntry: false });
+		if (!st) return;
+		if (st.isSymbolicLink()) hash.update(`symlink:${rel}\n`);
+		else hash.update(`file:${rel}:${st.size}:${st.mtimeMs}\n`);
+	};
+	const addDir = (rel) => {
+		const full = path.join(root, rel);
+		const st = fs.lstatSync(full, { throwIfNoEntry: false });
+		if (!st || !st.isDirectory() || st.isSymbolicLink()) {
+			hash.update(`dir-other:${rel}\n`);
+			return;
+		}
+		for (const entry of fs.readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+			if (entry.name === "node_modules" || entry.name === "data" || entry.name === ".git" || entry.name === ".sdk") continue;
+			const childRel = path.join(rel, entry.name);
+			if (entry.isSymbolicLink()) hash.update(`symlink:${childRel}\n`);
+			else if (entry.isDirectory()) addDir(childRel);
+			else if (entry.isFile()) addFile(childRel);
+		}
+	};
+	for (const f of ["package.json", "LICENSE", "scripts/install-plugin-local.mjs", "scripts/validate-plugin.mjs", "scripts/build-plugin-authoring.mjs", "scripts/build-plugin-types.mjs", "scripts/build-plugin-api-reference.mjs", "skills/learnharness-plugins/SKILL.md", "skills/learnharness-plugins/README.md"]) addFile(f);
+	for (const doc of AUTHORING_DOCS) addFile(path.join("docs", doc));
+	for (const id of AUTHORING_EXAMPLES) {
+		addFile(path.join("examples", "plugins", id, "README.md"));
+		addDir(path.join("examples", "plugins", id, "dist"));
+	}
+	for (const id of AUTHORING_PROJECTS) {
+		for (const f of PROJECT_FILES) addFile(path.join("plugins", id, f));
+		for (const d of PROJECT_DIRECTORIES) addDir(path.join("plugins", id, d));
+	}
+	addDir(path.join("src", "core"));
+	return hash.digest("hex");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-	if (process.argv.slice(2).some(argument => argument !== "--standalone")) throw Error("Usage: node scripts/build-plugin-authoring.mjs [--standalone]");
-	buildPluginAuthoring({ standalone: process.argv.includes("--standalone") });
+	if (process.argv.slice(2).some(argument => argument !== "--standalone" && argument !== "--no-cache")) throw Error("Usage: node scripts/build-plugin-authoring.mjs [--standalone] [--no-cache]");
+	const standalone = process.argv.includes("--standalone");
+	const useCache = !standalone && !process.argv.includes("--no-cache");
+	const root = path.resolve(import.meta.dirname, "..");
+	const cacheFile = path.join(root, ".cache", "plugin-authoring.hash");
+	const archive = path.join(root, "public", "plugin-authoring", AUTHORING_ZIP);
+	const outDir = path.join(root, "dist", "plugin-authoring");
+	const inputHash = useCache ? hashAuthoringInputs(root) : null;
+	if (inputHash && fs.existsSync(archive) && fs.existsSync(outDir) && fs.existsSync(cacheFile) && fs.readFileSync(cacheFile, "utf8").trim() === inputHash) {
+		console.log("[plugin-authoring] up-to-date:", archive);
+	} else {
+		buildPluginAuthoring({ root, standalone });
+		if (inputHash) {
+			fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+			fs.writeFileSync(cacheFile, inputHash + "\n");
+		}
+	}
 }
