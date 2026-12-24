@@ -38,6 +38,7 @@ const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { registerUIPreferences } = require("./ui-preferences.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { applyShellPath } = require("./shell-path.cjs");
+const { createFastBootProxy } = require("./fast-boot-proxy.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -160,6 +161,7 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+let fastBootProxy = null;
 let stoppingServer = null; // signalled, not yet exited
 let restartToInstall = false;
 let quitting = false; // every window has closed for good: open no new one
@@ -328,6 +330,11 @@ function waitUntilUp(url, tries = 1200) {
 function killServer() {
 	chatgpt?.close();
 	subscriptions?.close();
+	if (fastBootProxy) {
+		const proxy = fastBootProxy;
+		fastBootProxy = null;
+		void proxy.close();
+	}
 	if (!serverProcess) return;
 	const child = serverProcess;
 	serverProcess = null;
@@ -827,9 +834,25 @@ async function main() {
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
-	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
+	let url = devUrl ?? "";
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
+		const useFastBoot = typeof http.createServer === "function" && process.env.LH_DISABLE_FAST_BOOT !== "1";
+		const backendPort = await freePort();
+		if (useFastBoot) {
+			fastBootProxy = await createFastBootProxy({
+				serverDir: path.dirname(serverEntry()),
+				dataDir: DATA_DIR(),
+				cacheFile: path.join(app.getPath("userData"), "boot-html-cache.json"),
+				getAppearanceColors: () => chromeColors(appearance),
+				getThemeKey: () => `${appearance.mode}:${appearance.theme ?? "default"}`,
+				desktopAPISecret,
+				log,
+			});
+			url = fastBootProxy.url;
+		} else {
+			url = `http://127.0.0.1:${backendPort}`;
+		}
 		const ownedOrigin = new URL(url).origin;
 		// All URLs, not only /api: remove the header again on external redirects.
 		session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
@@ -852,15 +875,26 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		// Only await shell PATH before spawning the server (the child inherits PATH).
-		// subscriptions.ready loads ESM SDK modules in parallel and does not need to
-		// block server spawn or first paint; subscription IPC handlers await it on demand.
-		await applyShellPath({ log, cacheFile: path.join(app.getPath("userData"), "shell-path-cache.json") });
-		log(`starting server: ${serverEntry()}`);
-		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
-		await startServer(new URL(url).port);
-		await waitUntilUp(new URL("/healthz", url).href);
-		log(`server up: ${url}`);
+		const bootBackend = async () => {
+			// Only await shell PATH before spawning the server (the child inherits PATH).
+			// subscriptions.ready loads ESM SDK modules in parallel and does not need to
+			// block server spawn or first paint; subscription IPC handlers await it on demand.
+			await applyShellPath({ log, cacheFile: path.join(app.getPath("userData"), "shell-path-cache.json") });
+			log(`starting server: ${serverEntry()}`);
+			log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
+			await startServer(backendPort);
+			await waitUntilUp(`http://127.0.0.1:${backendPort}/healthz`);
+			fastBootProxy?.markBackendReady(backendPort);
+			log(`server up: http://127.0.0.1:${backendPort}`);
+		};
+		if (useFastBoot) {
+			void bootBackend().catch((err) => {
+				fastBootProxy?.markBackendFailed(err);
+				log(`background server boot failed: ${err?.message ?? err}`);
+			});
+		} else {
+			await bootBackend();
+		}
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
