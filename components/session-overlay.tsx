@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { endPanDrag, fitGraphView, fitZoomFor, zoomedGraphView, type PanDrag, type Viewport } from "@/components/pan-zoom";
@@ -8,17 +8,15 @@ import { renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
-import { InteractionLayerOwner } from "./interaction-layers";
+import { InteractionLayerOwner, useInteractionLayers } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 
 /**
  * SESSION-SCOPED OVERLAYS (owner wave, 2026-09-19): the "fullscreen"
  * expansions — the plan focus, this mermaid focus — do NOT cover the app
  * chrome. They mount ABSOLUTE INSIDE THE SESSION AREA (the `relative` div
- * below the top bar, right of the sidebar, where the transcript and dock
- * live), so the 60px drag bar stays sharp, visible, and draggable and the X
- * can never land in drag territory — the old `fixed inset-0` overlays put it
- * exactly there, which is what drove this redesign. Surface: 80% background +
+ * right of the sidebar, where the transcript and dock live), with their
+ * content below the window-drag band and the chat's floating controls. Surface: 80% background +
  * blur (user-decided) — the transcript ghosts through while the focus owns
  * the session area.
  *
@@ -38,6 +36,8 @@ export interface SessionImage {
 	src: string;
 	width: number;
 	height: number;
+	label?: string;
+	opener?: HTMLButtonElement;
 }
 
 export const SessionMermaidContext = createContext<{
@@ -143,10 +143,37 @@ export function MermaidOverlay({
 	const svg = image ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
 	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
 
+	const controller = useInteractionLayers();
+	const opener = image?.opener;
+	const entered = useRef(false);
+	const dismissed = useRef(false);
+	const dismiss = () => { dismissed.current = true; onClose(); };
+	const focusImage = useCallback(() => {
+		if (controller.getTopLayer()?.id === chartId) rootRef.current?.focus({ preventScroll: true });
+	}, [controller, chartId]);
+	// Check authority before layer cleanup, then return after the page cover
+	// releases its inert siblings. Route changes and newer focus win.
+	useLayoutEffect(() => {
+		const frame = rootRef.current;
+		return () => {
+			if (!opener || !frame || !dismissed.current || controller.getTopLayer()?.id !== chartId) return;
+			const { activeElement, body } = frame.ownerDocument;
+			if (activeElement && activeElement !== body && activeElement !== opener && !frame.contains(activeElement)) return;
+			const generation = controller.getGeneration() + 1;
+			const revision = controller.getFocusRevision();
+			queueMicrotask(() => controller.restoreFocus(opener, generation, revision));
+		};
+	}, [controller, chartId, opener]);
 	const layer = usePageSurfaceLayer({
-		enabled: true, rootRef,
-		onClose: () => { onClose(); return "closed"; },
+		id: chartId, enabled: true, rootRef,
+		onClose: () => { dismiss(); return "closed"; },
+		focusInitial: opener ? focusImage : undefined,
 	});
+	useLayoutEffect(() => {
+		if (!opener || !layer.isTop || entered.current) return;
+		entered.current = true;
+		focusImage();
+	}, [opener, layer.isTop, focusImage]);
 
 	// ── pan/zoom viewport (same wiring as the plan popup) ──
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -246,8 +273,8 @@ export function MermaidOverlay({
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
 		<PageSurfaceFrame ref={rootRef} data-testid="mermaid-overlay" zIndex={layer.zIndex}
-			role="region" aria-label={`${mediaName} focus`}
-			cornerClose={{ onClose, testId: "mermaid-overlay-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
+			role="region" aria-label={`${mediaName} focus`} tabIndex={opener ? -1 : undefined}
+			cornerClose={{ onClose: dismiss, testId: "mermaid-overlay-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
 			<div
 				ref={viewportRef}
 				data-media-viewport=""
@@ -291,7 +318,7 @@ export function MermaidOverlay({
 							{image ? (
 								// Reuse the figure viewport without re-encoding or inverting raster bytes.
 								// eslint-disable-next-line @next/next/no-img-element
-								<img src={image.src} alt="Submitted image" draggable={false} className="block h-auto w-full" />
+								<img src={image.src} alt={image.label ?? "Submitted image"} draggable={false} className="block h-auto w-full" />
 							) : rawSvg !== undefined ? (
 								<div
 									data-lh-overlay-chart

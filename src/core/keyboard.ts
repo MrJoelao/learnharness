@@ -6,8 +6,6 @@
  * user-editable key map without touching any component.
  *
  * Design (owner-approved plan):
- * - Tab is DEAD: browser tab-focus navigation is abandoned entirely. Tab
- *   does nothing; Shift+Tab alone cycles the thinking level.
  * - Esc is a layered dismiss: topmost popover (each popover stopPropagation's
  *   its own Esc) → dictation stop → abort in-flight turn.
  * - The key map persists overrides in localStorage (`lh:keymap`, overrides
@@ -24,6 +22,8 @@ export type KeyAction =
 	| "open-model-picker"
 	| "cycle-thinking"
 	| "toggle-sidebar"
+	| "toggle-right-panel"
+	| "close-right-panel-tab"
 	| "sessions-search"
 	| "jump-graph"
 	| "new-session"
@@ -42,11 +42,12 @@ export type KeyAction =
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "toggle-tools";
 
-/** Where the cheat sheet groups an action (display only — dispatch is
- *  global; a seam that isn't mounted simply no-ops). */
-export type KeyScope = "global" | "chat" | "graph";
+/** Where Settings and the cheat sheet group an action. The dispatcher and
+ *  mounted surfaces enforce each action's runtime scope. */
+export type KeyScope = "global" | "chat" | "graph" | "right-panel";
 
 export interface KeyActionDef {
 	id: KeyAction;
@@ -59,14 +60,18 @@ export interface KeyActionDef {
 	 *  question dock's row machine); never dispatched from the registry,
 	 *  so they can't leak to pages where the surface isn't mounted. */
 	displayOnly?: boolean;
+	/** The shipped binding gives way to any saved assignment of the same keys. */
+	yieldsDefault?: boolean;
 }
 
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
 	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
-	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
+	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
+	{ id: "toggle-right-panel", label: "Toggle right panel", scope: "global", binding: "mod+shift+b" },
+	{ id: "close-right-panel-tab", label: "Close right panel tab", scope: "right-panel", binding: "mod+w" },
 	{ id: "sessions-search", label: "Search sessions", scope: "global", binding: "mod+shift+f" },
 	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
@@ -77,6 +82,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-archive", label: "Toggle archive view", scope: "global", binding: "mod+shift+a" },
 	{ id: "toggle-activities", label: "Toggle activities", scope: "global", binding: "mod+shift+h" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
+	{ id: "toggle-tools", label: "Session tools", scope: "chat", binding: "mod+.", yieldsDefault: true },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
@@ -117,7 +123,7 @@ function migrateOverrides(raw: Record<string, string>): KeymapOverrides {
 	const out: Record<string, string> = {};
 	for (const [id, binding] of Object.entries(raw)) {
 		const next = RENAMED_ACTIONS[id] ?? id;
-		if (next !== id && next in raw) continue;
+		if (binding === "tab" || binding === "shift+tab" || (next !== id && next in raw)) continue;
 		out[next] = binding;
 	}
 	return out as KeymapOverrides;
@@ -153,13 +159,20 @@ export function saveOverrides(overrides: KeymapOverrides): void {
 	window.dispatchEvent?.(new window.Event(KEYMAP_CHANGED_EVENT));
 }
 
+/** The binding one registry action answers to under these saved overrides. */
+export function coreBinding(def: KeyActionDef, overrides: KeymapOverrides = loadOverrides()): string {
+	const saved = overrides[def.id];
+	if (saved !== undefined) return saved;
+	return def.yieldsDefault && Object.values(overrides).includes(def.binding) ? "" : def.binding;
+}
+
 /** The live key map: defaults with user overrides applied. */
 export function effectiveKeymap(): Map<string, KeyAction> {
 	const overrides = loadOverrides();
 	const map = new Map<string, KeyAction>();
 	for (const def of KEYBOARD_ACTIONS) {
 		if (def.displayOnly) continue; // surface-owned, never dispatched
-		const binding = overrides[def.id] ?? def.binding;
+		const binding = coreBinding(def, overrides);
 		if (typeof binding === "string" && binding) map.set(binding, def.id);
 	}
 	return map;
@@ -172,10 +185,8 @@ export function actionForBinding(binding: string): KeyAction | undefined {
 
 /** The effective (override-aware) binding for one action — display use. */
 export function bindingForAction(id: KeyAction): string {
-	const overrides = loadOverrides();
 	const def = KEYBOARD_ACTIONS.find((a) => a.id === id);
-	if (!def) return "";
-	return overrides[id] ?? def.binding;
+	return def ? coreBinding(def) : "";
 }
 
 /**

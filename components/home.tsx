@@ -1,30 +1,33 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import { Clock3Icon, CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { Clock3Icon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup } from "@/components/setup-cta";
+import { useStartGate } from "@/components/use-start-gate";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
-import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { SidebarToggle } from "@/components/sidebar";
+import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { PathInput } from "@/components/path-input";
-import { AttachFilesButton } from "@/components/attach-files-button";
 import { ChosenDocumentsList } from "@/components/session-documents";
 import { cn } from "@/lib/utils";
+import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { TurnUsage } from "@/src/core";
 import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
+
+const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
 /**
  * Home — the knowledge graph is the main view, full-bleed edge to edge
@@ -64,8 +67,10 @@ export function Home({
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
 	// a topic opens the setup dialog WITH THE DRAFT PRESERVED (Save
 	// stores slots only; the learner sends the message themselves).
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const modelSetup = useModelSetup(initialConfigured);
+	const { configured, providerNeeded } = modelSetup;
 	const [setupOpen, setSetupOpen] = useState(false);
+	const openSetup = useCallback(() => setSetupOpen(true), []);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
@@ -79,7 +84,8 @@ export function Home({
 	});
 	const [busy, setBusy] = useState(false);
 	const [studyTimeOpen, setStudyTimeOpen] = useState(false);
-	const startingRef = useRef(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	const [styleGone, setStyleGone] = useState(false);
@@ -87,16 +93,6 @@ export function Home({
 	 * the keyboard from the stop. Falling edge only; this surface's only
 	 * dictation target IS this textarea, so no case-split is needed. */
 	const topicInputRef = useRef<HTMLDivElement>(null);
-	// Tab navigates INTO the topic composer (owner, keyboard round
-	// 2026-10-06): the only text field on this surface — and home's
-	// composer is its OWN textarea, not the shared Composer component,
-	// so the chain is the ref itself (the smoke caught a selector that
-	// matched nothing here).
-	const cycleTopicField = useCallback(
-		(): readonly HTMLElement[] => (topicInputRef.current ? [topicInputRef.current] : []),
-		[],
-	);
-	useFieldCycle(cycleTopicField);
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
 		if (dictation.active) {
@@ -136,6 +132,7 @@ export function Home({
 	}, [mode]);
 	const teachingStyles = useTeachingStyles(mode === "teach");
 	const styleId = teachingStyles.styleId;
+	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
 	const [documents, setDocuments] = useState<File[]>([]);
 	const documentsRef = useRef<File[]>([]);
 	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
@@ -149,43 +146,30 @@ export function Home({
 	 * the run, let the last finals land, THEN read the REF mirror (not the
 	 * state closure) and run. Applies before the setup/key guards too, so
 	 * an intercepted draft is the complete one. */
-	const start = () => {
+	const start = (captureImages?: CaptureClipboardSubmission) => {
 		if (!dictation.active) {
-			void begin();
+			void begin(captureImages);
 			return;
 		}
 		// The recorder displays its error; do not start a session with a partial draft.
-		void dictation.finish().then(() => begin(), () => {});
+		void dictation.finish().then(() => begin(captureImages), () => {});
 	};
-	const begin = async () => {
+	const begin = async (captureImages?: CaptureClipboardSubmission) => {
+		if (startingRef.current) return;
 		const t = topicRef.current.trim();
-		if (!t || startingRef.current) return;
-		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
-		// stays in the textarea; the learner sends it after Save).
-		if (!configured) {
-			setSetupOpen(true);
-			return;
-		}
-		// The pre-send KEY guards (owner interlude, no-orphan-chats): the
-		// models case guards BEFORE creation; the key cases must too — a
-		// refused first send would otherwise leave an orphan error-shell
-		// chat in the sidebar (the 503 lands only after POST /api/chats
-		// already created the record). Zero providers opens connection setup;
-		// an unavailable selection with another provider opens its ordinary
-		// picker. The server's admission gate remains the belt.
-		if (zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // Preserve the draft and never create an orphan session.
-		}
-		startingRef.current = true;
+		const files = captureImages?.().files ?? [];
+		if (!t && !files.length) return;
+		const start = new AbortController();
+		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		setStyleGone(false);
+		const ready = await passStartGate(mode === "teach", start.signal, () => setBusy(false));
+		if (!ready) {
+			startingRef.current = null;
+			setBusy(false);
+			return;
+		}
 		try {
 			// The map context (owner, 2026-10-04): picks in EITHER mode ride
 			// the CREATION as graphContext — the server writes a
@@ -194,14 +178,16 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : styleId ? { styleId } : {}),
+				...(mode === "practice" ? { kind: "practice" } : ready.styleId ? { styleId: ready.styleId } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong), mode === "teach" ? documentsRef.current : []);
+			}, fetch, JSON.stringify(ready.strong), files, start.signal, mode === "teach" ? documentsRef.current : []);
+			start.signal.throwIfAborted();
 			router.push(target);
 		} catch {
-			startingRef.current = false;
+			startingRef.current = null;
 			setBusy(false);
-			if (mode === "teach" && styleId && !(await teachingStyles.reload()).some((style) => style.id === styleId)) {
+			if (start.signal.aborted) return;
+			if (ready.styleId && !(await teachingStyles.reload()).some((style) => style.id === ready.styleId)) {
 				setStyleGone(true);
 				return;
 			}
@@ -250,7 +236,6 @@ export function Home({
 				)}
 			</main>
 
-
 			{/* New session — same floating blob as the chat composer, docked
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
@@ -264,6 +249,12 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
+					{providerNeeded && (
+						<div data-testid="provider-needed-notice" className="lh-surface-subtle mb-2 rounded-lg p-3 text-sm text-foreground">
+							<p>Connect an AI provider to start a session. Some providers require an API key.</p>
+							<button type="button" data-testid="setup-cta" onClick={() => setSetupOpen(true)} className="mt-2 cursor-pointer text-sm font-medium underline underline-offset-2">Set up your models</button>
+						</div>
+					)}
 					<ComposerActions
 						picker={
 							<div className="flex flex-wrap items-center gap-2">
@@ -276,93 +267,55 @@ export function Home({
 								</button>
 							</div>
 						}
-						setup={zeroKeys ? (
-							<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-											<button
-									type="button"
-									data-testid="setup-cta"
-									onClick={() => setSetupOpen(true)}
-									data-glass="control" className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-								>
-									Set up your models
-								</button>
-							)
-						)}
+						setup={!configured && !providerNeeded ? (
+							<button
+								type="button"
+								data-testid="setup-cta"
+								onClick={() => setSetupOpen(true)}
+								data-glass="control" className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+							>
+								Set up your models
+							</button>
+						) : null}
 					/>
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
 					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
-					<form
-						data-attachment-composer=""
-						data-glass="panel"
-						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
-					onSubmit={(e) => {
-						e.preventDefault();
-						void start();
-					}}
-				>
-					<PathInput
-						ref={topicInputRef}
-						value={topic}
-						onValueChange={(value) => {
-							topicRef.current = value;
-							setTopic(value);
-						}}
-						defaultDropTarget
-						onKeyDown={(e) => {
-							if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-							// Esc ends dictation (the dictate decisions: click-again or
-							// Esc) — stopPropagation claims it (keyboard wave A) so
-							// the window chain doesn't also abort a turn.
-							if (e.key === "Escape" && dictation.active) {
-								controller?.claimEscape(e);
-								e.preventDefault();
-								e.stopPropagation();
-								dictation.cancel();
-								return;
-							}
-							if (e.key === "Enter" && !e.shiftKey) {
-								e.preventDefault();
-								void start();
-							}
-						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
-						autoFocus
-						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
-					/>
-					<AttachFilesButton
-						editorRef={topicInputRef}
-						sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
-					/>
-					{/* No tooltip on the start square — the ↵ glyph is the
-					    affordance (owner, subtlety round 2026-09-25). */}
-					<button
-						type="submit"
-						aria-label="Start session"
-						data-glass="primary"
-						disabled={(!topic.trim() && !dictation.active) || busy}
-						className="flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
-					>
-						<CornerDownLeftIcon className="size-5" />
-					</button>
-					</form>
+					<div data-attachment-composer="" data-glass="panel" className="rounded-2xl border bg-card shadow-lg">
+						<Composer
+							inputRef={topicInputRef}
+							value={topic}
+							onChange={(value) => {
+								topicRef.current = value;
+								setTopic(value);
+							}}
+							onSend={start}
+							onStop={() => {}}
+							busy={false}
+							starting={busy}
+							canSend={!!topic.trim() || dictation.active}
+							submitLabel="Start session"
+							sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+							onEscape={dictation.active ? dictation.cancel : undefined}
+							placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+							autoFocus
+						/>
+					</div>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
 					    while the RIGHT keeps the strong-slot control (fix wave: the
 					    pills write /api/settings/models). */}
 					<StatsBar
-						dictationSlot={<DictationBar dictation={dictation} />}
+						dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div ref={modeSwitch} className="relative flex h-7 items-center rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
 								<span ref={modeHighlight} data-home-mode-highlight="" aria-hidden="true" className="pointer-events-none absolute inset-y-0.5 left-0 rounded-(--lh-radius-pill) bg-accent shadow-xs transition-[transform,width] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none" />
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
-									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
+									return <Hint key={m} label={m === "teach" ? "Learn a topic with a teacher." : "Work through practice problems."} side="top"><button type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-home-mode-option={m} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill relative z-10 flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,scale] duration-(--lh-duration) ease-(--lh-ease) active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted/30 hover:text-foreground")}>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
-									</button>;
+									</button></Hint>;
 								})}
 							</div>
 						}
@@ -370,6 +323,13 @@ export function Home({
 				</div>
 			</div>
 
+			{/* Match the header's geometry and paint order over the composer,
+			    without raising the trigger above native graph overlays. */}
+			{rendering && (
+				<div className={TOP_ROW}>
+					<SidebarToggleSpacer />
+				</div>
+			)}
 			</div>
 			<SurfaceRegion target={surfaceTarget} />
 			</div>

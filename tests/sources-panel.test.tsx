@@ -147,6 +147,18 @@ describe("Sources Panel: Interactive DOM & Semantic Structure", () => {
 		assert.equal(error.textContent, BROWSER_NOTICE);
 	});
 
+	it("names a topic slice after its origin documents, and leaves older rows as they were", async () => {
+		const origin = [{ kind: "pages" as const, sourceId: "s", fromPage: 14, toPage: 31 }];
+		const slice = (sourceId: string, originNames?: string[]): SourceDocumentRef => ({ sourceId, name: "Limits", path: "/x.md", origin, ...(originNames ? { originNames } : {}) });
+		await act(async () => {
+			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" sourceDocuments={[slice("one", ["calculus-notes.pdf"]), slice("two", ["calculus-notes.pdf", "b.pdf"]), slice("old")]} /></InteractionLayersProvider>);
+		});
+		await act(async () => (dom.document.querySelector('[data-testid="sources-chip"]') as HTMLElement).click());
+		const row = (id: string) => dom.document.querySelector(`[data-testid="session-doc-${id}"]`)!;
+		assert.deepEqual(["one", "two", "old"].map((id) => row(id).getAttribute("title")), ["calculus-notes.pdf · pp. 14–31", "calculus-notes.pdf + 1 more", "Limits"]);
+		assert.deepEqual(["one", "two", "old"].map((id) => row(id).textContent), ["calculus-notes.pdf· pp. 14–31", "calculus-notes.pdf+ 1 more", "Limits"]);
+	});
+
 	it("closes on Escape key without focusing the trigger button", async () => {
 		await act(async () => {
 			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" sourceDocuments={SAMPLE_DOCS} /></InteractionLayersProvider>);
@@ -190,4 +202,33 @@ describe("Sources Panel: Interactive DOM & Semantic Structure", () => {
 		const empty = dom.document.querySelector('[data-testid="sources-empty-all"]')!;
 		assert.ok(empty.querySelector("svg"));
 	});
+
+	for (const fails of [false, true]) {
+		it(`serializes edits made while a save is in flight${fails ? ", and a failed one touches no other edit" : ""}`, async () => {
+			(dom.window as unknown as Record<string, unknown>).lh = { getPathForFile: (file: File) => `/picked/${file.name}` };
+			const puts: string[][] = [];
+			const replies: Array<(ok: boolean) => void> = [];
+			globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+				const { references } = JSON.parse(String(init!.body)) as { references: SessionReference[] };
+				puts.push(references.map((reference) => reference.value));
+				return new Promise<Response>((resolve) => replies.push((ok) => resolve(ok ? Response.json({ references }) : Response.json({ error: "Disk full" }, { status: 500 }))));
+			}) as typeof fetch;
+			await act(async () => {
+				root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" initialReferences={[SAMPLE_REFS[0]!]} /></InteractionLayersProvider>);
+			});
+			const find = (testId: string) => dom.document.querySelector(`[data-testid="${testId}"]`) as unknown as HTMLElement;
+			await act(async () => { find("sources-chip").click(); });
+			await act(async () => {
+				const input = find("references-file-input");
+				Object.defineProperty(input, "files", { value: [new (dom.window as unknown as { File: typeof File }).File(["x"], "b.txt")], configurable: true });
+				input.dispatchEvent(new dom.window.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await act(async () => { find("references-remove-ref_1").click(); });
+			await act(async () => { replies.shift()!(!fails); await new Promise((resolve) => setTimeout(resolve, 5)); });
+			await act(async () => { replies.shift()!(true); await new Promise((resolve) => setTimeout(resolve, 5)); });
+			assert.deepEqual(puts, [["/home/user/notes.txt", "/picked/b.txt"], fails ? [] : ["/picked/b.txt"]]);
+			assert.equal(dom.document.querySelectorAll('[data-testid^="reference-item-"]').length, fails ? 0 : 1);
+			assert.equal(dom.document.querySelector('[data-testid="references-error"]')?.textContent ?? "", fails ? "Disk full" : "");
+		});
+	}
 });

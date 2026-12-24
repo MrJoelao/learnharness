@@ -102,7 +102,7 @@ function visibleCapture(viewport: HTMLElement): CapturedSelection | null {
 }
 
 /** Only the selected transcript (or neutral document focus) can enter the
- * toolbar. Never intercept the companion's local Tab or another live field. */
+ * toolbar. Never intercept keys from a companion or another live field. */
 function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar: HTMLElement) {
 	const doc = viewport.ownerDocument;
 	const target = event.target;
@@ -179,8 +179,7 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				event.preventDefault(); event.stopPropagation();
 				return;
 			}
-			// Provider capture always prevents native Tab. This is an explicit
-			// local binding, not native tab traversal.
+			// Selection actions have their own entry point from the transcript.
 			if (event.key !== "Tab" || event.shiftKey || event.altKey) return;
 			if (event.ctrlKey || event.metaKey || !toolbar) return;
 			if (!eligible() || toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return;
@@ -218,7 +217,7 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		observerRef.current?.cancel(); replaceState(null);
 	};
 	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label="Selection actions" data-testid="selection-toolbar"
-		className="fixed z-50 flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
+		className="lh-no-drag fixed z-50 flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
 		style={{ left: current.position.x, top: current.position.y }}
 		onKeyDown={event => {
 			if (event.key === "Escape") {

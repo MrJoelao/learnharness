@@ -7,6 +7,7 @@ import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-t
 import { pageSurfaceRank } from "./page-surface-frame";
 import type { PanelViewKey } from "./right-panel-layout";
 import { restoreRegisteredSidePanels } from "./right-panel-restoration";
+import { restoreRegisteredPageWindows } from "./registered-page-windows";
 import { usePlugins } from "./plugins";
 
 /** A re-entered (even hide-retained) view always receives a fresh target. */
@@ -22,7 +23,7 @@ export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, pan
 	readSessionPanel?: () => Extract<PluginPageActionContext, { surface: "session" }> | undefined;
 }): PluginSurfaceTarget | undefined {
 	const controller = useInteractionLayers();
-	const { manager } = usePlugins();
+	const { manager, uiStore } = usePlugins();
 	const latest = useRef({ panelView, panelAvailable, readSessionPanel }); latest.current = { panelView, panelAvailable, readSessionPanel };
 	const layoutKey = panelView && JSON.stringify(panelView);
 	const [current, setCurrent] = useState<{ viewKey: string; target: PluginSurfaceTarget }>();
@@ -46,21 +47,25 @@ export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, pan
 	const target = active && current?.viewKey === viewKey && findSurfaceBoundary(current.target) ? current.target : undefined;
 	useLayoutEffect(() => {
 		const boundary = findSurfaceBoundary(target);
-		if (boundary && manager && panelAvailable) return restoreRegisteredSidePanels(boundary, manager);
-	}, [target, manager, panelAvailable]);
+		if (!boundary || !manager || !panelAvailable) return;
+		const stopPanels = restoreRegisteredSidePanels(boundary, manager);
+		const stopWindows = uiStore && restoreRegisteredPageWindows(boundary, manager, uiStore);
+		return () => { stopPanels(); stopWindows?.(); };
+	}, [target, manager, uiStore, panelAvailable]);
 	return target;
 }
 
-/** Floating page chrome shares only its own plugin surfaces' integer rank.
+/** Floating page chrome shares only its own plugin surfaces' integer rank;
+ * `allCovers` also counts native covers (Plan, diagrams), which Home never mounts.
  * Callers render it after the body; newer pane pickers keep their higher rank. */
-export function useSurfaceChromeStyle(target: PluginSurfaceTarget | undefined): CSSProperties | undefined {
+export function useSurfaceChromeStyle(target: PluginSurfaceTarget | undefined, { allCovers = false } = {}): CSSProperties | undefined {
 	const controller = useInteractionLayers();
 	const layers = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
 	const boundary = findSurfaceBoundary(target);
 	let order = 0;
 	for (const layer of layers) {
 		const root = layer.rootRef.current;
-		if (root?.hasAttribute("data-plugin-session-surface") && boundary?.stack?.contains(root)) order = Math.max(order, layer.order);
+		if (root && (allCovers ? layer.kind === "view" : root.hasAttribute("data-plugin-session-surface")) && boundary?.stack?.contains(root)) order = Math.max(order, layer.order);
 	}
 	return order ? { zIndex: pageSurfaceRank(order) } : undefined;
 }

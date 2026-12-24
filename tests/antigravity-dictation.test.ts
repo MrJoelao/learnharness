@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, beforeEach, describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import {
 	pcmToWav,
 	checkAntigravityAvailable,
@@ -99,4 +99,52 @@ describe("Antigravity credentials and status check", () => {
 		);
 		assert.equal(await checkAntigravityAvailable(), true);
 	});
+});
+
+const modelFailures = [
+	{ name: "retries after a model disappears", response: () => new Response(null, { status: 404 }) },
+	{ name: "retries after an HTTP audio rejection", twoOffers: true, response: () => Response.json({ error: { message: "This model does not support audio input." } }, { status: 400 }) },
+	{ name: "retries after a streaming audio rejection", twoOffers: true, response: () => new Response('data: {"error":{"status":"INVALID_ARGUMENT","message":"Audio input is not supported by this model."}}\n\n') },
+	{ name: "does not retry unrelated invalid arguments", error: /HTTP 400/, response: () => Response.json({ error: { message: "Invalid project." } }, { status: 400 }) },
+	{ name: "preserves the error if discovery finds no replacement", error: /no longer offers/, sameCatalog: true, response: () => new Response(null, { status: 404 }) },
+];
+
+for (const scenario of modelFailures) it(`dictation ${scenario.name}`, async (t) => {
+	writeFileSync(path.join(testDir, "google-antigravity-credentials.json"), JSON.stringify({
+		accounts: [{ id: "account", access: "access-fixture", refresh: "refresh-fixture||project-fixture", expires: Date.now() + 3600_000 }],
+	}));
+	const pcm = Buffer.alloc(4800);
+	for (let offset = 0; offset < pcm.length; offset += 2) pcm.writeInt16LE(1000, offset);
+	const oldModel = "gemini-4-hydrogen-low";
+	const newModel = "gemini-next-hydrogen";
+	const requestedModels: string[] = [];
+	let catalogReads = 0;
+	t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+		const payload = JSON.parse(String(init.body));
+		assert.equal(payload.project, "project-fixture");
+		if (url.endsWith(":fetchAvailableModels")) {
+			const model = ++catalogReads === 1 || scenario.sameCatalog || scenario.twoOffers ? oldModel : newModel;
+			const otherOffers = scenario.twoOffers ? [newModel] : [];
+			return Response.json({
+				models: {
+					"gemini-unlisted-flash": { supportsAudio: true },
+					"gemini-disabled-flash": { supportsAudio: true, disabled: true },
+					"gemini-non-audio-flash": { supportsAudio: false },
+					[newModel]: { supportsImages: true },
+					[model]: { supportsImages: true },
+				},
+				agentModelSorts: [{ groups: [{ modelIds: ["gemini-disabled-flash", "gemini-non-audio-flash", model, ...otherOffers] }] }],
+			});
+		}
+		assert.ok(url.includes(":streamGenerateContent"));
+		requestedModels.push(payload.model);
+		assert.equal(payload.request.contents[0].parts[0].inlineData.mimeType, "audio/wav");
+		if (payload.model === oldModel) return scenario.response();
+		return new Response('data: {"response":{"candidates":[{"content":{"parts":[{"text":"Ciao."}]}}]}}\n\n');
+	});
+	const result = transcribeAntigravityDictation(pcm, new AbortController().signal);
+	if (scenario.error) await assert.rejects(result, scenario.error);
+	else assert.equal(await result, "Ciao.");
+	assert.deepEqual(requestedModels, scenario.error ? [oldModel] : [oldModel, newModel]);
+	assert.equal(catalogReads, !scenario.error || scenario.sameCatalog ? 2 : 1);
 });

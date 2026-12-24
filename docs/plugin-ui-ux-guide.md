@@ -98,6 +98,7 @@ LearnHarness uses CSS variables that dynamically adapt to the active theme (Dark
    - Use fixed icon containers (e.g. `size-4` or `size-5`) so adjacent text lines up squarely.
 3. **Responsive Density**:
    - Toolbars and control strips: dense (`h-9` or `h-10`, `gap-2`).
+   - A `registerTopBarItem` control gets a 36px-high slot: in a plugin view's top bar, or on its own tile in the **Session tools** panel of a session. The host shows its label, so do not repeat it inside. In a session it is mounted only while the panel is open: show nothing there that the learner must see all the time.
    - Main workspace canvas: spacious (`p-6` or `p-8`).
 
 ---

@@ -7,6 +7,7 @@ import type { AcpFrontendOptions } from "./acp-agent.ts";
 import type { AcpContentBlock } from "./acp-client.ts";
 import { buildAcpPromptBlocks, finalExternalCall, fingerprintMatches, sameExternalInput, synchronizedDelta, withoutFailedAssistants, type ResumeConfig } from "./acp-resume.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "./prompt-budget.ts";
 import { hasAcpPromptContent } from "./transcript.ts";
 
 type HistoryHandoff = AcpFrontendOptions["historyHandoff"];
@@ -21,6 +22,15 @@ interface PromptContext {
 }
 
 const isCompaction = (message: AgentMessage) => message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction";
+
+// Budget the text projection, not the RPC JSON or separate image payloads.
+// Conservatively allow two separator bytes at every block boundary.
+function promptTextBytes(blocks: readonly AcpContentBlock[]): number {
+	return blocks.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 2 * Math.max(0, blocks.length - 1));
+}
+
+const REPLAY_TOO_LARGE = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+export class LessonReplayRefusal extends Error {}
 
 function prompt(input: readonly AgentMessage[], history: AcpContentBlock[], { opts, tools, chatId }: PromptContext, legacySideBefore?: string): AcpContentBlock[] {
 	const cargo = buildAcpPromptBlocks(input);
@@ -37,7 +47,8 @@ function archive(canonical: readonly AgentMessage[], handoff: HistoryHandoff, st
 	return canonical.slice(start, handoff?.inputStart).filter((_message, index) => !handoff?.omitHistoryIndices?.has(start + index));
 }
 
-function handoffBlocks(handoff: HistoryHandoff, history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions): AcpContentBlock[] | undefined {
+function replayPrompt(context: PromptContext, history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions): AcpContentBlock[] | undefined {
+	const { handoff } = context;
 	const results = input.filter(message => message.role === "toolResult");
 	const pastCalls = new Set(history.flatMap(message => message.role === "assistant" ? message.content.flatMap(block => block.type === "toolCall" ? [block.id] : []) : []));
 	const batch = handoff?.requiredBatch;
@@ -52,8 +63,17 @@ function handoffBlocks(handoff: HistoryHandoff, history: readonly AgentMessage[]
 		requiredResults.add(message);
 	}
 	if (foundResults.size !== resultIds.size) return;
-	return selectAcpHistoryHandoff(history, {
+	// A graph seed is part of the opening prompt, not a prior turn.
+	const bounded = handoff?.tutoringReplay && history.some(message => message.role !== "custom" || message.customType !== "graph-context");
+	// Reserve all current input (including previously accepted parked
+	// steers), then budget the historical block in the same rendered
+	// text units, allowing a separator between history and current input.
+	const currentBlocks = bounded ? prompt(input, [], context) : undefined;
+	const available = currentBlocks ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(currentBlocks) : undefined;
+	if (available !== undefined && available < 0) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
+	const cargo = selectAcpHistoryHandoff(history, {
 		...options,
+		...(available !== undefined ? { maxBytes: Math.max(0, available - (currentBlocks?.length ? 2 : 0)), byteMeasure: "rendered-text" } : {}),
 		requiredResults,
 		requiredToolCallIds: new Set(results.filter(message => pastCalls.has(message.toolCallId)).map(message => message.toolCallId)),
 		requiredToolCallOccurrences: [...(batch?.calls ?? []), ...results.flatMap(message => {
@@ -61,6 +81,15 @@ function handoffBlocks(handoff: HistoryHandoff, history: readonly AgentMessage[]
 			return occurrence && pastCalls.has(occurrence.toolCallId) ? [occurrence] : [];
 		})],
 	});
+	if (!cargo) {
+		// A bounded switch-back must not fall through to a fresh prompt
+		// that could omit a result required by the verified native prefix.
+		if (bounded) throw new LessonReplayRefusal("The required Antigravity handoff context does not fit or its pending input is no longer available. Switch this lesson to another provider to continue.");
+		return;
+	}
+	const blocks = prompt(input, cargo, context);
+	if (bounded && promptTextBytes(blocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
+	return blocks;
 }
 
 export function buildResumePrompt(
@@ -99,8 +128,7 @@ export function buildResumePrompt(
 					&& !currentInput.some(message => message.role === "assistant")
 					&& synchronizedDelta(prefix, boundary, pending, externalNames)) {
 					const requiredResults = new Set(boundary.filter(message => message.role === "toolResult"));
-					const history = handoffBlocks(handoff, archive(canonical, handoff, prefix.length), currentInput, { applyCompaction: false, requiredResults });
-					if (history) resumeBlocks = prompt(currentInput, history, context);
+					resumeBlocks = replayPrompt(context, archive(canonical, handoff, prefix.length), currentInput, { applyCompaction: false, requiredResults });
 				}
 			}
 		}
@@ -129,7 +157,7 @@ export function buildFreshPrompt(context: PromptContext): AcpContentBlock[] {
 		const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
 		preparedInput = { message: owner, contentIndex, arguments: preparedExternalInput };
 	}
-	const cargo = handoffBlocks(handoff, history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
-	if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
-	return prompt(currentInput, cargo, context);
+	const blocks = replayPrompt(context, history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
+	if (!blocks) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
+	return blocks;
 }

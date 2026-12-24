@@ -35,7 +35,6 @@ import {
 } from "react";
 import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
-import { PluginIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import { useOptionalServerEvent } from "@/components/server-events";
 import {
@@ -43,6 +42,7 @@ import {
 	resolveExpandByDefault,
 	resolveSettings,
 	type AgentSettings,
+	type TeachingSettings,
 	type AppearanceSettings,
 	type CompactionSettings,
 	type DisclosureKind,
@@ -311,7 +311,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const send = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime" | "sync",
+			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime" | "sync" | "teaching",
 			body: object,
 		): Promise<boolean> => {
 			const ticket = ++writeOrder.current.issued;
@@ -529,19 +529,6 @@ export function SettingsDialogBody({
 											}
 										/>
 									</SettingsRow>
-									<SettingsRow
-										label="Notes"
-										hint="Show the session notes panel in chat"
-										testid="row-notes"
-									>
-										<Toggle
-											checked={record.general?.notes ?? true}
-											label="Notes"
-											onChange={(on) =>
-												updateGeneral(general => ({ ...general, notes: on }))
-											}
-										/>
-									</SettingsRow>
 								</SettingsSection>
 							)}
 							{active === "keys" && (
@@ -560,6 +547,8 @@ export function SettingsDialogBody({
 										models={record.models}
 										graph={record.graph}
 										compaction={record.compaction}
+										teaching={record.teaching}
+										onTeachingChange={(next: TeachingSettings) => write("teaching", next)}
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)
 										}

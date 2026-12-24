@@ -27,6 +27,7 @@ export interface StagedNativeAnswer {
 }
 export interface Run {
 	controller: AbortController;
+	native: boolean;
 	agent?: Agent;
 	cancelled: boolean;
 	staged?: StagedNativeAnswer;

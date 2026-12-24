@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -15,6 +15,30 @@ import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { cn } from "@/lib/utils";
+
+/** A server-read display seed, not the record which authorizes sends/picks. */
+type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[] };
+export const ComposerModelSeed = createContext<ModelDisplaySeed | undefined>(undefined);
+
+export function ComposerModelDisplay({ seed, children }: { seed: ModelDisplaySeed; children: ReactNode }) {
+	return <ComposerModelSeed.Provider value={seed}>{children}</ComposerModelSeed.Provider>;
+}
+
+export function composerModelLabel(id?: string) {
+	return id ? prettyModel(id) : "Select model";
+}
+
+/** The UI uses a monospace font. For an id that needs font fallback, budget
+ * two cells per non-ASCII code point; the stacked pill still fits the real
+ * painted name and applies ellipsis only when that space actually runs out. */
+export function modelLabelCells(label: string) {
+	return [...label].reduce((cells, char) => cells + (/^[\x20-\x7e—]$/.test(char) ? 1 : 2), 0);
+}
+
+export function longestThinkingLabel(levels?: readonly ThinkingLevel[], level?: ThinkingLevel) {
+	return Math.max(1, level ? (THINKING_LABEL[level] ?? level).length : 0,
+		...(levels ?? Object.keys(THINKING_LABEL)).map(item => (THINKING_LABEL[item] ?? item).length));
+}
 
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
@@ -37,14 +61,19 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
  * writes PUT /api/settings/models via composeSlotModel — the same seam
  * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
+ * changing the new-session default. Unpicked reads "Select model" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
 const NO_LEVELS: never[] = [];
 
-export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
+export function ModelControl({ chatId, onModelChange, seed, onFit }: {
+	chatId?: string;
+	onModelChange?: (model: string | undefined) => void;
+	seed?: ModelDisplaySeed;
+	onFit?: (modelCells: number, thinkingCells: number) => void;
+}) {
 	const { catalog, refresh } = useModelCatalog();
-	const [models, setModels] = useState<ModelsSettings | undefined>();
+	const [models, setModels] = useState<ModelsSettings | null>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
@@ -52,6 +81,12 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
+	/** Where Escape returns the focus from the model menu. */
+	const openerRef = useRef<HTMLElement | null>(null);
+	const rememberOpener = useCallback(() => {
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && !active.closest("[data-lh-menu]")) openerRef.current = active;
+	}, []);
 
 	// The record read — BOTH mount and the cross-surface signal land
 	// here (fix wave: another surface's models write re-reads into the
@@ -71,12 +106,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		}
 		fetch("/api/settings")
 			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
-			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
-			});
+			.then((body) => setModels(body.settings?.models ?? null))
+			.catch(() => { /* Keep the last confirmed settings, if any. */ });
 	}, [chatId]);
 
 	useEffect(() => {
@@ -115,6 +146,29 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// — because that is exactly what the engine build would run. Display-
 	// only: the record stays unset until a fresh pick populates it.
 	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+
+	// Catalog validation and shortcuts still use the live record above. Seed
+	// the paint and row budget together so even the pre-hydration toolbar has
+	// the right height. Learning a ladder from GET /api/models must not restack
+	// it; a different model is the only thing that starts a different budget.
+	const recordReady = chatId
+		? !!(session && (models !== undefined || (session.settings?.model && session.settings.thinkingLevel !== undefined)))
+		: models !== undefined;
+	const displayModel = recordReady ? override?.model : seed?.model;
+	const displayId = displayModel?.id;
+	const displayProvider = displayModel?.provider;
+	const seededLevel = seed?.levels && displayId === seed.model?.id && displayProvider === seed.model?.provider
+		? defaultOrderLevel(seed.levels) : undefined;
+	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
+	const displayLabel = composerModelLabel(displayId);
+	const thinkingLabel = displayLevel === undefined ? "Thinking" : (THINKING_LABEL[displayLevel] ?? displayLevel);
+	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
+	useLayoutEffect(() => {
+		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}` : undefined;
+		if (fitIdentity.current === identity) return;
+		fitIdentity.current = identity;
+		onFit?.(modelLabelCells(displayLabel), longestThinkingLabel(entry?.supportedLevels, displayLevel));
+	}, [displayProvider, displayId, displayLabel, entry, displayLevel, onFit]);
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -213,26 +267,24 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				void saveChat({ model: { provider, id }, thinkingLevel: level });
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				void save(composeSlotModel(models ?? undefined, "strong", provider, id, level ?? ""));
 			}
 		},
 		[chatId, models, save, saveChat],
 	);
 
-	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
-	// universal command convention); Shift+Tab cycles the thinking level
-	// up the ladder (wrapping) — the owner's replacement for browser
-	// tab-focus. Both work from any focus, including mid-typing.
+	// Model picker and thinking commands use the configured shortcuts.
 	useEffect(() => {
 		const onOpenPicker = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
+			rememberOpener();
 			setOpen("model");
 			setError(null);
 			refresh(); // mid-session key changes widen the menu (cache fix)
 		};
 		window.addEventListener("lh:kbd-open-model-picker", onOpenPicker);
 		return () => window.removeEventListener("lh:kbd-open-model-picker", onOpenPicker);
-	}, [refresh, interactions]);
+	}, [refresh, interactions, rememberOpener]);
 
 	useEffect(() => {
 		const onCycleThinking = () => {
@@ -267,35 +319,34 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
 	const openMenu = (kind: "model" | "thinking") => {
+		if (kind === "model") rememberOpener();
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
 	};
 
 	return (
-		<div ref={containerRef} className="relative flex h-7 items-center rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" data-testid="model-control">
+		<div ref={containerRef} className="lh-composer-model relative flex h-7 items-center rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" data-testid="model-control"
+			style={{ "--lh-thinking-label-width": `${modelLabelCells(thinkingLabel)}ch` } as CSSProperties}>
 			<Hint
-				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
+				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : "Model selector"}
 				action="open-model-picker"
 				side="top"
 			>
-				<button type="button" data-testid="stats-model" data-glass="segment" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
-					<span className="truncate max-w-[140px]">{effectiveId ? prettyModel(effectiveId) : "—"}</span>
+				<button type="button" data-testid="stats-model" aria-label={displayId ? `Model: ${displayLabel}` : displayLabel} data-glass="segment" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+					<span className="truncate max-w-[140px]">{displayLabel}</span>
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>
 			</Hint>
-			<span className="h-3 w-px bg-border mx-0.5" aria-hidden="true" />
+			<span className="lh-composer-model-divider h-3 w-px bg-border mx-0.5" aria-hidden="true" />
 			<Hint
-				// "Thinking" + its real shortcut via the registry (owner interlude
-				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
-				// rebind-live like every Hint suffix.
 				label="Thinking"
 				action="cycle-thinking"
 				side="top"
 			>
-				<button type="button" data-testid="stats-thinking" data-glass="segment" onClick={() => { if (entry === undefined) return; openMenu("thinking"); }} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
-					<span>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</span>
-					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
+				<button type="button" data-testid="stats-thinking" aria-label={displayLevel === undefined ? "Thinking level" : `Thinking level: ${thinkingLabel}`} data-glass="segment" disabled={!entry} onClick={() => openMenu("thinking")} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer disabled:cursor-default disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+					<span>{thinkingLabel}</span>
+					{entry && <span aria-hidden className="text-xs text-muted-foreground/80">▾</span>}
 				</button>
 			</Hint>
 
@@ -305,9 +356,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			{open === "model" && (
 				<MenuShell
 					anchorRef={containerRef}
-					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
+					testid="model-menu" onClose={(reason) => { setOpen(null); if (reason === "escape") openerRef.current?.focus(); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-xl border lh-surface-raised p-2 text-xs"
+					fitViewport
+					menuClass="flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
@@ -329,7 +381,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
+					fitViewport
+					menuClass="flex w-44 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<ThinkingMenuList
 						levels={catalog ? levels : []}

@@ -47,7 +47,7 @@ describe("PluginSidebarActions entry point filtering", () => {
 	} };
 	const buttons = (f: Awaited<ReturnType<typeof mountPluginChrome>>) => [...f.document.querySelectorAll<HTMLButtonElement>("[data-plugin-action]")].map(b => b.dataset.pluginAction);
 	async function visible(general: { activities: boolean; sidebarPlugins: string[] }) {
-		_setGeneralSettingsForTest({ autoUpdate: true, notes: true, ...general });
+		_setGeneralSettingsForTest({ autoUpdate: true, ...general });
 		const f = await mountPluginChrome(frontend as never, <PluginSidebarActions><button>Core</button></PluginSidebarActions>);
 		try { return buttons(f); } finally { await f.close(); }
 	}

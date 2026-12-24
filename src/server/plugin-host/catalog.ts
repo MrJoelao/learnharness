@@ -39,7 +39,7 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 		const replaced = previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true;
 		if (replaced || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
 		try { pluginRoot(root); } catch { return null; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree ? "Update" : null;
 	}
 	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
 		if (!ctx.communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || hasRecordedFailure(id)) return false;
@@ -48,7 +48,7 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 		const root = path.join(directory, id);
 		try { pluginRoot(directory); pluginRoot(root); }
 		catch { return false; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree;
 	}
 
 	/** Repository installs record no attested tree, only their source marker. */
@@ -59,7 +59,7 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 		const root = path.join(directory, id);
 		try { pluginRoot(directory); pluginRoot(root); }
 		catch { return false; }
-		return catalogTreeDigest(path.join(root, "dist")) !== undefined;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) !== undefined;
 	}
 
 	function removable(pkg: Package, state: State): boolean {
@@ -96,7 +96,7 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 				// Capture the retained directory itself, not just its pathname, at
 				// queued admission. No-live publication rechecks it after attesting.
 				const retained = update ? undefined : fs.lstatSync(root, { bigint: true, throwIfNoEntry: false });
-				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(root, "dist")))) throw new PluginHostError(409, "Plugin availability changed. Refresh the plugin list.");
+				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(/* turbopackIgnore: true */ root, "dist")))) throw new PluginHostError(409, "Plugin availability changed. Refresh the plugin list.");
 				if (update && state.enabled[id] !== false) { state.enabled[id] = false; writeState(stateFile, state); }
 				let candidate: Package | undefined;
 				const attest = (stagedRoot: string, tree: string) => {
@@ -116,7 +116,7 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 						// Revision and contents are path-independent; only retarget the
 						// in-memory package after the staged bytes become live.
 						candidate!.rootDirectory = root;
-						candidate!.directory = path.join(root, "dist");
+						candidate!.directory = path.join(/* turbopackIgnore: true */ root, "dist");
 					}
 				} catch (error) {
 					const pkg = packages.get(listing.id);
@@ -170,7 +170,7 @@ export function createCatalogOps(ctx: PluginHostContext, host: {
 				const root = path.join(directory, id);
 				try {
 					safePluginDataDirectory(directory, id, coreData, true); // Move any legacy in-package data out first.
-					removeCatalogFiles(directory, id, catalogTreeDigest(path.join(root, "dist"))!);
+					removeCatalogFiles(directory, id, catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist"))!);
 					fs.rmSync(path.join(root, STORE_SOURCE_FILE), { force: true });
 					if (!fs.readdirSync(root).length) fs.rmdirSync(root);
 				} catch (error) { throw new PluginHostError(500, `Could not uninstall the plugin build: ${errorText(error)}`); }

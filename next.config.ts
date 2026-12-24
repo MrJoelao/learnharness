@@ -101,6 +101,8 @@ const nextConfig: NextConfig = {
 			// must remain a real sibling directory of sherpa-onnx-node.
 			"src/server/local-stt/*.cjs",
 			"node_modules/sherpa-onnx-*/**/*",
+			// Disposable built-in SQLite child, outside the server module graph.
+			"src/server/session-query/*.cjs",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",
 			// Public native OAuth factories load these flows through variable imports.
 			// Electron main uses the same standalone SDK; the offline runtime gate
@@ -136,6 +138,11 @@ const nextConfig: NextConfig = {
 		"p-queue",
 		"p-retry",
 	],
+	// Isolated UI instances (scripts/ui) set LH_INSTANCE_ID so the launcher can tell its own server from another one on the same port.
+	async headers() {
+		const id = process.env.NODE_ENV === "production" ? undefined : process.env.LH_INSTANCE_ID;
+		return id ? [{ source: "/:path*", headers: [{ key: "x-lh-instance", value: id }] }] : [];
+	},
 	// The Study Hub route is now Activities. Old bookmarks and links land on /activities.
 	async redirects() {
 		return [{ source: "/study-hub", destination: "/activities", permanent: true }];

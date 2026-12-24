@@ -64,7 +64,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon. CI is also callable, so Prepare release can run it on the release commit before main moves. The ratchet in CI runs on main pushes and on the release commit compares with dev (the release run, with the merged ref's SHA), because each change was already ratcheted on dev.
+[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon. CI runs in tiers (see [CI tiers](ci.md)): pull requests get the fast or standard tier, pushes to `dev` and `main` and the release get the deep tier. CI is also callable, so Prepare release runs it (tier `deep`) on the release commit before main moves, and an `attest` job then records the result so the push CI runs for that same commit reuse it instead of repeating it (see [Release dedup](ci.md#release-dedup); force a full run with `workflow_dispatch` and `tier=deep`). The ratchet in CI runs on main pushes and on the release commit compares with dev (the release run, with the merged ref's SHA), because each change was already ratcheted on dev.
 
 A release starts from one of three entry points:
 
@@ -115,7 +115,7 @@ Before you start, agree the scope and version and finish the human functional ac
    - merges the ref into main in the runner's working tree. It stops if the ref is not a valid branch name, has nothing main lacks, or conflicts with main. On a conflict, merge main into the ref, resolve it there, and run again.
    - computes the version from origin only: the highest stable `vX.Y.Z` tag from `git ls-remote --tags origin`, plus the bump. Releases with that tag, draft or published, count as taken.
    - commits the merge, then a `release: vX.Y.Z` commit that sets the version in package.json and package-lock.json. No install and no lifecycle scripts run. The commit is force-pushed to `release/vX.Y.Z` with `RELEASE_TOKEN`. Main is not touched yet.
-   - runs CI on the release commit.
+   - runs CI (tier `deep`) on the release commit, then `attest` posts the `learnharness/ci-attested/deep/<blob>` commit status that lets the later push CI runs on `main` and `dev` reuse that result.
    - fast-forwards main to the release commit with `RELEASE_TOKEN`, then pushes the annotated tag `vX.Y.Z` with `GITHUB_TOKEN`. The main push is never forced. It fails if main moved during the run.
    - syncs main into dev with `RELEASE_TOKEN`: a fast-forward when possible, otherwise a merge commit. If the merge conflicts, it pushes the branch `sync/vX.Y.Z-main-into-dev` at the release commit with `RELEASE_TOKEN` and opens a pull request from that branch into dev with `GITHUB_TOKEN`, or warns and links the one already open. The head is never main itself: resolving conflicts on the web would then write dev into main. Resolve the conflicts on the sync branch, merge, and delete the branch afterwards. Opening the pull request with `GITHUB_TOKEN` starts no CI; CI runs on the pull request once the conflict resolution is pushed to the sync branch.
    - packages on macOS, Windows, and Linux, creates one draft with generated release notes, and verifies the draft.

@@ -1,0 +1,6 @@
+{
+  "steps": [
+    { "kind": "error", "code": "rate_limit", "message": "Too many requests (scripted)" },
+    { "kind": "text", "content": "Recovered after the scripted error." }
+  ]
+}

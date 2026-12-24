@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Home } from "../components/home.tsx";
+import { GraphCanvasRenderer } from "../components/graph-canvas.ts";
 import { DraftShell, NewSession } from "../components/new-session.tsx";
 import { PluginViewScreen } from "../components/plugin-view.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
@@ -12,6 +13,7 @@ import { SettingsDialogProvider } from "../components/settings/settings-dialog.t
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import type { PluginUi, PluginWidgetHandle, PluginSurfaceProps } from "../src/core/plugin-ui.ts";
+import type { GraphSnapshot } from "../src/core/contracts.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 const draft = <DraftShell busy={false} text="Preserved draft" onChange={() => {}} onSend={() => {}} />;
@@ -36,7 +38,7 @@ async function withPage(page: Page, run: (f: {
 	unregisterView(): Promise<void>;
 	render(path?: string, hidden?: boolean): Promise<void>;
 	open(): Promise<PluginWidgetHandle<PluginSurfaceProps>>;
-}) => Promise<void>) {
+}) => Promise<void>, options?: Parameters<typeof mountPluginChrome>[2]) {
 	let ui!: PluginUi;
 	let controller!: InteractionLayersController;
 	let activationSignal!: AbortSignal;
@@ -65,7 +67,7 @@ async function withPage(page: Page, run: (f: {
 			} });
 		};
 		registerView();
-	} }, wrap());
+	} }, wrap(), options);
 	try {
 		await run({ document: f.document as unknown as Document, get controller() { return controller; }, get ui() { return ui; },
 			get activationSignal() { return activationSignal; }, get viewCleanups() { return viewCleanups; },

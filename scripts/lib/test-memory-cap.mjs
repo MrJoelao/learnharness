@@ -60,7 +60,7 @@ export function normalizeConcurrency(args, envValue) {
 
 export function scopeArgs(cap, unit) {
 	return [
-		"--user", "--scope", "--quiet",
+		"--user", "--scope", "--quiet", "--slice=lh-tests.slice",
 		...(unit ? [`--unit=${unit}`] : ["--collect"]),
 		"-p", `MemoryMax=${cap}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=kill", "-p", "TimeoutStopSec=5",
 		"--",
@@ -75,6 +75,8 @@ export function wrapCommand(cap, command, args, unit) {
 /** Actually tries to start a scope; robust against missing user manager or nested sandboxes. */
 export function probeScope(cap, platform = process.platform) {
 	if (platform !== "linux") return false;
+	const slice = systemctl(["set-property", "--runtime", "lh-tests.slice", "MemoryMax=8G", "MemorySwapMax=0"]);
+	if (slice.status !== 0) return false;
 	const r = spawnSync("systemd-run", [...scopeArgs(cap), "true"], { stdio: "ignore", timeout: 5000 });
 	return r.status === 0;
 }
@@ -103,5 +105,5 @@ export function stopScope(unit) {
 }
 
 export function oomMessage(cap, concurrency = DEFAULT_CONCURRENCY) {
-	return `run-tests: killed by the ${cap} memory cap (TEST_MEMORY_MAX) with ${concurrency} test worker(s). A test exceeded it; a failing assert on a huge object or an unbounded loop is the usual cause. Lower --test-concurrency / TEST_CONCURRENCY, raise it with TEST_MEMORY_MAX=12G, or disable with TEST_MEMORY_MAX=off.`;
+	return `run-tests: killed by a memory cap with ${concurrency} test worker(s). This suite's scope limit is ${cap} (TEST_MEMORY_MAX); guarded suites also share an 8 GiB limit with no swap. Memory pressure may come from this suite or other guarded suites. Lower --test-concurrency / TEST_CONCURRENCY or reduce concurrent guarded runs; raising TEST_MEMORY_MAX cannot raise the shared limit. TEST_MEMORY_MAX=off disables the guard for this suite.`;
 }

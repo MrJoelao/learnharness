@@ -20,20 +20,19 @@ import {
 } from "../src/server/settings-body.ts";
 
 describe("parseGeneralSettingsBody", () => {
-	it("parses {}, {autoUpdate}, {activities}, and {notes} replace-whole", () => {
+	it("parses {}, {autoUpdate} and {activities} replace-whole, ignoring the removed notes key", () => {
 		const empty = parseGeneralSettingsBody({});
 		assert.ok(empty.ok);
 		assert.deepEqual(empty.settings, {});
 		const on = parseGeneralSettingsBody({ autoUpdate: true, activities: false, notes: false });
 		assert.ok(on.ok);
-		assert.deepEqual(on.settings, { autoUpdate: true, activities: false, notes: false });
+		assert.deepEqual(on.settings, { autoUpdate: true, activities: false });
 	});
 
 	it("rejects non-objects and non-boolean fields", () => {
 		assert.equal(parseGeneralSettingsBody("x").ok, false);
 		assert.equal(parseGeneralSettingsBody({ autoUpdate: "yes" }).ok, false);
 		assert.equal(parseGeneralSettingsBody({ activities: "no" }).ok, false);
-		assert.equal(parseGeneralSettingsBody({ notes: 123 }).ok, false);
 	});
 });
 
@@ -95,6 +94,9 @@ describe("parseAgentSettingsBody", () => {
 		const ollama = parseAgentSettingsBody({ search: { engine: "ollama" } });
 		assert.ok(ollama.ok);
 		assert.deepEqual(ollama.settings.search, { engine: "ollama" });
+		const deepseek = parseAgentSettingsBody({ search: { engine: "deepseek-search" } });
+		assert.ok(deepseek.ok);
+		assert.deepEqual(deepseek.settings.search, { engine: "deepseek-search" });
 		assert.equal(parseAgentSettingsBody({ search: { engine: "deepseek" } }).ok, false);
 		assert.equal(parseAgentSettingsBody({ search: { engine: "chatgpt" } }).ok, false);
 		const clear = parseAgentSettingsBody({ search: {} });

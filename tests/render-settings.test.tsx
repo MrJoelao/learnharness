@@ -11,12 +11,13 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { parseHTML } from "linkedom";
 import { renderToStaticMarkup as renderStatic } from "react-dom/server";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { TOGGLE_TOOLS, AgentSection } from "../components/settings/agent-section.tsx";
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
+import { BUILTIN_THEMES, parseHex, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 
@@ -39,7 +40,7 @@ describe("AgentSection (thin SSR)", () => {
 			const html = renderToStaticMarkup(<AgentSection
 				agent={undefined} models={undefined} graph={undefined}
 				compaction={includeReasoning === undefined ? undefined : { thresholdTokens: 120_000, includeReasoning }}
-				onSectionChange={() => {}} onModelsChange={() => {}} onCompactionChange={() => {}}
+				onSectionChange={() => true} onModelsChange={() => {}} onCompactionChange={() => true}
 			/>);
 			const context = html.split('data-testid="group-context"')[1]?.split('data-testid="group-prompts"')[0] ?? "";
 			const toggle = tagOf(context, "toggle-include-reasoning-in-token-estimates-openai-responses-only-");
@@ -52,11 +53,18 @@ describe("AgentSection (thin SSR)", () => {
 				"the opt-in sits below the threshold within Context");
 		}
 	});
+	it("a DeepSeek Search pin reads by its label", () => {
+		const html = renderToStaticMarkup(
+			<AgentSection agent={{ search: { engine: "deepseek-search" } }} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} compaction={undefined} onCompactionChange={() => true} />,
+		);
+		assert.ok(html.includes("DeepSeek Search"), "a DeepSeek Search pin reads by its label");
+	});
+
 	it("graph disabled dims the graph-tools row with the honest hint (the predicate composes)", () => {
 		const html = renderToStaticMarkup(
-			<AgentSection agent={undefined} models={undefined} graph={{ enabled: false }} onSectionChange={() => true} onModelsChange={() => {}} />,
+			<AgentSection agent={undefined} models={undefined} graph={{ enabled: false }} onSectionChange={() => true} onModelsChange={() => {}} compaction={undefined} onCompactionChange={() => true} />,
 		);
-		const row = html.split('data-testid="graph-tools-row"')[1]?.split('data-testid="tool-row-')[0] ?? "";
+		const row = html.split('data-testid="graph-tools-row"')[1]?.split('data-testid="session-tools-row"')[0] ?? "";
 		assert.ok(row.includes("opacity-40"), "row dims when the graph is off");
 		assert.ok(row.includes("Graph is disabled"), "the reason hint replaces the description");
 		assert.ok(row.includes("disabled"), "toggle untouchable while the graph is off");
@@ -64,16 +72,36 @@ describe("AgentSection (thin SSR)", () => {
 
 	it("an explicit graphTools off shows stored-off (the record never lies)", () => {
 		const html = renderToStaticMarkup(
-			<AgentSection agent={{ graphTools: { enabled: false } }} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />,
+			<AgentSection agent={{ graphTools: { enabled: false } }} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} compaction={undefined} onCompactionChange={() => true} />,
 		);
 		const row = html.split('data-testid="graph-tools-row"')[1] ?? "";
 		assert.ok(row.includes('aria-checked="false"'), "stored-off renders off");
 	});
 
 	it("tools default ON (absent key = enabled)", () => {
-		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
+		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} compaction={undefined} onCompactionChange={() => true} />);
 		for (const id of TOGGLE_TOOLS) {
 			assert.ok(tagOf(html, `toggle-tool-${id}`).includes('aria-checked="true"'), `${id} defaults on`);
+		}
+	});
+
+	it("shows one Session tools switch between Graph tools and Quizzing with the hint and stored state", () => {
+		for (const value of [undefined, false]) {
+			const { document } = parseHTML(renderToStaticMarkup(<AgentSection agent={value === undefined ? undefined : { tools: { query_sessions: value } }}
+				models={undefined} graph={{ enabled: false }} onSectionChange={() => true} onModelsChange={() => {}} compaction={undefined} onCompactionChange={() => true} />));
+			const rows = document.querySelectorAll('[data-testid="group-tools"] [data-testid="session-tools-row"]');
+			assert.equal(rows.length, 1);
+			const row = rows[0]!;
+			assert.equal(row.previousElementSibling?.getAttribute("data-testid"), "graph-tools-row");
+			assert.equal(row.nextElementSibling?.getAttribute("data-testid"), "quiz-mechanics-row");
+			assert.equal(row.firstElementChild?.firstElementChild?.textContent, "Session tools");
+			const switches = row.querySelectorAll('[role="switch"]');
+			assert.equal(switches.length, 1);
+			assert.equal(switches[0]!.getAttribute("aria-label"), "Session tools");
+			assert.equal(switches[0]!.getAttribute("aria-checked"), String(value ?? true));
+			assert.equal(switches[0]!.hasAttribute("disabled"), false, "session tools remain available while graph tools are disabled");
+			assert.ok(!document.querySelector('[data-testid="tool-row-grep_sessions"]'));
+			assert.equal(row.firstElementChild?.lastElementChild?.textContent, "Lets the main session agent search and query saved learning sessions.");
 		}
 	});
 
@@ -84,7 +112,7 @@ describe("AgentSection (thin SSR)", () => {
 				models={{ strong: { model: { provider: "zai", id: "glm-4.7-flash" } } }}
 				onSectionChange={() => true}
 				onModelsChange={() => {}}
-			/>,
+			graph={undefined} compaction={undefined} onCompactionChange={() => true} />,
 		);
 		// The trigger shows the stored id even with no catalog loaded (a
 		// trigger reading "Default" over a live override would lie).
@@ -146,12 +174,18 @@ function renderAppearance(appearance: AppearanceSettings | undefined, customs: T
 	const theme = resolveTheme(appearance?.theme, customs);
 	return renderToStaticMarkup(
 		<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
-			<AppearanceSection appearance={appearance} onSectionChange={() => {}} />
+			<AppearanceSection appearance={appearance} onSectionChange={() => true} />
 		</AppearanceProvider>,
 	);
 }
 
 describe("AppearanceSection (thin SSR)", () => {
+	it("keeps advanced appearance controls collapsed by default", () => {
+		const html = renderAppearance(undefined);
+		const advanced = tagOf(html, "appearance-advanced");
+		assert.ok(!advanced.includes(" open"));
+		assert.match(html, /<summary[^>]*>Advanced<\/summary>/);
+	});
 	it("the theme grid lists every preset; the stored theme is pressed", () => {
 		const html = renderAppearance({ theme: "catppuccin-latte" });
 		for (const t of BUILTIN_THEMES) assert.ok(html.includes(`data-testid="theme-card-${t.id}"`), t.id);
@@ -184,7 +218,7 @@ describe("AppearanceSection (thin SSR)", () => {
 		const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
 		const custom: Theme = {
 			...mocha, id: "mocha-custom", name: "Mocha (custom)", builtin: false, basedOn: "catppuccin-mocha",
-			colors: { ...mocha.colors, background: "#101010", warning: "#fab387" },
+			colors: { ...mocha.colors, background: parseHex("#101010"), warning: parseHex("#fab387") },
 		};
 		const html = renderAppearance({ theme: "mocha-custom" }, [custom]);
 		assert.ok(tagOf(html, "input-color-background").includes('value="#101010"'));
@@ -201,7 +235,7 @@ describe("AppearanceSection (thin SSR)", () => {
 		const preset = renderAppearance({ theme: "catppuccin-mocha" });
 		assert.ok(!preset.includes("reset-color-") && !preset.includes("colors-reset") && !preset.includes("input-theme-name"));
 		assert.match(preset, /Editing a built-in theme saves a copy\./);
-		const imported: Theme = { ...BUILTIN_THEMES[0]!, id: "my-ayu", name: "My Ayu", builtin: false, basedOn: null, colors: { ...BUILTIN_THEMES[0]!.colors, accent: "#ffb454" } };
+		const imported: Theme = { ...BUILTIN_THEMES[0]!, id: "my-ayu", name: "My Ayu", builtin: false, basedOn: null, colors: { ...BUILTIN_THEMES[0]!.colors, accent: parseHex("#ffb454") } };
 		const html = renderAppearance({ theme: "my-ayu" }, [imported]);
 		assert.ok(html.includes('data-testid="input-theme-name"'));
 		assert.ok(!html.includes("reset-color-") && !html.includes("colors-reset"));

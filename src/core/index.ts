@@ -17,7 +17,6 @@
 
 export * from "./contracts.ts";
 export * from "./plugin-entry-points.ts";
-export * from "./notes.ts";
 export * from "./widgets.ts";
 export * from "./widget-answer.ts";
 export { composedFragment, widgetGrowth } from "./widget-kit.ts";
@@ -63,6 +62,7 @@ export * from "./random-id.ts";
 export { copyImmutableData } from "./immutable-data.ts";
 export * from "./compaction.ts";
 export * from "./input-events.ts";
+export * from "./turn-error.ts";
 export { parseFilePaths, quoteFilePath, filePathLabel, isDirectoryReference, directoryReferencePath } from "./file-paths.ts";
 export type { FilePathPart } from "./file-paths.ts";
 export * from "./citations.ts";
@@ -72,6 +72,7 @@ export type { ComposerToken } from "./composer-tokens.ts";
 // canon (one continuous assistant document, step separators) ported from
 // the deleted server projection to the client side. Pure, browser-safe.
 export * from "./view.ts";
+export { continueTranscriptSource, provisionalTranscriptSource, transcriptViewSource } from "./transcript-view-source.ts";
 export * from "./tool-parts.ts";
 export * from "./answer-presentation.ts";
 export * from "./prices.ts";
@@ -88,6 +89,7 @@ export * from "./fuzzy.ts";
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved
 // view. Browser-safe — the Wave-4 panel imports these directly.
 export * from "./settings.ts";
+export * from "./tool-layout.ts";
 export * from "./file-access.ts";
 // themes.ts (theme wave, 2026-11-04): the 12-color theme vocabulary, the
 // presets and the theme → CSS-token adapter — pure, shared by the layout,
@@ -109,6 +111,7 @@ export * from "./search.ts"; // search port (search wave, 2026-09-20)
 export * from "./session-find.ts";
 export * from "./session-navigation.ts";
 export * from "./chat-cut.ts";
+export * from "./topic-split.ts";
 // auth-keys.ts (auth-keys wave, 2026-09-19): the curated key catalog +
 // shape rules + masking — pure, browser-safe (the auth page binds to the
 // /api/keys routes built on it).

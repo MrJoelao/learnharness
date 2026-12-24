@@ -6,89 +6,139 @@
   </picture>
 </p>
 
-<p align="center"><strong>An agent harness for learning.</strong></p>
+<p align="center"><strong>An AI tutor that starts from what you already understand.</strong><br>A community fork of LearnHarness with folders, widget questions and study tracking.</p>
 
 <p align="center">
-  <a href="https://learnharness.ai">Download</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="https://github.com/MrJoelao/learnharness/issues">Issues</a> ·
-  <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
+  <a href="https://github.com/MrJoelao/learnharness/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/MrJoelao/learnharness?label=release&color=3d3d3d"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-3d3d3d"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-3d3d3d">
 </p>
 
-> [!NOTE]
-> ### LearnHarness Fork (v0.8.1)
-> This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/learnharness).
+<p align="center">
+  <a href="https://github.com/MrJoelao/learnharness/releases/latest">Download</a> ·
+  <a href="#whats-different-in-this-fork">What's new</a> ·
+  <a href="#how-it-teaches">How it teaches</a> ·
+  <a href="docs/README.md">Docs</a> ·
+  <a href="https://github.com/MrJoelao/learnharness/issues">Issues</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/fork-teaching-notes.png" alt="A lesson on how cells make ATP, with nested folders in the sidebar, the session tools floating over the chat, and Session Notes open on the right with a rendered formula">
+</p>
+
+## What's different in this fork
+
+This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist. The tutor and the knowledge graph come from there. I added the things I kept wanting while studying, and merged community pull requests that hadn't landed upstream yet.
+
+**Folders inside folders.** Group sessions by subject, then by topic, as deep as you like. Drag chats and folders to move them.
+
+**Session tools.** Open the toolbar in the upper-right of a lesson to find the plan, sources, notes, and controls from enabled plugins. Use **Edit** to choose which shortcuts stay in the toolbar and which appear in the expanded panel.
+
+<p align="center">
+  <img src="docs/assets/fork-session-tools.png" alt="The expanded session toolbar with Plan, Sources, Open Notes, plugin actions, a calculator control, and an Edit button" width="88%">
+</p>
+
+**Study time.** The app counts time while a chat window is focused and you're actually doing something, and stops after 5 minutes without input. You get today, this week and all time, a split by chat, an hour-of-day chart and a year of activity.
+
+<p align="center">
+  <img src="docs/assets/fork-study-time.png" alt="Study time panel: today, this week and total, time per chat, time of day and a 52-week activity grid" width="88%">
+</p>
+
+**Questions you answer with a widget.** The tutor already puts interactive widgets inside its replies. In the one below, a slider stretches the unit square and the area updates as it moves.
+
+<p align="center">
+  <img src="docs/assets/fork-widget-lesson.png" alt="A reply about determinants with an embedded widget: a slider morphs the unit square into a parallelogram and shows its area" width="88%">
+</p>
+
+In this fork a question can be a widget too. You turn, drag or set something until it looks right, then press **Send answer**. The thinking field is still there for your reasoning, and so are **I don't know** and **Skip**. The tutor grades the value the widget reports, and it doesn't say whether you're right until you send. A question like "find a direction the matrix only stretches" works much better this way than as four multiple-choice options.
+
+<p align="center">
+  <img src="docs/assets/fork-widget-question.png" alt="An exercise card: turn the vector v with a slider until Av lands on the same dashed line, with a thinking field and Send answer below" width="88%">
+</p>
+
+From community pull requests:
+
+- a redesigned archive, where archived folders keep their chats, with search, a type filter and restore on one page
+- session documents and references (the Sources button)
+- the Hallmark visual style, applied across the app
+- flashcard fixes
+- more keyboard shortcuts (press `?` for the list)
+
+<p align="center">
+  <img src="docs/assets/fork-archive.png" alt="The archive page: an archived folder called Last semester and five archived sessions, with search and an All / Teaching / Practice filter" width="88%">
+</p>
+
+## How it teaches
+
+LearnHarness doesn't open with an explanation. It asks first, and uses your answers to decide what comes next.
+
+1. **Measure.** It probes each idea the lesson depends on and finds where your understanding stops. Your answers, your confidence and your reasoning all count.
+2. **Plan.** It builds a dependency map from there to your goal. You can see the plan, and it changes when you turn out to know more or less than expected.
+3. **Teach.** Each step builds on something you already have, and each step gets checked. A confusion is fixed before anything sits on top of it.
+4. **Practice.** Separate sessions give you varied problems that don't say which idea to use. You have to recall it yourself.
+
+You pick a teaching style before you start. *Socratic* predicts, learns, then checks. *Guided lesson* explains with an example before asking anything. *Worked examples* walks through solved problems and hands you more of the steps each time. The **+** card makes a new style from plain instructions.
+
+The thinking fields are where you explain your reasoning in your own words, by typing or dictation. That's how the tutor learns *why* you got something wrong, not only that you did. If it keeps making the same mistake, Settings → Agent has one free-text field that gets appended to its instructions everywhere.
+
+In the desktop app you can attach PDFs, photos or any other file. The file stays where it is, and the agent reads it from its path. It can crop figures out of your PDFs, draw arrows and labels on your images, research questions in the background, and build small interactive widgets inside the lesson.
+
+## The knowledge graph
+
+Everything you learn is saved as propositions (single claims) and chains (which claims lead to which). The graph on the home screen shows them grouped by topic, each linked back to the session it came from. You can also import your own notes.
+
+New lessons read the graph, so they don't start from zero. Practice sessions draw their problems from it. It stores ideas and how they connect. It doesn't score you.
+
+<p align="center">
+  <img src="docs/assets/fork-knowledge-graph.png" alt="Home screen with a knowledge graph grouped into topics like Cellular respiration and Linear algebra, and teaching style cards above the input">
+</p>
+
+## Install
+
+Grab the latest build from [Releases](https://github.com/MrJoelao/learnharness/releases/latest).
+
+| Platform | File | Notes |
+| --- | --- | --- |
+| macOS, Apple Silicon | `.dmg` | Unsigned, see below. Intel Macs aren't supported. |
+| Windows x64 | `-setup.exe` | Unsigned, so SmartScreen may warn about an unknown publisher. |
+| Linux x64 | `.AppImage` or `.deb` | Make the AppImage executable, or install the `.deb`. |
+
+Windows and Linux update themselves. On macOS the app tells you when there's a new version, and you download it from Releases.
+
+> [!IMPORTANT]
+> **macOS builds aren't signed or notarized.** I don't pay for an Apple Developer account. The first time, right-click `LearnHarness-forked.app` in Finder and choose **Open**, or run:
 >
-> **Why this fork?**
-> This fork combines new features I added myself alongside several valuable contributions taken from community pull requests:
-> - **Added Features:** Hierarchical folders and subfolders for organizing chats and study sessions.
-> - **Integrated Community Pull Requests:** Archive redesign, session notes panel with live math, study time tracking, session documents and references, Hallmark design harmonization, flashcard refinements, and expanded keyboard shortcuts.
->
-> **macOS Build Notice (Unsigned):**
-> macOS builds (`.dmg` and `.zip`) are **unsigned and not notarized** because I am not an Apple Developer and do not pay the annual Apple Developer subscription fee.
-> - To launch the app on macOS, **right-click (or Control-click)** `LearnHarness-forked.app` in Finder and select **Open**, or run in Terminal:
->   ```bash
->   xattr -cr /Applications/LearnHarness-forked.app
->   ```
->
-> **Data Loss Disclaimer:**
-> Because this version introduces extensive new functionality and merges multiple contributions, **the author takes no responsibility or liability for any data loss, corruption, or alterations**. Please keep regular backups of your local data directory.
+> ```bash
+> xattr -cr /Applications/LearnHarness-forked.app
+> ```
 
-LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
+> [!WARNING]
+> This fork merges a lot of new code. I can't promise it won't lose or damage your data, and I take no responsibility if it does. Back up your data folder.
 
-Instead of just giving you an explanation, it uses your answers and thinking to decide what you need next. Teaching builds understanding one reasoning step at a time. Practice makes it usable. A persistent knowledge graph carries it across sessions.
+## Getting started
 
-![LearnHarness teaching session](docs/assets/teaching-session.png)
+Choose your models, then start a session with whatever you want to understand. Any of these work:
 
-## How it works
+- an API key from a provider
+- a subscription connection (desktop app)
+- an installed [Claude Code CLI](docs/claude-code.md)
+- a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a model server on your own machine
 
-1. **Measure.** Before teaching, the agent finds where your understanding ends on each part the lesson depends on. Your answers, confidence, and thinking show it where to start.
-2. **Plan.** It works out a dependency map from that starting point to your goal. You can see the plan, and the lesson adapts when your understanding turns out different.
-3. **Teach.** Each step builds on something you already understand, and each step is checked. Confusions are repaired before anything is built on them. The aim is for the goal to feel obviously true, not merely familiar.
-   How it teaches is up to you: pick a **teaching style** card before you start. *Socratic* (predict, learn, check) is the original method, *Guided lesson* explains with an example before asking anything, and *Worked examples* walks through solved problems and then leaves more and more steps to you. The **+** card creates your own style from plain instructions.
-4. **Practice.** Separate sessions pose varied problems that require the right knowledge to come to mind without being named first. Problems and hints adapt to your reasoning.
+Dictation can use a cloud service, your own transcription server, or on-device Parakeet once you download the speech model. Web research needs a separate key from Tavily, Brave, Exa, Firecrawl, Ollama or DeepSeek Search, set in Settings → Providers → Search. Ollama search goes through Ollama's hosted service, not a local model. DeepSeek Search sends queries to DeepSeek and uses your account balance. Adding a DeepSeek model key alone does not activate search.
 
-**Personal instructions.** Settings → Agent has one free-text field added at the end of the tutor's instructions, in teaching, practice and side questions. Use it to correct a mistake the AI keeps making.
+Installing plugins from the plugin store needs Node.js and npm. On Windows they have to be on the PATH LearnHarness starts with. A version manager that only sets PATH inside a terminal won't be seen.
 
-**Think out loud.** The thinking fields let you explain your reasoning, uncertainties, and reactions in your own words. This is how the agent gets a detailed picture rather than just a record of right and wrong answers. You can type or use dictation.
-
-**Bring your files.** In the desktop app, attach PDFs, photos, or any other file with the paperclip, or drag them in. The file stays where it is: the message carries its path, and the agent reads it from there.
-
-The agent can also research questions in the background, show your own images in the lesson and mark them up with arrows and labels (including figures it crops straight out of your PDFs, such as lecture slides), and build interactive widgets right in the lesson: a process you can step through, a simulation, or a chart you can explore.
-
-## Knowledge that carries forward
-
-What you are taught accumulates as propositions and reasoning chains: individual claims and the premises that lead to them. The graph shows this structure, with links back to the source sessions. You can also import notes.
-
-Future teaching sessions can read the graph instead of starting from scratch. Practice sessions can draw their material from it. It stores the ideas and their connections, not ratings of your ability.
-
-![LearnHarness knowledge graph](docs/assets/knowledge-graph.png)
-
-## Download and get started
-
-**[Download from learnharness.ai](https://learnharness.ai)** · [GitHub Releases](https://github.com/MrJoelao/learnharness/releases)
-
-- **macOS (Apple Silicon):** DMG, unsigned and not notarized (see the macOS notice above to open it the first time). Drag the app to Applications. Only Apple Silicon (arm64) is supported; Intel Macs are not.
-- **Windows (x64):** run the installer. It is currently unsigned; Windows may show an “unknown publisher” or SmartScreen warning.
-- **Linux (x64):** make the AppImage executable and open it, or install the Debian/Ubuntu `.deb`.
-
-Choose your models, then start a session with what you want to understand. You can use provider API keys, supported subscription connections in the desktop app, an installed [Claude Code CLI](docs/claude-code.md), or a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a local model server. Dictation supports cloud services, a custom transcription server, and on-device Parakeet with an explicitly downloaded speech model. Web search uses separate service keys. Web research can use a Tavily, Brave, Exa, Firecrawl, or Ollama key in Settings → Providers → Search. Ollama search uses its hosted service, not a local model server.
-
-Installing plugins from the plugin store needs Node.js and npm. On Windows they must be on the PATH that LearnHarness starts with; a version manager that sets PATH only inside a terminal is not seen.
-
-See [Getting started](docs/getting-started.md) for model setup, dictation, files, and notes imports, and [context, caching, and costs](docs/compaction-accounting.md) for advanced cache preferences.
-
-Windows and Linux support in-app updates. On macOS the app tells you when a newer version exists; download it from [GitHub Releases](https://github.com/MrJoelao/learnharness/releases).
+[Getting started](docs/getting-started.md) covers model setup, dictation, files and notes imports. [Context, caching and costs](docs/compaction-accounting.md) covers cache settings.
 
 ## Your keys, your data
 
-- **Your keys and models.** No LearnHarness subscription or markup. Billing depends on your provider, CLI configuration, subscription, or local setup. The live cost meter estimates known API costs, not subscription, CLI, or custom-endpoint charges.
-- **Local storage.** Your chats, graph, settings, and API keys live on your machine. Learning records are plain files you can inspect.
-- **External services.** Models run through your configured providers. Model requests send the context needed for the task; web research and dictation also contact external services. Local storage does not mean offline processing.
-- **Inspectable behavior.** System prompts are visible and editable. The app is open source under the AGPL-3.0 license.
+There's no LearnHarness subscription and no markup. You pay your provider directly, or nothing if you run a local model. The cost meter estimates API spend, but it can't see subscription, CLI or custom-endpoint charges.
 
-## Development and support
+Chats, the graph, settings and API keys are stored on your computer, and the learning records are plain files you can open. Local storage doesn't mean offline, though. Each model request sends the context the task needs to your provider, and web research and dictation call their own services.
+
+System prompts are visible and you can edit them. The code is AGPL-3.0.
+
+## Development
 
 ```bash
 npm ci
@@ -97,16 +147,12 @@ npm run dev        # http://localhost:3000
 npm test           # fixtures and fake providers
 ```
 
-See the [documentation index](docs/README.md) for all guides, [development](docs/development.md) for setup and checks, [architecture](docs/architecture.md) for the runtime, [keyboard shortcuts](docs/keyboard.md), [themes](docs/themes.md) for the theme file format, and [desktop builds and releases](docs/desktop-release.md).
+The [documentation index](docs/README.md) lists every guide. Good starting points are [development](docs/development.md), [architecture](docs/architecture.md), [keyboard shortcuts](docs/keyboard.md), [themes](docs/themes.md) and [desktop builds and releases](docs/desktop-release.md).
 
-For trusted local plugins, start with the [authoring guide and capability map](docs/plugin-authoring.md). It links the question, practice-problem, submission, view-context and UI contracts. Use [`examples/plugins/`](examples/plugins/) for small runnable templates, [`plugins/`](plugins/) for feature source projects, and the [host architecture](docs/plugin-architecture.md) for internals.
+To write a plugin, start with the [authoring guide](docs/plugin-authoring.md), or open **Settings → Plugins → ⋯ → Advanced settings → Download** for the guide, examples and SDK in one ZIP. To publish a release ZIP for automatic catalog discovery, see [Get your plugin discovered](docs/plugin-authoring.md#get-your-plugin-discovered). Small runnable templates live in [`examples/plugins/`](examples/plugins/), the built-in features in [`plugins/`](plugins/), and the internals in [plugin architecture](docs/plugin-architecture.md).
 
-Questions, bug reports, and feature requests: [GitHub Issues](https://github.com/MrJoelao/learnharness/issues).
-
-Security vulnerabilities: report privately as described in [SECURITY.md](SECURITY.md), not in public issues.
+Bugs and feature requests for this fork go to [Issues](https://github.com/MrJoelao/learnharness/issues). Report security problems privately, as [SECURITY.md](SECURITY.md) explains, not in a public issue.
 
 ## License
 
-[AGPL-3.0](LICENSE)
-
-The app is free and open forever. If we ever charge for anything, it will be for convenience — managed keys, hosting — never for features you can run locally.
+[AGPL-3.0](LICENSE). LearnHarness is by [Amos Blomqvist](https://github.com/amosblomqvist/learnharness), and this fork keeps the same license.

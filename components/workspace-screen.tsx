@@ -293,7 +293,7 @@ export function WorkspaceScreen({
 								data-testid="workspace-identity"
 								className="rounded bg-muted/60 px-2 py-0.5 text-[10px] font-mono text-muted-foreground/80 shrink-0 select-none"
 							>
-								{modeName || workspace.modeId} · {pluginName || workspace.pluginId}
+								{modeName || "Activity unavailable"}
 							</span>
 						)}
 					</div>
@@ -402,10 +402,9 @@ export function WorkspaceScreen({
 						className="flex flex-1 flex-col items-center justify-center p-6 text-center"
 					>
 						<AlertCircleIcon className="size-10 text-warning mb-3" />
-						<h2 className="text-base font-semibold text-foreground">Mode unavailable</h2>
+						<h2 className="text-base font-semibold text-foreground">Activity unavailable</h2>
 						<p className="mt-1.5 text-xs text-muted-foreground max-w-md leading-relaxed">
-							The learning mode &ldquo;{workspace?.modeId}&rdquo; is no longer registered by plugin &ldquo;
-							{workspace?.pluginId}&rdquo;.
+							{pluginName || workspace?.pluginId} no longer provides this activity.
 						</p>
 					</div>
 				)}

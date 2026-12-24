@@ -33,7 +33,10 @@ The app reports authorization, quota and unavailable-model failures without
 switching providers. It forwards usage counts and reports zero cost because the
 service does not provide API billing rates to this adapter.
 
-Dictation does not use this catalog: it still requests Gemini 3.8 Flash.
+Dictation queries the connected account's live catalog and sends an advertised
+model ID. It prefers explicit audio support and otherwise uses an offered
+Gemini model, preferring Flash. If the selected model disappears or rejects
+audio input, dictation refreshes the catalog and tries one replacement.
 
 OAuth and credentials are owned by Electron main and stored in the existing
 owner-only, atomic subscription file. During sign-in, LearnHarness listens on

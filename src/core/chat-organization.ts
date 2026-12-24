@@ -41,6 +41,8 @@ export interface ChatDirectoryItem {
 	compacting?: boolean;
 	pendingQuestion?: boolean;
 	pendingProblem?: boolean;
+	dormant?: boolean;
+	studyGroupId?: string;
 }
 
 export interface ChatDirectory {

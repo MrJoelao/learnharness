@@ -154,13 +154,13 @@ export function providerKeyLabel(id: string, providers: readonly ProviderKeyInfo
 	return matches?.[0]?.label;
 }
 
-/** The minimal status line, e.g. "…ab12 · 64 chars" (" · env" marks an
+/** The minimal status line, e.g. "…ab12 · 64 characters" (" · env" marks an
  *  environment-owned value — the row itself is read-only then). Pure. */
 export function keyStatusLine(status: AuthKeyStatus): string {
 	if (!status.present || !status.masked) return "not set";
 	const tail = status.masked.replace(/ \((\d+) chars\)$/, "");
 	const chars = status.masked.match(/\((\d+) chars\)$/)?.[1] ?? "?";
-	return `${tail} · ${chars}${status.source === "env" ? " · env" : ""}`;
+	return `${tail} · ${chars} ${chars === "1" ? "character" : "characters"}${status.source === "env" ? " · env" : ""}`;
 }
 
 /** One table row: label left, tiny docs link + status right. Writable
@@ -169,6 +169,7 @@ export function keyStatusLine(status: AuthKeyStatus): string {
 function KeyTableRow({
 	label,
 	docsUrl,
+	hint,
 	status,
 	visible = true,
 	expanded,
@@ -181,6 +182,7 @@ function KeyTableRow({
 	label: string;
 	/** The "Get a key ↗" target — curated keys carry one. */
 	docsUrl?: string;
+	hint?: string;
 	status: AuthKeyStatus;
 	/** Keep the owner mounted while its dictation engine is not selected. */
 	visible?: boolean;
@@ -273,6 +275,7 @@ function KeyTableRow({
 						</button>
 					)}
 				</div>
+				{hint && <p className="px-1 text-xs text-muted-foreground">{hint}</p>}
 				{error && (
 					<p role="alert" data-testid={`${testid}-error`} className="px-1 text-xs text-error">
 						{error}
@@ -289,12 +292,12 @@ function KeyTableRow({
 				aria-expanded={expanded}
 				data-testid={`${testid}-row`}
 				onClick={() => !envOwned && onToggle()}
-				className={`flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left ${
+				className={`flex w-full flex-wrap items-center justify-between gap-x-3 rounded-sm px-1 py-1.5 text-left ${
 					envOwned ? "cursor-default" : "cursor-pointer transition-colors hover:bg-accent/50"
 				}`}
 			>
-				<span className="font-ui text-xs text-foreground">{label}</span>
-				<span className="flex items-center gap-2">
+				<span className="min-w-0 whitespace-normal font-ui text-xs text-foreground">{label}</span>
+				<span className="ml-auto flex flex-wrap items-center justify-end gap-x-2">
 					{docsUrl && (
 						<a
 							href={docsUrl}
@@ -306,7 +309,7 @@ function KeyTableRow({
 							key ↗
 						</a>
 					)}
-					<span data-testid={`${testid}-status`} className="font-mono text-[11px] text-muted-foreground">
+					<span data-testid={`${testid}-status`} title="Masked API key and total key length." className="font-mono text-[11px] text-muted-foreground">
 						{keyStatusLine(status)}
 					</span>
 				</span>
@@ -356,7 +359,7 @@ function AddProviderRow({
 				className="flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left font-ui text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
 			>
 				<span>+ Add a provider</span>
-				{addable.length > 0 && <span className="font-mono text-[11px]">{addable.length}</span>}
+				{addable.length > 0 && <span className="font-mono text-[11px]" title="Number of providers or connection options you can add.">{addable.length} {addable.length === 1 ? "provider option" : "provider options"}</span>}
 			</button>
 			{open && (
 				<MenuShell
@@ -668,6 +671,7 @@ export function KeysSection({
 				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}
+						hint={status.id === "DEEPSEEK_SEARCH_API_KEY" ? status.info?.description : undefined}
 						label={status.info?.label ?? status.id}
 						docsUrl={status.info?.docsUrl}
 						status={status}

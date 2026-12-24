@@ -18,6 +18,12 @@ describe("general.studyHub to general.activities migration", () => {
 	});
 });
 
+describe("general.notes, removed with the notes panel", () => {
+	it("a saved file that still has it loads and drops the key", () => {
+		assert.deepEqual(general({ notes: false, activities: false }), { activities: false });
+	});
+});
+
 describe("general.sidebarPlugins", () => {
 	it("sanitizer drops invalid entries and dedupes", () => {
 		assert.deepEqual(general({ sidebarPlugins: ["a", 1, "", "b", "a", null] }), { sidebarPlugins: ["a", "b"] });

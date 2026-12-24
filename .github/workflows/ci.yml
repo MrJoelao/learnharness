@@ -4,7 +4,14 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      tier:
+        description: "Check tier: fast (verify), standard (+ QA on linux and macOS), deep (+ standalone on 3 OSes and Windows scripts)."
+        type: choice
+        options: [fast, standard, deep]
+        default: deep
   # Prepare release runs this workflow on the release commit before main moves.
   workflow_call:
     inputs:
@@ -17,6 +24,11 @@ on:
         type: string
         required: false
         default: ""
+      tier:
+        description: Check tier (fast, standard or deep). Release runs use deep.
+        type: string
+        required: false
+        default: deep
 
 permissions:
   contents: read
@@ -24,18 +36,75 @@ permissions:
 # In a called run the github context is the caller's, so key the group on the
 # SHA input and never cancel: a called run must not cancel or be cancelled by
 # the caller's run or by normal CI runs.
+# Pull requests share one group per PR number.
+# Manual runs of the same ref and tier replace each other.
 concurrency:
-  group: ${{ inputs.ref && format('ci-call-{0}', inputs.ref) || format('ci-{0}', github.ref) }}
+  group: >-
+    ${{ inputs.ref && format('ci-call-{0}', inputs.ref)
+    || github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number)
+    || github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}-{1}', github.ref, inputs.tier)
+    || format('ci-{0}', github.ref) }}
   cancel-in-progress: ${{ !inputs.ref }}
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  # Decides the tier (fast, standard, deep) and which jobs run. Rules: docs/ci.md, logic: scripts/ci/plan.mjs.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    # Release dedup (scripts/ci/reuse.mjs) reads commit statuses and the attesting run's jobs.
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    outputs:
+      tier: ${{ steps.plan.outputs.tier }}
+      change_class: ${{ steps.plan.outputs.change_class }}
+      verify_args: ${{ steps.plan.outputs.verify_args }}
+      run_quality: ${{ steps.plan.outputs.run_quality }}
+      run_qa: ${{ steps.plan.outputs.run_qa }}
+      run_standalone: ${{ steps.plan.outputs.run_standalone }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      reused: ${{ steps.reuse.outputs.reused }}
+      reused_from: ${{ steps.reuse.outputs.reused_from }}
+      reuse_reason: ${{ steps.reuse.outputs.reuse_reason }}
+    steps:
+      # Two commits are enough: on a pull request HEAD is the merge commit and HEAD^1 the base tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        run: node scripts/ci/plan.mjs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          TIER_INPUT: ${{ inputs.tier }}
+      # Push to main or dev of a commit the release run already verified: reuse its result (docs/ci.md, Release dedup).
+      - id: reuse
+        run: |
+          export BLOB=$(git rev-parse HEAD:.github/workflows/ci.yml)
+          node scripts/ci/reuse.mjs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          CALL_REF: ${{ inputs.ref }}
+          TIER: ${{ steps.plan.outputs.tier }}
+          GH_TOKEN: ${{ github.token }}
+
   quality:
     name: Verify (typecheck, lint, generated, ratchet, plugins, tests)
+    needs: plan
+    if: needs.plan.outputs.run_quality == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      ratchet_base: ${{ steps.base.outputs.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,6 +115,18 @@ jobs:
         with:
           node-version: "26"
           cache: npm
+      - id: versions
+        shell: bash
+        run: |
+          echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
       - run: npm ci
       # Installs each plugins/* package's own dependencies; typecheck and check:plugins need them.
       - run: npm run plugins:setup
@@ -95,13 +176,23 @@ jobs:
           else
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
-      - run: npm run verify -- --full --stream
+      # verify_args is empty, or --skip=tests for a docs-only pull request.
+      - if: needs.plan.outputs.reused != 'true'
+        run: npm run verify -- --full --stream $VERIFY_ARGS
+        env:
+          LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
+          VERIFY_ARGS: ${{ needs.plan.outputs.verify_args }}
+      # Reused run: only the ratchet and the plugin validation are recomputed, because both compare with a base
+      # that can differ for this push (origin/dev or the pushed branch's previous tip) from the release run's.
+      - if: needs.plan.outputs.reused == 'true'
+        run: npm run verify -- --skip=typecheck,lint,generated,tests --stream
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
 
   windows-scripts:
     name: Verify scripts on Windows
-    if: github.event_name != 'pull_request'
+    needs: plan
+    if: needs.plan.outputs.run_windows == 'true' && needs.plan.outputs.reused != 'true'
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -114,34 +205,144 @@ jobs:
         with:
           node-version: "26"
           cache: npm
+      - id: versions
+        shell: bash
+        run: |
+          echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
       - run: npm ci
       # Tests for the cross-platform verify and hook tooling.
       - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts tests/hooks-core.test.ts
 
-  e2e:
-    name: E2E smoke
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  qa-platforms:
+    name: QA (${{ matrix.label }})
+    needs: plan
+    if: needs.plan.outputs.run_qa == 'true' && needs.plan.outputs.reused != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: linux-x64
+          - os: macos-15
+            label: macos-arm64
+            e2e_scale: 2
+    runs-on: ${{ matrix.os }}
+    # Each e2e file boots its own next dev (~6 min on Linux, slower on macOS), plus install, Chrome and build.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - id: node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
           cache: npm
+      - id: versions
+        shell: bash
+        run: |
+          echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+      # 1. Setup and doctor
       - run: npm ci
       - run: npm run plugins:setup
+      - name: Browser (project-local Chrome for Testing)
+        run: npm run ui:browser:setup
+      - name: Doctor
+        run: npm run ui:doctor
+      # 2. Build. Typecheck is not repeated here: quality always runs it, and qa-platforms runs in no tier without quality.
+      # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
+      # next build type-checks the whole app; macOS ran out of the default ~2 GB heap (0.8.4 release).
+      - name: Build
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+      - name: Save Next build cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
+      # 3. Unit tests (QA area)
+      - name: Unit tests (QA tooling)
+        run: node scripts/run-tests.mjs tests/ui-*.test.ts tests/provider-test-provider.test.ts
+      # 4. Lifecycle: start, serve, one scripted chat turn, stop, no lock left.
+      - name: Lifecycle smoke
+        run: |
+          set -euo pipefail
+          out=$(node scripts/ui/cli.mjs start --scenario streaming --json | tail -n 1)
+          URL=$(jq -r .url <<<"$out")
+          SCRATCH=$(jq -r .scratch <<<"$out")
+          trap 'node scripts/ui/cli.mjs stop "$SCRATCH" --force || true' EXIT
+          curl -fsS "$URL/" -o /dev/null
+          C=$(curl -fsS -X POST "$URL/api/chats" -H 'content-type: application/json' -d '{"title":"t"}' | jq -r .id)
+          curl -fsS -X POST "$URL/api/chat" -H 'content-type: application/json' \
+            -d "{\"chatId\":\"$C\",\"input\":{\"type\":\"text\",\"text\":\"hi\"}}" >/dev/null
+          # The turn starts asynchronously: wait for the assistant reply, then for the turn to settle.
+          text=""
+          for _ in $(seq 1 120); do
+            chat=$(curl -fsS "$URL/api/chats/$C")
+            inflight=$(jq -r .turnInFlight <<<"$chat")
+            text=$(jq -r '[.messages[] | select(.role=="assistant") | .content] | last // [] | map(select(.type=="text") | .text) | join("")' <<<"$chat")
+            if [ "$inflight" = "false" ] && [ -n "$text" ]; then break; fi
+            sleep 1
+          done
+          err=$(jq -r '.turnError // empty' <<<"$chat")
+          [ -z "$err" ] || { echo "turn error: $err"; exit 1; }
+          [ -n "$text" ] || { echo "no assistant text after 120s"; exit 1; }
+          echo "assistant text: ${text:0:80}"
+          trap - EXIT
+          node scripts/ui/cli.mjs stop "$SCRATCH"
+          [ ! -e "$SCRATCH" ] || { echo "scratch still present: $SCRATCH"; exit 1; }
+          node scripts/ui/doctor.mjs
+      # 5. UI e2e, including plugin loading (tests/e2e/plugin-launcher).
       - run: npm run test:e2e
         env:
-          CHROME_PATH: /usr/bin/google-chrome
-      - run: python3 -B -m unittest discover -s tests/skills -v
+          LH_E2E_TIMEOUT_SCALE: ${{ matrix.e2e_scale || 1 }}
+      # A11y reports and failure evidence, uploaded on success and failure.
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ui-artifacts-${{ matrix.label }}
+          path: artifacts/ui/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Skill tests
+        if: matrix.label == 'linux-x64'
+        run: python3 -B -m unittest discover -s tests/skills -v
 
   standalone:
     name: Standalone (${{ matrix.platform }})
-    # Push and workflow_dispatch only: pull requests skip the OS matrix.
-    if: github.event_name != 'pull_request'
+    needs: plan
+    if: needs.plan.outputs.run_standalone == 'true' && needs.plan.outputs.reused != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -163,10 +364,23 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - id: node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
           cache: npm
+      - id: versions
+        shell: bash
+        run: |
+          echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
       - run: npm ci
       - run: npm run plugins:setup
       - name: Native renderer tests on this OS
@@ -174,12 +388,59 @@ jobs:
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
+      # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
       # Next type-checks the whole app inside next build; on macos-15 that ran out
       # of the default ~2 GB heap (0.8.4 release). Linux and Windows fit today.
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+      - name: Save Next build cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
       - run: node scripts/smoke-server.mjs --electron
+
+  # The one check to require: it passes only when every check the tier calls for passed. Statuses: docs/ci.md.
+  verdict:
+    name: CI verdict
+    needs: [plan, quality, windows-scripts, qa-platforms, standalone]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Verdict
+        run: node scripts/ci/verdict.mjs
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          SHA: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Upload verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ci-verdict
+          path: ci-verdict.json
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore

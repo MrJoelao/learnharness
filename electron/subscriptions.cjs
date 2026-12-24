@@ -164,6 +164,7 @@ function createSubscriptions(options) {
 			allowBackgroundUse: entry.state.allowBackgroundUse, connectionId,
 			epoch: entry.epoch, authorityRevision: entry.authorityRevision, revision: entry.revision,
 			...(entry.error ? { error: entry.error } : {}),
+			...(entry.desktopOnly ? { desktopOnly: true } : {}),
 			...(attempt ? { interaction: clone(attempt.public) } : {}),
 		};
 		if (entry.providerId === "google-antigravity") {
@@ -241,6 +242,12 @@ function createSubscriptions(options) {
 			try {
 				const loaded = clone(await entry.disk.read());
 				entry.state = entry.providerId === "google-antigravity" ? migrateAntigravityState(loaded) : loaded;
+				if (entry.providerId === "google-antigravity" && !sdk.antigravityProvider) {
+					entry.fatal = true;
+					entry.desktopOnly = true;
+					changed(entry);
+					return;
+				}
 				const native = entry.providerId === "github-copilot" ? sdk.githubCopilotProvider() : entry.providerId === "xai" ? sdk.xaiProvider() : sdk.antigravityProvider(sdk, sdk.antigravityCore);
 				// No API-key auth method exists in this collection: ambient keys cannot become a fallback.
 				entry.provider = { ...native, auth: { oauth: native.auth.oauth } };

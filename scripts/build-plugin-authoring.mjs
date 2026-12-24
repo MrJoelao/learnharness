@@ -13,7 +13,7 @@ export const AUTHORING_DOCS = [
 	"plugin-ui-ux-guide.md", "pill-buttons.md",
 ];
 export const AUTHORING_EXAMPLES = ["hello-plugin", "managed-agent", "teaching-extension", "multi-mode", "study-mode-template"];
-export const AUTHORING_PROJECTS = ["flashcards", "coding-questions", "drawing-pad", "rich-code-blocks", "ui-showcase"];
+export const AUTHORING_PROJECTS = ["flashcards", "coding-questions", "drawing-pad", "rich-code-blocks", "session-notes", "ui-showcase"];
 const PROJECT_FILES = [".gitignore", "README.md", "LICENSE", "THIRD-PARTY.md", "FSRS-LICENSE.txt", "manifest.json", "package.json", "package-lock.json", "tsconfig.json"];
 const PROJECT_DIRECTORIES = ["src", "scripts", "tests", "licenses"];
 export const AUTHORING_ZIP = "learnharness-plugins.zip";

@@ -16,7 +16,9 @@ import { ChatInputError, inputAppends, questionRecoveryAppends, retryDrops, type
 import { samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../../core/settings.ts";
+import { QUERY_SESSIONS_TOOL } from "../../core/pending.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
+import { isSealed } from "../../core/topic-split.ts";
 import { effectiveThresholdTokens, ensureCompacted, kickCompaction } from "../compaction.ts";
 import { providerKeyPresent } from "../keys.ts";
 import { catalogContextLimits } from "../model-catalog.ts";
@@ -59,6 +61,15 @@ export interface TurnParams {
 export interface SubmissionResolvers {
 	questionResolver?: QuestionTypeResolver;
 	problemResolver?: ProblemTypeResolver;
+}
+
+/** A sealed chat (dormant, or its split not yet retired) takes no turns; the one
+ * way out of dormancy is start-lesson, which a started chat refuses as a repeat. */
+export function sealedRefusal(record: StoredChat, input: TurnInput): Response | undefined {
+	if (input.type === "start-lesson") {
+		return record.pendingStart ? undefined : Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
+	}
+	if (isSealed(record)) return Response.json({ code: "sealed", error: "This session is waiting to be started or replaced." }, { status: 409 });
 }
 
 /** The saved record and whether the input is a fresh submission. */
@@ -105,6 +116,8 @@ export function retryRefusal(record: StoredChat, input: TurnInput): Response | u
 export function openingGate(chatId: string, input: TurnInput): Opening | Response {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return unknownChat();
+	const sealed = sealedRefusal(record, input);
+	if (sealed) return sealed;
 	const freshSubmission = isFreshSubmission(input);
 	return targetRefusal(chatId, record, input, freshSubmission) ?? { record, freshSubmission };
 }
@@ -217,6 +230,8 @@ export interface OpenedModel {
 	readonly resolvers: SubmissionResolvers;
 	readonly gate: ModelGate;
 	readonly engines: Exclude<ReturnType<typeof buildEngines>, Response>;
+	/** Image policy of the engine as it was BEFORE image preparation awaited. */
+	readonly capturedPolicy: ReturnType<typeof submissionImagePolicyKey>;
 }
 
 /** The per-request context once every gate and image preparation has passed. */
@@ -226,6 +241,7 @@ export function newTurnCtx(params: TurnParams, input: TurnInput, opened: OpenedM
 	const { callPurpose, dispatch, conversationEngine, compactionEngine } = engines;
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
+	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
 	return {
 		chatId, input, record, buildAgent, sideContext, deps,
 		capturedSession: { createdAt: record.createdAt, kind: record.kind },
@@ -234,13 +250,14 @@ export function newTurnCtx(params: TurnParams, input: TurnInput, opened: OpenedM
 		problemResolver: resolvers.problemResolver,
 		effective, conversation, callPurpose, dispatch,
 		conversationEngine, compactionEngine,
-		capturedPolicy: submissionImagePolicyKey(conversationEngine),
+		capturedPolicy: opened.capturedPolicy,
 		capturedConversation: JSON.stringify(conversation),
 		modelIdForCompaction, contextWindow,
 		thresholdTokens: effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow),
-		systemPromptTokens: Math.ceil(systemPromptFor(record, effective.agent.prompts).length / 4),
+		systemPromptTokens: Math.ceil(systemPromptFor(record, effective.agent.prompts, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 		estimateModel: effective.compaction.includeReasoning ? conversationEngine.model : undefined,
-		nativeConversation: !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER,
+		nativeConversation,
+		writeOptions: nativeConversation ? { nativeSettlement: true } : undefined,
 		nativePromptAdmitted: false,
 		beforeCompaction: record.messages,
 		pluginContributions: undefined,
@@ -346,7 +363,7 @@ function kickDeps(chatId: string) {
 			fresh.compaction?.thresholdTokens,
 			catalogContextLimits().get(kickModelId),
 		),
-		systemPromptTokens: Math.ceil(systemPromptFor(freshRecord, fresh.agent.prompts).length / 4),
+		systemPromptTokens: Math.ceil(systemPromptFor(freshRecord, fresh.agent.prompts, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 	};
 }
 

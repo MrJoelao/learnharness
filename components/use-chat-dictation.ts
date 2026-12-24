@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef } from "react";
 import { rightPanelOrigin } from "./right-panel-state";
 import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
-import { useFieldCycle } from "@/components/field-cycle";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import type { useOptionalInteractionLayers } from "./interaction-layers";
 
-/** Voice dictation, the Tab field cycle, and the composer ref that dictation hands focus back to. */
-export function useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText, textRef }: {
+/** Voice dictation for the chat composer. */
+export function useChatDictation({ dormant, pluginOwnsDock, pluginMicAvailable, applyText, textRef }: {
+	/** A dormant topic chat takes no dictation. */
+	dormant: boolean;
 	pluginOwnsDock: boolean;
 	pluginMicAvailable: boolean;
 	applyText: (text: string) => void;
@@ -15,12 +16,7 @@ export function useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of
 	// the current text (the page owns the separator, dictate-flush style);
 	// interims ghost in the stats bar's middle slot next to the meter.
-	// TAB CYCLES THE CHAT'S FIELDS (owner, keyboard round 2026-10-06):
-	// reading-thinking → the active dock's field → the composer, in
-	// visual order, forward-only with wrap; Tab from anywhere else
-	// focuses the first live field (navigate IN). Gathered from live
-	// DOM at event time — the docks mount and unmount, refs would go
-	// stale. The quiz dock's rows↔thinking claim never reaches here.
+	// Citation actions use the currently mounted inputs in visual order.
 	const cycleChatFields = useCallback((): readonly HTMLElement[] => {
 		const pick = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel));
 		return [
@@ -30,12 +26,11 @@ export function useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText
 			...pick('[data-testid="composer"] [data-file-path-input]'),
 		];
 	}, []);
-	useFieldCycle(cycleChatFields);
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
-		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
-		disabled: pluginOwnsDock && !pluginMicAvailable,
+		append: (t) => { if (!pluginOwnsDock && !dormant) applyText(joinDictation(textRef.current, t)); },
+		disabled: dormant || (pluginOwnsDock && !pluginMicAvailable),
 	});
 	const dictation: Dictation = { ...recording,
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
@@ -43,8 +38,7 @@ export function useChatDictation({ pluginOwnsDock, pluginMicAvailable, applyText
 		error: recording.destinationId === "main" ? recording.error : null,
 		blocked: recording.destinationId !== "main" && recording.active,
 	};
-	const composerInputRef = useRef<HTMLDivElement>(null);
-	return { cycleChatFields, recording, dictation, composerInputRef };
+	return { cycleChatFields, recording, dictation };
 }
 
 export function useComposerFocusAfterDictation({ dictationActive, composerInputRef, controller }: {

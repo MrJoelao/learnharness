@@ -41,32 +41,32 @@ export interface ProbeDoneInput {
 // schema, so "schema-valid at the boundary" ⇔ "parseable by a consumer" is
 // structural, not a convention. (Live crash 2026-09-12: the model sent
 // `assessment` as a STRING; the card cast it and died on `.strands.map`.)
-export const probeDoneInputSchema = Type.Object({
-	assessment: Type.Object(
-		{
-			strands: Type.Array(
-				Type.Object({
-					strand: Type.String({
-						description:
-							"The dependency strand (e.g. 'the derivative as a limit') — a name the plan can hang a node on.",
-					}),
-					assessment: Type.String({
-						description:
-							"Describe what the learner reliably reasons from (the floor) and where their reasoning runs out (the ceiling), " +
-							"as supported by the evidence. Include relevant misconceptions and distinguish untested bounds from observed gaps.",
-					}),
+export const probeAssessmentSchema = Type.Object(
+	{
+		strands: Type.Array(
+			Type.Object({
+				strand: Type.String({
+					description:
+						"The dependency strand (e.g. 'the derivative as a limit') — a name the plan can hang a node on.",
 				}),
-				{ minItems: 1, description: "The strands the lesson depends on, with what the evidence shows and what still needs checking." },
-			),
-			summary: Type.Optional(
-				Type.String({
-					description: "Optional overall synthesis: the learner's goal and where teaching should start.",
+				assessment: Type.String({
+					description:
+						"Describe what the learner reliably reasons from (the floor) and where their reasoning runs out (the ceiling), " +
+						"as supported by the evidence. Include relevant misconceptions and distinguish untested bounds from observed gaps.",
 				}),
-			),
-		},
-		{ description: "The learner assessment — the probe's distilled output." },
-	),
-});
+			}),
+			{ minItems: 1, description: "The strands the lesson depends on, with what the evidence shows and what still needs checking." },
+		),
+		summary: Type.Optional(
+			Type.String({
+				description: "Optional overall synthesis: the learner's goal and where teaching should start.",
+			}),
+		),
+	},
+	{ description: "The learner assessment — the probe's distilled output." },
+);
+
+export const probeDoneInputSchema = Type.Object({ assessment: probeAssessmentSchema });
 
 /** Schema ↔ interface lock (the old `satisfies z.ZodType` guarantee): the
  *  declaration and ProbeDoneInput can never drift apart — this only compiles

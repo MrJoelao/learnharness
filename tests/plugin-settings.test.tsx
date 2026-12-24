@@ -10,9 +10,14 @@ import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { CatalogOperationStatus } from "../components/settings/plugins/catalog.tsx";
+import { PluginSidebarActions } from "../components/plugin-chrome.tsx";
+import flashcardsManifest from "../plugins/flashcards/manifest.json";
+import { activate as activateFlashcards } from "../plugins/flashcards/src/main.js";
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
+import { parsePluginManifestStructure } from "../src/core/plugins.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 function info(id: string, enabled = true): PluginInfo {
 	return { id, origin: id === "schema" ? "core" : "community", enabled, status: enabled ? "active" : "disabled", revision: "one", manifest: {
@@ -25,6 +30,32 @@ it("catalog completion is reflected in plugin controls instead of a success bann
 	assert.equal(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "success", message: "Installed" }} />), "");
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "pending", message: "Installing" }} />), /role="status"[^>]*>Installing/);
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
+});
+
+it("Flashcards uses its sidebar glyph in the list and detail identity slots", async () => {
+	const flashcards: PluginInfo = { ...info("flashcards"), origin: "core", manifest: parsePluginManifestStructure(flashcardsManifest, "flashcards") };
+	for (const [initialSection, slot, size] of [["plugins", "plugin-flashcards", "size-4"], ["plugin:flashcards", "section-plugin-flashcards", "size-5"]] as const) {
+		const f = await mountPluginChrome({ activate: activateFlashcards }, <>
+			<PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions>
+			<SettingsDialogBody initialSection={initialSection} onClose={() => {}} />
+		</>, {
+			pathname: "/",
+			fetch: async () => Response.json({ settings: null }),
+			catalogFetch: async () => Response.json({ plugins: [flashcards], directory: "/in-memory-plugins" }),
+		});
+		try {
+			const sidebar = f.document.querySelector('[data-plugin-action="flashcards/open-sidebar"]')!;
+			assert.equal(sidebar.getAttribute("aria-label"), "Flashcards");
+			const glyph = sidebar.querySelector("svg")!;
+			assert.equal(glyph.getAttribute("aria-hidden"), "true");
+			assert.equal(glyph.querySelector("rect")?.getAttribute("rx"), "2", "the existing stacked-card glyph is still in the sidebar");
+			const entry = f.document.querySelector(`[data-testid="${slot}"]`)!;
+			assert.ok(entry.textContent?.includes("Flashcards"));
+			const identity = [...entry.querySelectorAll("svg")].find(svg => svg.outerHTML === glyph.outerHTML);
+			assert.ok(identity, slot);
+			assert.ok(identity.parentElement?.classList.contains(size), slot);
+		} finally { await f.close(); }
+	}
 });
 
 it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async () => {

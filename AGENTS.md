@@ -14,11 +14,20 @@ All design authority belongs to the human. **Never guess a design or implementat
 
 Concretely: first investigate and plan rigorously (asking the user design questions along the way), get the plan approved by the user, and only then implement. Implementation should be mechanical execution of an approved plan — not interpretation.
 
+**Delegated workers** (subagents started by another agent with a brief) have no human to ask: the brief is the approved plan. Edit code as the brief says. Skip a target you are unsure about and list it in your report instead of stopping. Report `blocked` only for an environment error (a failing command, a missing tool) after you have tried to fix it, and include its output. Skipping every target is not a result.
+
 # UI rules
 
 **Pill buttons:** before writing or reviewing any UI with a fully rounded element that holds text (pill, chip, badge, pill segmented control), read and follow [`docs/pill-buttons.md`](docs/pill-buttons.md). It is mandatory: use `.lh-pill`, never equal hand-picked padding.
 
 **Surfaces:** floating chrome, popovers, tinted cards, fields and scrims use the surface roles in [`docs/themes.md`](docs/themes.md#surface-roles) (`.lh-surface-floating`, `-raised`, `-subtle`, `.lh-field`, `.lh-scrim`), never hand-rolled translucent fills or backdrop blur. `lh/surface-roles` enforces it. Style values (radius, shadow, blur, motion) come from the `--lh-*` tokens through `styledThemeVars`, never a literal.
+
+# UI changes
+
+- A change that touches UI, routing or layout uses the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)).
+- Check it in a real browser on an isolated instance (`npm run ui:dev -- --profile demo`), plus targeted tests for the area.
+- Attach evidence to the report: screenshots, the a11y report, commands and exit codes. Make no claim about a check you did not run.
+- E2E (`npm run test:e2e`) is not part of the Stop gate or `verify`; run it separately.
 
 # Electron rules
 
@@ -28,6 +37,8 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 # Verify your work
 
+Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast` before every push (verify without tests, then `test:changed`, which runs the full suite when a changed file has no matching test or is shared infrastructure; `node scripts/test-changed.mjs --list` shows the decision); `npm run qa:verify` before marking a PR ready (setup, `verify --full`, build, UI tooling tests, e2e); `npm run qa:deep` for high-risk changes (adds the standalone smokes). Each prints a PASS/FAIL/NOT_RUN summary, and `--list` after `node scripts/qa.mjs <tier>` shows the plan. CI tiers: draft PR = fast, ready PR = standard, `ci:deep` label = deep.
+
 `npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
 - `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
@@ -36,14 +47,13 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 - `--skip=<step>[,<step>]` skips named steps.
 - Exit codes: `0` all steps passed, `1` a step failed, `2` bad argument or lock/IO error (verify did not run), `3` lock wait timed out, `130`/`143`/`129` interrupted by SIGINT/SIGTERM/SIGHUP. On interrupt, verify stops the running step's whole process tree before it releases the lock.
 - One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. The Stop hook waits only 5 seconds, then warns that another verify holds the lock (pid N) and does not block. A lock whose holder is dead, or older than 30 minutes, is taken over.
-- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. It prints `[test:changed] no matching tests for: ...` and exits 0 only when no changed file has a matching test. When at least one does, the other source files go untested with no warning. Green does not mean tested: run the area script for the code you touched.
+- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When any changed source file has no matching test, or a changed file is shared infrastructure (`package.json`, lockfile, tsconfig, `scripts/lib/**`, `src/**/lib/**`, index files, test helpers) or runtime documentation (`AGENTS.md`, `CLAUDE.md`, `README.md`, `skills/**`, `docs/plugin-*` and similar), or no comparison base resolves, it runs the full suite and prints why. `--list` prints the decision without running.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
 
 | Area | Script |
 | --- | --- |
 | Settings, models, file access | `npm run test:settings` |
 | Chat, side chat | `npm run test:chat` |
-| Notes | `npm run test:notes` |
 | Workspaces, Activities | `npm run test:workspaces` |
 | Directory, sources | `npm run test:directory` |
 | Plugins | `npm run test:plugins` |
@@ -52,8 +62,8 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
-- To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. It uses the shared QA lifecycle and takes the per-checkout QA lock, so a running `ui:dev`/`start` instance in the same checkout makes it fail fast with the lock message. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a step of the `qa-platforms` matrix job.
+- To see a UI change in the running app, follow the "Agent procedure" in [`docs/agent-ui-testing.md`](docs/agent-ui-testing.md): scenarios (`empty`, `demo`, `populated`, `long-content`, `streaming`, `error`), browsers, evidence and cleanup. The `ui-review` skill (`.claude/skills/ui-review/`, `.agents/skills/ui-review/`) points to it; `.claude/skills/run/SKILL.md` is the launcher reference. Never run against the user's real data or profile.
 
 ## Test runner guards
 
@@ -118,6 +128,8 @@ Never suppress, disable or skip to get green. Fix the cause: the lint error, the
 - Never delete or skip a failing test to get green. Ask the user. `check:ratchet` fails on new skips.
 
 # Code map
+
+When the symbol and likely scope are known, start with one targeted `rg -n -w` search. Use `rg -l` first only for broad searches. Stop when the hits answer the question. Otherwise read the smallest relevant range or broaden the scope before claiming no or all references. Prefer TypeScript Find References for symbol moves or renames when available. If shell `rg` is unavailable, run `npm run --silent rg -- ...` from the repository root with repository-relative paths after `npm ci`.
 
 Boundaries: [`docs/architecture.md`](docs/architecture.md). Setup and workflow: [`docs/development.md`](docs/development.md). Lint enforces the layers:
 

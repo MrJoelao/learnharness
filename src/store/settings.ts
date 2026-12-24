@@ -165,22 +165,25 @@ function persistV2(settings: UserSettings): UserSettings {
 }
 
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
- * but report whether the raw engine choice can safely determine audio routing. */
-export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
+ * but report whether the raw engine choice can safely determine audio routing,
+ * and whether a null record means "nothing saved" (`readable`) or a file
+ * that could not be read. */
+export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean; readable: boolean } {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
 	} catch (error) {
-		return { settings: null, dictationRoutingValid: (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent() };
+		const absent = (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent();
+		return { settings: null, dictationRoutingValid: absent, readable: absent };
 	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		return { settings: null, dictationRoutingValid: false };
+		return { settings: null, dictationRoutingValid: false, readable: false };
 	}
 	const record = sanitizeUserSettings(migrate(parsed));
-	if (!record) return { settings: null, dictationRoutingValid: false };
+	if (!record) return { settings: null, dictationRoutingValid: false, readable: false };
 	if (!fileAccessFromRecord(parsed).ok) {
 		// Unrelated section writes carry this safe placeholder, not a dropped
 		// malformed policy that would silently restore unrestricted reads.
@@ -188,7 +191,7 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	}
 	// Unknown NEWER versions pass through untouched (migrate skips them,
 	// the sanitizer preserves unknowns).
-	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
+	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed), readable: true };
 }
 
 /** The persisted record, retaining its historical null/default semantics. */

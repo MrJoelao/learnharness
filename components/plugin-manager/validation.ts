@@ -1,5 +1,5 @@
 import type {
-	PluginAction, PluginActionPlacement, PluginCodeBlockRenderer, PluginModeMetadata, PluginRegisteredSidePanel, PluginSelectionAction,
+	PluginAction, PluginActionPlacement, PluginCodeBlockRenderer, PluginModeMetadata, PluginRegisteredPageWindow, PluginRegisteredSidePanel, PluginSelectionAction,
 	PluginToolRenderer, PluginTopBarItem, PluginView,
 } from "@/src/core";
 
@@ -53,11 +53,21 @@ export function isValidSidePanel(panel: PluginRegisteredSidePanel): boolean {
 	return !!panel && isRouteSafeId(panel.id) && isNonblank(panel.title) && typeof panel.mount === "function";
 }
 
+export function validatePageWindow(window: PluginRegisteredPageWindow): void {
+	const invalid = "Invalid plugin page window registration";
+	if (!window || typeof window !== "object") throw new Error(invalid);
+	const { id, title, presentation = "floating", background, dockable = false, mount } = window;
+	if (!isRouteSafeId(id)) throw new Error("Plugin page window needs a stable route-safe id");
+	if (!isNonblank(title) || typeof mount !== "function" || !["floating", "surface"].includes(presentation) || typeof dockable !== "boolean") throw new Error(invalid);
+	if (background !== undefined && !["dimmed", "opaque"].includes(background)) throw new Error("Invalid plugin page window background");
+}
+
 export function validatePlacement(placement: PluginActionPlacement, actions: ReadonlyMap<string, unknown>): void {
 	if (!placement || !isRouteSafeId(placement.id)) throw new Error("Plugin placement id must be a route-safe string");
 	if (!actions.has(placement.actionId)) throw new Error("Plugin placement must reference a registered action");
 	if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error("Unknown plugin action placement");
 	if (placement.location !== "top-bar") return;
+	if (placement.iconOnly !== undefined && typeof placement.iconOnly !== "boolean") throw new Error("Plugin top-bar placement iconOnly must be a boolean");
 	if (placement.sessions !== undefined && invalidSessions(placement.sessions)) throw new Error("Invalid plugin top-bar session targets");
 	if (placement.views !== undefined && invalidViews(placement.views)) throw new Error("Invalid plugin top-bar view targets");
 	if (!placement.sessions?.length && !placement.views?.length) throw new Error("Plugin top-bar placement requires explicit session or view targets");

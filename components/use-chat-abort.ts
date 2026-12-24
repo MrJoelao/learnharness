@@ -50,7 +50,7 @@ export function escAbortTarget(s: {
 /** The Esc abort chain and its confirm dialog state: overlays claim Esc first, then question, problem, turn. */
 export function useChatAbort({
 	chatId, controller, sessionFindScopeRef, rightPanelRef, localStreamRef, stop, canonicalMessages, reconciliation,
-	dismissPluginQuestion, dismissQuestion, dismissProblem, pendingRef, activeProblemRef, busyRef, side, overlays,
+	dismissPluginQuestion, dismissQuestion, dismissProblem, pendingRef, activeProblemRef, busyRef, side, overlays, plan,
 	readingThinkingRef, clearReadingThinking,
 }: {
 	chatId: string;
@@ -67,13 +67,15 @@ export function useChatAbort({
 	pendingRef: React.RefObject<ReturnType<typeof pendingQuestionOf>>;
 	activeProblemRef: React.RefObject<ReturnType<typeof activeProblemOf>>;
 	busyRef: React.RefObject<boolean>;
-	side: Pick<ReturnType<typeof useChatSideThread>, "sideThreadOpenRef" | "closeSideThreadRef">;
-	overlays: Pick<ReturnType<typeof useChatOverlays>, "mermaidFocusRef" | "figureFocusRef" | "planOpenRef" | "setupOpenRef" | "setMermaidFocus" | "setPlanOpen">;
+	side: Pick<ReturnType<typeof useChatSideThread>, "sideThreadStateRef" | "closeSideThreadRef">;
+	overlays: Pick<ReturnType<typeof useChatOverlays>, "mermaidFocusRef" | "figureFocusRef" | "setupOpenRef" | "setMermaidFocus">;
+	/** The session Plan: open state, whether it is docked in the right panel, and its close. */
+	plan: { openRef: React.RefObject<boolean>; docked: React.RefObject<boolean>; closeRef: React.RefObject<() => void> };
 	readingThinkingRef: React.RefObject<string>;
 	clearReadingThinking: () => void;
 }) {
-	const { sideThreadOpenRef, closeSideThreadRef } = side;
-	const { mermaidFocusRef, figureFocusRef, planOpenRef, setupOpenRef, setMermaidFocus, setPlanOpen } = overlays;
+	const { sideThreadStateRef, closeSideThreadRef } = side;
+	const { mermaidFocusRef, figureFocusRef, setupOpenRef, setMermaidFocus } = overlays;
 	// The Esc chain's last link: abort the turn. The background runner
 	// decoupled turns from views, so the abort is ALWAYS the remote kill
 	// (POST /api/activity/abort — any in-flight turn dies server-side, our
@@ -112,11 +114,15 @@ export function useChatAbort({
 		const onAbort = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 			const pluginQuestion = capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages);
+			const side = sideThreadStateRef.current;
+			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null;
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
-				sideThread: sideThreadOpenRef.current && isInteractionScopeEligible(rightPanelRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? sessionFindScopeRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null, controller),
+				// A restored floating companion claims Esc only once the learner works in it.
+				sideThread: !!side && isInteractionScopeEligible(sideRoot, controller) &&
+					(side.mode !== "popover" || !side.restored || !!sideRoot?.contains(document.activeElement)),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
-				planOpen: planOpenRef.current,
+				planOpen: plan.openRef.current && !plan.docked.current,
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
 				problem: activeProblemRef.current !== null,
@@ -127,12 +133,12 @@ export function useChatAbort({
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
-			else if (target === "plan") setPlanOpen(false);
+			else if (target === "plan") plan.closeRef.current();
 			// setup closes itself; null = nothing to do — both claimed.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
-	}, [controller, sessionFindScopeRef, rightPanelRef, sideThreadOpenRef, closeSideThreadRef, mermaidFocusRef, figureFocusRef, planOpenRef, setupOpenRef, pendingRef, activeProblemRef, busyRef, setMermaidFocus, setPlanOpen]);
+	}, [controller, sessionFindScopeRef, rightPanelRef, sideThreadStateRef, closeSideThreadRef, mermaidFocusRef, figureFocusRef, plan, setupOpenRef, pendingRef, activeProblemRef, busyRef, setMermaidFocus]);
 	/** From a pending question the dismiss is silent (A2, 2026-10-03): the
 	 *  skipped toolResult lands via the SILENT route, no turn, no wake — the
 	 *  next plain send is the wake. MID-TURN (owner, 2026-10-04 — the GLM

@@ -31,9 +31,8 @@
  * grays whole-row (a choice without a key would only BLOCK another
  * engine's auto-activation).
  *
- * Tools — the owner's final list (2026-09-19): research, visual, pdf.
- * Absent key = enabled in the schema; the UI writes explicit booleans for
- * all four (simpler to reason about, sanitize-equivalent).
+ * Tool settings include the job tools (research, visual, pdf) and
+ * main-session memory. An absent key means enabled; toggles write booleans.
  *
  * Prompts: GET /api/settings/prompts segments — Teacher, Prober, Practice,
  * then Shared LAST. The server returns each agent's actual segments,
@@ -69,6 +68,10 @@ import {
 	PERSONAL_INSTRUCTIONS_MAX_BYTES,
 	utf8ByteLength,
 	MODEL_SLOTS,
+	DEFAULT_MAX_TOPICS,
+	MAX_MAX_TOPICS,
+	MIN_MAX_TOPICS,
+	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
 	resolveSettings,
 	isFileAccessFolder,
@@ -78,6 +81,7 @@ import {
 	type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
+	type TeachingSettings,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -90,13 +94,12 @@ import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
 const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
-	strong: { label: "Strong", roster: "The main model for your sessions" },
-	cheap: { label: "Cheap", roster: "The assistants that research, build widgets, and grade your work" },
-	vision: { label: "Vision", roster: "The assistants that draw and read PDFs" },
+	strong: { label: "Strong", roster: "Runs your teaching and practice sessions." },
+	cheap: { label: "Cheap", roster: "Handles research, widgets, and knowledge graph updates." },
+	vision: { label: "Vision", roster: "Creates visuals and reads PDFs." },
 };
 
-/** The owner's final toggleable-tool list (confirm with the user before
- *  changing — the Teacher stream settled this 2026-09-19). */
+/** The job-tool rows (the memory switch carries its own label and help). */
 export const TOGGLE_TOOLS = ["research", "visual", "pdf"] as const;
 
 function ModelCatalogRefreshRow() {
@@ -109,10 +112,10 @@ function ModelCatalogRefreshRow() {
 	}
 	return <SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
 		<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
-			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
+			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check for new models"}
 		</span>
 	}>
-		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
+		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh the list of models available in LearnHarness." aria-busy={pending}
 			disabled={pending} onClick={() => void refresh()}>
 			<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
 		</Button>
@@ -373,6 +376,8 @@ export function AgentSection({
 	models,
 	graph,
 	compaction,
+	teaching,
+	onTeachingChange,
 	onSectionChange,
 	isSettingsSaving,
 	onModelsChange,
@@ -389,6 +394,9 @@ export function AgentSection({
 	/** The `compaction` section — its own PUT (the threshold is engine
 	 *  behavior, not an agent-section key; owner round 14, Agent tab). */
 	compaction: CompactionSettings | undefined;
+	/** The `teaching` section, written whole through onTeachingChange. */
+	teaching?: TeachingSettings;
+	onTeachingChange?: (next: TeachingSettings) => boolean | Promise<boolean>;
 	/** Writes the composed WHOLE agent section (replace-PUT discipline). */
 	onSectionChange: (next: AgentSettings) => boolean | Promise<boolean>;
 	/** True while any Settings write is in flight; prompt Save/Delete decline then. */
@@ -962,6 +970,17 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label="Session tools"
+					hint="Lets the main session agent search and query saved learning sessions."
+					testid="session-tools-row"
+				>
+					<Toggle
+						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
+						label="Session tools"
+						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
+					/>
+				</SettingsRow>
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).
@@ -1103,6 +1122,27 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+			</SettingsGroup>
+
+			<SettingsGroup label="Teaching" testid="group-teaching">
+				<SettingsRow label="Maximum topics when splitting a subject" testid="max-topics-row">
+					<CommitInput
+						type="number"
+						min={MIN_MAX_TOPICS}
+						max={MAX_MAX_TOPICS}
+						step={1}
+						value={String(teaching?.maxTopics ?? "")}
+						placeholder={String(DEFAULT_MAX_TOPICS)}
+						ariaLabel="Maximum topics when splitting a subject"
+						testid="input-max-topics"
+						onCommit={(v) => {
+							if (v === "") return onTeachingChange?.({ ...teaching, maxTopics: undefined }) ?? false;
+							const n = Number(v);
+							if (!Number.isFinite(n)) return false;
+							return onTeachingChange?.({ ...teaching, maxTopics: Math.min(MAX_MAX_TOPICS, Math.max(MIN_MAX_TOPICS, Math.round(n))) }) ?? false;
+						}}
+					/>
+				</SettingsRow>
 			</SettingsGroup>
 
 			<SettingsGroup label="Context" testid="group-context">

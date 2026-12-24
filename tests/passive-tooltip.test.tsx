@@ -73,12 +73,13 @@ function fixture(interactions = true) {
 		await act(async () => { root!.render(interactions ? <InteractionLayersProvider><Probe />{children}</InteractionLayersProvider> : <><Probe />{children}</>); });
 	}
 	async function event(target: Element, type: string, detail: Record<string, unknown> = {}) {
+		const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
 		await act(async () => {
-			const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
 			Object.assign(event, { pointerType: "mouse", button: 0, isPrimary: true, clientX: 140, clientY: 112, ...detail });
 			if (type === "keydown") controller?.captureKeyDown(event as unknown as KeyboardEvent);
 			target.dispatchEvent(event);
 		});
+		return event;
 	}
 	async function advance(ms: number) { await act(async () => { mock.timers.tick(ms); }); }
 	async function focus(target: HTMLElement) { await act(async () => { target.focus(); }); }
@@ -112,8 +113,8 @@ it("waits a cold 500ms, opens focus immediately, and never creates an interactio
 	assert.equal(f.controller().getSnapshot().length, 0);
 	await f.event(trigger, "pointerout", { relatedTarget: document.body }); assert.equal(content(), null);
 	await f.focus(trigger); assert.equal(content()?.dataset.state, "instant-open");
-	await f.event(trigger, "keydown", { key: "Tab" });
-	assert.ok(document.activeElement === trigger, "native Tab remains disabled by the application, not by a tooltip scope");
+	const tab = await f.event(trigger, "keydown", { key: "Tab" });
+	assert.equal(tab.defaultPrevented, false);
 	assert.equal(content()?.dataset.state, "instant-open");
 });
 

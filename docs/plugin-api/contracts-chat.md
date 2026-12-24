@@ -175,10 +175,14 @@ export interface ChatRecord {
     settings?: ChatSettings;
     sideChats?: SideChatThread[];
     version?: number;
+    pendingStart?: PendingStart;
+    studyGroup?: StudyGroupLink;
+    replacesChatId?: string;
+    topicSplitMaterializedAt?: string;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [WidgetId](contracts-chat.md#widgetid), [WidgetRecord](contracts-chat.md#widgetrecord).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PendingStart](topic-split.md#pendingstart), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [StudyGroupLink](topic-split.md#studygrouplink), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [WidgetId](contracts-chat.md#widgetid), [WidgetRecord](contracts-chat.md#widgetrecord).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -201,6 +205,10 @@ export interface ChatRecord {
 - [settings](#chatrecord-settings)
 - [sideChats](#chatrecord-sidechats)
 - [version](#chatrecord-version)
+- [pendingStart](#chatrecord-pendingstart)
+- [studyGroup](#chatrecord-studygroup)
+- [replacesChatId](#chatrecord-replaceschatid)
+- [topicSplitMaterializedAt](#chatrecord-topicsplitmaterializedat)
 
 ### ChatRecord id
 
@@ -275,7 +283,7 @@ teachingStyle?: TeachingStyleRef;
 
 ### ChatRecord notes
 
-Learner-authored Markdown notes, kept outside model history.
+Notes from the removed notes panel: never read by the app, kept on disk.
 
 ```ts
 notes?: string;
@@ -351,6 +359,38 @@ so a downgraded app cannot rewrite an unsupported record.
 
 ```ts
 version?: number;
+```
+
+### ChatRecord pendingStart
+
+Dormant topic chat: no transcript until the learner starts the lesson.
+
+```ts
+pendingStart?: PendingStart;
+```
+
+### ChatRecord studyGroup
+
+Membership of a topic folder (groupId is the folder id). Absent for a lone topic.
+
+```ts
+studyGroup?: StudyGroupLink;
+```
+
+### ChatRecord replacesChatId
+
+On every topic chat: the preparation chat it replaces.
+
+```ts
+replacesChatId?: string;
+```
+
+### ChatRecord topicSplitMaterializedAt
+
+On the preparation chat: when its split was materialized into topic chats.
+
+```ts
+topicSplitMaterializedAt?: string;
 ```
 
 ## ChatSettings
@@ -433,6 +473,9 @@ export interface ChatSummary {
     pendingQuestion: boolean;
     pendingProblem: boolean;
     settings?: ChatSettings;
+    dormant: boolean;
+    studyGroupId?: string;
+    replacesChatId?: string;
 }
 ```
 
@@ -450,6 +493,9 @@ export interface ChatSummary {
 - [pendingQuestion](#chatsummary-pendingquestion)
 - [pendingProblem](#chatsummary-pendingproblem)
 - [settings](#chatsummary-settings)
+- [dormant](#chatsummary-dormant)
+- [studyGroupId](#chatsummary-studygroupid)
+- [replacesChatId](#chatsummary-replaceschatid)
 
 ### ChatSummary id
 
@@ -520,6 +566,26 @@ Saved per-session model/thinking choices included in the list payload.
 
 ```ts
 settings?: ChatSettings;
+```
+
+### ChatSummary dormant
+
+Dormant topic chat awaiting "start the lesson" (record has pendingStart).
+
+```ts
+dormant: boolean;
+```
+
+### ChatSummary studyGroupId
+
+```ts
+studyGroupId?: string;
+```
+
+### ChatSummary replacesChatId
+
+```ts
+replacesChatId?: string;
 ```
 
 ## ExtractionRunUsage
@@ -1002,14 +1068,20 @@ export interface SourceDocumentRef {
     sourceId: string;
     name: string;
     path: string;
+    origin?: MaterialRange[];
+    originNames?: string[];
 }
 ```
+
+**Related types:** [MaterialRange](topic-split.md#materialrange).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [sourceId](#sourcedocumentref-sourceid)
 - [name](#sourcedocumentref-name)
 - [path](#sourcedocumentref-path)
+- [origin](#sourcedocumentref-origin)
+- [originNames](#sourcedocumentref-originnames)
 
 ### SourceDocumentRef sourceId
 
@@ -1027,6 +1099,22 @@ name: string;
 
 ```ts
 path: string;
+```
+
+### SourceDocumentRef origin
+
+Topic chats: which parts of the original documents this slice was cut from.
+
+```ts
+origin?: MaterialRange[];
+```
+
+### SourceDocumentRef originNames
+
+Topic chats: the distinct names of those original documents, for display only.
+
+```ts
+originNames?: string[];
 ```
 
 ## TeachingStyleRef

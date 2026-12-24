@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
+	coreBinding,
 	KEYBOARD_ACTIONS,
 	eventBinding,
 	formatBinding,
@@ -37,6 +38,7 @@ import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, useP
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "global", label: "Global" },
+	{ scope: "right-panel", label: "Right panel" },
 	{ scope: "chat", label: "Chat" },
 	{ scope: "graph", label: "Graph" },
 ];
@@ -89,6 +91,10 @@ export function KeyboardSection() {
 			const binding = eventBinding(e);
 			const isModifierKey = ["Control", "Meta", "Alt", "Shift"].includes(e.key);
 			if (isModifierKey || !binding) return;
+			if (binding === "tab" || binding === "shift+tab") {
+				setRebindError("Tab and Shift+Tab are reserved for keyboard navigation.");
+				return;
+			}
 			const next = nextOverrides(loadOverrides(), rebinding, binding);
 			if (rebinding.startsWith("plugin:")) {
 				if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }
@@ -127,7 +133,7 @@ export function KeyboardSection() {
 						<p className="mb-1 text-xs text-muted-foreground/70">{label}</p>
 						<div className="flex flex-col gap-2">
 							{actions.map((def) => {
-								const effective = overrides[def.id] ?? def.binding;
+								const effective = coreBinding(def, overrides);
 								return (
 									<SettingsRow
 										key={def.id}

@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "kind": "longText",
+      "paragraphs": 12,
+      "codeBlocks": 3,
+      "seed": "streaming-markdown",
+      "pacing": { "tokensPerSecond": 400, "chunkSize": 4 }
+    }
+  ]
+}

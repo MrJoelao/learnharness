@@ -24,7 +24,7 @@ export function composingQuestionKey(event: { isComposing?: boolean; keyCode?: n
 	const native = event.nativeEvent ?? event;
 	return native.isComposing === true || native.keyCode === 229;
 }
-/** Called after Escape ownership is snapshotted, before native Tab prevention. */
+/** Called after the original interaction owner has been recorded. */
 export function capturePluginQuestionKey(event: KeyboardEvent): void {
 	if (composingQuestionKey(event)) { composing.add(event); return; }
 	if (rightPanelOrigin(event.target)) return;

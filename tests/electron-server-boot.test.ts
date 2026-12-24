@@ -24,7 +24,7 @@ function boot({ existingCompileCache, modules = {}, events = [], singleInstance 
 	const spawns: { env: Record<string, string> }[] = [];
 	const requests: string[] = [];
 	const proc = Object.assign(new EventEmitter(), {
-		argv: [], platform: "darwin", resourcesPath: "/res", execPath: "/node", stdout: { write() {} },
+		argv: [], platform: "darwin", resourcesPath: "/res", execPath: "/node", stdout: { write() {}, on() {} },
 		env: existingCompileCache === undefined ? {} : { NODE_COMPILE_CACHE: existingCompileCache },
 	});
 	const app = Object.assign(new EventEmitter(), {

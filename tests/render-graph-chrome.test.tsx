@@ -12,6 +12,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
@@ -202,6 +203,22 @@ describe("node detail card text", () => {
 		assert.deepEqual(source, before);
 	});
 
+	it("lets inline code inherit each card line's size and colour without changing its monospace surface", () => {
+		const { document } = parseHTML(render("Name `x`", "Statement `x`"));
+		const lines = [...document.querySelectorAll(".lh-prose")];
+		assert.equal(lines.length, 2);
+		for (const line of lines) {
+			assert.ok(line.classList.contains("[&_[data-streamdown=inline-code]]:[font-size:inherit]"));
+			assert.ok(line.classList.contains("[&_[data-streamdown=inline-code]]:[color:inherit]"));
+			const code = line.querySelector('code[data-streamdown="inline-code"]');
+			assert.ok(code);
+			assert.equal(code.classList.length, 0, "the element adds no utilities that compete with the card's inheritance rules");
+			assert.equal(code.getAttribute("style"), null);
+		}
+		const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		assert.match(css, /@layer components\s*\{\s*code\[data-streamdown="inline-code"\]\s*\{\s*@apply rounded px-1\.5 py-0\.5 font-mono text-sm;\s*color:\s*var\(--lh-ink-code\);\s*\}/,
+			"shared mono, padding, size and ink defaults sit below the card's utilities in the cascade");
+	});
 });
 
 describe("node detail card placement", () => {

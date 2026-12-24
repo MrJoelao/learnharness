@@ -7,14 +7,16 @@ description: Launch LearnHarness in an isolated dev instance and verify a change
 
 Tests prove contracts; they do not prove the screen works. After a UI change, start a scratch instance, drive the actual interaction headlessly, read the screenshots, then stop and clean up.
 
-Paths below are relative to the repo root. Helpers live in `.claude/skills/run/scripts/`.
+Paths below are relative to the repo root. The instance lifecycle lives in `scripts/ui/` (`cli.mjs`); the browser driver is `scripts/ui/check.mjs` (`npm run ui:check`).
+
+The full procedure (prerequisites, scenarios, browser choice, evidence, tests, cleanup, report) is the "Agent procedure" in `docs/agent-ui-testing.md`; the `ui-review` skill points there. This skill is the reference for the launcher and `ui:check`.
 
 ## Rules
 
 - Never touch the user's data: not the repo `data/`, the repo-root `auth.json`, `~/.config/LearnHarness*` or any other real profile. Always set a scratch `LH_DATA_DIR` and a separate `LH_AUTH_FILE` holding `{}`.
 - Never use real credentials. Set `LH_IGNORE_ENV_KEYS=1` so ambient env keys and `.env.local` keys are hidden (real env keys otherwise beat saved keys).
 - Never use ports 3000-3004; they are the user's standing instances. The helper starts at 3105.
-- Stop only the process group you started. Never `pkill -f next` or kill by port: other agents and the user run `next dev` too.
+- Stop only the process group you started (`cli.mjs stop` does exactly that). Never `pkill -f next` or kill by port: other agents and the user run `next dev` too.
 - One `next dev` per checkout. Next 16 refuses a second dev server in the same directory ("Another next dev server is already running") and `npm run dev` restages `core-plugins/` while the first one runs. If the user's server already runs in this checkout, use a separate git worktree or ask.
 
 ## Prerequisites
@@ -29,12 +31,12 @@ npm run plugins:setup     # fresh checkout, or after plugin API/lockfile changes
 ## Start
 
 ```sh
-bash .claude/skills/run/scripts/instance.sh start                 # empty profile
-bash .claude/skills/run/scripts/instance.sh start --sample-modes  # + four example study modes
-bash .claude/skills/run/scripts/instance.sh start --port 3110     # fixed port
+node scripts/ui/cli.mjs start --json          # empty scenario, detached; --scenario empty|demo|populated|long-content|streaming|error (--profile is a legacy alias); --json prints the real URL
+node scripts/ui/cli.mjs start --sample-modes  # + four example study modes
+node scripts/ui/cli.mjs start --port 3110     # fixed port
 ```
 
-It creates `SCRATCH` (`${TMPDIR:-/tmp}/lh-run.XXXXXX`, outside the repo) with `data/`, `auth.json` (`{}`), `server.log`, `server.pid` and `shots/`, launches `npm run dev -- --port N` in its own process group with `LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS=1`, polls `GET /` until it answers (first start takes about 20 s, `READY_TIMEOUT` defaults to 240 s), then prints:
+It creates `SCRATCH` (`${TMPDIR:-/tmp}/lh-run.XXXXXX`, outside the repo) with `data/`, `auth.json` (`{}`), `server.log`, `server.pid` and `shots/`, launches `npm run dev -- --port N` in its own process group with `LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS=1`, refuses a second instance in the same checkout (lock in the git dir; a dead holder is replaced), polls `GET /` until it answers (first start takes about 20 s, gives up after 240 s), then prints:
 
 ```
 PORT=3105
@@ -46,11 +48,17 @@ Keep `SCRATCH`; you need it to stop. On failure it prints the tail of `server.lo
 
 `--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Activities or plugin-view work. It never copies a real profile or auth file. The `dev:test-ui` npm script is gone; this flag replaces it.
 
-Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `check.mjs` exits 1 on `/activities`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
+Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `ui:check` exits 1 on `/activities`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
 
-The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TELEMETRY_DISABLED`) is defined once in `scripts/isolated-env.mjs`, shared with `tests/e2e/harness.ts`; `node scripts/isolated-env.mjs --data-dir D --auth-file F` prints it as `export` lines.
+The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TELEMETRY_DISABLED`, plus ambient secrets filtered out) is defined once in `isolatedEnv()` in `scripts/isolated-env.mjs`, shared with `tests/e2e/harness.ts` and `scripts/ui/instance.mjs`.
 
-Without bash (or to do it by hand), the equivalent is:
+For an interactive foreground instance (stays up until Ctrl-C, prints `UI ready: http://localhost:PORT`):
+
+```sh
+node scripts/ui/cli.mjs dev [--scenario NAME] [--test-provider-script FILE] [--port N] [--sample-modes]
+```
+
+To do it by hand, the equivalent is:
 
 ```sh
 mkdir -p "$S/data" && echo '{}' > "$S/auth.json"
@@ -60,11 +68,13 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 
 ## Drive and inspect
 
-Use `check.mjs` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
+`npm run ui:doctor` diagnoses the toolchain (read-only). `ui:check` accepts only a loopback `--url` whose port is the QA instance recorded by the lifecycle lock (`--allow-unregistered` skips the lock check); without `--out` it writes to `artifacts/ui/<timestamp>-<id>/` (git-ignored). For agent-browser use `npm run ui:browser -- open <url>` (pinned local binary, guarded to the QA instance; see `docs/agent-browser.md`). `npm run ui:browser:setup` finds or downloads Chrome into `.cache/ui-browser`, which every tool picks up without exports.
+
+Use `ui:check` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else the project cache (`.cache/ui-browser`), else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 
 ```sh
-node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" / /activities
-node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" --steps steps.mjs /
+npm run ui:check -- --url "$URL" --out "$SCRATCH/shots" / /activities
+npm run ui:check -- --url "$URL" --out "$SCRATCH/shots" --steps steps.mjs /
 ```
 
 For each route it loads the page, waits for network idle, runs the optional steps module, takes a full-page screenshot and prints a JSON report: `status`, `finalUrl`, `consoleErrors`, `pageErrors`, `failedRequests`, `badResponses` (HTTP 400 and up), `inAppErrors` and `ignored`. It exits 1 if anything outside `ignored` was recorded. Known noise on a keyless instance is ignored by default: `/favicon.ico` 404 and `/api/stt/token` 503 (no Deepgram key). Add more with `--ignore REGEX`.
@@ -84,7 +94,7 @@ export default async (page, route) => {
 
 What to check:
 
-- Open every screenshot and look at it. `check.mjs` also scans the page body for "Plugin Error" and reports each hit in `inAppErrors`, naming the plugin, mode and test id. Other in-app error text is not scanned, so the screenshot still matters.
+- Open every screenshot and look at it. `ui:check` also scans the page body for "Plugin Error" and reports each hit in `inAppErrors`, naming the plugin, mode and test id. Other in-app error text is not scanned, so the screenshot still matters.
 - `finalUrl`: some routes redirect. `/settings` redirects to `/chat/new`; Settings is a dialog opened from the sidebar or `mod+,`.
 - Wait for the end state (text present, spinner gone), not just for an element to exist, or you screenshot a loading or half-faded frame.
 - The Next dev badge ("Compiling...") can sit over the bottom-left sidebar on first visits; reload or wait if it hides what you need.
@@ -96,25 +106,25 @@ If your harness has its own browser tools (for example a preview browser), you c
 ## Stop and clean up
 
 ```sh
-bash .claude/skills/run/scripts/instance.sh stop "$SCRATCH"
+node scripts/ui/cli.mjs stop "$SCRATCH"
 ```
 
 It sends SIGTERM to the server's process group (npm, next, next-server), escalates to SIGKILL after 10 s, and deletes `SCRATCH`, screenshots included; copy any screenshot you want to keep first. Confirm the port is free (`curl -fs http://localhost:$PORT/` fails). Do this even when verification failed.
 
 ## Models and credentials
 
-No key is needed to open the UI, navigate, open Settings, browse Activities or exercise purely client-side behavior. The scratch profile has no keys, connections or Strong/Cheap/Vision models, so agent turns (teaching, practice, extraction, research, widget builds) cannot run. Do not add real keys to make them run. Without credentials you can verify layout, navigation, dialogs, empty/zero-key states, client-side validation, and anything served from local data. You cannot verify model output, streaming turns, or provider/subscription sign-in. Say so explicitly in your report instead of claiming it works; cover model-driven paths with the fake-transport tests (`npm test`).
+The scratch profile has no keys. Use a scenario with a test provider (`streaming`, `error`; `docs/test-provider.md`) to run AI turns against a scripted model, and the HTTP recipe in `docs/agent-ui-testing.md`. Never add real keys. Real model output and provider sign-in cannot be verified here; say so in the report.
 
 ## Desktop (Electron)
 
 Only for changes under `electron/`; read `docs/electron-security.md` first. `npm run desktop:dev` is not isolated: it runs the server on port 3000 with the repo `data/`, and Electron's userData is the real `~/.config/LearnHarness-forked-dev` (macOS: `~/Library/Application Support/...`). Instead, start an isolated instance and attach Electron to it with a scratch config home:
 
 ```sh
-bash .claude/skills/run/scripts/instance.sh start   # note PORT and SCRATCH
+node scripts/ui/cli.mjs start   # note PORT and SCRATCH
 XDG_CONFIG_HOME="$SCRATCH/xdg" LH_DEV_URL="http://localhost:$PORT" npx electron .
 ```
 
-`XDG_CONFIG_HOME` relocates userData on Linux only; on macOS, set `HOME` to a scratch directory instead. This opens a visible window on the user's display (no headless mode), and the first run may download the Electron binary. Stop Electron, then `instance.sh stop`. Packaged-app behavior (spawned standalone server, credential transport) is not exercised in dev mode; see `docs/desktop-release.md`.
+`XDG_CONFIG_HOME` relocates userData on Linux only; on macOS, set `HOME` to a scratch directory instead. This opens a visible window on the user's display (no headless mode), and the first run may download the Electron binary. Stop Electron, then `cli.mjs stop`. Packaged-app behavior (spawned standalone server, credential transport) is not exercised in dev mode; see `docs/desktop-release.md`.
 
 ## Pitfalls
 
@@ -122,5 +132,7 @@ XDG_CONFIG_HOME="$SCRATCH/xdg" LH_DEV_URL="http://localhost:$PORT" npx electron 
 - Raw `next dev` (or `npx next dev`) skips core-plugin staging, so `core-plugins/` is missing or stale. Always go through `npm run dev`.
 - Ambient keys win over saved keys. Without `LH_IGNORE_ENV_KEYS=1` a "fresh" instance silently uses the developer's keys from the shell or `.env.local`.
 - Stale server after plugin edits: there is no plugin hot reload. Restart.
-- `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). `instance.sh stop` (and `start` failure cleanup) restores it automatically, but only if it still holds what Next wrote during your run (a concurrent session's change is left alone); if running `next dev` manually, restore it with `git restore next-env.d.ts` before committing unless your change is about it.
+- `next dev` rewrites `next-env.d.ts` (`.next/types` becomes `.next/dev/types`). `cli.mjs stop` (and `start` failure cleanup) restores it automatically, but only if it still holds what Next wrote during your run (a concurrent session's change is left alone); if running `next dev` manually, restore it with `git restore next-env.d.ts` before committing unless your change is about it.
 - Other external effects are not isolated by the scratch dir: file tools can read anything the user can, and Claude Code uses its native profile. Use synthetic fixtures, never personal files.
+
+Before every push run `npm run qa:fast`; before marking a PR ready run `npm run qa:verify`; for high-risk changes run `npm run qa:deep`. CI tiers: draft PR = fast, ready PR = standard, `ci:deep` label = deep (see `docs/ci.md`).

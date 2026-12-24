@@ -5,9 +5,11 @@ import os from "node:os";
 import * as core from "@cortexkit/antigravity-auth-core";
 import { AUTH_FILE } from "../../config.ts";
 import appIdentity from "../../electron/app-identity.json";
+import { offeredAgentModelIds } from "../agent/antigravity-provider.cjs";
 import { DICTATION_LANGUAGES } from "../core/dictation.ts";
 import { DICTATION_SUBSCRIPTION_MAX_SECONDS } from "../core/dictation.ts";
 import { codexDictationAuth } from "./codex-dictation.ts";
+import { readDictationBytes } from "./dictation-body.ts";
 
 export const MAX_DICTATION_BYTES = 24_000 * 2 * DICTATION_SUBSCRIPTION_MAX_SECONDS;
 const LOGIN_ERROR = "Connect your Google Antigravity account in Settings to use dictation.";
@@ -209,6 +211,59 @@ export async function antigravityDictationAuth(signal?: AbortSignal): Promise<{ 
 
 let sessionStore: core.AgyRequestSessionStore | null = null;
 
+type DictationAuth = Awaited<ReturnType<typeof antigravityDictationAuth>>;
+
+async function findDictationModel(auth: DictationAuth, signal: AbortSignal, rejectedModel?: string): Promise<string | undefined> {
+	signal.throwIfAborted();
+	let offered: Array<{ id: string; audio: unknown }>;
+	try {
+		const catalog = await core.fetchAvailableModels({
+			...auth,
+			endpoints: core.ANTIGRAVITY_LOAD_ENDPOINTS,
+			fetchVia: (url, init, { timeoutMs }) => fetch(url, {
+				...init,
+				signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+			}),
+		});
+		offered = offeredAgentModelIds(catalog).map((id) => {
+			const entry = catalog.models?.[id];
+			return { id, audio: entry && "supportsAudio" in entry ? entry.supportsAudio : undefined };
+		});
+	} catch {
+		signal.throwIfAborted();
+		throw new Error("Could not load the Antigravity model catalog for dictation. Try again.");
+	}
+	signal.throwIfAborted();
+	const candidates = offered.filter(({ id, audio }) => id !== rejectedModel && (
+		audio === true || (audio !== false && /^gemini-/i.test(id))
+	));
+	const model = candidates.find(({ audio }) => audio === true)
+		?? candidates.find(({ id }) => /(?:^|-)flash(?:-|$)/i.test(id))
+		?? candidates[0];
+	return model?.id;
+}
+
+class DictationModelUnavailableError extends Error {}
+
+function audioUnsupported(message: unknown): boolean {
+	return typeof message === "string" && (
+		/\b(?:does not support|doesn't support|cannot accept|unsupported) (?:input modality[: ]+)?['"]?audio\b/i.test(message)
+		|| /\baudio(?:[- ](?:input|modality|mime type)|\/wav)? (?:is )?(?:not supported|unsupported)\b/i.test(message)
+	);
+}
+
+async function responseRejectsAudio(response: Response, signal: AbortSignal): Promise<boolean> {
+	try {
+		const diagnosticSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+		const bytes = await readDictationBytes(response, 16 * 1024, diagnosticSignal);
+		const body = JSON.parse(new TextDecoder().decode(bytes)) as { error?: { message?: unknown } } | null;
+		return audioUnsupported(body?.error?.message);
+	} catch {
+		signal.throwIfAborted();
+		return false;
+	}
+}
+
 export async function transcribeAntigravityDictation(
 	pcm: Buffer,
 	signal: AbortSignal,
@@ -220,15 +275,33 @@ export async function transcribeAntigravityDictation(
 	if (pcm.length < 4_800 || isSilence(pcm)) return "";
 
 	signal.throwIfAborted();
-	const { accessToken, projectId } = await antigravityDictationAuth(signal);
-	signal.throwIfAborted();
+	const auth = await antigravityDictationAuth(signal);
+	const model = await findDictationModel(auth, signal);
+	if (!model) throw new Error("No Antigravity model is available for dictation on this account.");
+	const base64Audio = pcmToWav(pcm, 24_000).toString("base64");
 
-	const wav = pcmToWav(pcm, 24_000);
-	const base64Audio = wav.toString("base64");
+	try {
+		return await requestDictation(auth, model, base64Audio, signal, language);
+	} catch (error) {
+		if (!(error instanceof DictationModelUnavailableError)) throw error;
+		const replacement = await findDictationModel(auth, signal, model).catch(() => {
+			signal.throwIfAborted();
+			throw error;
+		});
+		if (!replacement) throw error;
+		return requestDictation(auth, replacement, base64Audio, signal, language);
+	}
+}
 
+async function requestDictation(
+	{ accessToken, projectId }: DictationAuth,
+	model: string,
+	base64Audio: string,
+	signal: AbortSignal,
+	language?: string,
+): Promise<string> {
 	sessionStore ??= new core.AgyRequestSessionStore("learnharness-stt");
 	const sessionScope = sessionStore.beginRequest(`stt-${Date.now()}`);
-	const resolution = core.resolveAntigravityModel("antigravity-gemini-3.8-flash-low");
 
 	const langInfo = language ? DICTATION_LANGUAGES.find((item) => item.code === language) : undefined;
 	const langLabel = langInfo?.label ?? language;
@@ -266,17 +339,13 @@ export async function transcribeAntigravityDictation(
 		generationConfig: {
 			temperature: 0.0,
 			maxOutputTokens: 2048,
-			thinkingConfig: {
-				includeThoughts: false,
-				thinkingBudget: 0,
-			},
 		},
 	};
 
 	const metadata = core.buildAgyAgentRequestMetadata(
 		sessionScope.session,
 		request as unknown as Parameters<typeof core.buildAgyAgentRequestMetadata>[1],
-		resolution.actualModel,
+		model,
 		Date.now(),
 		{ stepCountMode: "cli" },
 	);
@@ -288,7 +357,7 @@ export async function transcribeAntigravityDictation(
 		project: projectId,
 		requestId: metadata.requestId,
 		request,
-		model: resolution.actualModel,
+		model,
 		userAgent: "antigravity",
 		requestType: "agent",
 	};
@@ -306,6 +375,11 @@ export async function transcribeAntigravityDictation(
 	});
 
 	if (!response.ok) {
+		if (response.status === 400 && await responseRejectsAudio(response, signal)) {
+			throw new DictationModelUnavailableError("The selected Antigravity model does not support audio.");
+		}
+		void response.body?.cancel().catch(() => {});
+		if (response.status === 404) throw new DictationModelUnavailableError("Antigravity no longer offers the selected dictation model.");
 		throw new Error(`Antigravity returned HTTP ${response.status}${response.status === 429 ? " (usage limit)" : ""}.`);
 	}
 	if (!response.body) {
@@ -332,6 +406,10 @@ export async function transcribeAntigravityDictation(
 			const chunk = ((parsed as Record<string, unknown>).response ?? parsed) as Record<string, unknown>;
 			if (chunk.error) {
 				const err = chunk.error as Record<string, unknown>;
+				if (err.status === "NOT_FOUND" || err.code === 404) throw new DictationModelUnavailableError("Antigravity no longer offers the selected dictation model.");
+				if ((err.status === "INVALID_ARGUMENT" || err.code === 400) && audioUnsupported(err.message)) {
+					throw new DictationModelUnavailableError("The selected Antigravity model does not support audio.");
+				}
 				throw new Error(`Antigravity stream error (${err.status ?? err.code ?? "provider error"}).`);
 			}
 			const candidates = Array.isArray(chunk.candidates) ? chunk.candidates : [];
@@ -364,6 +442,9 @@ export async function transcribeAntigravityDictation(
 			}
 		}
 		if (buffer.trim()) parseFrame(buffer);
+	} catch (error) {
+		void reader.cancel().catch(() => {});
+		throw error;
 	} finally {
 		reader.releaseLock();
 	}

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    {
+      "name": "Setup",
+      "command": "npm ci && npm run plugins:setup && npm run ui:browser:setup",
+      "icon": "configure",
+      "runOnWorktreeCreate": false
+    },
+    {
+      "name": "Doctor",
+      "command": "npm run ui:doctor",
+      "icon": "lint"
+    },
+    {
+      "name": "Preview empty",
+      "command": "npm run ui:dev -- --scenario empty",
+      "icon": "play"
+    },
+    {
+      "name": "Preview demo",
+      "command": "npm run ui:dev -- --scenario demo",
+      "icon": "play"
+    },
+    {
+      "name": "Preview streaming AI",
+      "command": "npm run ui:dev -- --scenario streaming",
+      "icon": "play"
+    },
+    {
+      "name": "UI tests",
+      "command": "npm run test:e2e",
+      "icon": "test"
+    },
+    {
+      "name": "Accessibility",
+      "command": "npm run test:ui:a11y",
+      "icon": "test"
+    },
+    {
+      "name": "Visual regression",
+      "command": "npm run test:ui:visual",
+      "icon": "test"
+    },
+    {
+      "name": "Verify",
+      "command": "npm run verify",
+      "icon": "lint"
+    },
+    {
+      "name": "QA fast",
+      "command": "npm run qa:fast",
+      "icon": "lint"
+    },
+    {
+      "name": "QA verify",
+      "command": "npm run qa:verify",
+      "icon": "test"
+    },
+    {
+      "name": "QA deep",
+      "command": "npm run qa:deep",
+      "icon": "test"
+    }
+  ]
+}

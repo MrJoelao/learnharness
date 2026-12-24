@@ -87,8 +87,8 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 	return (
 		<div
 			data-testid="user-message" data-learner-passage=""
-			data-older-transcript-row={older ? "" : undefined}
-			className="group relative my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+			data-transcript-row="" data-older-transcript-row={older ? "" : undefined}
+			className="group relative w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
 		>
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
 			{editing ? (
@@ -104,7 +104,7 @@ export function UserMessage({ text, images, older, hasFollowing, locked = false,
 					onKeyDown={editorKeys}
 				/>
 			) : (
-				<div className="lh-prose whitespace-pre-wrap text-foreground"><PathText text={text} /></div>
+				<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text=""><PathText text={text} /></div>
 			)}
 			<SubmittedImages images={images} />
 			{editing && (

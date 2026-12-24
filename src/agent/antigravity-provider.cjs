@@ -69,12 +69,17 @@ async function startCallbackServer(state, complete, signal, port = CALLBACK_PORT
 
 /** The models agy lists: Google's agent picker order minus disabled entries.
  *  `models` itself also carries internal, tab, command and image routes. */
-function catalogFromResponse(response) {
+function offeredAgentModelIds(response) {
 	const sorts = response?.agentModelSorts;
 	if (!Array.isArray(sorts)) throw new Error("Google Antigravity did not return its agent model list.");
 	const models = response.models ?? {};
-	const offered = [...new Set(sorts.flatMap((sort) => sort?.groups ?? []).flatMap((group) => group?.modelIds ?? []))]
-		.filter((id) => models[id] && models[id].disabled !== true);
+	return [...new Set(sorts.flatMap((sort) => sort?.groups ?? []).flatMap((group) => group?.modelIds ?? []))]
+		.filter((id) => typeof id === "string" && Object.hasOwn(models, id) && models[id] && models[id].disabled !== true);
+}
+
+function catalogFromResponse(response) {
+	const offered = offeredAgentModelIds(response);
+	const models = response.models ?? {};
 	const catalog = new Map();
 	const describe = (id, name, source) => ({
 		id: `antigravity-${id}`, name,
@@ -328,4 +333,4 @@ function createProvider(sdk, core, options = {}) {
 	};
 }
 
-module.exports = { createProvider, PROVIDER_ID, API, startCallbackServer };
+module.exports = { createProvider, PROVIDER_ID, API, startCallbackServer, offeredAgentModelIds };

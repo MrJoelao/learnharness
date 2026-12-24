@@ -135,7 +135,7 @@ it("selecting a card (click or arrow key) changes the styleId sent on creation",
 		assert.deepEqual(checked(), ["teaching-style-guided-lesson"]);
 		assert.ok(group.contains(document.activeElement), "focus follows the arrow key");
 		await typeTopic("orbital mechanics");
-		await act(async () => { q('button[aria-label="Send"]')!.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		await act(async () => { q('button[aria-label="Start session"]')!.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		await settle();
 		const create = s.calls.find((c) => c.method === "POST" && c.url === "/api/chats")!;
 		assert.deepEqual(create.body, { title: "orbital mechanics", styleId: "guided-lesson" });
@@ -291,7 +291,7 @@ it("home: cards show in Teach, hide in Practice, and the selection rides the cre
 		await click(tid("home-mode-teach"));
 		assert.deepEqual(checked(), ["teaching-style-worked-examples"]);
 		await typeTopic("orbits");
-		await act(async () => { q("form[data-attachment-composer]")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		await act(async () => { q("[data-attachment-composer] form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		await settle();
 		const create = s.calls.find((c) => c.method === "POST" && c.url === "/api/chats")!;
 		assert.deepEqual(create.body, { title: "orbits", styleId: "worked-examples" });
@@ -361,7 +361,7 @@ it("a 400 unknown-style on creation falls back to Socratic, shows the message, a
 	await withNewSession(s, async () => {
 		assert.deepEqual(checked(), ["teaching-style-user-mine-0001"]);
 		await typeTopic("orbital mechanics");
-		const submit = () => act(async () => { q('button[aria-label="Send"]')!.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		const submit = () => act(async () => { q('button[aria-label="Start session"]')!.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		s.styles.splice(s.styles.findIndex((x) => x.id === "user-mine-0001"), 1);
 		await submit(); await settle();
 		assert.match(q('[data-testid="teaching-style-gone"]')!.textContent!, /no longer exists\. Switched to an available style/);

@@ -82,7 +82,7 @@ Community data is kept outside the removable package directory. Existing
 plugin is activated after this change; uninstalling the package then preserves
 those records for a compatible reinstall.
 
-`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
+`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
 web/desktop dev and production builds. UI Showcase stays a developer example. Staging
 validates before replacing old generated output; failed builds preserve the previous
@@ -126,7 +126,7 @@ and publication.
 Install chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
-[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+[Get your plugin discovered](plugin-authoring.md#get-your-plugin-discovered). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
 restart before explicit Enable. An installed plugin's detail page shows "Update to vX"
 when the catalog offers a newer compatible release. Delisting affects later catalog installs, not existing
@@ -266,7 +266,10 @@ preserve existing host metadata and plugin state. See the
 
 The host owns view shells, titles, top-bar overflow and settings gear. Views mount only
 feature bodies. Registering actions/views creates no implicit navigation: placements
-explicitly target sidebar, graph or selected session/plugin-view top bars. An active
+explicitly target sidebar, graph or `top-bar` in selected sessions/plugin views. A plugin
+view shows `top-bar` items in its bar (`PluginTopBarActions`). A session has no bar:
+`components/session-tools.tsx` shows them in the Session tools panel, and a custom control
+is mounted only while that panel is open. An active
 community plugin's sidebar placements move to Activities catalog cards unless the user
 keeps the plugin in the sidebar (`general.sidebarPlugins`) or Activities is off.
 `src/core/plugin-entry-points.ts` decides this; `PluginSidebarActions` and
@@ -330,11 +333,17 @@ Origin/widget lifetime and pending-load invalidation prevent stale graph loads f
 opening on a successor view. Existing user source organization stays host-owned.
 
 Page-body surfaces capture one live boundary (targetless) or use an explicit opaque
-native target. Top bar/sidebar remain usable. Covered pages/surfaces remain mounted;
+native target. A plugin view's top bar and the sidebar remain usable; a session has no bar,
+and its tools are covered with the transcript. Covered pages/surfaces remain mounted;
 ordinary stack siblings do not acquire each other's lifetimes. Navigation expires
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+Plugin floating windows share the native Side Question's floating chrome and geometry.
+A cover or floating window can opt in to a host Pin control. The original widget
+and its mount lifetime stay intact when it moves between that presentation and a
+live-only companion tab. Native Plan uses the same pinning path; remembered native
+Side Questions and registered plugin panels retain their own restoration contract.
 
 Right-panel entries share the same live page boundary but are not interaction layers.
 Actual sibling layout reflows the page body. Inactive content remains mounted but
@@ -403,7 +412,7 @@ paths are not implicitly read, and base64 is not inserted into JSON answer strin
 Existing optimistic/canonical reconciliation prevents duplicate previews while preserving
 uncertain drafts. No image asset store or broad provider/model-switch redesign is added.
 
-Session top-bar `context.view` is a detached/frozen whole-session snapshot captured at
+Session `context.view` (`placement: "top-bar"`) is a detached/frozen whole-session snapshot captured at
 invocation. It reuses current browser messages, projected transcript and view-local
 input readers; native/custom dock owners expose actual presentation/drafts without
 DOM inspection, another history parser or a global store. Reads never save, flush speech,
@@ -459,7 +468,7 @@ Maintain tests at each actual boundary:
 - Editor lease generations, async cleanup/StrictMode, draft retention, keyboard/IME,
   dictation destination, missing-renderer fallback and image placement.
 - Submission interception/acknowledgment races and snapshot freshness/immutability,
-  including real input owners and inline/overflow top-bar actions.
+  including real input owners, inline/overflow top-bar actions and Session tools tiles.
 - Durable agent/task state, accepted-result preservation and fallback delivery recovery.
 - Portable SDK compilation and curated authoring docs/examples/type payload.
 - Complete generated API-reference coverage and canonical official-source export fidelity.
@@ -496,7 +505,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, automatic community updates, hot replacement,
-programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
+No sandbox/per-plugin process, hot replacement, programmable core-data writes,
+generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.

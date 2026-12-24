@@ -1,0 +1,64 @@
+{
+  "steps": [
+    {
+      "kind": "longText",
+      "paragraphs": 8,
+      "codeBlocks": 2,
+      "seed": "e2e-stream",
+      "when": {
+        "userIncludes": "stream"
+      },
+      "delayMs": 800,
+      "pacing": {
+        "tokensPerSecond": 40,
+        "chunkSize": 4
+      }
+    },
+    {
+      "kind": "text",
+      "content": "This reply starts late and streams slowly so a cancel lands mid-stream. ",
+      "repeat": 20,
+      "when": {
+        "userIncludes": "cancel"
+      },
+      "delayMs": 1000,
+      "pacing": {
+        "tokensPerSecond": 20,
+        "chunkSize": 2
+      }
+    },
+    {
+      "kind": "error",
+      "code": "rate_limit",
+      "message": "Too many requests (scripted)",
+      "when": {
+        "userIncludes": "boom"
+      }
+    },
+    {
+      "kind": "text",
+      "content": "Recovered after the scripted error.",
+      "when": {
+        "userIncludes": "recover"
+      }
+    },
+    {
+      "kind": "toolCall",
+      "name": "ls",
+      "arguments": {
+        "path": "."
+      },
+      "text": "Listing the folder. ",
+      "when": {
+        "userIncludes": "tool"
+      }
+    },
+    {
+      "kind": "text",
+      "content": "The listing is above.",
+      "when": {
+        "userIncludes": "tool"
+      }
+    }
+  ]
+}

@@ -8,11 +8,10 @@ import { normalizeConcurrency, oomMessage, parseMemoryMax, probeScope, stopScope
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// 1. Data directory isolation: ensure tests never touch or pollute repository data/
-const ownTemp = !process.env.LH_DATA_DIR;
-const dataDir = process.env.LH_DATA_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "lh-test-data-"));
-process.env.LH_DATA_DIR = dataDir;
 process.env.NODE_ENV = "test";
+if (!process.env.NODE_V8_COVERAGE && !process.argv.includes("--experimental-test-coverage") && !process.env.NODE_OPTIONS?.includes("--experimental-test-coverage")) {
+	process.env.NODE_COMPILE_CACHE ??= path.join(os.tmpdir(), "learnharness-node-compile-cache");
+}
 
 // 2. Ensure reasonable heap size for V8 workers (2GB per worker prevents delayed GC ballooning)
 const existingNodeOptions = process.env.NODE_OPTIONS || "";
@@ -23,6 +22,25 @@ if (!existingNodeOptions.includes("--max-old-space-size")) {
 // 3. Concurrency control: default to 2 workers to prevent CPU fan noise and keep RAM usage under ~3GB.
 // Resolved once; exactly one --test-concurrency flag is forwarded, so the memory cap and the runner agree.
 const { concurrency: effectiveConcurrency, args: rawArgs } = normalizeConcurrency(process.argv.slice(2), process.env.TEST_CONCURRENCY);
+
+// Full suites share one per-user lock, including across independent checkouts.
+if (process.platform === "linux" && !process.env.LH_TEST_FULL_LOCKED && !rawArgs.some((arg) => !arg.startsWith("-"))) {
+	const lockDir = path.join(os.homedir(), ".cache", "learnharness");
+	fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+	console.error("run-tests: waiting for the per-user full-suite lock");
+	const queued = spawn("flock", ["--no-fork", path.join(lockDir, "full-suite.lock"), process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+		stdio: "inherit",
+		env: { ...process.env, LH_TEST_FULL_LOCKED: "1" },
+	});
+	for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => queued.kill(signal));
+	queued.on("error", (error) => { console.error(`run-tests: cannot acquire full-suite lock: ${error.message}`); process.exit(1); });
+	queued.on("exit", (code, signal) => process.exit(signal ? 128 + (os.constants.signals[signal] ?? 1) : code ?? 1));
+} else {
+
+// Create the isolated directory only after acquiring the full-suite lock.
+const ownTemp = !process.env.LH_DATA_DIR;
+const dataDir = process.env.LH_DATA_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "lh-test-data-"));
+process.env.LH_DATA_DIR = dataDir;
 
 // 4. Test timeout: default to 30s to prevent hung tests from blocking indefinitely
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -133,3 +151,4 @@ child.on("exit", (code, signal) => {
 	}
 	process.exit(code ?? 0);
 });
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { actionForBinding, eventBinding, formatBinding, IS_MAC, KEYBOARD_ACTIONS } from "../src/core/keyboard.ts";
+import { actionForBinding, coreBinding, eventBinding, formatBinding, IS_MAC, KEYBOARD_ACTIONS } from "../src/core/keyboard.ts";
 
 /**
  * Non-Latin keyboard layouts: with Ctrl/Cmd held, a Cyrillic (or Greek,
@@ -87,4 +87,15 @@ describe("formatBinding preserves the '+' key", () => {
 		assert.equal(formatBinding("alt++"), IS_MAC ? "⌥+" : "Alt++");
 		assert.equal(formatBinding("mod+shift++"), IS_MAC ? "⌘⇧+" : "Ctrl+Shift++");
 	});
+});
+
+it("the Session tools default yields to any saved assignment of its keys", () => {
+	const tools = KEYBOARD_ACTIONS.find((action) => action.id === "toggle-tools")!;
+	assert.equal(tools.binding, "mod+.");
+	assert.equal(coreBinding(tools, {}), "mod+.");
+	assert.equal(coreBinding(tools, { "toggle-sidebar": "mod+." }), "", "a core assignment wins");
+	assert.equal(coreBinding(tools, { "plugin:draw:open": "mod+." }), "", "a plugin assignment wins");
+	assert.equal(coreBinding(tools, { "toggle-tools": "mod+.", "toggle-sidebar": "mod+." }), "mod+.", "an explicit own assignment stays");
+	const sidebar = KEYBOARD_ACTIONS.find((action) => action.id === "toggle-sidebar")!;
+	assert.equal(coreBinding(sidebar, { find: "mod+b" }), "mod+b", "other defaults keep today's rule");
 });

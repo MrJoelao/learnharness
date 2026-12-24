@@ -85,7 +85,9 @@ it("freeform initial focus, plain keys and unrelated pointer/escape semantics ar
 		assert.equal(f.event(input, "keydown", { key: "ArrowDown" }).defaultPrevented, false);
 		assert.equal(f.event(input, "keydown", { key: "Tab" }).defaultPrevented, true);
 	});
-	assert.equal(document.activeElement, input); assert.equal(closed, 0);
+	assert.equal(document.activeElement, action, "Tab wraps inside the popover");
+	assert.equal(closed, 0);
+	await act(async () => { input.focus(); });
 	await act(async () => { f.event(input, "keydown", { key: "Escape" }); });
 	assert.equal(f.popup(), null); assert.equal(closed, 1); assert.equal(document.activeElement, f.anchor);
 	await act(async () => { open(); });
@@ -167,4 +169,20 @@ it("owned popovers respect leaf Escape, close descendants with their mount, and 
 	await act(async () => { dialog.dispose(); });
 	assert.equal(parent.isConnected, false); assert.equal(f.popup(), null);
 	assert.deepEqual(calls, ["child"], "retirement of dialog content is silent");
+}));
+
+it("a popover that moves focus on Tab itself is not moved a second time", () => fixture(async f => {
+	await act(async () => {
+		f.anchor.focus();
+		f.ui.openPopover(f.anchor, { title: "Own order", content(container) {
+			const [first, middle, last] = ["First", "Middle", "Last"].map(text => Object.assign(document.createElement("button"), { textContent: text }));
+			first!.addEventListener("keydown", event => { if (event.key === "Tab") last!.focus(); });
+			container.append(first!, middle!, last!);
+		} }, { signal: f.caller.signal });
+	});
+	const [first, middle, last] = [...f.popup()!.querySelectorAll("button")];
+	await act(async () => { first!.focus(); f.event(first!, "keydown", { key: "Tab" }); });
+	assert.equal(document.activeElement, last);
+	await act(async () => { middle!.focus(); f.event(middle!, "keydown", { key: "Tab" }); });
+	assert.equal(document.activeElement, last, "without a handler the popup still walks");
 }));

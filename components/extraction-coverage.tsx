@@ -2,27 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity } from "@/components/activity-dock";
-import { AnchoredPopover } from "./anchored-popover";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
-import { Hint } from "@/components/ui/hint";
 import { timeAgo } from "@/components/sidebar";
 import { resolveSettings } from "@/src/core";
 
 /**
  * The extraction-coverage surfaces (extraction-UX redesign, owner-locked
- * dispatch 2026-09-24): the ring meter in the chat top bar and the coverage
- * block in the sidebar's session context menu — the two replacements for
- * the graph view's coverage panel (components/graph-coverage.tsx, retired
- * with this wave). Coverage is the SAME derivation, scoped to one session:
- * GET /api/chats/[id] now carries `coverage` (Platform's eed4b4e).
- *
- * The ring fills with uncoveredTokens / extractionChunkTokens — the chunk
- * budget the threshold setting (Graph ▸ extractionChunkTokens) pins: the
- * meter is "how close this session is to firing its next extraction run".
- * It DRAINS as a run folds (coverage re-derives per request), pulses while
- * a run is in flight, and vanishes entirely when the graph is off (the
- * master kill-switch means no extraction, so no meter).
+ * dispatch 2026-09-24): the mapped share and its detail in the chat's
+ * session tools, and the coverage block in the sidebar's session context
+ * menu. Coverage is the SAME derivation, scoped to one session:
+ * GET /api/chats/[id] carries `coverage`. It re-derives per request and
+ * vanishes entirely when the graph is off (the master kill-switch means no
+ * extraction, so nothing to report).
  *
  * The manual affordance stays POST /api/graph/coverage/extract {chatId}
  * (409 = already running, BENIGN — the trigger raced us; the dock's
@@ -55,18 +47,18 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
 	}
 }
 
-/** The ring's denominator + visibility, resolved through the SAME core
+/** The chunk threshold + visibility, resolved through the SAME core
  *  resolver the server's effective settings use (fix, 2026-10-02): the
  *  meter denominates at exactly the number the extraction trigger waits
  *  for — the old hand-rolled `?? 4096` fallback drifted from the factory
- *  default (8192) and the ring filled at half the truth. Null on fetch
- *  failure → no ring. */
+ *  default (8192) and the meter read half the truth. Null on fetch
+ *  failure → no reading. */
 export interface GraphRead {
 	enabled: boolean;
 	chunkTokens: number;
 }
 
-/** Exported for the render pin (the ringFill precedent): resolves the
+/** Exported for the render pin: resolves the
  *  raw settings delta to the factory-true graph section. */
 export async function fetchGraphRead(): Promise<GraphRead | null> {
 	try {
@@ -209,7 +201,7 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 	// While a run is in flight the block polls at 2s (the old panel's
 	// open-only cadence, bounded to the running state) — the numbers
 	// settle live and the block ends in "fully extracted".
-	// ACCEPTED BY DESIGN (owner, 2026-10-02): the ring drains per fold,
+	// ACCEPTED BY DESIGN (owner, 2026-10-02): the numbers move per fold,
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
@@ -309,40 +301,12 @@ export function CoverageMenuBody({
 	);
 }
 
-// ─── The chat top bar's ring meter ──────────────────────────────────────────
-
-/** The donut's geometry (pure, exported for tests): the fill fraction
- *  uncovered/chunk, clamped to [0,1] — at 1 the next run fires. */
-export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
-	if (!(chunkTokens > 0)) return 0;
-	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
-}
-
-/**
- * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
- * close this session is to its next extraction run. Click → the exact
- * numbers (covered/uncovered tokens, messages, the threshold, the last
- * fold). Vanishes entirely while the graph is disabled or before the
- * first successful read. While a run is in flight the ring PULSES (the
- * implementer's visual call per the dispatch — motion is the honest
- * state signal in this app's quiet register; no new chrome).
- *
- * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
- * settle, riding the existing refetch chains) + a 2s poll while running
- * (resets as the fold drains coverage) + the settings signal (the
- * threshold/kill-switch re-read live).
- */
-export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
-	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
-}
-
-function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
+/** One session's live coverage and graph settings. State is not reset on a
+ *  `chatId` change: mount the caller per session. */
+export function useSessionCoverage(chatId: string, refreshKey: number) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
-	const [open, setOpen] = useState(false);
 	const [nonce, setNonce] = useState(0);
-	const rootRef = useRef<HTMLDivElement>(null);
-	const anchorRef = useRef<HTMLButtonElement>(null);
 
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
@@ -368,10 +332,8 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 		void load();
 	}, [load, refreshKey, nonce, feed]);
 
-	// While a run is in flight: poll at 2s so the ring DRAINS as folds land
-	// and settles at zero when the run completes (the "resets on
-	// completion" requirement — coverage re-derives per request).
-	// ACCEPTED BY DESIGN (owner, 2026-10-02): the ring drains per fold,
+	// While a run is in flight: poll at 2s so the numbers move as folds land.
+	// ACCEPTED BY DESIGN (owner, 2026-10-02): coverage changes per fold,
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
@@ -380,71 +342,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 		return () => clearInterval(timer);
 	}, [load, coverage?.running]);
 
-	// Vanishes entirely when the graph is off, or before the first honest
-	// read (no fake zeros — the doctrine).
-	if (graph === null || !graph.enabled || coverage === null) return null;
-
-	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
-	return (
-		<div ref={rootRef} className="lh-no-drag relative shrink-0">
-			<Hint
-				// Trimmed (owner, subtlety round 2026-09-25).
-				label="How much of this session isn't mapped yet"
-				side="bottom"
-			>
-				<button
-					ref={anchorRef}
-					type="button"
-					data-testid="coverage-ring"
-					aria-label="How much of this session isn't mapped yet"
-					onClick={() => setOpen((o) => !o)}
-					aria-expanded={open}
-					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
-				>
-					{/* The donut: track + fill. The whole ring pulses while a run
-					    is in flight (motion = the working-state signal). */}
-					<CoverageRingGlyph fill={fill} running={coverage.running} />
-				</button>
-			</Hint>
-			{open && (
-				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Extraction coverage" role="region"
-					followAnchor focus="none" gap={6} testid="coverage-ring-popover" onClose={() => { setOpen(false); return "closed"; }}
-					className="w-64 rounded-xl border lh-surface-raised p-3 text-xs">
-					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
-				</AnchoredPopover>
-			)}
-		</div>
-	);
+	return { graph, coverage };
 }
 
-/** The donut itself (exported for static-render tests): a hairline track
- *  plus the fill arc — uncovered/chunk of the circumference, starting at
- *  12 o'clock. The whole ring pulses while a run is in flight. */
-export function CoverageRingGlyph({ fill, running }: { fill: number; running: boolean }) {
-	const C = 2 * Math.PI * 6; // r=6 in the 16px viewBox
-	return (
-		<svg
-			viewBox="0 0 16 16"
-			className={running ? "size-full animate-pulse" : "size-full"}
-			aria-hidden="true"
-		>
-			<circle cx="8" cy="8" r="6" fill="none" strokeWidth="2.5" className="stroke-border" />
-			<circle
-				cx="8"
-				cy="8"
-				r="6"
-				fill="none"
-				strokeWidth="2.5"
-				className="stroke-foreground/70"
-				strokeDasharray={`${fill * C} ${C}`}
-				strokeLinecap="round"
-				transform="rotate(-90 8 8)"
-			/>
-		</svg>
-	);
-}
-
-/** The popover body (exported for static-render tests): the exact numbers —
+/** The session tools' coverage detail (exported for static-render tests):
  *  covered/uncovered tokens, message coverage, the threshold, the last
  *  fold's age. */
 export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {

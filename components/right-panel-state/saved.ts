@@ -4,13 +4,18 @@ import { entryKey, sameIdentity, touch, type PanelCtx, type RightPanelEntry } fr
 export function remember(layout: PanelLayout, intent: PanelIntent): PanelLayout {
 	const exists = layout.entries.some(entry => sameIdentity(entry.id, intent.id));
 	return { ...layout, entries: exists ? layout.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) : [...layout.entries, intent],
-		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true };
+		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true,
+		floating: layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) };
 }
 
 export function forget(layout: PanelLayout, id: PanelIdentity): PanelLayout {
 	const entries = layout.entries.filter(entry => !sameIdentity(entry.id, id));
 	const recent = layout.recent.filter(entry => !sameIdentity(entry, id));
 	return { ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible };
+}
+
+export function float(layout: PanelLayout, intent: PanelIntent): PanelLayout {
+	return { ...forget(layout, intent.id), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], intent] };
 }
 
 export const currentPage = (c: PanelCtx) => !c.pageLifetime?.aborted;
@@ -26,6 +31,7 @@ export const saveVisibility = (c: PanelCtx, visible: boolean) =>
 	savedMutation(c, previous => ({ ...previous, visible: visible && previous.entries.length > 0 }));
 
 export function saveSelection(c: PanelCtx, entry: RightPanelEntry) {
+	if (entry.unpin && !entry.identity) return; // An ad hoc pin does not select or reveal a saved intent.
 	const intent = c.attachedIntents.get(entryKey(entry));
 	savedMutation(c, previous => intent ? remember(previous, intent) : { ...previous, visible: previous.entries.length > 0 });
 }

@@ -9,11 +9,13 @@ import { refreshConnectionCatalog } from "../model-catalog.ts";
 import { reconcilePluginQuestionCompatibility } from "../plugin-questions.ts";
 import { getPluginAgentContributions, getPluginHost } from "../plugins.ts";
 import { stores } from "../stores.ts";
-import { registerTurn, rememberTurnFailure } from "../turn-runs.ts";
+import { isTurnRunning } from "../turn-liveness.ts";
+import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure } from "../turn-runs.ts";
 import {
 	beginTurnGate,
 	deferParallelAnswer,
 	finishGraded,
+	foregroundGate,
 	planInput,
 	recheckRetry,
 	staleSubmission,
@@ -21,7 +23,7 @@ import {
 	writeAhead,
 } from "./admission.ts";
 import { constructTurnAgent, contextUpdates } from "./agent.ts";
-import { inputErrorResponse, isPluginSubmission, liveAgent, releaseOwnership, unknownChat, type TurnCtx, type TurnRun } from "./context.ts";
+import { inputErrorResponse, isAutomaticTurn, isPluginSubmission, liveAgent, releaseOwnership, unknownChat, type TurnCtx, type TurnRun } from "./context.ts";
 import {
 	buildEngines,
 	compactionGate,
@@ -37,6 +39,7 @@ import {
 	type SubmissionResolvers,
 	type TurnParams,
 } from "./gates.ts";
+import { submissionImagePolicyKey } from "../submission-images.ts";
 import { settlementHooks } from "./settlement.ts";
 
 /** Final admission seam: no await from here until the save-only write or
@@ -67,7 +70,7 @@ function launchTurn(ctx: TurnCtx, run: TurnRun): Response | Promise<boolean> {
 		// run's first LLM call (the native replacement for continuation
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
-		registerLiveAgent(chatId, agent, input.type !== "steers" && input.type !== "continue",
+		registerLiveAgent(chatId, agent, !isAutomaticTurn(input),
 			input.type === "steers" ? new Set(run.appends.map((message) => message.id)) : undefined);
 		// Debug recorder run marker (owner, 2026-10-04): correlates the
 		// JSONL event stream with the record's turns; no-op unless
@@ -102,6 +105,7 @@ function launchTurn(ctx: TurnCtx, run: TurnRun): Response | Promise<boolean> {
 		// microtasks, so settle (and thus unregister) cannot beat us here.
 		if (ctx.preparation) ctx.preparation.handoff(handle);
 		else registerTurn(chatId, handle);
+		if (!isAutomaticTurn(input) && isTurnRunning(chatId)) clearForegroundTurnRequirement(chatId);
 		ctx.handedOff = true;
 		// CONNECTION DIET B (owner, 2026-10-10 — the parallel-session freeze
 		// postmortem): the POST no longer holds the turn's SSE stream open for
@@ -157,7 +161,7 @@ function releaseUnhandedClaim(ctx: TurnCtx): void {
 	if (!ctx.turnClaimed || ctx.handedOff) return;
 	const { chatId, preparation } = ctx;
 	try {
-		if (!preparation || preparation.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
+		if (!preparation || preparation.isCurrent()) applyParkedDismissal(stores.chatStore, chatId, ctx.writeOptions);
 	} catch (err) { console.error(`[chat ${chatId}] parked dismissal failed:`, err); }
 	finally {
 		if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);
@@ -165,10 +169,10 @@ function releaseUnhandedClaim(ctx: TurnCtx): void {
 	}
 }
 
-/** Parallel-question deferral, the one-turn-per-chat gate, then write-ahead
+/** Parallel-question deferral, the foreground and one-turn-per-chat gates, then write-ahead
  * persistence. Synchronous: no await may intervene. */
 function admitRun(ctx: TurnCtx, appends: LhMessage[]): Response | TurnRun {
-	const early = deferParallelAnswer(ctx, appends) ?? beginTurnGate(ctx);
+	const early = deferParallelAnswer(ctx, appends) ?? foregroundGate(ctx) ?? beginTurnGate(ctx);
 	if (early) return early;
 	ctx.turnClaimed = true;
 	return writeAhead(ctx, appends);
@@ -237,11 +241,12 @@ export async function runChatTurn(params: TurnParams, releaseWrite: () => void):
 		if (refusal) return refusal;
 		const engines = buildEngines(opening.record, input, gate.conversation);
 		if (engines instanceof Response) return engines;
+		const capturedPolicy = submissionImagePolicyKey(engines.conversationEngine);
 		try {
 			const images = startImagePreparation(input, engines.conversationEngine);
 			if (images) input = images.merge(await images.pending);
 		} catch (err) { return inputErrorResponse(err); }
-		const ctx = newTurnCtx(params, input, { ...opening, resolvers, gate, engines });
+		const ctx = newTurnCtx(params, input, { ...opening, resolvers, gate, engines, capturedPolicy });
 		await compactionGate(ctx);
 		if (!buildAgent) {
 			try { ctx.pluginContributions = await getPluginAgentContributions(); }

@@ -1,12 +1,13 @@
 import type { InteractionLayersController } from "./interaction-layers";
 import { panelIdentityKey, type PanelIdentity, type PanelIntent, type PanelViewKey } from "./right-panel-layout";
-import { cycleFocus, cycleTab, hide, setNarrow, show } from "./right-panel-state/chrome";
+import { cycleTab, hasTabFocus, hide, setNarrow, show } from "./right-panel-state/chrome";
 import { bindPageLifetime } from "./right-panel-state/lifetime";
 import { finishMotion, syncReveal } from "./right-panel-state/motion";
+import { attachPin, canPresentPin, releasePin } from "./right-panel-state/pin";
 import { publish } from "./right-panel-state/publish";
 import { requestRemembered } from "./right-panel-state/requests";
 import { captureRetirement, retire } from "./right-panel-state/retirement";
-import { flushWidth, rememberIntent, saveVisibility, savedMutation } from "./right-panel-state/saved";
+import { float, flushWidth, rememberIntent, saveVisibility, savedMutation } from "./right-panel-state/saved";
 import { attach, forgetIntent, remove, select } from "./right-panel-state/selection";
 import { activeEntry, createPanelCtx, EMPTY, sameIdentity, type PanelOpening, type RightPanelEntry } from "./right-panel-state/types";
 
@@ -49,7 +50,16 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			if (c.attachedIntents.has(key)) c.attachedIntents.set(key, intent);
 			savedMutation(c, previous => ({ ...previous, entries: previous.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
 		},
-		forgetIntent: (identity: PanelIdentity) => forgetIntent(c, identity),
+		forgetIntent: (identity: PanelIdentity, bothPlacements = false) => forgetIntent(c, identity, bothPlacements),
+		/** Explicit placement: remember the floating opening and remove its pin
+		 * in the same store mutation. The adapter owns the live DOM move. */
+		rememberFloating(intent: PanelIntent) { savedMutation(c, previous => float(previous, intent)); },
+		updateFloating(intent: PanelIntent) {
+			savedMutation(c, previous => ({ ...previous, floating: previous.floating?.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
+		},
+		forgetFloating(identity: PanelIdentity) {
+			savedMutation(c, previous => ({ ...previous, floating: previous.floating?.filter(entry => !sameIdentity(entry.id, identity)) }));
+		},
 		requestRemembered: (intent: PanelIntent, generation: object, mount: (opening: PanelOpening) => void, signal?: AbortSignal, explicit = false) =>
 			requestRemembered(c, intent, generation, mount, signal, explicit),
 		subscribe(listener: () => void) { c.listeners.add(listener); return () => { c.listeners.delete(listener); }; },
@@ -70,10 +80,14 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		setNarrow: (next: boolean, expand?: () => void) => setNarrow(c, next, expand),
 		hide: () => hide(c),
 		show: () => show(c),
-		cycleFocus: (backwards: boolean) => cycleFocus(c, backwards),
 		cycleTab: (backwards: boolean) => cycleTab(c, backwards),
+		hasTabFocus: () => hasTabFocus(c),
 		closeActive() { activeEntry(c)?.close(); },
 		add(entry: RightPanelEntry) { saveVisibility(c, true); attach(c, entry, true); },
+		canPresentPin: (signal: AbortSignal) => canPresentPin(c, signal),
+		attachPin: (entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean, intent?: PanelIntent) =>
+			attachPin(c, entry, signal, move, intent),
+		releasePin: (id: string, identity?: PanelIdentity, floating?: PanelIntent) => releasePin(c, id, identity, floating),
 		update(id: string, title: string) {
 			if (c.snapshot.entries.some(entry => entry.id === id && entry.title !== title)) publish(c, c.snapshot.entries.map(entry => entry.id === id ? { ...entry, title } : entry), c.snapshot.active);
 		},
@@ -87,12 +101,9 @@ export function rightPanelOrigin(target: EventTarget | null): HTMLElement | null
 	return (target as Element | null)?.closest?.<HTMLElement>("[data-right-panel]") ?? null;
 }
 
-export function cycleRightPanel(target: EventTarget | null, backwards: boolean, tabs: boolean): void {
+export function cycleRightPanelTabs(target: EventTarget | null, backwards: boolean): void {
 	const root = rightPanelOrigin(target);
-	const state = root && regions.get(root);
-	if (!state || root.hidden || !(target as Element).closest || (target as Element).closest("[data-right-panel-entry][hidden]")) return;
-	if (tabs) state.cycleTab(backwards);
-	else state.cycleFocus(backwards);
+	if (root && !root.hidden && !(target as Element).closest("[data-right-panel-entry][hidden]")) regions.get(root)?.cycleTab(backwards);
 }
 
 export function closeFocusedRightPanel(target: EventTarget | null): boolean {

@@ -1,24 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
-import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, ZeroKeysPill } from "@/components/setup-cta";
+import { useStartGate } from "@/components/use-start-gate";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -40,7 +41,7 @@ export type DraftPick = { id: string; name: string; statement: string };
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 
 /**
- * Create, safely hand over the full opening text, then return a short
+ * Create, safely hand over the full opening draft, then return a short
  * /chat/<id> target. Storage/creation failures leave the caller's draft
  * intact. A per-composer starter reuses an already-created session on an
  * unchanged retry. The server stamps settings at birth; no settings PUT.
@@ -54,9 +55,11 @@ export async function startDraftSession(
 	settingsIdentity?: string,
 	folderId?: string | null,
 	styleId?: string,
+	files: readonly File[] = [],
+	signal?: AbortSignal,
 ): Promise<string | null> {
 	const t = text.trim();
-	if (!t) return null;
+	if (!t && !files.length) return null;
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
@@ -67,6 +70,8 @@ export async function startDraftSession(
 			: { title: t, ...(folderId ? { folderId } : {}), ...(styleId ? { styleId } : {}) },
 		fetchLike,
 		settingsIdentity,
+		files,
+		signal,
 	);
 }
 
@@ -93,7 +98,7 @@ export function DraftShell({
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
-	onSend: () => void;
+	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	startError?: boolean;
 	styleGone?: boolean;
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
@@ -130,12 +135,6 @@ export function DraftShell({
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// draft text (via the parent's onChange — the truth lives there); the
 	// strip lives in the stats bar's middle slot.
-	// Tab navigates INTO the composer (owner, keyboard round 2026-10-06):
-	// the only text field on this surface — the cycle's whole chain.
-	const cycleComposer = useCallback((): readonly HTMLElement[] =>
-		Array.from(document.querySelectorAll<HTMLElement>('[data-testid="composer"] [data-file-path-input]')),
-		[]);
-	useFieldCycle(cycleComposer);
 	const dictation = useDictation({
 		append: (t) => onChange(joinDictation(text, t)),
 	});
@@ -148,13 +147,13 @@ export function DraftShell({
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
 	 * re-render cannot eat the dictated tail. */
-	const handleSend = () => {
+	const handleSend = (captureImages?: CaptureClipboardSubmission) => {
 		if (dictation.active) {
 			// Failed transcription stays visible in the dictation bar, with the draft intact.
-			void dictation.finish().then(onSend, () => {});
+			void dictation.finish().then(() => onSend(captureImages), () => {});
 			return;
 		}
-		onSend();
+		onSend(captureImages);
 	};
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop — falling edge of `active` only. */
@@ -191,11 +190,12 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title="New session"
+									icon={<span className="font-medium text-xs text-foreground">{mode === "practice" ? "Practice" : "Teach"}</span>}
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+											: "The teacher starts by checking what you already know."
 									}
 								/>
 							</ConversationContent>
@@ -214,7 +214,9 @@ export function DraftShell({
 								{stylePicker && <div className="pointer-events-auto">{stylePicker}</div>}
 								<div data-attachment-composer="" data-glass="panel" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
-										busy={busy}
+										busy={false}
+										starting={busy}
+										submitLabel="Start session"
 										value={text}
 										onChange={onChange}
 										onSend={handleSend}
@@ -231,7 +233,7 @@ export function DraftShell({
 									/>
 								</div>
 								<StatsBar
-									dictationSlot={<DictationBar dictation={dictation} />}
+									dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 									turns={[]}
 								/>
 							</div>
@@ -268,7 +270,8 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 		setText(v);
 	};
 	const [busy, setBusy] = useState(false);
-	const startingRef = useRef(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	const [styleGone, setStyleGone] = useState(false);
@@ -307,51 +310,47 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 	// 33 providers, chats cannot start. The draft stays in the textarea;
 	// Save stores the slots and never sends (owner ruling 2026-10-09) —
 	// the learner sends the draft themselves.
-	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
+	const modelSetup = useModelSetup(initialConfigured);
+	const { configured, zeroKeys } = modelSetup;
 	const [setupOpen, setSetupOpen] = useState(false);
+	const openSetup = useCallback(() => setSetupOpen(true), []);
+	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
 
-	const send = useCallback(() => {
+	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
+		if (startingRef.current) return;
 		const draft = textRef.current.trim();
-		if (!draft || startingRef.current) return;
-		if (!configured) {
-			setSetupOpen(true);
-			return;
-		}
-		// The pre-send KEY guards (owner interlude, no-orphan-chats): guard
-		// BEFORE startDraftSession creates the record — a refused first
-		// send would otherwise leave an orphan error-shell chat in the
-		// sidebar. Zero providers opens connection setup; an unavailable
-		// selection with another provider opens the ordinary Strong picker.
-		// The server's admission gate remains the belt.
-		if (zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return; // The learner replaces it explicitly, then sends again.
-		}
-		startingRef.current = true;
+		const files = captureImages?.().files ?? [];
+		if (!draft && !files.length) return;
+		const start = new AbortController();
+		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		setStyleGone(false);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), folderId, styleId)
-			.then((target) => {
-				if (target) router.push(target);
-				else { startingRef.current = false; setBusy(false); }
-			})
-			.catch(async () => {
-				startingRef.current = false;
+		void passStartGate(mode === "teach", start.signal, () => setBusy(false)).then((ready) => {
+			if (!ready) {
+				startingRef.current = null;
 				setBusy(false);
-				if (mode === "teach" && styleId && !(await reloadStyles()).some((style) => style.id === styleId)) {
-					setStyleGone(true);
-					return;
-				}
-				setStartError(true);
-			});
-	}, [router, configured, zeroKeys, catalog, mode, folderId, styleId, reloadStyles]);
+				return;
+			}
+			return startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
+				starterRef.current, JSON.stringify(ready.strong), folderId, ready.styleId, files, start.signal)
+				.then((target) => {
+					start.signal.throwIfAborted();
+					if (target) router.push(target);
+					else { startingRef.current = null; setBusy(false); }
+				})
+				.catch(async () => {
+					startingRef.current = null;
+					setBusy(false);
+					if (start.signal.aborted) return;
+					if (ready.styleId && !(await reloadStyles()).some((style) => style.id === ready.styleId)) {
+						setStyleGone(true);
+						return;
+					}
+					setStartError(true);
+				});
+		});
+	}, [router, passStartGate, mode, folderId, reloadStyles]);
 
 	return (
 		<>

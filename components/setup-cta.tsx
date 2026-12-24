@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { ANTIGRAVITY_PROVIDER, CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
+import { useSettled } from "@/components/use-settled";
 
 /** Pure: does a MODEL-PROVIDER key exist among the statuses? Reuses
  *  classifyKeys (the keys section's own classification — no drift):
@@ -46,11 +47,21 @@ export function savedSlotsConfigured(slots: ModelCatalogResponse["slots"] | unde
 /** Keep the last known completeness during connection invalidation, but
  * follow ordinary slot repairs as soon as their shared snapshot arrives. */
 export function useModelSetup(initialConfigured: boolean) {
-	const { catalog } = useModelCatalog();
+	const { catalog, failed, refreshing } = useModelCatalog();
+	// A cached catalog being refreshed is not settled: a start would take its old values.
+	const whenCatalogRead = useSettled((catalog !== undefined || failed) && !refreshing);
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
-	return { catalog, configured, zeroKeys: catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false };
+	const zeroKeys = catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false;
+	return { catalog, configured, zeroKeys, providerNeeded: providerNeeded(catalog !== undefined, configured, zeroKeys), refreshing, whenCatalogRead };
+}
+
+/** Home's provider-needed notice: only once the catalog read has loaded (no
+ * flash while pending), and whenever it confirms no usable connection: no
+ * keys, or no saved model slots (e.g. an unusable Antigravity credential). */
+export function providerNeeded(catalogLoaded: boolean, configured: boolean, zeroKeys: boolean): boolean {
+	return catalogLoaded && (zeroKeys || !configured);
 }
 
 /** A known unavailable route needs an explicit replacement, never an

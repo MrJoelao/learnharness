@@ -37,7 +37,7 @@ export const pluginDirectory = path.join(/* turbopackIgnore: true */ PATHS.data,
 // Explicitly staged by build-server, not discovered by Next's filesystem tracer.
 const core = {
 	directory: path.join(/* turbopackIgnore: true */ PATHS.root, "core-plugins"),
-	dataDirectory: path.join(/* turbopackIgnore: true */ PATHS.data, "core-plugin-data"),
+	dataDirectory: PATHS.corePluginData,
 	ids: corePluginIds,
 };
 const coreData = { directory: core.dataDirectory, ids: core.ids };

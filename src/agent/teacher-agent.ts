@@ -15,7 +15,7 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, readPersonalInstructions, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
+import { effectivePromptSegments, readPersonalInstructions, SAVED_SESSION_EVIDENCE_SEGMENT, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
 import { DEFAULT_STYLE_ID, resolveBuiltinStyle } from "./teaching-styles.ts";
 import { sourceDocumentsSegment } from "./source-documents.ts";
 import type { SessionReference } from "../core/contracts/chat.ts";
@@ -31,17 +31,22 @@ import { practiceTools, createPracticeGate, type PracticeGate, type PracticeTool
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
+import { createQuerySessionsTool } from "./tools/query-sessions.ts";
+import { createGrepSessionsTool, GREP_SESSIONS_TOOL } from "./tools/grep-sessions.ts";
+import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { checkFailure, endedWithoutCheck } from "./teaching-check.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
-import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
+import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, newCheckContinuationMessage, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 import type { AnyAgentTool } from "./tool-execute.ts";
+import { PREPARE_TOPIC_TOOL, SPLIT_INTO_TOPICS_TOOL } from "../core/contracts/topic-split.ts";
+import { DEFAULT_MAX_TOPICS } from "../core/settings.ts";
 
 /**
  * The two teaching-side agents: the PROBER and
@@ -73,7 +78,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "demo" /* retired; old transcripts still render it */, "probe_done", "read", "ls", "find", "grep",
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "demo" /* retired; old transcripts still render it */, "probe_done", PREPARE_TOPIC_TOOL, SPLIT_INTO_TOPICS_TOOL, "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -99,33 +104,33 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
  *  source (byte-identical to the pre-refactor loader — pinned in
  *  tests/prompt-overrides.test.ts). Overrides are a static-file read
  *  through config paths, not request state — the store import carries no
- *  chat/job machinery. */
+ *  chat/job machinery. Tool-gated doctrine follows actual registration
+ *  (`opts.hasSessionMemory`), including any override at that segment key. */
 export function composeInstructions(
 	kind: AgentKind,
 	switches?: Record<string, boolean>,
-	opts?: { styleBody?: string },
+	opts?: { styleBody?: string; hasSessionMemory?: boolean },
 ): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	const effective = (list: typeof segments) => list.map((s) => (s.enabled ? s.overrideText! : s.sourceText));
+	const available = segments.filter((s) => opts?.hasSessionMemory || s.path !== SAVED_SESSION_EVIDENCE_SEGMENT);
 	// Teacher: the teaching style (which carries the base when it asks for
 	// it) → the fixed teacher/ session mechanics (source only) → shared/.
 	const texts = kind === "teacher"
 		? [
 			opts?.styleBody ?? resolveBuiltinStyle(DEFAULT_STYLE_ID, switches ?? {})!.body,
 			...sourceFragmentTexts("teacher"),
-			...effective(segments.filter((s) => s.path.startsWith("shared/"))),
+			...effective(available.filter((s) => s.path.startsWith("shared/"))),
 		]
-		: effective(segments);
+		: effective(available);
 	return texts
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
 }
 
-// The switch-free source composition, cached per kind (module-load once).
-// With promptSwitches provided, baseAgentOptions composes FRESH per turn —
-// an override file written while its switch is ON must flip the next
-// turn's composition; the cache serves only the switches-less path.
+// Cache bare source composition per kind. Live turns re-read override files;
+// any agent with the session memory tools also composes the gated fragment.
 const composedInstructions: Record<AgentKind, string> = {
 	prober: composeInstructions("prober"),
 	teacher: composeInstructions("teacher"),
@@ -171,12 +176,11 @@ export interface AgentBuildOptions {
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
 	};
-	/** The resolved per-user tool toggles (core/pending EnabledTools — the
-	 *  2026-09-19 P2 bridge: Platform's chat-handler passes
-	 *  effective.agent.tools; the factories drop any tool explicitly false.
-	 *  THE DEFINITIVE toggleable set is TOGGLEABLE_TOOLS (job tools only);
-	 *  the filtering is generic, but writes validate against the list). */
+	/** Per-user tool settings from chat-handler. An explicit false hides
+	 *  the affected builtin; the main-session memory tools share one switch. */
 	toolToggles?: EnabledTools;
+	/** Host read ports supplied together, only for main session turns. */
+	sessionMemory?: SessionMemory;
 	/** Per-segment system-prompt override SWITCHES (the settings record's
 	 *  agent.prompts map, absent key = off — same keys the settings routes
 	 *  and effectivePromptSegments use). Provided → the prompt composes
@@ -197,6 +201,8 @@ export interface AgentBuildOptions {
 	chatId?: string;
 	references?: readonly SessionReference[];
 	sourceDocuments?: import("../core/contracts/chat.ts").SourceDocumentRef[];
+	/** Prober with documents only: the most topics it may offer when splitting. */
+	maxTopics?: number;
 }
 
 /**
@@ -222,7 +228,9 @@ export interface AgentBuildOptions {
  * `details.ok !== false`), the turn ends immediately so the queued handoff
  * steer wakes the teacher without a redundant closing turn. A batch with
  * only refused or errored `probe_done` calls can still retry; any matching
- * clean result has already concluded the probe. maxTurns is gone
+ * clean result has already concluded the probe. A successful prober
+ * `split_into_topics` (`details.ok === true`) ends the session the same way;
+ * a refused one retries. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
@@ -233,15 +241,18 @@ function makeQuestionStopper(kind: AgentKind) {
 	}): boolean => {
 		const questionCalled = new Set<string>();
 		const probeDoneCalled = new Set<string>();
+		const splitCalled = new Set<string>();
 		for (const c of context.message.content) {
 			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
 				questionCalled.add(c.id);
 			} else if (kind === "prober" && c.name === "probe_done") {
 				probeDoneCalled.add(c.id);
+			} else if (kind === "prober" && c.name === SPLIT_INTO_TOPICS_TOOL) {
+				splitCalled.add(c.id);
 			}
 		}
-		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
+		if (questionCalled.size === 0 && probeDoneCalled.size === 0 && splitCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
 		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
 			const result = resultsById.get(id);
@@ -251,7 +262,11 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		const anySplitClean = [...splitCalled].some((id) => {
+			const result = resultsById.get(id);
+			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok === true;
+		});
+		return allQuestionsClean || anyProbeDoneClean || anySplitClean;
 	};
 }
 
@@ -388,16 +403,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const styleBody = kind === "teacher" ? opts.teachingStyleBody : undefined;
-	const composedPrompt = opts.promptSwitches || styleBody !== undefined
-		? composeInstructions(kind, opts.promptSwitches, { styleBody })
-		: composedInstructions[kind]!;
-	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
-	const references = sessionReferencesSegment(opts.references ?? []);
-	const sources = sourceDocumentsSegment(opts.sourceDocuments);
-	const builtinPrompt = [basePrompt, references, sources].filter(Boolean).join("\n\n---\n\n");
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
+	const memory = opts.tools === undefined && opts.chatId && opts.toolToggles?.[QUERY_SESSIONS_TOOL] !== false
+		? opts.sessionMemory : undefined;
 	const builtinTools = [
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
 			? { ...tool, execute: createReadTool(engine.model).execute as AnyAgentTool["execute"] }
@@ -405,7 +414,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
+		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
+	const styleBody = kind === "teacher" ? opts.teachingStyleBody : undefined;
+	const composedPrompt = opts.promptSwitches || styleBody !== undefined || memory
+		? composeInstructions(kind, opts.promptSwitches, { styleBody, hasSessionMemory: !!memory })
+		: composedInstructions[kind]!;
+	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const references = sessionReferencesSegment(opts.references ?? []);
+	const sources = sourceDocumentsSegment(opts.sourceDocuments, { kind, maxTopics: opts.maxTopics ?? DEFAULT_MAX_TOPICS });
+	const builtinPrompt = [basePrompt, references, sources].filter(Boolean).join("\n\n---\n\n");
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;

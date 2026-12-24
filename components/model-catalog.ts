@@ -56,7 +56,6 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 	if (catalogInflight) return;
 	const generation = catalogGeneration;
 	catalogError = false;
-	publishCatalog();
 	catalogInflight = fetch("/api/models")
 		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogHttpResponse>; })
 		.then((c) => {
@@ -65,7 +64,8 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 		.catch(() => {
 			if (generation === catalogGeneration) { catalogError = true; publishCatalog(); }
 		})
-		.finally(() => { if (generation === catalogGeneration) catalogInflight = undefined; });
+		.finally(() => { if (generation === catalogGeneration) { catalogInflight = undefined; publishCatalog(); } });
+	publishCatalog();
 }
 
 /** Status copy for the explicit pi.dev refresh, shared by the Agent
@@ -97,11 +97,12 @@ export async function refreshRemoteModelCatalog() {
 	return outcome;
 }
 
-export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
-	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
+export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refreshing: boolean; refresh: () => void } {
+	// Mounting re-reads after a failure, so an earlier reader's error is not this one's.
+	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: false, refreshing: catalogInflight !== undefined }));
 	useEffect(() => {
 		const first = catalogReaders.size === 0;
-		const read = () => setSnapshot({ catalog: catalogCache, failed: catalogError });
+		const read = () => setSnapshot({ catalog: catalogCache, failed: catalogError, refreshing: catalogInflight !== undefined });
 		catalogReaders.add(read);
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {

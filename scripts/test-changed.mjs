@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveBase } from "./lib/base-ref.mjs";
+import { selectTests } from "./lib/select-tests.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -15,14 +16,10 @@ function getChangedFiles(base) {
 	const files = new Set();
 
 	// 1. Uncommitted changes (staged, unstaged, untracked); NUL-separated so paths are never quoted.
+	// --no-renames lists a move as its deleted source plus its new path, so both are selected.
 	try {
-		const tokens = git(["status", "--porcelain=v1", "-z"]).split("\0");
-		for (let i = 0; i < tokens.length; i++) {
-			const entry = tokens[i];
-			if (entry.length < 4) continue;
-			const xy = entry.slice(0, 2);
-			files.add(entry.slice(3));
-			if (xy.includes("R") || xy.includes("C")) i++;
+		for (const entry of git(["status", "--porcelain=v1", "-z", "--no-renames"]).split("\0")) {
+			if (entry.length >= 4) files.add(entry.slice(3));
 		}
 	} catch {
 		/* git status failed */
@@ -31,7 +28,7 @@ function getChangedFiles(base) {
 	// 2. Committed branch changes against the base
 	if (base) {
 		try {
-			for (const line of git(["diff", "--name-only", "-z", `${base.sha}...HEAD`]).split("\0")) {
+			for (const line of git(["diff", "--no-renames", "--name-only", "-z", `${base.sha}...HEAD`]).split("\0")) {
 				if (line) files.add(line);
 			}
 		} catch {
@@ -42,90 +39,52 @@ function getChangedFiles(base) {
 	return Array.from(files);
 }
 
-function findMatchingTests(changedFiles) {
-	const testDir = path.join(ROOT, "tests");
-	if (!fs.existsSync(testDir)) return [];
-
-	const allTests = fs
-		.readdirSync(testDir)
-		.filter((f) => f.endsWith(".test.ts") || f.endsWith(".test.tsx"))
-		.map((f) => path.join("tests", f));
-
-	const matched = new Set();
-
-	for (const file of changedFiles) {
-		// If the changed file itself is a test file
-		if (file.startsWith("tests/") && (file.endsWith(".test.ts") || file.endsWith(".test.tsx"))) {
-			if (fs.existsSync(path.join(ROOT, file))) {
-				matched.add(file);
-			}
-			continue;
-		}
-
-		const stem = path.basename(file).replace(/\.(ts|tsx|js|mjs|jsx|json)$/, "");
-		// A folder module (dir/index.ts plus siblings, e.g. src/server/plugin-host/) is tested under the folder's name.
-		// Layer barrels (src/core/index.ts, src/server/index.ts) are not folder modules.
-		const dir = path.dirname(file);
-		const folderModule = path.dirname(dir) !== "src" && fs.existsSync(path.join(ROOT, dir, "index.ts"));
-		const names = [stem, folderModule ? path.basename(dir) : ""];
-		for (const baseName of names) {
-			if (!baseName || baseName === "index" || baseName === "page" || baseName === "layout") continue;
-			matchByName(baseName, allTests, matched);
-		}
-	}
-
-	return Array.from(matched).sort();
-}
-
-function matchByName(baseName, allTests, matched) {
-	// Direct matching by filename conventions (e.g., sidebar.test.ts, sidebar-*.test.ts, *-sidebar.test.ts)
-	for (const testFile of allTests) {
-		const testBase = path.basename(testFile);
-		if (
-			testBase === `${baseName}.test.ts` ||
-			testBase === `${baseName}.test.tsx` ||
-			testBase.startsWith(`${baseName}-`) ||
-			testBase.startsWith(`${baseName}.`) ||
-			testBase.includes(`-${baseName}.test.`)
-		) {
-			matched.add(testFile);
-		}
-	}
-}
-
 const base = resolveBase(ROOT, { tool: "test:changed" });
 if (base?.error) {
 	console.error(`test:changed: ${base.error}`);
 	process.exit(2);
 }
+const args = process.argv.slice(2);
+const listOnly = args.includes("--list");
+const forwardArgs = args.filter((arg) => arg !== "--list");
+
+const testDir = path.join(ROOT, "tests");
+const allTests = fs.existsSync(testDir)
+	? fs.readdirSync(testDir).filter((f) => /\.test\.tsx?$/.test(f)).map((f) => `tests/${f}`)
+	: [];
 const changed = getChangedFiles(base);
-if (changed.length === 0) {
-	console.log("No modified or untracked files detected in working tree.");
+const decision = selectTests(changed, {
+	allTests,
+	exists: (file) => fs.existsSync(path.join(ROOT, file)),
+	hasIndex: (dir) => fs.existsSync(path.join(ROOT, dir, "index.ts")),
+	baseKnown: base != null,
+});
+
+if (listOnly) {
+	console.log(`[test:changed] decision: ${decision.kind} (${decision.reason})`);
+	console.log(`[test:changed] changed: ${changed.length} file(s)`);
+	for (const t of decision.tests) console.log(`  - ${t}`);
 	process.exit(0);
 }
 
-const matchedTests = findMatchingTests(changed);
-if (matchedTests.length === 0) {
-	const sources = changed.filter((file) => /\.(?:ts|tsx|js|mjs|cjs|jsx)$/.test(file) && !file.startsWith("tests/"));
-	if (sources.length > 0) {
-		console.log(`[test:changed] no matching tests for: ${sources.join(", ")}`);
-		console.log("[test:changed] run the relevant test:* script (e.g. npm run test:settings), `node scripts/run-tests.mjs tests/<name>.test.ts`, or `npm test`.");
-	} else {
-		console.log(`[test:changed] ${changed.length} changed file(s), none of them source code with tests.`);
-	}
+if (decision.kind === "none") {
+	console.log(`[test:changed] ${decision.reason}; nothing to run.`);
 	process.exit(0);
 }
 
-const forwardArgs = process.argv.slice(2);
-
-console.log(`\x1b[36mRunning ${matchedTests.length} test file(s) matching ${changed.length} changed file(s):\x1b[0m`);
-for (const t of matchedTests) {
-	console.log(`  - ${t}`);
+let runArgs;
+if (decision.kind === "full") {
+	console.log(`\x1b[33m[test:changed] running the full suite: ${decision.reason}\x1b[0m\n`);
+	runArgs = forwardArgs;
+} else {
+	console.log(`\x1b[36mRunning ${decision.tests.length} test file(s) matching ${changed.length} changed file(s):\x1b[0m`);
+	for (const t of decision.tests) console.log(`  - ${t}`);
+	console.log("");
+	runArgs = [...decision.tests, ...forwardArgs];
 }
-console.log("");
 
 const runner = path.join(ROOT, "scripts", "run-tests.mjs");
-const child = spawn(process.execPath, [runner, ...matchedTests, ...forwardArgs], {
+const child = spawn(process.execPath, [runner, ...runArgs], {
 	cwd: ROOT,
 	stdio: "inherit",
 });

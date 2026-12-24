@@ -57,6 +57,10 @@ export interface ServerEvents {
     "record-changed": {
         chatId: string;
     };
+    "chat-replaced": {
+        from: string;
+        to: string;
+    };
     "compaction-changed": {
         chatId: string;
         running: boolean;
@@ -98,6 +102,9 @@ export interface ServerEvents {
 - ["subscriptions-changed"](#serverevents-subscriptions-changed)
 - ["record-changed"](#serverevents-record-changed)
 - ["record-changed".chatId](#serverevents-record-changedchatid)
+- ["chat-replaced"](#serverevents-chat-replaced)
+- ["chat-replaced".from](#serverevents-chat-replacedfrom)
+- ["chat-replaced".to](#serverevents-chat-replacedto)
 - ["compaction-changed"](#serverevents-compaction-changed)
 - ["compaction-changed".chatId](#serverevents-compaction-changedchatid)
 - ["compaction-changed".running](#serverevents-compaction-changedrunning)
@@ -231,6 +238,29 @@ the chat refetch and adopt the durable record.
 
 ```ts
 chatId: string;
+```
+
+### ServerEvents "chat-replaced"
+
+A preparation chat was retired after its split: open views of `from` move to `to`.
+
+```ts
+"chat-replaced": {
+    from: string;
+    to: string;
+};
+```
+
+### ServerEvents "chat-replaced".from
+
+```ts
+from: string;
+```
+
+### ServerEvents "chat-replaced".to
+
+```ts
+to: string;
 ```
 
 ### ServerEvents "compaction-changed"

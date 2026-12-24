@@ -6,6 +6,7 @@ import { resolveSettings } from "../core/settings-resolution.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
+import { BodyLimitError, readDictationBytes } from "./dictation-body.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet } from "./local-stt/http.ts";
 import { transcribeCodexDictation } from "./codex-dictation.ts";
@@ -45,42 +46,6 @@ function stillCurrent(config: Config): boolean {
 		&& (config.engine !== "custom" || sameCustomEndpoint);
 }
 
-class BodyLimitError extends Error {}
-
-/** Count stream bytes, not just the optional announced size. Cancellation
- * wakes even a pending reader; never wait on cancellation of a remote stream. */
-async function readBytes(message: Request | Response, limit: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
-	signal.throwIfAborted();
-	if (Number(message.headers.get("content-length")) > limit) {
-		void message.body?.cancel().catch(() => undefined);
-		throw new BodyLimitError();
-	}
-	if (!message.body) return new Uint8Array();
-	const reader = message.body.getReader();
-	const cancel = () => { void reader.cancel().catch(() => undefined); };
-	signal.addEventListener("abort", cancel, { once: true });
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			signal.throwIfAborted();
-			if (done) break;
-			total += value.byteLength;
-			if (total > limit) throw new BodyLimitError();
-			chunks.push(value);
-		}
-	} finally {
-		signal.removeEventListener("abort", cancel);
-		cancel();
-		reader.releaseLock();
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-	return bytes;
-}
-
 /** OpenAI documents distinct quota, spend, and rate-limit failures under
  * HTTP 429. Classify only known structured codes/types; never display the
  * upstream text or headers, which may contain account details. Missing,
@@ -91,7 +56,7 @@ async function openAITranscriptionError(upstream: Response, signal: AbortSignal)
 	let type: unknown;
 	try {
 		const errorSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
-		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, OPENAI_ERROR_LIMIT, errorSignal))) as { error?: { code?: unknown; type?: unknown } } | null;
+		const result = JSON.parse(new TextDecoder().decode(await readDictationBytes(upstream, OPENAI_ERROR_LIMIT, errorSignal))) as { error?: { code?: unknown; type?: unknown } } | null;
 		code = result?.error?.code;
 		type = result?.error?.type;
 	} catch {
@@ -168,7 +133,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 
 	let pcm: Uint8Array<ArrayBuffer>;
 	try {
-		pcm = await readBytes(request, DICTATION_MAX_PCM_BYTES, request.signal);
+		pcm = await readDictationBytes(request, DICTATION_MAX_PCM_BYTES, request.signal);
 	} catch (error) {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		return error instanceof BodyLimitError ? failure("Recording exceeds the ten-minute limit.", 413) : failure("Could not read dictation audio.");
@@ -215,7 +180,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 			void upstream.body?.cancel().catch(() => undefined);
 			return failure(`${label} transcription failed (${upstream.status}).`, 502);
 		}
-		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
+		const result = JSON.parse(new TextDecoder().decode(await readDictationBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
 		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
 		return response({ text: result.text });
 	} catch (error) {

@@ -59,11 +59,24 @@ export interface PluginTaskRecordStore {
 
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
+export interface ChatWriteOptions {
+	/** Native ACP input and settlement must commit by rename, even without a resume reference. */
+	nativeSettlement?: boolean;
+}
+
 export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
 	createChat(title: string, kind?: "practice", sourceDocuments?: import("./contracts.ts").SourceDocumentRef[], teachingStyle?: import("./contracts.ts").TeachingStyleRef): ChatRecord;
+	/** Create a record under an explicit id, only when no file exists (topic chats
+	 *  have deterministic ids). Announces the list change only when it created. */
+	createChatRecord(record: ChatRecord): { created: boolean; record: ChatRecord };
+	/** Start a dormant chat: messages become the seed and pendingStart is removed, in
+	 *  one atomic write. "not-dormant" when it has no pendingStart. Silent. */
+	seedPendingChat(id: string, seed: LhMessage[]): "seeded" | "not-dormant" | "missing";
+	/** Stamp a preparation chat as materialized into topic chats. Silent. */
+	markSplitMaterialized(id: string, at: string): void;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): StoredChatRecord | null;
 	/** Local provider resume cache; absent clears it without changing activity. */
@@ -72,7 +85,7 @@ export interface ChatStore {
 	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
 	 * state — Wave B, owner-approved 2026-09-26). */
-	saveMessages(id: string, messages: LhMessage[]): void;
+	saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOptions): void;
 	/** Replace the history with a cut of it (edit/delete a message) in one write. */
 	rewindChat(id: string, cut: import("./chat-cut.ts").ChatCut): void;
 	/** A new session holding the source up to the cut. The source is unchanged;
@@ -92,14 +105,13 @@ export interface ChatStore {
 	 * 2026-09): idempotent per turn id — each request carries its own, so
 	 * a turn persisted twice appends once while continuation turns (which
 	 * share a response message id) each keep their usage. */
-	appendTurnUsage(id: string, entry: TurnUsage): void;
+	appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOptions): void;
 	/** Append one extraction-run usage entry — idempotent per startedAt. */
 	appendExtractionUsage(id: string, entry: ExtractionRunUsage): void;
 	/** Persist the per-chat model/thinking settings (the model control).
 	 *  Replace-whole: the picker sends the complete settings object. */
 	saveSettings(id: string, settings: ChatSettings): void;
 	saveReferences(id: string, references: SessionReference[]): void;
-	saveNotes(id: string, text: string): boolean;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */
@@ -116,7 +128,7 @@ export interface ChatStore {
 	 *  the chat is unknown (deleted mid-answer is not an error). Silent: the
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
-	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[], options?: ChatWriteOptions): SideChatThread[] | null;
 	/** Internal cache access only: never included in a public thread. */
 	getSideAntigravityResume(id: string, threadId: string): AntigravityResumeReference | undefined;
 	/** Compare the canonical thread and current reference before atomic write. */

@@ -81,7 +81,7 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry: ()
 		>
 			<AlertCircleIcon className="size-5 shrink-0 mt-0.5" />
 			<div className="flex-1 space-y-1">
-				<p className="font-medium text-sm">Failed to load study modes</p>
+				<p className="font-medium text-sm">Failed to load activities</p>
 				<p className="text-xs opacity-90">{message}</p>
 			</div>
 			<Button
@@ -204,17 +204,29 @@ function MessageCard({
 	);
 }
 
+/** 0 activities: open centered layout like the empty archive, no card. */
 export function EmptyState({ onBrowsePlugins }: { onBrowsePlugins: () => void }) {
 	return (
-		<MessageCard
-			testId="activities-empty"
-			icon={<LayoutGridIcon className="size-6 stroke-[1.5]" />}
-			title="No Learning Modes Available"
-			body="Activities is ready, but no installed plugins currently provide interactive learning modes. Install or enable a plugin that includes study modes to get started."
-			actionTestId="activities-browse-plugins"
-			actionLabel="Browse Community Plugins"
-			onAction={onBrowsePlugins}
-		/>
+		<div
+			data-testid="activities-empty"
+			className="flex flex-1 flex-col items-center justify-center text-center"
+		>
+			<div className="flex size-12 items-center justify-center rounded-full bg-muted/40 text-muted-foreground mb-4">
+				<LayoutGridIcon className="size-6" />
+			</div>
+			<h2 className="text-base font-semibold text-foreground">No activities available</h2>
+			<p className="mt-1.5 max-w-md text-sm text-muted-foreground leading-relaxed">
+				Install or enable a plugin in Settings to use activities. Existing workspaces need their original plugin.
+			</p>
+			<button
+				type="button"
+				data-testid="activities-browse-plugins"
+				onClick={onBrowsePlugins}
+				className="mt-4 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+			>
+				Browse Community Plugins
+			</button>
+		</div>
 	);
 }
 
@@ -224,8 +236,8 @@ export function NoResults({ onReset }: { onReset: () => void }) {
 			testId="activities-no-results"
 			extraClassName="activities-card-enter"
 			icon={<SearchIcon className="size-6 stroke-[1.5]" />}
-			title="No matching modes found"
-			body="No study modes match your search or filter criteria. Try adjusting your search query or removing active filters."
+			title="No matching activities found"
+			body="No activities match your search or filter criteria. Try adjusting your search query or removing active filters."
 			actionTestId="activities-reset-search"
 			actionLabel="Reset Filters"
 			onAction={onReset}

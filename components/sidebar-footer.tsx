@@ -87,12 +87,12 @@ export function SidebarFooter({
 									}}
 									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
+									<div className="flex size-7 shrink-0 items-center justify-center">
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
-										<span className="font-medium text-foreground text-xs leading-none">New Teaching Session</span>
-										<span className="text-xs text-muted-foreground/80 mt-1">Guided curriculum with interactive tutor</span>
+										<span className="font-medium text-foreground text-xs leading-none">Teach</span>
+										<span className="text-xs text-muted-foreground/80 mt-1 truncate">Learn with a tutor</span>
 									</div>
 								</button>
 
@@ -105,12 +105,12 @@ export function SidebarFooter({
 									}}
 									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
+									<div className="flex size-7 shrink-0 items-center justify-center">
 										<DumbbellIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
-										<span className="font-medium text-foreground text-xs leading-none">New Practice Session</span>
-										<span className="text-xs text-muted-foreground/80 mt-1">Review questions and active recall</span>
+										<span className="font-medium text-foreground text-xs leading-none">Practice</span>
+										<span className="text-xs text-muted-foreground/80 mt-1 truncate">Quiz and active recall</span>
 									</div>
 								</button>
 							</div>

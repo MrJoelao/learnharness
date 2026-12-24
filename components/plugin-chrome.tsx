@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
 import { hidesSidebarPlacements, isActivitiesEligible, type PluginAction, type PluginEntryPointSettings, type PluginActionContext, type PluginSurfaceTarget } from "@/src/core";
@@ -21,6 +21,7 @@ export interface PlacedPluginAction {
 	pluginIcon?: string;
 	action: PluginAction;
 	busy: boolean;
+	iconOnlyInTopBar: boolean;
 }
 
 /** Registration is not placement. View targets always belong to the placing plugin. */
@@ -35,7 +36,8 @@ export function placedPluginActions(plugins: readonly FrontendPlugin[], context:
 				if (context.surface === "plugin-view" && (context.pluginId !== plugin.info.id || !placement.views?.includes(context.viewId))) return [];
 			}
 			const action = plugin.actions.find(item => item.id === placement.actionId);
-			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, pluginIcon: plugin.info.manifest?.icon, action, busy: plugin.actionBusy.includes(action.id) }] : [];
+			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, pluginIcon: plugin.info.manifest?.icon,
+				action, busy: plugin.actionBusy.includes(action.id), iconOnlyInTopBar: placement.location === "top-bar" && placement.iconOnly === true }] : [];
 		});
 	});
 }
@@ -60,14 +62,14 @@ export function ActionIcon({ action, pluginIcon, className = "size-3" }: { actio
 		: <PluginIcon name={pluginIcon} className={`${className} shrink-0`} />;
 }
 
-function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onRun }: {
+export function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onAdmit }: {
 	item: PlacedPluginAction;
 	context: PluginActionContext;
 	captureContext?: () => PluginActionContext | undefined;
 	className: string;
 	iconOnly?: boolean;
 	menuItem?: boolean;
-	onRun?: () => void;
+	onAdmit?: () => void;
 }) {
 	const { manager } = usePlugins();
 	const { rows } = usePluginShortcutRows();
@@ -78,7 +80,7 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 			title={iconOnly ? item.action.name : undefined} aria-label={item.action.name}
 			disabled={item.busy || pluginActionDisabled(item.action, context)} aria-busy={item.busy || undefined}
 			className={`${className} disabled:pointer-events-none disabled:opacity-40`}
-			onClick={() => { void manager?.runAction(item.pluginId, item.action, () => { const captured = captureContext ? captureContext() : context; if (captured) onRun?.(); return captured; }); }}>
+			onClick={() => { manager?.tryRunAction(item.pluginId, item.action, () => captureContext ? captureContext() : context, onAdmit); }}>
 			<ActionIcon action={item.action} pluginIcon={item.pluginIcon} />
 			{!iconOnly && <span className="min-w-0 truncate">{item.action.name}</span>}
 		</button>
@@ -89,6 +91,7 @@ export const SIDEBAR_CONTEXT = { placement: "sidebar", surface: "sidebar" } as c
 const GRAPH_CONTEXT = { placement: "graph", surface: "graph" } as const;
 const SIDEBAR_BUTTON = "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer";
 const TOP_BUTTON = "flex h-9 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+const topButtonClass = (item: PlacedPluginAction) => item.iconOnlyInTopBar ? `${TOP_BUTTON} w-9 justify-center` : TOP_BUTTON;
 
 /**
  * Entry-point settings for placement decisions, or null while the first load is
@@ -151,27 +154,20 @@ export function fitPluginTopBarActions(widths: readonly number[], available: num
 	return count;
 }
 
-/** Draft notifications refresh action predicates, not the owning session transcript. */
-export function PluginSessionTopBarActions({ readContext, captureContext, refreshRef }: {
-	readContext: () => Extract<PluginActionContext, { placement: "top-bar"; surface: "session" }> | undefined;
-	captureContext: () => PluginActionContext | undefined;
-	refreshRef: RefObject<(() => void) | null>;
-}) {
-	const [, refresh] = useState(0);
-	useLayoutEffect(() => {
-		const notify = () => refresh(value => value + 1);
-		refreshRef.current = notify;
-		return () => { if (refreshRef.current === notify) refreshRef.current = null; };
-	}, [refreshRef]);
-	// Each render needs a new context: its lazy view getter caches a snapshot.
-	const context = readContext();
-	return context ? <PluginTopBarActions context={context} captureContext={captureContext} /> : null;
-}
-
 const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const LOCAL_CONTROL_KEYS = /^(?:[0-9 ]|Arrow(?:Up|Down|Left|Right)|Home|End)$/;
 
-function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
+/** A custom control reads the context only while its page is still the current one. */
+export function topBarReader(page: SurfaceBoundary, context: TopBarContext | undefined, captureContext?: () => PluginActionContext | undefined) {
+	return (): TopBarContext | undefined => {
+		if (findCurrentSurfaceBoundary(page.frame.ownerDocument) !== page) return;
+		const value = captureContext ? captureContext() : context;
+		if (value?.placement !== "top-bar" || (value.surface === "session" && value.surfaceTarget !== page.target)) return;
+		return { ...value }; // Detach the outer context and force any lazy session snapshot now.
+	};
+}
+
+export function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
 	const container = useRef<HTMLDivElement>(null);
 	const latest = useRef(readContext);
 	latest.current = readContext;
@@ -212,17 +208,12 @@ function walkOverflowActions(event: ReactKeyboardEvent<HTMLDivElement>) {
 	buttons[next]?.focus();
 }
 
-export function PluginTopBarActions({ context, captureContext, surfaceTarget }: { context: TopBarContext; captureContext?: () => PluginActionContext | undefined; surfaceTarget?: PluginSurfaceTarget }) {
+/** A plugin view's top-bar actions. A session shows its own in `SessionTools`. */
+export function PluginTopBarActions({ context, captureContext, surfaceTarget }: { context: Extract<TopBarContext, { surface: "plugin-view" }>; captureContext?: () => PluginActionContext | undefined; surfaceTarget?: PluginSurfaceTarget }) {
 	const { snapshot } = usePlugins();
 	const actions = placedPluginActions(snapshot.plugins, context);
-	const page = findSurfaceBoundary(context.surface === "session" ? context.surfaceTarget : surfaceTarget);
+	const page = findSurfaceBoundary(surfaceTarget);
 	const items = page ? placedPluginTopBarItems(snapshot.plugins, context) : [];
-	const readContext = () => {
-		if (!page || findCurrentSurfaceBoundary(page.frame.ownerDocument) !== page) return;
-		const value = captureContext ? captureContext() : context;
-		if (value?.placement !== "top-bar" || (value.surface === "session" && value.surfaceTarget !== page.target)) return;
-		return { ...value }; // Detach the outer context and force any lazy session snapshot now.
-	};
 	const root = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -235,7 +226,15 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	const extraItems = items.slice(itemCount);
 	const mixed = extraItems.length > 0;
 	const hasOverflow = excess.length > 0 || mixed;
-	const signature = JSON.stringify([actions.map(item => [item.key, item.action.name]), items.map(item => [item.key, item.width])]);
+	// Focus moves first: the action records it as the point to return to.
+	const returning = useRef(false);
+	const leaveMenu = () => {
+		returning.current = true;
+		trigger.current?.focus();
+		returning.current = false;
+		setMenuOpen(false);
+	};
+	const signature = JSON.stringify([actions.map(item => [item.key, item.iconOnlyInTopBar ? null : item.action.name]), items.map(item => [item.key, item.width])]);
 	const itemWidths = useRef<number[]>([]);
 	itemWidths.current = items.map(item => item.width);
 
@@ -298,12 +297,17 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	return <div ref={root} data-testid="plugin-top-bar-actions" className="lh-no-drag relative flex shrink-0 items-center gap-1">
 		{/* Off-flow intrinsic probes never create focus targets or drag-mask holes. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max gap-1">
-			{actions.map(item => <span key={item.key} className={TOP_BUTTON}><ActionIcon action={item.action} pluginIcon={item.pluginIcon} /><span className="min-w-0 truncate">{item.action.name}</span></span>)}
+			{actions.map(item => <span key={item.key} className={topButtonClass(item)}><ActionIcon action={item.action} pluginIcon={item.pluginIcon} />
+				{!item.iconOnlyInTopBar && <span className="min-w-0 truncate">{item.action.name}</span>}
+			</span>)}
 		</div>
-		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} className={TOP_BUTTON} />)}
-		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
+		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
+			iconOnly={item.iconOnlyInTopBar} className={topButtonClass(item)} />)}
+		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={topBarReader(page, context, captureContext)} />)}
 		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" aria-label="More plugin actions"
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
+			/* A prevented focus event keeps the tooltip shut: nobody asked for it after picking an action. */
+			onFocus={event => { if (returning.current) event.preventDefault(); }}
 			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
 		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title="More plugin actions" testid="plugin-top-bar-popover"
 			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus
@@ -313,16 +317,16 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 				if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
 			}}>
 				{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
-					onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
+					onAdmit={leaveMenu} className={OVERFLOW_ACTION} />)}
 			</div>}
 			{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
-				<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
+				<span>{item.label}</span><TopBarMount item={item} page={page!} readContext={topBarReader(page!, context, captureContext)} />
 			</div>)}
 		</AnchoredPopover>}
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
 			menuClass="lh-no-drag w-64 rounded-xl border border-border lh-surface-raised p-1 shadow-lg">
 			<div role="menu" aria-label="More plugin actions">
-			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onRun={() => setMenuOpen(false)}
+			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onAdmit={leaveMenu}
 				className={OVERFLOW_ACTION} />)}
 			</div>
 		</MenuShell>}

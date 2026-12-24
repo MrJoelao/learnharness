@@ -436,6 +436,17 @@ export function AppearanceSection({
 				}}
 				onRemove={(theme) => void removeTheme(theme)}
 			/>
+			<p className="mt-5 mb-2 text-xs text-muted-foreground">Theme</p>
+			<SettingsRow label="Dark mode" hint="The theme's variant" testid="row-theme-mode">
+				<Toggle
+					checked={activeTheme.mode === "dark"}
+					label="Dark mode"
+					onChange={(on) => void edit({ mode: on ? "dark" : "light" })}
+				/>
+			</SettingsRow>
+			<details data-testid="appearance-advanced" className="mt-4">
+				<summary className="cursor-pointer text-sm font-medium text-foreground">Advanced</summary>
+				<div className="pt-2">
 			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
 				<div className="flex items-end justify-between gap-4">
 					<p className="text-xs text-muted-foreground">Editing a built-in theme saves a copy.</p>
@@ -482,14 +493,6 @@ export function AppearanceSection({
 					))}
 				</div>
 			</div>
-			<p className="mt-5 mb-2 text-xs text-muted-foreground">Theme</p>
-			<SettingsRow label="Dark mode" hint="The theme's variant" testid="row-theme-mode">
-				<Toggle
-					checked={activeTheme.mode === "dark"}
-					label="Dark mode"
-					onChange={(on) => void edit({ mode: on ? "dark" : "light" })}
-				/>
-			</SettingsRow>
 			<SettingsRow label="Reading font" hint={`Empty = ${DEFAULT_READING_FONT}`} testid="row-font">
 				<FontPicker
 					label="Reading font"
@@ -533,6 +536,11 @@ export function AppearanceSection({
 					onChange={(on) => void edit({ sessionNameSerif: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow label="Code ligatures" testid="row-code-ligatures">
+				<Toggle checked={resolved.codeLigatures} label="Code ligatures" onChange={(on) => write({ codeLigatures: on })} />
+			</SettingsRow>
+				</div>
+			</details>
 			<p className="mt-5 mb-2 text-xs text-muted-foreground">Preferences</p>
 			<SettingsRow label="Reading font size" hint={`${resolved.proseFontSize}px`} testid="row-prose-size">
 				<CommitInput
@@ -552,13 +560,6 @@ export function AppearanceSection({
 						if (!Number.isFinite(n)) return false; // bad input: no write, factory stays
 						return write({ proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
 					}}
-				/>
-			</SettingsRow>
-			<SettingsRow label="Code ligatures" testid="row-code-ligatures">
-				<Toggle
-					checked={resolved.codeLigatures}
-					label="Code ligatures"
-					onChange={(on) => write({ codeLigatures: on })}
 				/>
 			</SettingsRow>
 			<SettingsRow label="Compact session list" testid="row-compact-session-list">

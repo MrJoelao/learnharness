@@ -2,9 +2,9 @@ import { piEngineForSpec } from "../../agent/models.ts";
 import { isSubscriptionProvider } from "../../agent/subscription-connections.ts";
 import { closeLiveAcpSession } from "../../agent/antigravity/acp-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
-import { steerDelivered } from "../../core/contracts.ts";
 import { emit } from "../../core/events.ts";
-import { assertPluginQuestionInputAllowed, inputAppends, retryDrops } from "../../core/input-events.ts";
+import { assertPluginQuestionInputAllowed, failedResponseAtEnd, inputAppends, retryDrops } from "../../core/input-events.ts";
+import { buildProbeHandoffSteer, steerDelivered } from "../../core/contracts.ts";
 import { hasUnresolvedQuestion, type LhMessage } from "../../core/native-messages.ts";
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
@@ -12,16 +12,19 @@ import { compactionInFlight } from "../compaction.ts";
 import { noteSteersDurable } from "../jobs.ts";
 import { preparePluginProblemSubmission, type PreparedPluginProblemSubmission } from "../plugin-problems.ts";
 import { preparePluginQuestionSubmission, type PreparedPluginQuestionSubmission } from "../plugin-questions.ts";
+import { topicSeedMessages } from "../topic-split.ts";
 import { sideBudgetRetryDrops } from "../side-context-budget.ts";
 import { effectiveSettings, stores } from "../stores.ts";
 import { submissionImagePolicyKey } from "../submission-images.ts";
 import { beginTurn, endTurn, isTurnRunning } from "../turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "../turn-preparation.ts";
-import { settledTurnResponse } from "../turn-runs.ts";
+import { settledTurnResponse, turnFailure, turnRequiresForeground } from "../turn-runs.ts";
 import {
 	alreadyRunning,
 	assertInputTarget,
+	unknownChat,
 	inputErrorResponse,
+	isAutomaticTurn,
 	isPluginSubmission,
 	poseAdmission,
 	retentionForSlot,
@@ -96,6 +99,23 @@ function planPluginSubmission(ctx: TurnCtx, input: PluginSubmissionInput): Input
 	return { submission, work, preparation };
 }
 
+/** THE START OF A TOPIC CHAT: seed the dormant transcript (topic marker plus a synthetic
+ * probe_done pair, one atomic write), then run the teacher's first turn off the usual
+ * handoff steer. A second start finds the chat no longer dormant. If the turn fails after
+ * the seed, the chat ends in probe_done and the existing handoff recovery owns the retry. */
+function planStartLesson(ctx: TurnCtx): InputPlan {
+	const { chatId, record } = ctx;
+	if (!record.pendingStart) return Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
+	if (isTurnRunning(chatId)) return alreadyRunning();
+	if (stores.chatStore.seedPendingChat(chatId, topicSeedMessages(chatId, record.pendingStart)) !== "seeded") {
+		return Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
+	}
+	const seeded = stores.chatStore.getChat(chatId);
+	if (!seeded) return unknownChat();
+	ctx.record = seeded;
+	return { appends: [buildProbeHandoffSteer(chatId)] };
+}
+
 /** The input's native appends (pure; the honest 400 for an answer with no
  * pending question call). Computed BEFORE beginTurn so a refused input
  * leaves no liveness effects; read against the CURRENT record. Wave C:
@@ -114,6 +134,7 @@ export function planInput(ctx: TurnCtx): InputPlan {
 		if (isTurnRunning(chatId)) return alreadyRunning();
 		return planPluginSubmission(ctx, input);
 	}
+	if (input.type === "start-lesson") return planStartLesson(ctx);
 	return { appends: input.type === "steers" ? input.steers.filter((s) => !steerDelivered(record.messages, s.id)) : inputAppends(record, input) };
 }
 
@@ -145,13 +166,24 @@ export function deferParallelAnswer(ctx: TurnCtx, appends: readonly LhMessage[])
 	if (ctx.input.type !== "answer" && ctx.input.type !== "plugin-question-answer") return;
 	if (!hasUnresolvedQuestion([...ctx.record.messages, ...appends])) return;
 	const merged = [...ctx.record.messages, ...appends];
-	try { stores.chatStore.saveMessages(chatId, merged); ctx.inputSaved = true; }
+	try { stores.chatStore.saveMessages(chatId, merged, ctx.writeOptions); ctx.inputSaved = true; }
 	catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}
 	emit("record-changed", { chatId });
 	return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
+}
+
+/** A job wake or browser continuation may have entered preflight before an
+ * overlapping lesson refused replay. Gate both at actual turn entry. */
+export function foregroundGate(ctx: TurnCtx): Response | undefined {
+	const { chatId, input } = ctx;
+	if (!isAutomaticTurn(input) || !turnRequiresForeground(chatId)) return;
+	if (input.type === "steers") return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+	const saved = stores.chatStore.getChat(chatId);
+	const refusal = saved && failedResponseAtEnd(saved.messages)?.errorMessage;
+	return new Response(refusal ?? turnFailure(chatId) ?? "Switch this lesson to another provider to continue.", { status: 403 });
 }
 
 /** One turn per chat, ever. A second request while a turn runs means a
@@ -195,7 +227,7 @@ function persistInput(ctx: TurnCtx, merged: TurnRun["merged"], stagedAutomatic: 
 		// native session. Keep the saved hint; AGY re-proves it before reuse.
 		if (!ctx.buildAgent && ctx.conversation.provider !== ANTIGRAVITY_PROVIDER) void closeLiveAcpSession(chatId);
 		if (!stagedAutomatic) {
-			stores.chatStore.saveMessages(chatId, merged);
+			stores.chatStore.saveMessages(chatId, merged, ctx.writeOptions);
 			ctx.inputSaved = true;
 		}
 	} catch (err) {

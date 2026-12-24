@@ -35,8 +35,8 @@ export function createConversation(authority: Authority, ops: SessionOps, launch
 		if (s.run) throw new Error("Plugin agent session is busy");
 		return true;
 	};
-	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>) => {
-		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] });
+	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>, nativeAdmission = false) => {
+		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] }, { nativeAdmission });
 	};
 	/** Answer a pending native input: the run is reserved now, but the answer is
 	 * accepted only at the runtime's verified native-mutation boundary. A failed
@@ -76,9 +76,10 @@ export function createConversation(authority: Authority, ops: SessionOps, launch
 			if (typeof text !== "string" || !text.trim()) throw new Error("Explicit nonempty prompt required");
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before sending");
 			const d = definition(s);
-			if (d.model.provider === ANTIGRAVITY_PROVIDER) authority.assertCurrentRecord(s);
+			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
+			if (native) authority.assertCurrentRecord(s);
 			const inputStart = canonicalHistory(s.record.messages).length;
-			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] });
+			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] }, native);
 			launch(s, d, options.purpose ?? "user", inputStart);
 			return snapshot(s);
 		},
@@ -114,12 +115,13 @@ export function createConversation(authority: Authority, ops: SessionOps, launch
 			modelHistory(s.record.messages); // Reject unsafe side-effect replay before acceptance.
 			if (!s.record.messages.length || s.record.messages.at(-1)?.role === "assistant") throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 			const d = definition(s);
+			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
 			let inputStart = 0;
-			if (d.model.provider === ANTIGRAVITY_PROVIDER) {
+			if (native) {
 				authority.assertCurrentRecord(s);
 				inputStart = nativeRunInputStart(s.record.messages);
 			}
-			accepted(s, options, { status: "running" });
+			accepted(s, options, { status: "running" }, native);
 			launch(s, d, options.purpose ?? "background", inputStart);
 			return snapshot(s);
 		},
