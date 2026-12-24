@@ -10,6 +10,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { Hint } from "@/components/ui/hint";
+import { fetchSettingsBody } from "@/components/settings/settings-fetch";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
@@ -95,7 +96,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// truth) and the models section (the display fallback for a legacy
 	// unstamped session — exactly what the engine resolves); draft mode
 	// reads the models section alone.
-	const readRecord = useCallback(() => {
+	const readRecord = useCallback((force = false) => {
 		if (chatId) {
 			fetch(`/api/chats/${chatId}`)
 				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
@@ -104,9 +105,8 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 					/* same read-only posture as a models-section failure */
 				});
 		}
-		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? null))
+		fetchSettingsBody(force)
+			.then((body) => { if (body) setModels(body.settings?.models ?? null); })
 			.catch(() => { /* Keep the last confirmed settings, if any. */ });
 	}, [chatId]);
 
@@ -115,7 +115,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	}, [readRecord]);
 
 	useSettingsSaved((section) => {
-		if (section === "models") readRecord();
+		if (section === "models") readRecord(true);
 	});
 
 	// Dual-bound truth: chat mode displays the session's own record,

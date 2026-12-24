@@ -357,15 +357,23 @@ export class PluginFrontendManager {
 		if (this.disposed) return;
 		const generation = ++this.requestGeneration;
 		try {
-			const body = await this.json("/api/plugins") as PluginListBody;
+			const [pluginsResult, modesResult] = await Promise.allSettled([
+				this.json("/api/plugins") as Promise<PluginListBody>,
+				this.json("/api/plugins/modes") as Promise<{ modes?: unknown }>,
+			]);
 			if (this.disposed || generation !== this.requestGeneration) return;
+			if (pluginsResult.status === "rejected") throw pluginsResult.reason;
+			const body = pluginsResult.value;
 			let modesError: string | undefined;
-			try {
-				const modeBody = await this.json("/api/plugins/modes") as { modes?: unknown };
-					this.backendModes = parseModesResponse(modeBody);
-				this.pruneUnavailableModeRenderers();
-			} catch (err) {
-				modesError = message(err);
+			if (modesResult.status === "fulfilled") {
+				try {
+					this.backendModes = parseModesResponse(modesResult.value);
+					this.pruneUnavailableModeRenderers();
+				} catch (err) {
+					modesError = message(err);
+				}
+			} else {
+				modesError = message(modesResult.reason);
 			}
 			if (this.disposed || generation !== this.requestGeneration) return;
 			// Off is not ordinary reconciliation: it wins even while a local

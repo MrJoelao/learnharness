@@ -52,21 +52,24 @@ import {
 	type StudyTimeSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
+import dynamic from "next/dynamic";
 import { SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
-import { AgentSection } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
-import { KeyboardSection } from "./keyboard-section.tsx";
-import { PluginsPage, type PluginsView } from "./plugins/plugins-page.tsx";
+import type { PluginsView } from "./plugins/plugins-page.tsx";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
-import { StudyTimeSection } from "./study-time-section.tsx";
-import { SyncSection } from "./sync-section.tsx";
+
+const AgentSection = dynamic(() => import("./agent-section.tsx").then((m) => m.AgentSection));
+const KeysSection = dynamic(() => import("./keys-section.tsx").then((m) => m.KeysSection));
+const KeyboardSection = dynamic(() => import("./keyboard-section.tsx").then((m) => m.KeyboardSection));
+const PluginsPage = dynamic(() => import("./plugins/plugins-page.tsx").then((m) => m.PluginsPage));
+const StudyTimeSection = dynamic(() => import("./study-time-section.tsx").then((m) => m.StudyTimeSection));
+const SyncSection = dynamic(() => import("./sync-section.tsx").then((m) => m.SyncSection));
 
 /** Owner (2026-09-20): hints earn their place — mechanics-explaining
  *  prose is out; only the keyboard note stays (storage location is a

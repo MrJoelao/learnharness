@@ -852,9 +852,10 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		// Overlaps the subscription SDK load (neither spawns nor reads PATH). The
-		// server spawn below still waits: the child inherits PATH (plugin installs run npm).
-		await Promise.all([subscriptions.ready, applyShellPath({ log })]);
+		// Only await shell PATH before spawning the server (the child inherits PATH).
+		// subscriptions.ready loads ESM SDK modules in parallel and does not need to
+		// block server spawn or first paint; subscription IPC handlers await it on demand.
+		await applyShellPath({ log, cacheFile: path.join(app.getPath("userData"), "shell-path-cache.json") });
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
@@ -899,6 +900,7 @@ async function main() {
 			if (command?.op === "status") return [];
 			throw new Error("Subscription sign-in requires the desktop app's private server connection.");
 		}
+		await subscriptions.ready;
 		return subscriptionControl(command, subscriptions);
 	});
 
@@ -923,14 +925,15 @@ async function main() {
 
 	installMenu();
 
-	// Auto-update (Wave C): wire the updater before the window so the
-	// banner channel is live from first paint; the first check and the 24h
-	// interval fire after it below. setupAutoUpdater's contract: failures
-	// are log lines — this can never block boot.
-	setupAutoUpdater();
+	// Auto-update (Wave C): register the IPC channels before window creation,
+	// and defer require("electron-updater") + the first check until right after
+	// createWindow so packaged cold start never blocks on updater module load.
 	trustedIpc.on("lh:update-install", () => installUpdateNow());
 	trustedIpc.handle("lh:update:get", () => updateState);
-	trustedIpc.handle("lh:update:check", () => { checkForUpdates({ manual: true }); });
+	trustedIpc.handle("lh:update:check", () => {
+		if (!autoUpdater) setupAutoUpdater();
+		checkForUpdates({ manual: true });
+	});
 
 	// Sidebar-at-narrow-window (owner, 2026-09-17): the renderer auto-closes
 	// the sidebar below SIDEBAR_AUTOCLOSE (928px); opening it again at that
@@ -957,9 +960,14 @@ async function main() {
 	createWindow(url);
 	log(`window open: ${url}`);
 	// Startup + 24h checks stay main-owned and read the current preference.
-	// No renderer subscription is required; late loads retrieve the snapshot.
-	if (autoUpdater) {
-		checkForUpdates();
-		setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
-	}
+	// Deferred off the critical path until after window creation.
+	const scheduleUpdater = () => {
+		setupAutoUpdater();
+		if (autoUpdater) {
+			checkForUpdates();
+			setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
+		}
+	};
+	if (typeof setTimeout === "function") setTimeout(scheduleUpdater, 0);
+	else void Promise.resolve().then(scheduleUpdater);
 }

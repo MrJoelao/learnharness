@@ -4,6 +4,7 @@
  * or other user-installed tools. Ask the user's login shell for its PATH.
  */
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
 const { homedir, userInfo } = require("node:os");
 const path = require("node:path");
 
@@ -72,22 +73,69 @@ function defaultShell(env) {
 	}
 }
 
-/** Rewrite env.PATH in place on macOS; a no-op elsewhere. */
-async function applyShellPath({ platform = process.platform, env = process.env, timeoutMs = TIMEOUT_MS, log = () => {} } = {}) {
-	if (platform !== "darwin") return;
-	const shell = defaultShell(env);
+function mergePath(shellPath, currentPath, home) {
+	const current = (currentPath ?? "").split(":");
+	const common = [...COMMON_DIRS, ...HOME_DIRS.map((dir) => path.posix.join(home, dir))];
+	const dirs = [...(shellPath?.split(":") ?? []), ...current, ...common];
+	return [...new Set(dirs.filter(Boolean))].join(":");
+}
+
+function readCachedShellPath(cacheFile, shell, home) {
+	if (!cacheFile) return null;
+	try {
+		const raw = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+		if (raw && typeof raw.path === "string" && raw.path.length > 0 && raw.shell === shell && raw.home === home) {
+			return raw.path;
+		}
+	} catch {
+		/* cache absent or unreadable */
+	}
+	return null;
+}
+
+function writeCachedShellPath(cacheFile, shell, home, shellPath) {
+	if (!cacheFile || !shellPath) return;
+	try {
+		fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+		fs.writeFileSync(cacheFile, JSON.stringify({ shell, home, path: shellPath }));
+	} catch {
+		/* best effort cache */
+	}
+}
+
+async function resolveShellPathLive(shell, env, timeoutMs, log) {
 	// -i as well as -l: nvm and fnm are usually set up in .zshrc.
 	const interactive = await readShellPath(shell, "-ilc", env, timeoutMs);
 	// An rc file may exec fish or tmux, or be too slow: try again without it.
 	const shellPath = interactive ?? (await readShellPath(shell, "-lc", env, Math.min(timeoutMs, RETRY_TIMEOUT_MS)));
-	const current = (env.PATH ?? "").split(":");
-	const home = env.HOME || homedir();
-	const common = [...COMMON_DIRS, ...HOME_DIRS.map((dir) => path.posix.join(home, dir))];
-	const dirs = [...(shellPath?.split(":") ?? []), ...current, ...common];
-	env.PATH = [...new Set(dirs.filter(Boolean))].join(":");
 	if (!interactive) {
 		log(`interactive login shell PATH unavailable — ${shellPath ? "used the non-interactive one" : "added only common install directories"}`);
 	}
+	return shellPath;
+}
+
+/** Rewrite env.PATH in place on macOS; a no-op elsewhere.
+ *  When cacheFile holds a previously resolved PATH for the same shell/home,
+ *  apply it immediately and refresh the cache in the background so warm boots
+ *  never stall on slow .zshrc/.zprofile startup files. */
+async function applyShellPath({ platform = process.platform, env = process.env, timeoutMs = TIMEOUT_MS, log = () => {}, cacheFile = null } = {}) {
+	if (platform !== "darwin") return;
+	const shell = defaultShell(env);
+	const home = env.HOME || homedir();
+	const cached = readCachedShellPath(cacheFile, shell, home);
+	if (cached) {
+		env.PATH = mergePath(cached, env.PATH, home);
+		void resolveShellPathLive(shell, { ...env }, timeoutMs, log).then((fresh) => {
+			if (fresh) {
+				writeCachedShellPath(cacheFile, shell, home, fresh);
+				env.PATH = mergePath(fresh, env.PATH, home);
+			}
+		});
+		return;
+	}
+	const shellPath = await resolveShellPathLive(shell, env, timeoutMs, log);
+	if (shellPath) writeCachedShellPath(cacheFile, shell, home, shellPath);
+	env.PATH = mergePath(shellPath, env.PATH, home);
 }
 
 module.exports = { applyShellPath };

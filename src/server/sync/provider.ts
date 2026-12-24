@@ -13,11 +13,31 @@ import type {
 import { emit } from "../../core/events.ts";
 import { deleteSyncAuth, readSyncAuth } from "../../store/auth.ts";
 import { envKeysIgnored } from "../keys.ts";
-import {
-	createGoogleDriveProvider,
-	ENV_GOOGLE_DRIVE_CLIENT_ID,
-	ENV_GOOGLE_DRIVE_CLIENT_SECRET,
-} from "./google-drive-provider.ts";
+
+const ENV_GOOGLE_DRIVE_CLIENT_ID = "LH_GOOGLE_DRIVE_CLIENT_ID";
+const ENV_GOOGLE_DRIVE_CLIENT_SECRET = "LH_GOOGLE_DRIVE_CLIENT_SECRET";
+
+/** Lazy proxy so importing sync/provider.ts never eagerly loads @googleapis/drive,
+ *  p-queue, p-retry or zod until a sync operation actually runs. */
+function createLazyGoogleDriveProvider(): SyncRemoteProvider {
+	let realPromise: Promise<SyncRemoteProvider> | null = null;
+	const load = () => (realPromise ??= import("./google-drive-provider.ts").then((m) => m.createGoogleDriveProvider()));
+	return {
+		id: "google-drive",
+		getAuthStatus: () => load().then((p) => p.getAuthStatus()),
+		saveClientCredentials: (input) => load().then((p) => p.saveClientCredentials(input)),
+		startOAuthLogin: (onConnected) => load().then((p) => p.startOAuthLogin(onConnected)),
+		cancelOAuthLogin: (attemptId) => load().then((p) => p.cancelOAuthLogin(attemptId)),
+		disconnect: () => load().then((p) => p.disconnect()),
+		ensureRoot: (hint) => load().then((p) => p.ensureRoot(hint)),
+		readManifest: () => load().then((p) => p.readManifest()),
+		writeManifest: (manifest, existingFileId) => load().then((p) => p.writeManifest(manifest, existingFileId)),
+		listRemoteFiles: () => load().then((p) => p.listRemoteFiles()),
+		uploadFile: (relPath, localAbsPath, existingRemoteId, signal) => load().then((p) => p.uploadFile(relPath, localAbsPath, existingRemoteId, signal)),
+		downloadFile: (remoteId, destAbsPath, signal) => load().then((p) => p.downloadFile(remoteId, destAbsPath, signal)),
+		deleteFile: (remoteId, signal) => load().then((p) => p.deleteFile(remoteId, signal)),
+	};
+}
 
 /**
  * What this device's sync state says about the remote root it last synced to.
@@ -78,7 +98,7 @@ export function getSyncProvider(id: SyncProviderId): SyncRemoteProvider {
 	let created: SyncRemoteProvider;
 	switch (id) {
 		case "google-drive":
-			created = createGoogleDriveProvider();
+			created = createLazyGoogleDriveProvider();
 			break;
 		default: {
 			const exhaustive: never = id;
