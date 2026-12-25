@@ -141,15 +141,16 @@ export type ReasoningContentProps = Omit<ComponentProps<typeof CollapsibleConten
 // remark-breaks) — reasoning renders the same contract as message text.
 
 /** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
-function ReasoningMarkdown({ children, streaming }: { children: string; streaming?: boolean }) {
+const ReasoningMarkdown = memo(function ReasoningMarkdown({ children, streaming }: { children: string; streaming?: boolean }) {
   const context = useReasoning();
   const isStreaming = streaming ?? context.isStreaming;
+  const transformed = useMemo(() => transformMathDelimiters(children), [children]);
   return (
     <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
-      {transformMathDelimiters(children)}
+      {transformed}
     </Streamdown>
   );
-}
+});
 
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => (

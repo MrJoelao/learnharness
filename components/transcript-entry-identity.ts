@@ -10,13 +10,26 @@ function assistantMount(message: LhMessage, saved: boolean) {
 	if (message.role === "assistant") return saved ? adoptedAssistantMounts.get(message) : provisionalTranscriptSource(message);
 }
 
+const jsonFingerprints = new WeakMap<object, string>();
+
+function jsonFingerprint(value: unknown): string | undefined {
+	if (value !== null && typeof value === "object" && Object.isFrozen(value)) {
+		const cached = jsonFingerprints.get(value);
+		if (cached !== undefined) return cached;
+		const encoded = JSON.stringify(value);
+		if (encoded !== undefined) jsonFingerprints.set(value, encoded);
+		return encoded;
+	}
+	return JSON.stringify(value);
+}
+
 // Use the exact persisted JSON shape as evidence. Equivalent shapes with
 // different field order can remount; an uncertain match must not reuse a key.
 function sameJson(left: unknown, right: unknown): boolean {
 	if (left === right) return true;
 	try {
-		const encoded = JSON.stringify(left);
-		return encoded !== undefined && encoded === JSON.stringify(right);
+		const encoded = jsonFingerprint(left);
+		return encoded !== undefined && encoded === jsonFingerprint(right);
 	} catch {
 		return false;
 	}

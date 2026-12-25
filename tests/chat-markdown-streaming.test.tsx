@@ -13,7 +13,13 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
 	const emit = async (event: object | "[DONE]") => {
-		await act(async () => { writer.enqueue(new TextEncoder().encode(`data: ${event === "[DONE]" ? event : JSON.stringify(event)}\n\n`)); });
+		await act(async () => {
+			writer.enqueue(new TextEncoder().encode(`data: ${event === "[DONE]" ? event : JSON.stringify(event)}\n\n`));
+			if (event !== "[DONE]" && (event as { type?: unknown }).type === "message_update" && typeof requestAnimationFrame === "function") {
+				await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+				await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
+			}
+		});
 	};
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });

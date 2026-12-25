@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
-import { LEDGER_FILES, POSITIONS_FILE, TOPIC_ORGANIZATION_FILE } from "../../config.ts";
-import type { GraphSnapshot } from "../core/contracts.ts";
+import { LEDGER_FILES, PATHS, POSITIONS_FILE, TOPIC_ORGANIZATION_FILE } from "../../config.ts";
+import type { ChatRecord, GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { graphSnapshot } from "../core/graph.ts";
@@ -35,14 +35,26 @@ export function graphView(): GraphSnapshot {
  *  dollars are inferred by the pure core fold (core/cost-summary.ts +
  *  prices.ts) — nothing here stores or caches money. */
 export function graphCosts(): GraphCostSummary {
-	const chats = stores.chatStore
-		.listChats()
-		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
-				: [];
-		});
+	let files: string[];
+	try {
+		files = fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats);
+	} catch {
+		files = [];
+	}
+	const chats: { title: string; extractions: NonNullable<ChatRecord["extractions"]> }[] = [];
+	for (const f of files) {
+		if (!f.endsWith(".json")) continue;
+		const id = f.slice(0, -5);
+		let record: ChatRecord | null;
+		try {
+			record = stores.chatStore.getChat(id);
+		} catch {
+			continue;
+		}
+		if (record?.extractions?.length) {
+			chats.push({ title: record.title ?? id, extractions: record.extractions });
+		}
+	}
 	const sources = stores.graphStore
 		.readSources()
 		.filter((s) => s.extractions?.length)

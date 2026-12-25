@@ -336,8 +336,8 @@ export function Chat({
 	useServerEvent("plugins-changed", () => {
 		if ((pluginOwnsDock || pluginProblemIdentity) && status !== "submitted" && status !== "streaming") void reconcile();
 	});
-	const pending = findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
-	const malformedQuestions = malformedQuestionsOf(nativeMessages);
+	const pending = useMemo(() => findPendingToolCall(messages, pendingQuestionOf(nativeMessages)), [messages, nativeMessages]);
+	const malformedQuestions = useMemo(() => malformedQuestionsOf(nativeMessages), [nativeMessages]);
 	// The abort handler reads the pending question from a ref (the window
 	// listener is mount-scoped; the value it needs is render-scoped).
 	const pendingRef = useRef(pending);
@@ -690,7 +690,7 @@ export function Chat({
 		chatId, router, nativeMessages, canonicalMessages, rewind, send, sideThread, closeSideThread,
 		draftRef, textRef, applyText, submissionMounted, composerInputRef, setPreparationError,
 	});
-	const renderSideAction = (sourceMessageId: string) => {
+	const renderSideAction = useCallback((sourceMessageId: string) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
 		return <Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
@@ -699,9 +699,10 @@ export function Chat({
 			onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: transcriptActionAnchor(event.currentTarget) } })}>
 			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
 		</Button>;
-	};
-	const renderStepActions = (sourceMessageId: string | undefined, stepId: string | undefined, copyText?: string) =>
-		<StepActionButtons stepId={sourceMessageId && stepId && !isArchived ? stepId : undefined} copyText={copyText} sideAction={sourceMessageId ? renderSideAction(sourceMessageId) : undefined} branchDisabled={cutLocked || branching} onBranch={(id) => void branchFrom(id)} />;
+	}, [sideThread.threads, openSideThread]);
+	const renderStepActions = useCallback((sourceMessageId: string | undefined, stepId: string | undefined, copyText?: string) =>
+		<StepActionButtons stepId={sourceMessageId && stepId && !isArchived ? stepId : undefined} copyText={copyText} sideAction={sourceMessageId ? renderSideAction(sourceMessageId) : undefined} branchDisabled={cutLocked || branching} onBranch={(id) => void branchFrom(id)} />,
+	[isArchived, renderSideAction, cutLocked, branching, branchFrom]);
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
 	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
@@ -831,6 +832,14 @@ export function Chat({
 		? { status: "ready", references: mountRead.record.references ?? [] }
 		: mountRead.status === "failed" ? { status: "failed", retry: () => void retryMountRead() } : mountRead, [mountRead, retryMountRead]);
 	const transcriptPluginActions = useTranscriptPluginActions(chatId, surfaceTarget);
+	const userActions = useCallback((m: ComponentProps<typeof ChatMessages>["messages"][number]) => !isArchived && rewindable.has(m.id) ? {
+		edit: (text: string) => editMessage(m.id, text, imagesOfParts(m.parts)),
+		remove: () => deleteMessage(m.id),
+	} : undefined, [isArchived, rewindable, editMessage, deleteMessage]);
+	const onRetryQuestion = useCallback((malformed: (typeof malformedQuestions)[number]) => {
+		draftRef.current = null;
+		void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
+	}, [send]);
 	const transcriptTail = chatTranscriptTail({
 		start: dormant ? (
 			<TopicStart pendingStart={pendingStart} />
@@ -911,15 +920,9 @@ export function Chat({
 								sideEntries={sideEntries} sourceTextParts={sourceTextParts} activeMarkdownPartId={activeMarkdownPartId} status={status}
 								pendingPluginQuestionId={pendingPlugin?.questionId} pending={pending} malformedQuestions={malformedQuestions} busy={busy} compacting={compacting} cutLocked={cutLocked}
 								pluginActions={transcriptPluginActions}
-								userActions={(m) => !isArchived && rewindable.has(m.id) ? {
-									edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
-									remove: () => deleteMessage(m.id),
-								} : undefined}
+								userActions={userActions}
 								renderStepActions={renderStepActions} onOpenPlan={openPlan}
-								onRetryQuestion={(malformed) => {
-									draftRef.current = null;
-									void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-								}}
+								onRetryQuestion={onRetryQuestion}
 								tail={transcriptTail}
 							/>
 						</div>

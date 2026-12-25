@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { SERVER_EVENT_TYPES, type PluginFrontendModule, type ServerEvent } from "@/src/core";
 import { useNotifyHub } from "@/components/server-events";
@@ -14,6 +14,9 @@ import { closeRegisteredPageWindow, openRegisteredPageWindow } from "./registere
 const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
 const emptySubscribe = () => () => {};
 const emptySnapshot = () => EMPTY;
+type PluginsStableValue = { manager: PluginFrontendManager | null; uiStore: ReturnType<typeof createPluginUiStore> | null };
+const EMPTY_STABLE: PluginsStableValue = { manager: null, uiStore: null };
+export const PluginsStableContext = createContext<PluginsStableValue>(EMPTY_STABLE);
 export const PluginsContext = createContext<{ manager: PluginFrontendManager | null; snapshot: PluginSnapshot; uiStore: ReturnType<typeof createPluginUiStore> | null }>({ manager: null, snapshot: EMPTY, uiStore: null });
 
 /** A deferred last-release makes React StrictMode's setup/cleanup/setup one
@@ -121,8 +124,17 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 		return () => { for (const off of offs) off(); };
 	}, [hub, manager]);
 	const snapshot = useSyncExternalStore(manager?.subscribe ?? emptySubscribe, manager?.getSnapshot ?? emptySnapshot, emptySnapshot);
-	return <PluginsContext.Provider value={{ manager, snapshot, uiStore }}>{children}</PluginsContext.Provider>;
+	const stableValue = useMemo(() => ({ manager, uiStore }), [manager, uiStore]);
+	const value = useMemo(() => ({ manager, snapshot, uiStore }), [manager, snapshot, uiStore]);
+	return (
+		<PluginsStableContext.Provider value={stableValue}>
+			<PluginsContext.Provider value={value}>{children}</PluginsContext.Provider>
+		</PluginsStableContext.Provider>
+	);
 }
+
+/** Stable subset ({ manager, uiStore }) that does not re-render when snapshot changes. */
+export function usePluginsStable() { return useContext(PluginsStableContext); }
 
 /** Missing-provider fallback is intentional: existing sidebar render tests and
  * independent shells don't need plugin infrastructure to render. */
@@ -130,14 +142,14 @@ export function usePlugins() { return useContext(PluginsContext); }
 
 /** Render inside SettingsDialogProvider: host widgets keep the real app contexts. */
 export function PluginWidgets() {
-	const { uiStore } = usePlugins();
+	const { uiStore } = usePluginsStable();
 	return uiStore ? <PluginUiHost store={uiStore} /> : null;
 }
 
 /** Plugins own this DOM subtree (including their own bundled React root if
  * desired). React owns only the outer frame and its inline error surface. */
 export function PluginMountPoint({ pluginId, mount, label }: { pluginId: string; mount: PluginMount; label: string }) {
-	const { manager } = usePlugins();
+	const { manager } = usePluginsStable();
 	const container = useRef<HTMLDivElement>(null);
 	const [error, setError] = useState<string>();
 	useEffect(() => {

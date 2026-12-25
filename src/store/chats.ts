@@ -83,7 +83,44 @@ function cloneSummary(summary: ChatSummary): ChatSummary {
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	const filePath = chatFile(record.id);
 	summaryCache.delete(filePath);
-	writeFileAtomicSync(filePath, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+	writeFileAtomicSync(filePath, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }), { allowInPlaceFallback: !requireAtomic });
+}
+
+function sameJsonValue(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+		return JSON.stringify(a) === JSON.stringify(b);
+	}
+	if ("toJSON" in a && typeof a.toJSON === "function") return JSON.stringify(a) === JSON.stringify(b);
+	if ("toJSON" in b && typeof b.toJSON === "function") return JSON.stringify(a) === JSON.stringify(b);
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			const av = a[i] === undefined ? null : a[i];
+			const bv = b[i] === undefined ? null : b[i];
+			if (!sameJsonValue(av, bv)) return false;
+		}
+		return true;
+	}
+	const aRec = a as Record<string, unknown>;
+	const bRec = b as Record<string, unknown>;
+	const aKeys = Object.keys(aRec).filter((k) => aRec[k] !== undefined);
+	const bKeys = Object.keys(bRec).filter((k) => bRec[k] !== undefined);
+	if (aKeys.length !== bKeys.length) return false;
+	for (let i = 0; i < aKeys.length; i++) {
+		const key = aKeys[i]!;
+		if (key !== bKeys[i] || !sameJsonValue(aRec[key], bRec[key])) return false;
+	}
+	return true;
+}
+
+function sameJsonPrefix(a: readonly LhMessage[], b: readonly LhMessage[], start: number, end: number): boolean {
+	if (a.length < end || b.length < end) return false;
+	for (let i = start; i < end; i++) {
+		if (a[i] === b[i]) continue;
+		if (!sameJsonValue(a[i], b[i])) return false;
+	}
+	return true;
 }
 
 function isJsonObject(value: unknown): value is object {
@@ -288,16 +325,25 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 	// Ordinary write-ahead append keeps it eligible until runtime verifies
 	// the actual projection and invalidates before mutating the native session.
 	const count = record.antigravityResume?.messageCount;
-	if (count !== undefined && (messages.length < count ||
-		JSON.stringify(messages.slice(0, count)) !== JSON.stringify(record.messages.slice(0, count)) ||
-		messages.slice(count).some(m => m.role === "custom" && m.customType === "compaction"))) {
+	const prevLen = record.messages.length;
+	const hasSideResume = record.sideChats?.some(thread => thread.antigravityResume) ?? false;
+	const hasCompactionFrom = (start: number): boolean => {
+		for (let i = start; i < messages.length; i++) {
+			const m = messages[i];
+			if (m?.role === "custom" && m.customType === "compaction") return true;
+		}
+		return false;
+	};
+	if (count !== undefined && (messages.length < count || !sameJsonPrefix(messages, record.messages, 0, count) || hasCompactionFrom(count))) {
 		delete record.antigravityResume;
 	}
 	// Side-delivery watermarks are part of the appended native entries,
 	// so input + updates commit together without mutating thread history.
-	const hasSideResume = record.sideChats?.some(thread => thread.antigravityResume) ?? false;
-	if (hasSideResume && (messages.length < record.messages.length || JSON.stringify(messages.slice(0, record.messages.length)) !== JSON.stringify(record.messages) || messages.slice(record.messages.length).some(m => m.role === "custom" && m.customType === "compaction"))) {
-		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
+	if (hasSideResume) {
+		const checkedUpTo = count !== undefined && record.antigravityResume !== undefined && count <= prevLen ? count : 0;
+		if (messages.length < prevLen || !sameJsonPrefix(messages, record.messages, checkedUpTo, prevLen) || hasCompactionFrom(prevLen)) {
+			for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
+		}
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();

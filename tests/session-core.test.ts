@@ -21,7 +21,8 @@
  */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { absorbed, pendingCallTool, SessionModel } from "../components/session-core.ts";
+import { absorbed, coalesceMessageUpdates, pendingCallTool, SessionModel, sseEvents } from "../components/session-core.ts";
+import { hasUnchangedTranscriptPrefix } from "../components/transcript-entry-identity.ts";
 import type { ChatInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal, pendingQuestionOf } from "../src/core/native-messages.ts";
@@ -1937,5 +1938,119 @@ describe("absorbed — the custom role (the doubled thinking card)", () => {
 		const customs = m.getState().nativeMessages.filter((x) => (x as { role?: string }).role === "custom");
 		assert.equal(customs.length, 1, "the server copy replaced the optimistic one — no doubling");
 		assert.equal((customs[0] as { id?: string }).id, "srv_1");
+	});
+});
+
+describe("Wave 2 streaming & projection optimizations", () => {
+	it("coalesceMessageUpdates collapses consecutive updates for the same message and preserves boundaries", () => {
+		const start = { type: "message_start", message: { role: "assistant", content: [] } };
+		const u1 = { type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "a" }] } };
+		const u2 = { type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "ab" }] } };
+		const u3 = { type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "abc" }] } };
+		const end = { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "abc" }] } };
+		const uOther = { type: "message_update", message: { role: "assistant", id: "m2", content: [{ type: "text", text: "x" }] } };
+		const uOther2 = { type: "message_update", message: { role: "assistant", id: "m2", content: [{ type: "text", text: "xy" }] } };
+		assert.deepEqual(coalesceMessageUpdates([start, u1, u2, u3, end, uOther, uOther2]), [start, u3, end, uOther2]);
+	});
+
+	it("sseEvents coalesces consecutive message_update events within a single chunk and returns true on [DONE]", async () => {
+		const start = { type: "message_start", message: { role: "assistant", content: [] } };
+		const u1 = { type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "1" }] } };
+		const u2 = { type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "12" }] } };
+		const u3 = { type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "123" }] } };
+		const end = { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "123" }] } };
+		const res = sseResponse(start, u1, u2, u3, end, "[DONE]");
+		const reader = res.body!.getReader();
+		const gen = sseEvents(reader);
+		const seen: Record<string, unknown>[] = [];
+		let doneReturn = false;
+		for (;;) {
+			const next = await gen.next();
+			if (next.done) { doneReturn = next.value; break; }
+			seen.push(next.value);
+		}
+		assert.equal(doneReturn, true);
+		assert.deepEqual(seen, [start, u3, end]);
+	});
+
+	it("RAF-batches onChange during message_update and flushes synchronously on boundary events", () => {
+		const origRaf = globalThis.requestAnimationFrame;
+		const origCaf = globalThis.cancelAnimationFrame;
+		let nextId = 1;
+		const callbacks = new Map<number, FrameRequestCallback>();
+		const cancelled: number[] = [];
+		globalThis.requestAnimationFrame = (cb) => {
+			const id = nextId++;
+			callbacks.set(id, cb);
+			return id;
+		};
+		globalThis.cancelAnimationFrame = (id) => {
+			cancelled.push(id);
+			callbacks.delete(id);
+		};
+		try {
+			let notifications = 0;
+			const m = new SessionModel({ chatId: "chat_raf", initialMessages: [], onChange: () => { notifications++; } });
+			m.applyWireEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+			assert.equal(notifications, 1, "message_start notifies synchronously");
+
+			m.applyWireEvent({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "a" }] } });
+			m.applyWireEvent({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "ab" }] } });
+			m.applyWireEvent({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "abc" }] } });
+			assert.equal(notifications, 1, "message_update defers notification until RAF");
+			assert.equal(callbacks.size, 1, "at most one RAF scheduled");
+
+			const [rafId, cb] = callbacks.entries().next().value!;
+			callbacks.delete(rafId);
+			cb(16);
+			assert.equal(notifications, 2, "RAF fires onChange once for the batch");
+
+			m.applyWireEvent({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "abcd" }] } });
+			assert.equal(notifications, 2);
+			assert.equal(callbacks.size, 1);
+
+			m.applyWireEvent({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "abcd" }] } });
+			assert.equal(notifications, 3, "message_end flushes synchronously");
+			assert.equal(callbacks.size, 0, "pending RAF cancelled on flush");
+			assert.equal(cancelled.length, 1);
+
+			m.applyWireEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+			m.applyWireEvent({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "x" }] } });
+			assert.equal(callbacks.size, 1);
+			m.stop();
+			assert.equal(callbacks.size, 0, "stop() cancels pending RAF");
+			assert.equal(cancelled.length, 2);
+		} finally {
+			globalThis.requestAnimationFrame = origRaf;
+			globalThis.cancelAnimationFrame = origCaf;
+		}
+	});
+
+	it("hasUnchangedTranscriptPrefix caches JSON.stringify fingerprints for frozen messages", () => {
+		const origStringify = JSON.stringify;
+		let stringifyCalls = 0;
+		JSON.stringify = ((value: unknown, replacer?: unknown, space?: unknown) => {
+			stringifyCalls++;
+			return origStringify(value, replacer as never, space as never);
+		}) as typeof JSON.stringify;
+		try {
+			const base = newUserMessage("hello");
+			const msg1 = Object.freeze({ ...base, id: "m1" }) as LhMessage;
+			const copy1 = { ...base, id: "m1" } as LhMessage;
+			// Same reference short-circuits without calling JSON.stringify
+			assert.equal(hasUnchangedTranscriptPrefix([msg1], [msg1]), true);
+			assert.equal(stringifyCalls, 0);
+
+			// First comparison against a fresh copy serializes both
+			assert.equal(hasUnchangedTranscriptPrefix([msg1], [copy1]), true);
+			assert.equal(stringifyCalls, 2);
+
+			// Second comparison against another fresh copy reuses msg1's cached fingerprint
+			const copy2 = { ...base, id: "m1" } as LhMessage;
+			assert.equal(hasUnchangedTranscriptPrefix([msg1], [copy2]), true);
+			assert.equal(stringifyCalls, 3);
+		} finally {
+			JSON.stringify = origStringify;
+		}
 	});
 });

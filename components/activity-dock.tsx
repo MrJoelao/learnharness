@@ -93,12 +93,24 @@ export interface ActivityFeed {
 
 const EMPTY_FEED: ActivityFeed = { jobs: [], pluginWorkers: [], extractions: [] };
 
+function activityFeedEqual(a: ActivityFeed, b: ActivityFeed): boolean {
+	return (
+		a.jobs.length === b.jobs.length &&
+		(a.pluginWorkers?.length ?? 0) === (b.pluginWorkers?.length ?? 0) &&
+		a.extractions.length === b.extractions.length &&
+		JSON.stringify(a) === JSON.stringify(b)
+	);
+}
+
 // ─── The activity feed (composition root: the root layout) ───────────────────
 
 const ActivityContext = createContext<{ feed: ActivityFeed; refresh: () => void }>({
 	feed: EMPTY_FEED,
 	refresh: () => {},
 });
+
+const noopSubscribe = () => () => {};
+const ActivityRefreshContext = createContext<(listener: () => void) => () => void>(noopSubscribe);
 
 /**
  * THE ACTIVITY FEED, PUSH-DRIVEN (architecture S5, 2026-10-02): the
@@ -119,6 +131,13 @@ export function ActivityProvider({ children }: { children: React.ReactNode }) {
 	const refreshRef = useRef(refresh);
 	refreshRef.current = refresh;
 	const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const refreshListenersRef = useRef(new Set<() => void>());
+	const subscribeRefresh = useCallback((listener: () => void) => {
+		refreshListenersRef.current.add(listener);
+		return () => {
+			refreshListenersRef.current.delete(listener);
+		};
+	}, []);
 
 	useEffect(() => {
 		let alive = true;
@@ -127,8 +146,13 @@ export function ActivityProvider({ children }: { children: React.ReactNode }) {
 				const res = await fetch("/api/activity");
 				if (res.ok) {
 					const data = (await res.json()) as Partial<ActivityFeed>;
-					if (alive)
-						setFeed({ jobs: data.jobs ?? [], pluginWorkers: data.pluginWorkers ?? [], extractions: data.extractions ?? [] });
+					if (alive) {
+						const next: ActivityFeed = { jobs: data.jobs ?? [], pluginWorkers: data.pluginWorkers ?? [], extractions: data.extractions ?? [] };
+						setFeed((prev) => (activityFeedEqual(prev, next) ? prev : next));
+						if (nonce > 0) {
+							for (const listener of refreshListenersRef.current) listener();
+						}
+					}
 				}
 			} catch {
 				// transport blip: keep the last feed, announce again next event
@@ -170,7 +194,22 @@ export function ActivityProvider({ children }: { children: React.ReactNode }) {
 		[],
 	);
 
-	return <ActivityContext.Provider value={{ feed, refresh }}>{children}</ActivityContext.Provider>;
+	const value = useMemo(() => ({ feed, refresh }), [feed, refresh]);
+
+	return (
+		<ActivityRefreshContext.Provider value={subscribeRefresh}>
+			<ActivityContext.Provider value={value}>{children}</ActivityContext.Provider>
+		</ActivityRefreshContext.Provider>
+	);
+}
+
+/** Subscribe to completed `/api/activity` refreshes even when the feed is unchanged.
+ *  Does not trigger re-renders on `ActivityContext` consumers when the feed matches. */
+export function useActivityRefresh(listener: () => void): void {
+	const subscribe = useContext(ActivityRefreshContext);
+	const listenerRef = useRef(listener);
+	listenerRef.current = listener;
+	useEffect(() => subscribe(() => listenerRef.current()), [subscribe]);
 }
 
 /** The activity feed seam for the rest of the shell: the dock's data +
@@ -309,8 +348,30 @@ function useNow(active: boolean): number {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!active) return;
-		const t = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(t);
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const start = () => {
+			if (timer !== undefined) return;
+			timer = setInterval(() => setNow(Date.now()), 1000);
+		};
+		const stop = () => {
+			if (timer === undefined) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		const onVisibility = () => {
+			if (document.visibilityState === "hidden") {
+				stop();
+			} else {
+				setNow(Date.now());
+				start();
+			}
+		};
+		if (document.visibilityState !== "hidden") start();
+		document.addEventListener("visibilitychange", onVisibility);
+		return () => {
+			stop();
+			document.removeEventListener("visibilitychange", onVisibility);
+		};
 	}, [active]);
 	return now;
 }

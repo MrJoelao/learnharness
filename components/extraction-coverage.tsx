@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useActivity } from "@/components/activity-dock";
+import { useActivity, useActivityRefresh } from "@/components/activity-dock";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
 import { timeAgo } from "@/components/sidebar";
@@ -161,7 +161,7 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 }
 
 function SessionCoverageMenu({ chatId }: { chatId: string }) {
-	const { feed, refresh: refreshActivity } = useActivity();
+	const { refresh: refreshActivity } = useActivity();
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const lastCoverageRef = useRef<SessionCoverage | null>(null);
 	const [extracting, setExtracting] = useState(false); // optimistic until the server responds
@@ -192,11 +192,14 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 	}, []);
 	const load = useCoverageLoader(chatId, applyCoverage);
 
-	// On menu open and on the existing debounced activity refresh, including
+	// On menu open and on every completed debounced activity refresh, including
 	// failures/completions too fast for a running row to appear in the feed.
 	useEffect(() => {
 		void load();
-	}, [load, feed]);
+	}, [load]);
+	useActivityRefresh(() => {
+		void load();
+	});
 
 	// While a run is in flight the block polls at 2s (the old panel's
 	// open-only cadence, bounded to the running state) — the numbers

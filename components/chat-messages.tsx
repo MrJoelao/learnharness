@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { UserMessage } from "./user-message";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
@@ -80,10 +80,28 @@ export function useTranscriptPluginActions(chatId: string, surfaceTarget: Plugin
 	}, [pluginManager, surfaceTarget, chatId, pluginSnapshot.plugins]);
 }
 
+const WidgetSourceMessage = memo(function WidgetSourceMessage({
+	widgetSource,
+	text,
+	streaming,
+}: {
+	widgetSource: NonNullable<LhViewPart["widgetSource"]>;
+	text: string;
+	streaming: boolean;
+}) {
+	const value = useMemo(() => ({ ...widgetSource, text }), [widgetSource, text]);
+	const rendered = useMemo(() => numberWidgetFences(text), [text]);
+	return (
+		<WidgetSourceContext.Provider value={value}>
+			<MessageResponse streaming={streaming}>{rendered}</MessageResponse>
+		</WidgetSourceContext.Provider>
+	);
+});
+
 /** The transcript: every message becomes a group of flow entries (prose,
  * work, blocks, learner rows, cuts), followed by the session tail. The flow
  * owns all spacing and seams between entries. */
-export function ChatMessages({
+export const ChatMessages = memo(function ChatMessages({
 	chatId, messages, canonicalMessages, nativeMessages, phases, newestTurnFrom, sideEntries, sourceTextParts, activeMarkdownPartId, status,
 	pendingPluginQuestionId, pending, malformedQuestions, busy, compacting, cutLocked, pluginActions, userActions,
 	renderStepActions, onRetryQuestion, onOpenPlan, tail = [],
@@ -153,9 +171,7 @@ export function ChatMessages({
 					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}
 						data-transcript-entry-text={blank ? undefined : ""}>
 						{!blank && (part.widgetSource ? (
-							<WidgetSourceContext.Provider value={{ ...part.widgetSource, text: part.text ?? "" }}>
-								<MessageResponse streaming={streaming}>{numberWidgetFences(part.text ?? "")}</MessageResponse>
-							</WidgetSourceContext.Provider>
+							<WidgetSourceMessage widgetSource={part.widgetSource} text={part.text ?? ""} streaming={streaming} />
 						) : <MessageResponse streaming={streaming}>{part.text}</MessageResponse>)}
 					</div>, blank ? "anchor" : "prose", blank ? undefined : "message",
 				);
@@ -339,4 +355,4 @@ export function ChatMessages({
 	};
 
 	return renderTranscriptFlow([...messages.map((m, mi) => renderTranscriptMessage(m, mi)), { key: "session-tail:", entries: tail }], pluginActions);
-}
+});

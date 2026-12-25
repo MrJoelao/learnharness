@@ -51,14 +51,42 @@ function overrideFileFor(segmentPath: string): string {
 	return path.join(PROMPTS_OVERRIDE_DIR, ...segmentPath.split("/"));
 }
 
+const overrideCache = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; text: string }>();
+const sourceSegmentListCache = new Map<PromptAgent, Array<{ path: string; shared: boolean; file: string }>>();
+const sourceFileCache = new Map<string, string>();
+const sourceFragmentsCache = new Map<string, Array<{ file: string; text: string }>>();
+let allSegmentPathsCache: string[] | null = null;
+
+function readSourceFileCached(filePath: string): string {
+	const cached = sourceFileCache.get(filePath);
+	if (cached !== undefined) return cached;
+	let text: string;
+	try {
+		text = fs.readFileSync(filePath, "utf-8");
+	} catch {
+		return ""; // source unreadable — the agent loader would crash anyway
+	}
+	sourceFileCache.set(filePath, text);
+	return text;
+}
+
 /** Read one override file, or null when absent/invalid — the composition
  *  side's reader (the store's readOverride is the same mirror layout,
  *  kept separate because the layers may not import each other). */
 export function readPromptOverride(segmentPath: string): string | null {
 	if (!isValidSegmentPath(segmentPath)) return null;
+	const filePath = overrideFileFor(segmentPath);
 	try {
-		return fs.readFileSync(overrideFileFor(segmentPath), "utf-8");
+		const stat = fs.statSync(filePath);
+		const cached = overrideCache.get(filePath);
+		if (cached && cached.mtimeMs === stat.mtimeMs && cached.ctimeMs === stat.ctimeMs && cached.size === stat.size) {
+			return cached.text;
+		}
+		const text = fs.readFileSync(filePath, "utf-8");
+		overrideCache.set(filePath, { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, size: stat.size, text });
+		return text;
 	} catch {
+		overrideCache.delete(filePath);
 		return null;
 	}
 }
@@ -69,6 +97,8 @@ export function readPromptOverride(segmentPath: string): string | null {
  *  method lead; the shared tool/file/format mechanics are an appendix).
  *  The exact order composeInstructions composes them in. */
 export function listSourceSegments(agent: PromptAgent): Array<{ path: string; shared: boolean; file: string }> {
+	const cached = sourceSegmentListCache.get(agent);
+	if (cached) return cached;
 	// PRACTICE (owner, 2026-10-04): its own directory plus a CURATED
 	// shared appendix — the teaching base and the question/confidence/
 	// file mechanics stay out (the doctrine contradicts them; 00-base.md
@@ -99,6 +129,7 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
 			segments.push({ path: `shared/${f}`, shared: true, file: path.join(sharedDir, f) });
 		}
 	}
+	sourceSegmentListCache.set(agent, segments);
 	return segments;
 }
 
@@ -113,12 +144,7 @@ export function effectivePromptSegments(
 	switches: Record<string, boolean>,
 ): PromptSegmentInfo[] {
 	return listSourceSegments(agent).map((segment) => {
-		let sourceText: string;
-		try {
-			sourceText = fs.readFileSync(segment.file, "utf-8");
-		} catch {
-			sourceText = ""; // source unreadable — the agent loader would crash anyway
-		}
+		const sourceText = readSourceFileCached(segment.file);
 		const overrideText = readPromptOverride(segment.path);
 		return {
 			path: segment.path,
@@ -133,14 +159,21 @@ export function effectivePromptSegments(
 /** The trimmed, non-empty source fragments of one prompts subdirectory
  *  (e.g. "teacher", "styles/socratic"), sorted by filename. Never override-able. */
 export function sourceFragments(relativeDir: string): Array<{ file: string; text: string }> {
+	const cached = sourceFragmentsCache.get(relativeDir);
+	if (cached) return cached;
 	const dir = path.join(PROMPTS_DIR, ...relativeDir.split("/"));
-	if (!fs.existsSync(dir)) return [];
-	return fs
+	if (!fs.existsSync(dir)) {
+		sourceFragmentsCache.set(relativeDir, []);
+		return [];
+	}
+	const entries = fs
 		.readdirSync(dir)
 		.filter((f) => FRAGMENT_RE.test(f))
 		.sort()
 		.map((f) => ({ file: f, text: fs.readFileSync(path.join(dir, f), "utf-8").trim() }))
 		.filter((entry) => entry.text.length > 0);
+	sourceFragmentsCache.set(relativeDir, entries);
+	return entries;
 }
 
 /** The trimmed, non-empty source texts of every numeric fragment in one
@@ -155,11 +188,7 @@ export function sourceFragmentTexts(relativeDir: string): string[] {
 export function effectiveBaseText(switches: Record<string, boolean>): string {
 	const override = switches["system-prompt.md"] === true ? readPromptOverride("system-prompt.md") : null;
 	if (override !== null) return override;
-	try {
-		return fs.readFileSync(PATHS.teacherPrompt, "utf-8");
-	} catch {
-		return "";
-	}
+	return readSourceFileCached(PATHS.teacherPrompt);
 }
 
 export function personalInstructionsPath(): string {
@@ -179,11 +208,13 @@ export function readPersonalInstructions(): string | null {
 
 /** Every known segment path across both agents (route validation). */
 export function allSegmentPaths(): string[] {
+	if (allSegmentPathsCache) return allSegmentPathsCache;
 	const paths = new Set<string>();
 	for (const agent of ["prober", "teacher", "practice"] as const) {
 		for (const segment of listSourceSegments(agent)) paths.add(segment.path);
 	}
-	return [...paths].sort();
+	allSegmentPathsCache = [...paths].sort();
+	return allSegmentPathsCache;
 }
 
 export function sessionReferencesSegment(references: readonly SessionReference[]): string | null {

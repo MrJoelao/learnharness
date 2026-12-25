@@ -143,6 +143,32 @@ class StreamReadError extends Error {
 	}
 }
 
+function messageUpdateKey(event: Record<string, unknown>): string | null {
+	if (event.type !== "message_update") return null;
+	const message = event.message as { role?: unknown; id?: unknown } | undefined;
+	if (!message || typeof message !== "object") return null;
+	if (typeof message.id === "string") return `${String(message.role ?? "")}:${message.id}`;
+	if (message.role === "assistant") return "assistant:<slot>";
+	return null;
+}
+
+/** Collapse consecutive message_update events targeting the same in-flight
+ * message within a single batch, keeping only the latest snapshot. */
+export function coalesceMessageUpdates(events: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+	const out: Record<string, unknown>[] = [];
+	let lastKey: string | null = null;
+	for (const event of events) {
+		const key = messageUpdateKey(event);
+		if (key !== null && key === lastKey) {
+			out[out.length - 1] = event;
+		} else {
+			out.push(event);
+			lastKey = key;
+		}
+	}
+	return out;
+}
+
 /** Wire events; return true ONLY for the explicit completion marker. */
 export async function* sseEvents(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<Record<string, unknown>, boolean> {
 	const decoder = new TextDecoder();
@@ -154,6 +180,8 @@ export async function* sseEvents(reader: ReadableStreamDefaultReader<Uint8Array>
 		const { done, value } = chunk;
 		if (done) return false;
 		buf += decoder.decode(value, { stream: true });
+		const batch: Record<string, unknown>[] = [];
+		let sawDone = false;
 		for (;;) {
 			const end = buf.indexOf("\n\n");
 			if (end === -1) break;
@@ -162,9 +190,13 @@ export async function* sseEvents(reader: ReadableStreamDefaultReader<Uint8Array>
 			const dataLine = event.split("\n").find((l) => l.startsWith("data: "));
 			if (!dataLine) continue;
 			const data = dataLine.slice("data: ".length);
-			if (data === "[DONE]") return true;
-			yield JSON.parse(data) as Record<string, unknown>;
+			if (data === "[DONE]") { sawDone = true; break; }
+			batch.push(JSON.parse(data) as Record<string, unknown>);
 		}
+		for (const event of coalesceMessageUpdates(batch)) {
+			yield event;
+		}
+		if (sawDone) return true;
 	}
 }
 
@@ -382,6 +414,8 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
+	private pendingRafId: number | null = null;
+	private changePending = false;
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
@@ -411,7 +445,7 @@ export class SessionModel {
 	 * identities let all historical question readers share the same analysis. */
 	private nativeHistory(): LhMessage[] {
 		if (this.history?.base === this.base && this.history.tail === this.tail) return this.history.messages;
-		const messages = copyImmutableData([...this.base, ...this.tail]);
+		const messages = Object.freeze([...this.base, ...this.tail]) as LhMessage[];
 		this.history = { base: this.base, tail: this.tail, messages };
 		return messages;
 	}
@@ -457,27 +491,60 @@ export class SessionModel {
 		return this.statusValue;
 	}
 
+	private flushPendingChange(notify = true): void {
+		if (this.pendingRafId !== null) {
+			if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.pendingRafId);
+			this.pendingRafId = null;
+		}
+		if (this.changePending) {
+			this.changePending = false;
+			if (notify) this.onChange?.();
+		}
+	}
+
+	private notifyChange(): void {
+		this.flushPendingChange(false);
+		this.onChange?.();
+	}
+
+	private scheduleChange(): void {
+		if (typeof requestAnimationFrame !== "function") {
+			this.onChange?.();
+			return;
+		}
+		this.changePending = true;
+		if (this.pendingRafId !== null) return;
+		this.pendingRafId = requestAnimationFrame(() => {
+			this.pendingRafId = null;
+			if (!this.changePending) return;
+			this.changePending = false;
+			this.onChange?.();
+		});
+	}
+
 	/** Mutate model state + notify (the hook re-renders). */
-	private mutate(fn: () => void): void {
+	private mutate(fn: () => void, deferNotify = false): void {
+		const prevBase = this.base;
 		fn();
 		// Streaming SDK partials and POST inputs remain caller-owned. Detach only
 		// new data, retaining already immutable settled messages and contracts.
-		this.base = copyImmutableData(this.base);
+		if (this.base !== prevBase) this.base = copyImmutableData(this.base);
 		this.tail = copyImmutableData(this.tail);
-		this.onChange?.();
+		if (deferNotify) this.scheduleChange();
+		else this.notifyChange();
 	}
 
 	private setStatus(status: SessionStatus): void {
 		if (status === "submitted") { this.liveFailureId = null; this.invalidateCanonicalReads(); }
 		this.statusValue = status;
 		this.readyRef = status === "ready" && this.reconciliationValue === "ready";
-		this.onChange?.();
+		this.notifyChange();
 	}
 
 	private setError(message: string | null): void {
 		this.errorValue = message === null ? null : { message };
 		if (message !== null) { this.automaticContinuationBlocked = true; this.blockedBySeed = false; }
-		this.onChange?.();
+		this.notifyChange();
 	}
 
 	private invalidateCanonicalReads(): void { this.canonicalEpoch++; }
@@ -563,7 +630,7 @@ export class SessionModel {
 		if (this.reconciliationTask && this.reconciliationOwner === this.consumeAbort && this.reconciliationConnectionGeneration === this.connectionGeneration) return this.reconciliationTask;
 		this.reconciliationValue = "syncing";
 		this.readyRef = false;
-		this.onChange?.();
+		this.notifyChange();
 		const owner = this.consumeAbort;
 		const connection = this.connectionGeneration;
 		const isCurrent = () => this.consumeAbort === owner && this.connectionGeneration === connection;
@@ -595,7 +662,7 @@ export class SessionModel {
 				return false;
 			} finally {
 				if (this.reconciliationTask === task) this.reconciliationTask = null;
-				if (isCurrent()) this.onChange?.();
+				if (isCurrent()) this.notifyChange();
 			}
 		})();
 		this.reconciliationTask = task;
@@ -770,7 +837,7 @@ export class SessionModel {
 						const idx = this.tail.findIndex((m) => m.id === id);
 						if (idx !== -1 && (message.id === undefined || this.tail.findLastIndex(m => m.id === id) === idx)) continueTranscriptSource(this.tail[idx]!, withId);
 						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
-					});
+					}, agent.type === "message_update");
 				}
 				return true; // a message event is view work, even empty content
 			}
@@ -846,6 +913,7 @@ export class SessionModel {
 			// A cancelled consume may finish after its replacement has entered
 			// Thinking. Only the current owner can settle shared state.
 			if (this.consumeAbort === controller) {
+				this.flushPendingChange();
 				this.streamingMessageId = null;
 				this.streamingIds = new Set();
 				this.executions = new Map();
@@ -1171,10 +1239,10 @@ export class SessionModel {
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
-		this.onChange?.();
+		this.notifyChange();
 		const dropSteer = () => {
 			this.steerQueueValue = this.steerQueueValue.filter((s) => s.id !== id);
-			this.onChange?.();
+			this.notifyChange();
 		};
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/steer`, {
