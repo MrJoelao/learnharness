@@ -15,7 +15,7 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, readPersonalInstructions, SAVED_SESSION_EVIDENCE_SEGMENT, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
+import { effectivePromptSegments, readPersonalInstructions, SAVED_SESSION_EVIDENCE_SEGMENT, sessionReferencesSegment, sourceFragments } from "./prompt-segments.ts";
 import { DEFAULT_STYLE_ID, resolveBuiltinStyle } from "./teaching-styles.ts";
 import { sourceDocumentsSegment } from "./source-documents.ts";
 import type { SessionReference } from "../core/contracts/chat.ts";
@@ -109,17 +109,27 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 export function composeInstructions(
 	kind: AgentKind,
 	switches?: Record<string, boolean>,
-	opts?: { styleBody?: string; hasSessionMemory?: boolean },
+	opts?: { styleBody?: string; hasSessionMemory?: boolean; toolNames?: ReadonlySet<string> },
 ): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	const effective = (list: typeof segments) => list.map((s) => (s.enabled ? s.overrideText! : s.sourceText));
 	const available = segments.filter((s) => opts?.hasSessionMemory || s.path !== SAVED_SESSION_EVIDENCE_SEGMENT);
 	// Teacher: the teaching style (which carries the base when it asks for
-	// it) → the fixed teacher/ session mechanics (source only) → shared/.
+	// it) → the fixed teacher/ session mechanics (source only, gated on active tools) → shared/.
+	const teacherMechanics = kind === "teacher"
+		? sourceFragments("teacher")
+			.filter(({ file }) => {
+				if (!opts?.toolNames) return true;
+				if (file === "40-jobs.md") return opts.toolNames.has("research") || opts.toolNames.has("pdf");
+				if (file === "55-images.md") return opts.toolNames.has("visual") || opts.toolNames.has("show_image");
+				return true;
+			})
+			.map((entry) => entry.text)
+		: [];
 	const texts = kind === "teacher"
 		? [
 			opts?.styleBody ?? resolveBuiltinStyle(DEFAULT_STYLE_ID, switches ?? {})!.body,
-			...sourceFragmentTexts("teacher"),
+			...teacherMechanics,
 			...effective(available.filter((s) => s.path.startsWith("shared/"))),
 		]
 		: effective(available);
@@ -417,8 +427,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
 	const styleBody = kind === "teacher" ? opts.teachingStyleBody : undefined;
-	const composedPrompt = opts.promptSwitches || styleBody !== undefined || memory
-		? composeInstructions(kind, opts.promptSwitches, { styleBody, hasSessionMemory: !!memory })
+	const builtinToolNames = kind === "teacher" && opts.toolToggles !== undefined ? new Set(builtinTools.map((tool) => tool.name)) : undefined;
+	const composedPrompt = opts.promptSwitches || styleBody !== undefined || memory || builtinToolNames
+		? composeInstructions(kind, opts.promptSwitches, { styleBody, hasSessionMemory: !!memory, toolNames: builtinToolNames })
 		: composedInstructions[kind]!;
 	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const references = sessionReferencesSegment(opts.references ?? []);

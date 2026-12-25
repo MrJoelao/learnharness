@@ -111,7 +111,7 @@ async function hitMap(page) {
 		}
 		return { font: getComputedStyle(column).getPropertyValue("--lh-prose-size").trim(), scrollbar: scroll.offsetWidth - scroll.clientWidth,
 			horizontalOverflow: scroll.scrollWidth - scroll.clientWidth, column: toRect(column), scroll: toRect(scroll), samples, intersections,
-			native: { visible: visible(native), row: toRect(native.closest('[data-transcript-anchor]')), rect: toRect(native) }, rows: shortRows.map(toRect) };
+			native: { visible: visible(native), row: toRect(native.parentElement), rect: toRect(native) }, rows: shortRows.map(toRect) };
 	}, anchor);
 }
 
@@ -179,7 +179,7 @@ test("public transcript entry actions in real Chrome", { timeout: 150_000 }, asy
 		const centered = selector => page.$eval(selector, node => node.scrollIntoView({ block: "center", inline: "nearest" }));
 		const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		const notice = rowOf('[data-testid="practice-next-line"]');
-		const sharedTrigger = `${notice} [data-transcript-action-trigger]`;
+		const noticeAction = `${notice} ${inspect("notice")}`;
 		const menu = '[data-testid="transcript-action-menu"]';
 		const clickHit = async selector => {
 			const point = await page.$eval(selector, node => {
@@ -191,16 +191,16 @@ test("public transcript entry actions in real Chrome", { timeout: 150_000 }, asy
 			await page.mouse.click(point.x, point.y);
 		};
 		const checkSharedGeometry = async (width, cap, forcedScrollbar = false) => {
-			await page.waitForSelector(`${anchor}[data-shared-dock-action]`);
+			await page.waitForSelector(anchor, { visible: true });
 			await centered(anchor);
 			await frames();
 			const geometry = await hitMap(page);
 			t.diagnostic(JSON.stringify({ width, cap, forcedScrollbar, ...geometry }));
 			assert.equal(geometry.font, "12px");
 			assert.equal(geometry.horizontalOverflow, 0);
-			assert.equal(geometry.native.row.height, 0, "native side control is at the dock-only anchor");
-			assert.equal(geometry.native.visible, false);
-			assert.deepEqual(geometry.samples.map(sample => sample.label), ["Transcript actions", ...Array(6).fill("Entry inspect notice")]);
+			assert.ok(geometry.native.row.height >= 24, "native side control has its own action row");
+			assert.equal(geometry.native.visible, true);
+			assert.deepEqual(geometry.samples.map(sample => sample.label), ["Ask a side question", ...Array(7).fill("Entry inspect notice")]);
 			assert.ok(geometry.samples.every(sample => sample.visible && sample.rect.height === 24 && sample.rect.width === 24 && sample.hits[12] === "self"));
 			assert.deepEqual(geometry.intersections, []);
 			return geometry;
@@ -216,37 +216,33 @@ test("public transcript entry actions in real Chrome", { timeout: 150_000 }, asy
 				await page.$eval("[data-session-find-root]", column => column.parentElement.parentElement.setAttribute("data-entry-smoke-scrollbar", ""));
 				await page.addStyleTag({ content: '[data-entry-smoke-scrollbar] { scrollbar-width: auto !important; overflow-y: scroll; } [data-entry-smoke-scrollbar]::-webkit-scrollbar { width: 14px; }' });
 				const shared = await checkSharedGeometry(width, cap, true);
-				await clickHit(sharedTrigger);
-				await page.waitForSelector(menu, { visible: true });
-				assert.deepEqual(await page.$$eval(`${menu} [role="menuitem"]`, items => items.map(item => item.textContent)), ["Ask a side question", "Entry inspect notice"]);
-				await clickHit(`${menu} [role="menuitem"]:last-child`);
+				await clickHit(noticeAction);
 				await page.waitForFunction(() => window.entrySmoke.calls.length === 1);
 				assert.deepEqual(await page.evaluate(() => {
 					const [call] = window.entrySmoke.calls;
 					return { kind: call.entry.kind, hasText: "text" in call, aborted: call.signal.aborted };
 				}), { kind: "notice", hasText: false, aborted: false });
-				await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, sharedTrigger);
 				await page.evaluate(() => {
 					const state = window.entrySmoke;
 					state.entry = state.calls[0].entry.id;
 					state.hidden = true;
 					state.refresh(state.entry);
 				});
-				await page.waitForSelector(anchor, { visible: true });
+				await page.waitForSelector(noticeAction, { hidden: true });
 				await frames();
 				const unshared = await hitMap(page);
-				assert.deepEqual(unshared.rows, shared.rows, "removing the colliding action does not move the text or rows");
+				assert.deepEqual(unshared.rows, shared.rows, "removing the plugin action does not move transcript rows");
 				assert.deepEqual(unshared.native.row, shared.native.row);
 				assert.equal(unshared.samples[0]?.label, "Ask a side question");
-				assert.ok(unshared.samples[0]?.hits.every(hit => hit === "self"), "without the plugin action the native hit box is intact");
+				assert.ok(unshared.samples[0]?.hits.every(hit => hit === "self"), "the native hit box is intact");
 				assert.deepEqual(unshared.samples.slice(1).map(sample => sample.label), Array(6).fill("Entry inspect notice"));
 				await page.evaluate(() => { const state = window.entrySmoke; state.hidden = false; state.refresh(state.entry); });
-				await page.waitForSelector(`${anchor}[data-shared-dock-action]`);
-				await clickHit(sharedTrigger);
-				await page.waitForSelector(menu, { visible: true });
-				await clickHit(`${menu} [role="menuitem"]:first-child`);
+				await page.waitForSelector(noticeAction, { visible: true });
+				await clickHit(anchor);
 				await page.waitForSelector('[data-testid="side-thread-popover"] [data-testid="side-thread-input"]', { visible: true });
-				await page.waitForSelector(menu, { hidden: true });
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+				await page.evaluate(() => { window.entrySmoke.calls.length = 0; });
 			}
 		}
 		if (process.env.LH_ENTRY_GEOMETRY_ONLY === "1") return;
@@ -265,8 +261,7 @@ test("public transcript entry actions in real Chrome", { timeout: 150_000 }, asy
 		await page.keyboard.press("Enter");
 		await page.waitForSelector(menu, { visible: true });
 		await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
-		assert.deepEqual(await page.$$eval(`${menu} [role="menuitem"]`, items => items.map(item => item.textContent)), ["Ask a side question", "Entry inspect message", "Entry other"]);
-		await page.keyboard.press("ArrowDown");
+		assert.deepEqual(await page.$$eval(`${menu} [role="menuitem"]`, items => items.map(item => item.textContent)), ["Entry inspect message", "Entry other"]);
 		await page.keyboard.press("ArrowDown");
 		await page.keyboard.press("Enter");
 		await page.waitForFunction(() => window.entrySmoke.calls.length === 2);

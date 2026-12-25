@@ -690,11 +690,9 @@ export function Chat({
 		chatId, router, nativeMessages, canonicalMessages, rewind, send, sideThread, closeSideThread,
 		draftRef, textRef, applyText, submissionMounted, composerInputRef, setPreparationError,
 	});
-	// Q3: only the side question joins the transcript's action rail; copy
-	// and branch stay below the step, edit and delete on the learner row.
-	const renderSideAction = (sourceMessageId: string, id?: string) => {
+	const renderSideAction = (sourceMessageId: string) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <Button id={id} type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+		return <Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 			title={hasHistory ? "Open side conversation" : "Ask a side question"}
 			className={hasHistory ? "border border-border text-muted-foreground focus-visible:text-foreground" : TRANSCRIPT_QUIET_ACTION_INK}
@@ -703,7 +701,7 @@ export function Chat({
 		</Button>;
 	};
 	const renderStepActions = (sourceMessageId: string | undefined, stepId: string | undefined, copyText?: string) =>
-		<StepActionButtons stepId={sourceMessageId && stepId && !isArchived ? stepId : undefined} copyText={copyText} branchDisabled={cutLocked || branching} onBranch={(id) => void branchFrom(id)} />;
+		<StepActionButtons stepId={sourceMessageId && stepId && !isArchived ? stepId : undefined} copyText={copyText} sideAction={sourceMessageId ? renderSideAction(sourceMessageId) : undefined} branchDisabled={cutLocked || branching} onBranch={(id) => void branchFrom(id)} />;
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
 	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
@@ -917,8 +915,6 @@ export function Chat({
 									edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
 									remove: () => deleteMessage(m.id),
 								} : undefined}
-								renderSideAction={renderSideAction}
-								openSideThread={(sourceMessageId, element) => openSideThread({ sourceMessageId, anchor: { kind: "element", element } })}
 								renderStepActions={renderStepActions} onOpenPlan={openPlan}
 								onRetryQuestion={(malformed) => {
 									draftRef.current = null;

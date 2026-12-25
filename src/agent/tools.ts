@@ -149,25 +149,11 @@ export const quizExampleBody = {
  *  the one sanctioned example (above). */
 function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types: boolean }): string {
 	const base =
-		"Ask the learner a GRADED question with a known correct answer, then instantly grade and give feedback. " +
-		"Unlike ask_user_question (which collects preferences/decisions with no right answer), " +
-		delta.name +
-		" always has a " +
-		"correct answer supplied by you, marks the learner's selection right/wrong, reveals the correct answer, and " +
-		"can show an explanation. Options-only: single-select or multi-select, plus an automatic 'I don't know' " +
-		"choice so the learner can signal a genuine gap instead of guessing. An always-present optional thinking " +
-		"field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. " +
-		"No free-text answers — for non-graded questions use ask_user_question instead. " +
-		optionLetterDescription + " " +
-		(delta.types
-			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "
-			: "") +
-		(delta.nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. For off-map checks use ask_user_question. "
-			: "");
-	// Phase-correct shape: the teach example LEADS with the required pair
-	// (type, nodeId — the 2026-10-09 drop-order ruling); the probe example
-	// carries no phase metadata at all, exactly like the probe schema.
+		`Ask a GRADED multiple-choice question (${delta.name} always has a correctAnswer; for ungraded questions use ask_user_question). ` +
+		"Single- or multi-select; 'I don't know' and an optional reasoning field are added automatically. " +
+		optionLetterDescription +
+		(delta.types ? " Declare `type` (predict/check)." : "") +
+		(delta.nodeId ? " Set `nodeId` to a valid `plan_init` slug." : "");
 	const example = delta.nodeId ? { type: "check" as const, nodeId: "chain-rule", ...quizExampleBody } : quizExampleBody;
 	return (
 		base +
@@ -185,16 +171,9 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
  *  as recall (owner 2026-10-09). */
 function explainDescription(name: "explain" | "recall", nodeId: boolean): string {
 	return (
-		"Ask the learner to EXPLAIN something in his own words — a graded check with NO options: he types a free-text " +
-		"answer. Unlike ask_user_question (no right answer), " +
-		name +
-		" always has one. THE COMMITMENT RULE: " +
-		"correctAnswer is the FULL correct answer in your own words, reasoning included, COMMITTED before he ever " +
-		"sees the question. When his answer returns, grade it strictly against the commitment — never revise it " +
-		"after seeing his words. He sees the committed answer on submit. " +
-		(nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. "
-			: "")
+		`Ask a GRADED free-recall question (${name}): the learner explains in his own words. ` +
+		"correctAnswer is COMMITTED with reasoning BEFORE he sees the question; grade strictly against it — never revise it after. " +
+		(nodeId ? "Set `nodeId` to a valid `plan_init` slug." : "")
 	);
 }
 
@@ -302,7 +281,11 @@ export function createProberTools(
 ): Record<string, AnyAgentTool> {
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
-	const done = probeDoneTool({ ...ctx, liveMessages: ctx.topicSplit?.liveMessages });
+	const done = probeDoneTool({
+		...ctx,
+		liveMessages: ctx.topicSplit?.liveMessages,
+		topicSplitRequired: !!ctx.topicSplit,
+	});
 	// The job tools build over the SAME context/gates as the teacher's
 	// (one builder, one gating semantic); the prober carries a SUBSET:
 	const jobs = jobTools({
@@ -410,11 +393,8 @@ export function widgetCheckToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatSt
 		name: "widget_check",
 		label: "widget_check",
 		description:
-			"Ask a GRADED or assessed question the learner answers by interacting with a widget (reordering, matching, placing, setting a value) " +
-			"and submitting, instead of typing. You supply the widget spec and what value it reports (answerFormat); the host builds the widget, " +
-			"adds the submit button and never reveals correctness. With correctAnswer the answer is graded by deep equality of the submitted JSON value. " +
-			"The learner can add their reasoning or answer I don't know (graded as wrong). It always arrives open, never behind the check reveal. " +
-			"Every call declares `type` and a plan `nodeId` exactly like quiz.",
+			"Ask a GRADED or assessed question answered by interacting with a widget (reordering, matching, placing, setting a value). " +
+			"Supply `widget` spec + `answerFormat` (host adds submit button, never reveals correctness). Always arrives open; declare `type` and `nodeId`.",
 		parameters: widgetCheckInputObject,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {

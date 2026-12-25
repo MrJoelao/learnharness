@@ -309,7 +309,7 @@ describe("desktop packaging policy", () => {
 
 	it("ships Mac arm64, Windows NSIS x64, and both Linux x64 channels", () => {
 		assert.deepEqual(config.mac.target, [
-			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },
+			{ target: "dmg", arch: ["arm64"] },
 		]);
 		assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
 		assert.equal(config.win.signExecutable, false);

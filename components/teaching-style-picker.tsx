@@ -11,6 +11,7 @@ import { overflowXRef } from "@/components/overflow-x-ref";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettled } from "@/components/use-settled";
 import { ThinSelect, Toggle } from "@/components/settings/controls";
+import { fetchSettingsBody } from "@/components/settings/settings-fetch";
 import { cn } from "@/lib/utils";
 import { TEACHING_STYLE_ICONS, validateTeachingStyleInput, type TeachingStyleIcon } from "@/src/core";
 
@@ -86,8 +87,8 @@ export function useTeachingStyles(enabled: boolean) {
 		void (async () => {
 			const [list, last] = await Promise.all([
 				reload(),
-				fetch("/api/settings").then((r) => (r.ok ? r.json() : null)).then(
-					(d: { settings?: { teaching?: { lastStyleId?: string } } } | null) => d?.settings?.teaching?.lastStyleId,
+				fetchSettingsBody().then(
+					(d) => d?.settings?.teaching?.lastStyleId,
 				).catch(() => undefined),
 			]);
 			setSelected((current) => current ?? (last && list.some((s) => s.id === last) ? last : fallbackStyleId(list) ?? null));

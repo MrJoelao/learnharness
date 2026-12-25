@@ -16,7 +16,10 @@ const nextConfig: NextConfig = {
 	// on 127.0.0.1. Harmless for plain web deploys (extra build output).
 	// The manual copies the docs require — public/ and .next/static — are
 	// done by scripts/build-server.mjs.
-	output: "standalone",
+	// Optional fast compile switches when typecheck already ran via tsgo or
+	// standalone Electron packaging is not needed. Defaults stay unchanged.
+	typescript: { ignoreBuildErrors: process.env.LH_SKIP_NEXT_TYPECHECK === "1" },
+	output: process.env.LH_NO_STANDALONE === "1" ? undefined : "standalone",
 	// SAFETY (empirically verified 2026-09-17): without this, output file
 	// tracing sweeps the repo's real data/ — chat records, graph ledgers —
 	// INTO the standalone bundle. A shipped desktop app would carry the
@@ -56,6 +59,7 @@ const nextConfig: NextConfig = {
 			"chatgpt-credentials.json*",
 			"github-copilot-credentials.json*",
 			"xai-credentials.json*",
+			"google-antigravity-credentials.json*",
 			".env*",
 		],
 	},

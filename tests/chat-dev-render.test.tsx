@@ -24,7 +24,7 @@ import { buildAbortSteer, buildJobFailureSteer, buildProbeHandoffSteer, buildSub
 // afterwards throws "object is not extensible" and the page returns 500.
 // Production builds skip the seal, so only dev broke. This renders the chat
 // the same way, inside the providers app/layout.tsx and AppShell give it.
-function renderChat(messages: LhMessage[], initialJobs: JobRecord[] = []) {
+function renderChat(messages: LhMessage[], initialJobs: JobRecord[] = [], isArchived = false) {
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	return renderToString(
 			<AppRouterContext.Provider value={router}>
@@ -36,7 +36,7 @@ function renderChat(messages: LhMessage[], initialJobs: JobRecord[] = []) {
 							<ActivityProvider>
 								<InteractionLayersProvider>
 									<SettingsDialogProvider>
-										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={messages} initialJobs={initialJobs} initialConfigured={false} />
+										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={messages} initialJobs={initialJobs} initialConfigured={false} isArchived={isArchived} />
 									</SettingsDialogProvider>
 								</InteractionLayersProvider>
 							</ActivityProvider>
@@ -69,6 +69,17 @@ const researchFinished = { brief: "A saved result from the worker.", sources: []
 const researchFailed = { brief: "Research failed: fixture failure.", sources: [] };
 
 describe("chat server render (React development build)", () => {
+	it("places side question next to copy and branch, including in archived sessions", () => {
+		const messages: LhMessage[] = [{ id: "learner", role: "user", timestamp: 1, content: "Explain." }, prose("lesson", "A short lesson.")];
+		const actions = (archived: boolean) => {
+			const { document } = parseHTML(renderChat(messages, [], archived));
+			const side = document.querySelector('[data-side-segment-id="lesson"]')!;
+			assert.ok(side);
+			return Array.from(side.parentElement!.querySelectorAll("button")).map(button => button.getAttribute("data-testid"));
+		};
+		assert.deepEqual(actions(false), ["copy-message-button", "branch-session-button", "side-conversation-button"]);
+		assert.deepEqual(actions(true), ["copy-message-button", "side-conversation-button"]);
+	});
 	it("renders an empty teaching chat without throwing", () => {
 		assert.match(renderChat([]), /Dev render/);
 	});
@@ -248,7 +259,10 @@ describe("chat server render (React development build)", () => {
 		assert.ok(answerThinking, "the answer thinking stays in the native card");
 		assert.equal(answerThinking.querySelector("button")?.getAttribute("aria-expanded"), "false", "in-card rows start closed (D6/Q5)");
 		assert.doesNotMatch(reading.textContent, /My answer thought/);
-		assert.ok(cardRow.querySelector('[data-side-segment-id="question"]'), "the card, not the reading row, owns the segment action");
+		const sideAction = document.querySelector('[data-side-segment-id="question"]');
+		assert.ok(sideAction, "the answered question retains its side action");
+		assert.ok(cardRow.compareDocumentPosition(sideAction) & 4, "the side action follows the card");
+		assert.equal(readingRow.querySelector('[data-side-segment-id="question"]'), null);
 	});
 
 	it("keeps a READ between thinking disclosures even across provider steps", () => {

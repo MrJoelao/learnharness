@@ -36,16 +36,12 @@ function request(command?: Record<string, unknown>, origin = "http://192.168.1.1
 }
 after(async () => { webSubscriptionOwner().close(); globalThis.fetch = originalFetch; await fs.rm(directory, { recursive: true, force: true }); });
 
-test("web reports the desktop-only provider without a false storage warning and keeps genuine read failures", async () => {
+test("web loads google-antigravity without a false storage warning and keeps genuine read failures", async () => {
 	const owner = webSubscriptionOwner();
 	const status = (await owner.native.status()).find((value: { providerId: string }) => value.providerId === "google-antigravity");
-	assert.equal(status?.desktopOnly, true);
-	assert.equal(status?.available, false);
+	assert.equal(status?.desktopOnly, undefined);
+	assert.equal(status?.available, true);
 	assert.equal(status?.error, undefined);
-	for (const op of ["login", "consent", "disconnect"]) {
-		const response = await subscriptionControlsResponse(request({ providerId: "google-antigravity", op, enabled: false }));
-		assert.equal(response.status, 400);
-	}
 	await assert.rejects(fs.stat(path.join(directory, "google-antigravity-credentials.json")), { code: "ENOENT" });
 
 	const invalidProfile = await fs.mkdtemp(path.join(os.tmpdir(), "lh-web-sub-invalid-"));

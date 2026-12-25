@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { FACTORY_SETTINGS, sanitizeUserSettings, type GeneralSettings, type UserSettings } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
+import { _resetSettingsBodyCacheForTest, fetchSettingsBody } from "./settings-fetch";
 
 export interface ResolvedGeneralSettings {
 	autoUpdate: boolean;
@@ -41,10 +42,9 @@ function markFailed(): ResolvedGeneralSettings {
 	return currentSnapshot;
 }
 
-export function fetchGeneralSettings(): Promise<ResolvedGeneralSettings> {
-	if (inFlight) return inFlight;
-	inFlight = fetch("/api/settings")
-		.then((res) => (res.ok ? res.json() : null))
+export function fetchGeneralSettings(force = false): Promise<ResolvedGeneralSettings> {
+	if (!force && inFlight) return inFlight;
+	inFlight = fetchSettingsBody(force)
 		.then((body: { settings?: UserSettings | null } | null) => {
 			inFlight = null;
 			if (!body) return markFailed();
@@ -93,7 +93,7 @@ function getServerSnapshot(): ResolvedGeneralSettings {
 if (typeof window !== "undefined") {
 	onSettingsSaved((section) => {
 		if (section === "general") {
-			void fetchGeneralSettings();
+			void fetchGeneralSettings(true);
 		}
 	});
 }
@@ -115,5 +115,6 @@ export function _resetGeneralSettingsForTest() {
 	currentSnapshot = DEFAULT_GENERAL;
 	initialized = false;
 	inFlight = null;
+	_resetSettingsBodyCacheForTest();
 	emitChange();
 }

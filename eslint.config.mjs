@@ -76,9 +76,9 @@ export default defineConfig([
 						{
 							target: "./app",
 							from: "./src",
-							except: ["./core/index.ts", "./server/index.ts"],
+							except: ["./core/index.ts", "./server/index.ts", "./server/boot.ts"],
 							message:
-								"app/ (transport + server components) imports ONLY the barrels: `@/src/core` and `@/src/server` (architecture: docs/architecture.md).",
+								"app/ (transport + server components) imports ONLY the barrels: `@/src/core`, `@/src/server`, and `@/src/server/boot` (architecture: docs/architecture.md).",
 						},
 						{
 							target: "./src/core",
@@ -118,9 +118,9 @@ export default defineConfig([
 			"no-restricted-syntax": [
 				"error",
 				{
-					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$|server$)|(\\.\\.?\\x2f)+src\\x2f)/]",
+					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$|server$|server\\x2fboot$)|(\\.\\.?\\x2f)+src\\x2f)/]",
 					message:
-						"app/ imports ONLY the barrels `@/src/core` and `@/src/server`, also in import() types (architecture: docs/architecture.md).",
+						"app/ imports ONLY the barrels `@/src/core`, `@/src/server`, and `@/src/server/boot`, also in import() types (architecture: docs/architecture.md).",
 				},
 			],
 		},

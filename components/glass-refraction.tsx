@@ -103,10 +103,21 @@ export default function GlassRefraction() {
 			schedule();
 		};
 		const mutations = new MutationObserver(scan);
-		mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-glass"] });
-		const style = new MutationObserver(scan);
+		let observingBody = false;
+		const syncBodyObserver = () => {
+			const isGlass = root.dataset.style === "glass";
+			if (isGlass && !observingBody) {
+				mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-glass"] });
+				observingBody = true;
+			} else if (!isGlass && observingBody) {
+				mutations.disconnect();
+				observingBody = false;
+			}
+			scan();
+		};
+		const style = new MutationObserver(syncBodyObserver);
 		style.observe(root, { attributes: true, attributeFilter: ["data-style"] });
-		scan();
+		syncBodyObserver();
 
 		return () => {
 			mutations.disconnect();

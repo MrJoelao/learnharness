@@ -12,7 +12,7 @@ import AsciiVideo from "@/components/ascii-video";
 import GlassRefraction from "@/components/glass-refraction";
 import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
-import { readThemeBoot } from "@/src/server";
+import { readThemeBoot } from "@/src/server/boot";
 
 // Chrome = JetBrains Mono, teaching prose = Source Sans 3, titles = CMU
 // Serif (the bundled lh-cmu @font-face in globals.css — no CDN).

@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import chokidar, { type FSWatcher } from "chokidar";
+import type { FSWatcher } from "chokidar";
 import { z } from "zod";
 import { AUTH_FILE, PATHS } from "../../../config.ts";
 import corePluginIds from "../../../core-plugins.json";
@@ -43,7 +43,6 @@ import {
 	recordTrustedCommunityPlugin,
 	trustedPluginsPathFor,
 } from "../plugin-host/index.ts";
-import { reloadPluginsAfterRestore } from "../plugins.ts";
 import { hasActiveWork } from "./active-work.ts";
 import { getSyncProvider, type SyncRemoteProvider } from "./provider.ts";
 
@@ -412,7 +411,7 @@ export class SyncEngine {
 		this.hasActiveWorkFn = deps.hasActiveWork ?? hasActiveWork;
 		this.refreshAdmissionFn = deps.refreshAdmission ?? refreshWorkerRequestAdmission;
 		this.resetWakePipelineFn = deps.resetWakePipeline ?? resetWakePipelineOnRestore;
-		this.reloadPluginsFn = deps.reloadPlugins ?? reloadPluginsAfterRestore;
+		this.reloadPluginsFn = deps.reloadPlugins ?? (async () => (await import("../plugins.ts")).reloadPluginsAfterRestore());
 	}
 
 	private get syncDir(): string {
@@ -570,8 +569,11 @@ export class SyncEngine {
 		}
 	}
 
+	private watching = false;
+	private watcherGen = 0;
+
 	isWatching(): boolean {
-		return this.watcher !== null;
+		return this.watching;
 	}
 
 	/** Watch the data dir only while auto-sync is on; close it otherwise. */
@@ -582,35 +584,46 @@ export class SyncEngine {
 	}
 
 	private startWatcher(): void {
-		if (this.watcher) return;
+		if (this.watching) return;
+		this.watching = true;
+		const gen = ++this.watcherGen;
 		if (!fs.existsSync(/* turbopackIgnore: true */ this.dataDir)) {
 			fs.mkdirSync(/* turbopackIgnore: true */ this.dataDir, { recursive: true });
 		}
-		this.watcher = chokidar.watch(this.dataDir, {
-			ignoreInitial: true,
-			followSymlinks: false,
-			ignored: (p: string) => isSymlinkPath(p) || !isSyncedWatchPath(p, this.dataDir),
-			awaitWriteFinish: { stabilityThreshold: 1200, pollInterval: 100 },
-		});
+		void import("chokidar").then(({ default: chokidar }) => {
+			if (!this.watching || this.watcherGen !== gen) return;
+			const watcher = chokidar.watch(this.dataDir, {
+				ignoreInitial: true,
+				followSymlinks: false,
+				ignored: (p: string) => isSymlinkPath(p) || !isSyncedWatchPath(p, this.dataDir),
+				awaitWriteFinish: { stabilityThreshold: 1200, pollInterval: 100 },
+			});
+			this.watcher = watcher;
 
-		const onFsEvent = () => {
-			if (this.suppressWatch || isRestoreBlocked()) return;
-			const settings = this.getSyncSettings();
-			if (!settings.enabled || !settings.autoSync) return;
-			if (this.debounceTimer) clearTimeout(this.debounceTimer);
-			this.debounceTimer = setTimeout(() => {
-				this.debounceTimer = null;
+			const onFsEvent = () => {
 				if (this.suppressWatch || isRestoreBlocked()) return;
-				void this.syncNow({ direction: "auto" });
-			}, WATCH_DEBOUNCE_MS);
-		};
+				const settings = this.getSyncSettings();
+				if (!settings.enabled || !settings.autoSync) return;
+				if (this.debounceTimer) clearTimeout(this.debounceTimer);
+				this.debounceTimer = setTimeout(() => {
+					this.debounceTimer = null;
+					if (this.suppressWatch || isRestoreBlocked()) return;
+					void this.syncNow({ direction: "auto" });
+				}, WATCH_DEBOUNCE_MS);
+			};
 
-		this.watcher.on("add", onFsEvent);
-		this.watcher.on("change", onFsEvent);
-		this.watcher.on("unlink", onFsEvent);
+			watcher.on("add", onFsEvent);
+			watcher.on("change", onFsEvent);
+			watcher.on("unlink", onFsEvent);
+		}).catch((err) => {
+			if (this.watcherGen === gen) this.watching = false;
+			console.error("[sync] Failed to load file watcher:", err);
+		});
 	}
 
 	async stop(): Promise<void> {
+		this.watching = false;
+		this.watcherGen++;
 		if (this.debounceTimer) {
 			clearTimeout(this.debounceTimer);
 			this.debounceTimer = null;

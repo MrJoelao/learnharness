@@ -11,8 +11,9 @@ const output = path.resolve(process.argv[2] ?? path.join(ROOT, "dist", "plugin-s
 if (output === ROOT || ROOT.startsWith(output + path.sep)) throw new Error("Refusing to emit API declarations over the source tree or its ancestors");
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-types-"));
 try {
-	const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
-	const result = spawnSync(process.execPath, [tsc,
+	const tsgoPkg = createRequire(import.meta.url).resolve("@typescript/native-preview/package.json");
+	const tsgo = path.join(path.dirname(tsgoPkg), "bin", "tsgo");
+	const result = spawnSync(process.execPath, [tsgo, "--ignoreConfig",
 		"--declaration", "--emitDeclarationOnly", "--noEmit", "false", "--incremental", "false",
 		"--target", "ES2022", "--lib", "ES2023,DOM,DOM.Iterable", "--module", "ESNext", "--moduleResolution", "bundler",
 		"--strict", "--noUncheckedIndexedAccess", "--verbatimModuleSyntax", "--skipLibCheck", "--allowImportingTsExtensions",

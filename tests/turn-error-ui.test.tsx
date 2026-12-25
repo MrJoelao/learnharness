@@ -58,7 +58,7 @@ describe("session status", () => {
 				error: null, failure: {}, retryable: true, hasAlternativeModel: false, onRetry: () => {} });
 			return render(<ChatMessages chatId="c" messages={messages} canonicalMessages={native} nativeMessages={native} phases={[]} newestTurnFrom={0} sideEntries={new Map()} sourceTextParts={new Map()}
 				activeMarkdownPartId={status === "streaming" ? last?.id : undefined} status={status} pendingPluginQuestionId={undefined} pending={null as never} malformedQuestions={[]}
-				busy compacting={false} cutLocked={false} userActions={() => undefined} renderSideAction={() => null} openSideThread={() => {}} renderStepActions={() => null}
+				busy compacting={false} cutLocked={false} userActions={() => undefined} renderStepActions={() => null}
 				onRetryQuestion={() => {}} onOpenPlan={() => {}} tail={tail} />);
 		};
 		const running = (html: string) => (html.match(/THINKING…|Thinking\.\.\./g) ?? []).length;

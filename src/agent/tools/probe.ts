@@ -5,7 +5,7 @@ import { hasUnresolvedQuestion, hasProbeDone, type LhMessage } from "../../core/
 import type { ChatStore } from "../../core/ports.ts";
 import { buildProbeHandoffSteer, type SteerMessage } from "../../core/contracts.ts";
 import type { AnyAgentTool } from "../tool-execute.ts";
-import { committedSplit } from "../../core/topic-split.ts";
+import { committedSplit, topicQuestion } from "../../core/topic-split.ts";
 
 /** What the probe_done tool closes over. */
 export interface ProbeDoneContext {
@@ -17,6 +17,8 @@ export interface ProbeDoneContext {
 	deliver: (steer: SteerMessage) => void;
 	/** The running turn's messages: a split made earlier in the turn is not saved yet. */
 	liveMessages?: () => readonly LhMessage[];
+	/** Source-document sessions must resolve the topic-split question before probing can conclude. */
+	topicSplitRequired?: boolean;
 }
 
 /** Does the transcript already carry a concluded probe (any state)?
@@ -56,14 +58,8 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AnyAgentToo
 			name: "probe_done",
 			label: "probe_done",
 			description:
-				"Conclude the probing phase and hand off to the teaching phase. Call this ONCE, when the learner's " +
-				"goal is clear and the evidence about their understanding is sufficient to choose a starting point and " +
-				"plan a path. A topic request alone isn't that evidence. The input IS the learner assessment: for the " +
-				"strands the lesson depends on, report what the learner can reason from, how they connect the ideas, " +
-				"where their reasoning ran out, and what still needs checking. Report bounds supported by the evidence; " +
-				"don't force a miss once the learner has demonstrated what the lesson needs. The assessment streams to the learner live and " +
-				"becomes the handoff artifact the teacher plans from. Refused while a question is still open, and after " +
-				"the probe is already concluded. Calling it cleanly ends your turn immediately and hands off to the teaching phase — do not send a duplicate closing summary.",
+				"Conclude probing and hand off to the teacher. Call ONCE when the goal is clear and evidence supports a starting point (refused if a question is open or already concluded). " +
+				"A topic request alone isn't that evidence. Report bounds supported by the evidence; the input IS the learner assessment streamed to the learner. Calling cleanly ends your turn immediately — send no duplicate closing summary.",
 			// The core-owned schema (contracts/probe.ts) — the SAME schema the UI
 			// parse seam (tool-parts.ts) runs, so boundary-valid ⇔ consumer-parseable.
 			parameters: probeDoneInputSchema,
@@ -82,8 +78,16 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AnyAgentToo
 				if (probeConcluded(record.messages)) {
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
 				}
-				if (committedSplit([...record.messages, ...(ctx.liveMessages?.() ?? [])])) {
+				const transcript = [...record.messages, ...(ctx.liveMessages?.() ?? [])];
+				if (committedSplit(transcript)) {
 					return { ok: false, error: "This session was split into topic chats; there is no probe to conclude." };
+				}
+				const topicChoice = ctx.topicSplitRequired ? topicQuestion(transcript) : null;
+				if (topicChoice?.chosen.length) {
+					return {
+						ok: false,
+						error: "The learner chose topics, so split the chosen topics with prepare_topic and split_into_topics before concluding the probe.",
+					};
 				}
 				try {
 					ctx.deliver(buildProbeHandoffSteer(ctx.chatId));

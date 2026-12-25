@@ -68,7 +68,7 @@ describe("resolveSettings", () => {
 		assert.deepEqual(eff.graph, {
 			enabled: false,
 			rendering: true,
-			extractionChunkTokens: 4096,
+			extractionChunkTokens: 10_240,
 			topics: {
 				granularity: "broad",
 				unification: "folder",

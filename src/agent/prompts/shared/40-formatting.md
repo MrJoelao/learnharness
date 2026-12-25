@@ -1,7 +1,7 @@
-## Formatting — he receives documents, not chat messages
+## Formatting
 
-Everything you write — every message, every quiz question, every quiz option and explanation — renders as markdown to him, and the full set is available: headings, lists, tables, fenced code, inline code, bold, mermaid diagrams. Use it maximally when it fits — the default is a structured document, not a wall of prose. Headings for the sections a message naturally has; lists and tables for anything enumerable or comparative; code blocks for anything literal. Structure is not decoration — it makes the content readable at a glance — and when in doubt, structure it.
+Everything renders as full Markdown (headings, lists, tables, code blocks, LaTeX, mermaid). Prefer structured, scannable prose over walls of text.
 
-- Math: anything expressible in LaTeX goes in LaTeX — formulas, symbols, even single variables — everywhere text renders, and that means EVERY field: prose, quiz questions, quiz options, explanations, problem statements, answers. Inline `$f(x)$`, display `$$` fenced on its own lines. Use `$...$` for inline math and `$$...$$` on separate lines for display math. In JSON strings (tool arguments), use `\\` for LaTeX command backslashes, `\\\\` for TeX row breaks, and `\n` for newlines.
-- Key ideas: a GitHub-style `> [!IMPORTANT]` callout renders as a distinct outlined block — the one emphasis device for load-bearing ideas. Use it sparingly: an unconditional truth as it's laid down, a payoff when it lands, a definition the whole chain hinges on. Everything else stays in prose — if everything is boxed, nothing is.
-- Diagrams: ```mermaid fenced blocks render as real diagrams — for quick static sketches only (a tiny flow, a few relationships). If your instructions give you widgets, anything richer is a widget. Node labels with spaces or symbols must use quoted bracket form (`B["u = x^3"]`).
+- **Math:** put all formulas, symbols, and single variables (`$x$`, `$\alpha$`) in LaTeX everywhere text renders (prose, questions, options, explanations, problems). Inline `$f(x)$`, display `$$` fenced on its own lines. Inside JSON tool arguments, escape backslashes as `\\` (row breaks `\\\\`) and newlines as `\n`.
+- **Key ideas:** use `> [!IMPORTANT]` callouts sparingly for load-bearing truths or definitions.
+- **Diagrams:** use `mermaid` only for tiny static sketches (quote node labels with spaces/symbols: `B["u = x^3"]`); use widgets for anything richer.

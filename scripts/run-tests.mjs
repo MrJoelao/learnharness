@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
+import * as module from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { computeGlobalSalt, computeTestFileHash, readTestCache, writeTestCache } from "./lib/test-cache.mjs";
 import { normalizeConcurrency, oomMessage, parseMemoryMax, probeScope, stopScope, takeScopeResult, wrapCommand } from "./lib/test-memory-cap.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,8 +54,10 @@ if (!hasTimeoutArg) {
 	forwardArgs.push(`--test-timeout=${timeoutMs}`);
 }
 
+const useTestCache = process.env.LH_TEST_CACHE === "1" || rawArgs.includes("--cache");
 const fileArgs = [];
 for (const arg of rawArgs) {
+	if (arg === "--cache") continue;
 	if (arg.startsWith("-")) {
 		forwardArgs.push(arg);
 	} else {
@@ -61,17 +65,45 @@ for (const arg of rawArgs) {
 	}
 }
 
+let selectedFiles;
 if (fileArgs.length === 0) {
 	const testDir = path.join(ROOT, "tests");
-	const allTestFiles = fs
+	selectedFiles = fs
 		.readdirSync(testDir)
 		.filter((f) => f.endsWith(".test.ts") || f.endsWith(".test.tsx"))
 		.sort()
 		.map((f) => path.join("tests", f));
-	forwardArgs.push(...allTestFiles);
 } else {
-	forwardArgs.push(...fileArgs);
+	selectedFiles = fileArgs;
 }
+
+const cachePath = path.join(ROOT, ".cache", "test-cache-v1.json");
+let cacheEntries = null;
+let computedHashes = null;
+if (useTestCache) {
+	cacheEntries = readTestCache(cachePath);
+	computedHashes = new Map();
+	const shared = { fileCache: new Map(), depsCache: new Map(), globalSalt: computeGlobalSalt(ROOT) };
+	const uncached = [];
+	for (const rel of selectedFiles) {
+		const h = computeTestFileHash(ROOT, rel, shared);
+		computedHashes.set(rel, h);
+		if (cacheEntries[rel] !== h) uncached.push(rel);
+	}
+	const skippedCached = selectedFiles.length - uncached.length;
+	if (uncached.length === 0) {
+		console.log(`[test-cache] all ${selectedFiles.length} test file(s) up-to-date (cached)`);
+		if (ownTemp) {
+			try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+		}
+		process.exit(0);
+	}
+	if (skippedCached > 0) {
+		console.log(`[test-cache] ${skippedCached} cached, running ${uncached.length} changed test file(s)`);
+	}
+	selectedFiles = uncached;
+}
+forwardArgs.push(...selectedFiles);
 
 // Run the CLI through node: `.bin/tsx` is a POSIX shim that fails with ENOENT on Windows.
 const tsxCli = path.join(ROOT, "node_modules", "tsx", "dist", "cli.mjs");
@@ -94,7 +126,13 @@ process.on("exit", () => {
 // Keeps failing assert.* calls on DOM nodes from inspecting the whole document graph.
 const domSafeAssert = pathToFileURL(path.join(ROOT, "tests", "support", "dom-safe-assert.ts")).href;
 
-const nodeArgs = [tsxCli, "--import", domSafeAssert, "--test", ...forwardArgs];
+// Prefer Node's synchronous module.registerHooks + esbuild cache (~4.4x faster process boot than tsx).
+// Fall back to tsx when LH_USE_TSX=1 or on runtimes without registerHooks.
+const useFastLoader = process.env.LH_USE_TSX !== "1" && typeof module.registerHooks === "function";
+const fastLoader = pathToFileURL(path.join(ROOT, "scripts", "lib", "fast-ts-loader.mjs")).href;
+const nodeArgs = useFastLoader
+	? ["--import", fastLoader, "--import", domSafeAssert, "--test", ...forwardArgs]
+	: [tsxCli, "--import", domSafeAssert, "--test", ...forwardArgs];
 
 // 5. Hard memory backstop (Linux): the V8 heap cap above does not cover off-heap allocations.
 let command = process.execPath;
@@ -139,6 +177,17 @@ child.on("exit", (code, signal) => {
 	if (killTimer) clearTimeout(killTimer);
 	const failed = Boolean(signal) || (code ?? 0) !== 0;
 	const scopeResult = scopeUnit ? takeScopeResult(scopeUnit) : null;
+	if (useTestCache && !failed && cacheEntries && computedHashes) {
+		for (const rel of selectedFiles) {
+			const h = computedHashes.get(rel);
+			if (h) cacheEntries[rel] = h;
+		}
+		try {
+			writeTestCache(cachePath, cacheEntries);
+		} catch {
+			/* ignore cache write failures */
+		}
+	}
 	cleanup();
 	if (pendingSignal) process.exit(128 + (os.constants.signals[pendingSignal] ?? 1));
 	// Only the cgroup OOM killer counts; a plain SIGKILL or exit 137 is not a memory-cap kill.

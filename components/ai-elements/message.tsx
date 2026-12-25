@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { cjk } from "@streamdown/cjk";
-import { code } from "@streamdown/code";
+import type { CodeHighlighterPlugin as StreamdownCodePlugin } from "@streamdown/code";
 
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
@@ -356,12 +356,53 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
 // `code` override intercepts mermaid fences and renders via
 // components/mermaid-render.ts — streamdown's internal mermaid machinery
 // (the plugin entry + the `mermaid` prop) is retired with it.
+let loadedCodePlugin: StreamdownCodePlugin | null = null;
+let loadingCodePlugin: Promise<StreamdownCodePlugin> | null = null;
+const DEFAULT_CODE_THEMES: ReturnType<StreamdownCodePlugin["getThemes"]> = ["github-light", "github-dark"];
+
+function loadCodePlugin(): Promise<StreamdownCodePlugin> {
+  if (loadedCodePlugin) return Promise.resolve(loadedCodePlugin);
+  return (loadingCodePlugin ??= import("@streamdown/code").then(
+    (mod) => {
+      loadedCodePlugin = mod.code;
+      return mod.code;
+    },
+    (error) => {
+      loadingCodePlugin = null;
+      throw error;
+    }
+  ));
+}
+
+// Lazy wrapper around @streamdown/code so Shiki (~1.5-2 MB) stays out of the
+// initial / bundle and only loads when a rendered code block requests tokens.
+const lazyCodePlugin: StreamdownCodePlugin = {
+  name: "shiki",
+  type: "code-highlighter",
+  getThemes: () => loadedCodePlugin?.getThemes() ?? DEFAULT_CODE_THEMES,
+  getSupportedLanguages: () => loadedCodePlugin?.getSupportedLanguages() ?? [],
+  supportsLanguage: (language) =>
+    loadedCodePlugin ? loadedCodePlugin.supportsLanguage(language) : Boolean(language && language.trim().length > 0),
+  highlight(options, callback) {
+    if (loadedCodePlugin) return loadedCodePlugin.highlight(options, callback);
+    void loadCodePlugin()
+      .then((plugin) => {
+        const result = plugin.highlight(options, callback);
+        if (result && callback) callback(result);
+      })
+      .catch(() => {
+        // Keep raw code block rendered by Streamdown if Shiki fails to load.
+      });
+    return null;
+  },
+};
+
 export const streamdownPlugins = {
   cjk: {
     ...cjk,
     remarkPluginsAfter: [...cjk.remarkPluginsAfter, remarkBreaks],
   },
-  code,
+  code: lazyCodePlugin,
   math: transcriptMath,
 } as unknown as PluginConfig;
 

@@ -9,10 +9,25 @@ type Reply<T> = { value: T; browserAction?: string; error?: string };
 const PATH = "/api/subscriptions";
 const headers = { "Content-Type": "application/json", "x-learnharness-subscriptions": "1" };
 
-async function status() {
-	const response = await fetch(PATH, { headers, cache: "no-store" });
-	if (!response.ok) throw new Error("Subscription status is unavailable.");
-	return response.json() as Promise<{ chatgpt: ChatGPTStatus; native: NativeSubscriptionStatus[] }>;
+let inFlightStatus: Promise<{ chatgpt: ChatGPTStatus; native: NativeSubscriptionStatus[] }> | null = null;
+let inFlightStatusFetch: typeof fetch | null = null;
+function status() {
+	const currentFetch = globalThis.fetch;
+	if (inFlightStatus && inFlightStatusFetch === currentFetch) return inFlightStatus;
+	const req = currentFetch(PATH, { headers, cache: "no-store" })
+		.then((response) => {
+			if (!response.ok) throw new Error("Subscription status is unavailable.");
+			return response.json() as Promise<{ chatgpt: ChatGPTStatus; native: NativeSubscriptionStatus[] }>;
+		})
+		.finally(() => {
+			if (inFlightStatus === req) {
+				inFlightStatus = null;
+				inFlightStatusFetch = null;
+			}
+		});
+	inFlightStatus = req;
+	inFlightStatusFetch = currentFetch;
+	return req;
 }
 async function control<T>(providerId: string, op: string, fields: Record<string, unknown> = {}): Promise<Reply<T>> {
 	const response = await fetch(PATH, { method: "POST", headers, body: JSON.stringify({ providerId, op, ...fields }) });

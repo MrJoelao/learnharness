@@ -36,12 +36,16 @@ test("a failed leg fails the verdict", () => {
 
 test("cancelled job with no steps and no runner is BLOCKED, one that ran is NOT_RUN", () => {
 	const jobs = allJobs.map(green);
-	jobs[1] = { name: at(1), conclusion: "cancelled", runner_name: "", steps: [] };
-	jobs[3] = { name: at(3), conclusion: "cancelled", runner_name: "r", steps: [{ conclusion: "success" }, { conclusion: "cancelled" }] };
+	const qaLeg = CHECKS.find((check) => check.need === "qa-platforms")!.jobs[0]!;
+	const standaloneLeg = CHECKS.find((check) => check.need === "standalone")!.jobs[0]!;
+	const qaIdx = allJobs.indexOf(qaLeg);
+	const standaloneIdx = allJobs.indexOf(standaloneLeg);
+	jobs[qaIdx] = { name: qaLeg, conclusion: "cancelled", runner_name: "", steps: [] };
+	jobs[standaloneIdx] = { name: standaloneLeg, conclusion: "cancelled", runner_name: "r", steps: [{ conclusion: "success" }, { conclusion: "cancelled" }] };
 	const { ok, checks } = buildVerdict({ plan: deep, needs: { ...needsOk, "qa-platforms": { result: "cancelled" }, standalone: { result: "cancelled" } }, jobs });
 	assert.equal(ok, false);
-	assert.equal(status(checks, at(1)), "BLOCKED");
-	assert.equal(status(checks, at(3)), "NOT_RUN");
+	assert.equal(status(checks, qaLeg), "BLOCKED");
+	assert.equal(status(checks, standaloneLeg), "NOT_RUN");
 });
 
 test("a required job skipped because a dependency failed is NOT_RUN", () => {
@@ -86,7 +90,7 @@ test("without the jobs API, job results decide", () => {
 	const { ok, checks } = buildVerdict({ plan: deep, needs: { ...needsOk, standalone: { result: "failure" } }, jobs: [] });
 	assert.equal(ok, false);
 	assert.equal(status(checks, "Standalone (windows-x64)"), "FAIL");
-	assert.equal(status(checks, "QA (linux-x64)"), "PASS");
+	assert.equal(status(checks, "QA (linux-x64, a11y)"), "PASS");
 });
 
 test("skipped checks carry the rule that skipped them and do not fail the run", () => {
@@ -144,11 +148,13 @@ test("CLI writes the verdict JSON and exits non-zero on failure", () => {
 
 test("check table matches the workflow", () => {
 	const yml = fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-	const labels = [...yml.matchAll(/^\s+label: (\S+)$/gm)].map((m) => m[1]);
+	const qaBlock = yml.match(/^  qa-platforms:[\s\S]*?^  standalone:/m)?.[0] ?? "";
+	const qaJobs = [...qaBlock.matchAll(/^\s+- os: \S+\n\s+label: (\S+)(?:\n\s+e2e_scale: \S+)?(?:\n\s+shard: (\S+))?/gm)]
+		.map((m) => (m[2] ? `QA (${m[1]}, ${m[2]})` : `QA (${m[1]})`));
 	const platforms = [...yml.matchAll(/^\s+platform: (\S+)$/gm)].map((m) => m[1]);
 	const expected = [
 		...yml.match(/^ {4}name: (Verify \(typecheck.*\))$/m)!.slice(1),
-		...labels.map((label) => `QA (${label})`),
+		...qaJobs,
 		...platforms.map((platform) => `Standalone (${platform})`),
 		...yml.match(/^ {4}name: (Verify scripts on Windows)$/m)!.slice(1),
 	];

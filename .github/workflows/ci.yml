@@ -176,12 +176,36 @@ jobs:
           else
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
+      # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
+      - name: Restore verify caches (ESLint, tsgo, test-cache)
+        id: verify-cache
+        if: needs.plan.outputs.reused != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/eslintcache
+            .cache/test-cache-v1.json
+            tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-${{ runner.arch }}-node26-verify-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node26-verify-${{ hashFiles('package-lock.json') }}-
       # verify_args is empty, or --skip=tests for a docs-only pull request.
       - if: needs.plan.outputs.reused != 'true'
         run: npm run verify -- --full --stream $VERIFY_ARGS
         env:
           LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
           VERIFY_ARGS: ${{ needs.plan.outputs.verify_args }}
+          TEST_CONCURRENCY: "4"
+          LH_TEST_CACHE: ${{ inputs.ref == '' && '1' || '0' }}
+      - name: Save verify caches
+        if: needs.plan.outputs.reused != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.verify-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/eslintcache
+            .cache/test-cache-v1.json
+            tsconfig.tsbuildinfo
+          key: ${{ steps.verify-cache.outputs.cache-primary-key }}
       # Reused run: only the ratchet and the plugin validation are recomputed, because both compare with a base
       # that can differ for this push (origin/dev or the pushed branch's previous tip) from the release run's.
       - if: needs.plan.outputs.reused == 'true'
@@ -222,7 +246,7 @@ jobs:
       - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts tests/hooks-core.test.ts
 
   qa-platforms:
-    name: QA (${{ matrix.label }})
+    name: QA (${{ matrix.label }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     needs: plan
     if: needs.plan.outputs.run_qa == 'true' && needs.plan.outputs.reused != 'true'
     strategy:
@@ -231,11 +255,21 @@ jobs:
         include:
           - os: ubuntu-24.04
             label: linux-x64
+            shard: a11y
+          - os: ubuntu-24.04
+            label: linux-x64
+            shard: chat
+            run_common: true
+          - os: ubuntu-24.04
+            label: linux-x64
+            shard: flows
+          # macOS stays unsharded: GitHub's per-account macOS runner concurrency
+          # queues extra legs and cancels them after 15 min.
           - os: macos-15
             label: macos-arm64
             e2e_scale: 2
+            run_common: true
     runs-on: ${{ matrix.os }}
-    # Each e2e file boots its own next dev (~6 min on Linux, slower on macOS), plus install, Chrome and build.
     timeout-minutes: 45
     defaults:
       run:
@@ -269,32 +303,41 @@ jobs:
         run: npm run ui:browser:setup
       - name: Doctor
         run: npm run ui:doctor
-      # 2. Build. Typecheck is not repeated here: quality always runs it, and qa-platforms runs in no tier without quality.
+      # 2. Build (once per OS, on the run_common shard). Typecheck is not repeated here: quality always runs it, and qa-platforms runs in no tier without quality.
       # Restored on every run, saved only after a push to dev or main, so pull requests do not fill the repository cache.
       - name: Restore Next build cache
         id: next-cache
+        if: matrix.run_common
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
           key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
-      # next build type-checks the whole app; macOS ran out of the default ~2 GB heap (0.8.4 release).
+      # Typecheck already ran in quality (tsgo), and standalone packaging is verified in the standalone job.
       - name: Build
+        if: matrix.run_common
         run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          LH_SKIP_NEXT_TYPECHECK: "1"
+          LH_NO_STANDALONE: "1"
       - name: Save Next build cache
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
+        if: matrix.run_common && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
           key: ${{ steps.next-cache.outputs.cache-primary-key }}
-      # 3. Unit tests (QA area)
+      - name: Build core plugins and authoring bundle
+        if: "!matrix.run_common"
+        run: npm run plugins:build-core && npm run plugins:build-authoring
+      # 3. Unit tests (QA area, once per OS)
       - name: Unit tests (QA tooling)
+        if: matrix.run_common
         run: node scripts/run-tests.mjs tests/ui-*.test.ts tests/provider-test-provider.test.ts
-      # 4. Lifecycle: start, serve, one scripted chat turn, stop, no lock left.
+      # 4. Lifecycle: start, serve, one scripted chat turn, stop, no lock left (once per OS).
       - name: Lifecycle smoke
+        if: matrix.run_common
         run: |
           set -euo pipefail
           out=$(node scripts/ui/cli.mjs start --scenario streaming --json | tail -n 1)
@@ -322,8 +365,8 @@ jobs:
           node scripts/ui/cli.mjs stop "$SCRATCH"
           [ ! -e "$SCRATCH" ] || { echo "scratch still present: $SCRATCH"; exit 1; }
           node scripts/ui/doctor.mjs
-      # 5. UI e2e, including plugin loading (tests/e2e/plugin-launcher).
-      - run: npm run test:e2e
+      # 5. UI e2e (sharded on Linux, full suite on macOS), including plugin loading (tests/e2e/plugin-launcher).
+      - run: npm run test:e2e${{ matrix.shard && format(' -- --shard={0}', matrix.shard) || '' }}
         env:
           LH_E2E_TIMEOUT_SCALE: ${{ matrix.e2e_scale || 1 }}
       # A11y reports and failure evidence, uploaded on success and failure.
@@ -331,12 +374,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ui-artifacts-${{ matrix.label }}
+          name: ui-artifacts-${{ matrix.label }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
           path: artifacts/ui/
           retention-days: 7
           if-no-files-found: ignore
       - name: Skill tests
-        if: matrix.label == 'linux-x64'
+        if: matrix.label == 'linux-x64' && matrix.run_common
         run: python3 -B -m unittest discover -s tests/skills -v
 
   standalone:
@@ -397,11 +440,11 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
-      # Next type-checks the whole app inside next build; on macos-15 that ran out
-      # of the default ~2 GB heap (0.8.4 release). Linux and Windows fit today.
+      # Typecheck already ran in quality (tsgo); keep output: "standalone" for server packaging verification.
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          LH_SKIP_NEXT_TYPECHECK: "1"
       - name: Save Next build cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -126,12 +126,12 @@ export function topicSplitTools(ctx: TopicSplitContext): Record<string, AnyAgent
 			name: SPLIT_INTO_TOPICS_TOOL,
 			label: SPLIT_INTO_TOPICS_TOOL,
 			description:
-				"Split this session into one chat per chosen topic. Call it ONCE, after a successful prepare_topic for " +
-				"every topic the learner chose, with the name of the subject. Calling it cleanly ends your turn and this " +
-				"session: do not add a closing message.",
+				"Split this session into one chat per chosen topic. Call it ONCE with the name of the subject — either " +
+				"passing `topics` directly in this single call, or after a successful prepare_topic for every topic the " +
+				"learner chose. Calling it cleanly ends your turn and this session: do not add a closing message.",
 			parameters: splitIntoTopicsInputSchema,
 			executionMode: "sequential",
-			execute: serverExecute(SPLIT_INTO_TOPICS_TOOL, splitIntoTopicsInputSchema, ({ subject }) => {
+			execute: serverExecute(SPLIT_INTO_TOPICS_TOOL, splitIntoTopicsInputSchema, ({ subject, topics: inlineTopics }) => {
 				const messages = turnTranscript(ctx);
 				if (!messages) return { ok: false, error: `Chat not found: ${ctx.chatId}` };
 				if (hasUnresolvedQuestion(messages)) {
@@ -139,10 +139,33 @@ export function topicSplitTools(ctx: TopicSplitContext): Record<string, AnyAgent
 				}
 				const closed = closedReason(messages);
 				if (closed) return { ok: false, error: closed };
-				const problems = splitProblems(messages);
-				if (problems.length) return { ok: false, error: problems.join(" ") };
+				const question = topicQuestion(messages);
+				if (!question) {
+					return { ok: false, error: "The learner has not answered a topic question yet (a multiSelect ask_user_question whose option values are t1, t2, ...)." };
+				}
+				if (question.chosen.length === 0) {
+					return { ok: false, error: "The learner chose no topics to split." };
+				}
 				const prepared = preparedTopics(messages);
-				const commit: SplitCommit = { subject, topics: topicQuestion(messages)!.chosen.map((id) => prepared.get(id)!) };
+				if (inlineTopics?.length) {
+					const docs = readDocuments(ctx.sourceDocuments);
+					for (const topic of inlineTopics) {
+						if (!question.chosen.includes(topic.topicId)) {
+							return { ok: false, error: `The learner did not choose topic "${topic.topicId}". Chosen: ${question.chosen.join(", ")}.` };
+						}
+						const topicErrs = preparedTopicProblems(topic, docs);
+						if (topicErrs.length) return { ok: false, error: `${topic.topicId}: ${topicErrs.join("; ")}` };
+						prepared.set(topic.topicId, topic);
+					}
+					const missing = question.chosen.filter((id) => !prepared.has(id));
+					if (missing.length) {
+						return { ok: false, error: `Missing prepared topics: ${missing.join(", ")}.` };
+					}
+				} else {
+					const problems = splitProblems(messages);
+					if (problems.length) return { ok: false, error: problems.join(" ") };
+				}
+				const commit: SplitCommit = { subject, topics: question.chosen.map((id) => prepared.get(id)!) };
 				return { text: SPLIT_ACK_TEXT, details: { ok: true, commit } };
 			}),
 		},
