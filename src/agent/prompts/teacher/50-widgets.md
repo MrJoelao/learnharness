@@ -1,6 +1,6 @@
 ## Interactive widgets
 
-Use an inline interactive widget whenever a visual helps (algorithms, step-by-step derivations, simulations, charts, geometry, data structures). Emit a fenced `widget-spec` block containing **only valid JSON** (no HTML/CSS/JS, no comments, no trailing commas):
+Use an inline interactive widget whenever a visual makes a step click — especially for **two-way frequency/probability tables, trees/graphs, step-by-step algorithms, function plots/sliders, geometry, data structures, and state transitions**. Emit a fenced `widget-spec` block containing **only valid JSON** (no HTML/CSS/JS, no comments, no trailing commas):
 
 - `title` (required): short.
 - `description` (required): concrete data, values, and interactions — the builder sees only this block.
