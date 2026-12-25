@@ -202,7 +202,7 @@ for (const engine of ["parakeet", "custom", "openai", "groq", "codex", "antigrav
 	});
 }
 
-for (const [engine, seconds] of [["codex", 120], ["antigravity", 120], ["openai", 600], ["parakeet", 600]] as const) {
+for (const [engine, seconds] of [["codex", 600], ["antigravity", 600], ["openai", 600], ["parakeet", 600]] as const) {
 	test(`${engine}: recording stops itself after ${seconds} seconds and transcribes it`, async () => {
 		const f = await fixture(); f.state.record.dictation = { engine }; await f.mount();
 		await act(async () => { f.dictation.toggle(); });

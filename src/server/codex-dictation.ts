@@ -2,12 +2,19 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { DICTATION_SUBSCRIPTION_MAX_SECONDS } from "../core/dictation.ts";
 import { externalCliEnv } from "../core/auth-env.ts";
 import WebSocket from "ws";
 import { codexBinary } from "./codex-binary.ts";
+import {
+	INVALID_SUBSCRIPTION_AUDIO_ERROR,
+	SUBSCRIPTION_CHUNK_MAX_BYTES,
+	SUBSCRIPTION_MAX_BYTES,
+	SUBSCRIPTION_SAMPLE_RATE,
+	joinDictationTranscripts,
+	splitSubscriptionPcm,
+} from "./subscription-dictation.ts";
 
-export const MAX_DICTATION_BYTES = 24_000 * 2 * DICTATION_SUBSCRIPTION_MAX_SECONDS;
+export const MAX_DICTATION_BYTES = SUBSCRIPTION_CHUNK_MAX_BYTES;
 const LOGIN_ERROR = "Sign in to Codex on this PC to use dictation.";
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -154,16 +161,12 @@ export async function codexDictationAuth(signal: AbortSignal): Promise<Record<st
 	}
 }
 
-/** Recorded PCM is sent only after the user finishes. No VAD or assistant turn. */
-export async function transcribeCodexDictation(pcm: Buffer, signal: AbortSignal, language?: string): Promise<string> {
-	if (!pcm.length || pcm.length % 2 || pcm.length > MAX_DICTATION_BYTES) {
-		throw new Error("Invalid dictation audio. Record up to two minutes and try again.");
-	}
-	if (pcm.length < 4_800) return "";
-
-	const headers = await codexDictationAuth(signal);
-	signal.throwIfAborted();
-
+function transcribeCodexChunk(
+	pcm: Buffer,
+	headers: Record<string, string>,
+	signal: AbortSignal,
+	language?: string,
+): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		const socket = new WebSocket("wss://api.openai.com/v1/realtime?intent=transcription", {
 			headers,
@@ -206,7 +209,7 @@ export async function transcribeCodexDictation(pcm: Buffer, signal: AbortSignal,
 						type: "transcription",
 						audio: {
 							input: {
-								format: { type: "audio/pcm", rate: 24_000 },
+								format: { type: "audio/pcm", rate: SUBSCRIPTION_SAMPLE_RATE },
 								noise_reduction: { type: "near_field" },
 								transcription: {
 									model: "gpt-4o-mini-transcribe",
@@ -287,4 +290,34 @@ export async function transcribeCodexDictation(pcm: Buffer, signal: AbortSignal,
 			finish(new Error("Codex dictation disconnected before transcription finished. Try again."));
 		});
 	});
+}
+
+/** Recorded PCM is sent only after the user finishes. No VAD or assistant turn.
+ * Longer recordings are split into <=2-minute chunks and joined in order. */
+export async function transcribeCodexDictation(
+	pcm: Buffer,
+	signal: AbortSignal,
+	language?: string,
+	deps: {
+		auth?: typeof codexDictationAuth;
+		transcribeChunk?: typeof transcribeCodexChunk;
+	} = {},
+): Promise<string> {
+	if (!pcm.length || pcm.length % 2 || pcm.length > SUBSCRIPTION_MAX_BYTES) {
+		throw new Error(INVALID_SUBSCRIPTION_AUDIO_ERROR);
+	}
+	const chunks = splitSubscriptionPcm(pcm).filter((chunk) => chunk.length >= 4_800);
+	if (!chunks.length) return "";
+
+	const auth = deps.auth ?? codexDictationAuth;
+	const transcribeChunk = deps.transcribeChunk ?? transcribeCodexChunk;
+	const headers = await auth(signal);
+	signal.throwIfAborted();
+
+	const transcripts: string[] = [];
+	for (const chunk of chunks) {
+		signal.throwIfAborted();
+		transcripts.push(await transcribeChunk(chunk, { ...headers, "x-session-id": randomUUID() }, signal, language));
+	}
+	return joinDictationTranscripts(transcripts);
 }
