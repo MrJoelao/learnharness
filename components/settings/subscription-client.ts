@@ -10,17 +10,23 @@ const PATH = "/api/subscriptions";
 const headers = { "Content-Type": "application/json", "x-learnharness-subscriptions": "1" };
 
 let inFlightStatus: Promise<{ chatgpt: ChatGPTStatus; native: NativeSubscriptionStatus[] }> | null = null;
+let inFlightStatusFetch: typeof fetch | null = null;
 function status() {
-	if (inFlightStatus) return inFlightStatus;
-	const req = fetch(PATH, { headers, cache: "no-store" })
+	const currentFetch = globalThis.fetch;
+	if (inFlightStatus && inFlightStatusFetch === currentFetch) return inFlightStatus;
+	const req = currentFetch(PATH, { headers, cache: "no-store" })
 		.then((response) => {
 			if (!response.ok) throw new Error("Subscription status is unavailable.");
 			return response.json() as Promise<{ chatgpt: ChatGPTStatus; native: NativeSubscriptionStatus[] }>;
 		})
 		.finally(() => {
-			if (inFlightStatus === req) inFlightStatus = null;
+			if (inFlightStatus === req) {
+				inFlightStatus = null;
+				inFlightStatusFetch = null;
+			}
 		});
 	inFlightStatus = req;
+	inFlightStatusFetch = currentFetch;
 	return req;
 }
 async function control<T>(providerId: string, op: string, fields: Record<string, unknown> = {}): Promise<Reply<T>> {
