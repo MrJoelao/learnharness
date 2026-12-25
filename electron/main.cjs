@@ -994,14 +994,10 @@ async function main() {
 	createWindow(url);
 	log(`window open: ${url}`);
 	// Startup + 24h checks stay main-owned and read the current preference.
-	// Deferred off the critical path until after window creation.
-	const scheduleUpdater = () => {
-		setupAutoUpdater();
-		if (autoUpdater) {
-			checkForUpdates();
-			setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
-		}
-	};
-	if (typeof setTimeout === "function") setTimeout(scheduleUpdater, 0);
-	else void Promise.resolve().then(scheduleUpdater);
+	// Runs right after createWindow so the window begins loading first.
+	setupAutoUpdater();
+	if (autoUpdater) {
+		checkForUpdates();
+		setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
+	}
 }
