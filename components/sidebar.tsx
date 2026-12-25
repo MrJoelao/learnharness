@@ -27,6 +27,7 @@ import { treeMutationHandlers } from "@/components/sidebar/tree-handlers";
 import { useSidebarMenus } from "@/components/use-sidebar-menus";
 import { useSidebarSearch } from "@/components/use-sidebar-search";
 import { useSafeRouter } from "@/components/use-safe-router";
+import { ChatKeepAliveHost, ChatKeepAliveProvider, useChatKeepAliveActions, useChatKeepAliveState } from "@/components/chat-keep-alive";
 import type { ThemeMode } from "@/src/core";
 import {
 	PanelLeftOpenIcon,
@@ -335,6 +336,8 @@ export function SessionsSidebar({
 	const [archivedChats, setArchivedChats] = useState<SidebarItem[]>(initialArchivedChats ?? []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
+	const keepAliveActions = useChatKeepAliveActions();
+	const keepAliveState = useChatKeepAliveState();
 
 	const { activePluginId, activeFolders, activeChats, isArchiveMode, selectedArchiveFolderId, isUnorganizedArchivedActive, isAllArchivedActive, unorganizedArchivedChatsCount, archivedRootFolders, archivedAncestorsToExpand } = useSidebarArchive(pathname, searchParams, folders, chats, archivedFolders, archivedChats);
 
@@ -559,7 +562,7 @@ export function SessionsSidebar({
 							folders={activeFolders}
 							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
-							activeChatId={pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null}
+							activeChatId={keepAliveState?.activeChatId ?? (pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null)}
 							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
 							activePluginId={activePluginId}
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
@@ -567,16 +570,19 @@ export function SessionsSidebar({
 							onToggleFolder={toggleFolder}
 							onSelectChat={(id) => {
 								setKbdIndex(null);
+								keepAliveActions?.selectKeptChat(id);
 								router.push(`/chat/${id}`);
 							}}
 							onSelectWorkspace={(id) => {
 								setKbdIndex(null);
+								keepAliveActions?.clearOptimistic();
 								router.push(`/workspaces/${id}`);
 							}}
 							onContextMenuChat={openContext}
 							onContextMenuWorkspace={openWorkspaceContext}
 							onSelectPluginPage={(page) => {
 								setKbdIndex(null);
+								keepAliveActions?.clearOptimistic();
 								router.push(pluginPagePath(page));
 							}}
 							onContextMenuPluginPage={openWorkspaceContext}
@@ -659,7 +665,10 @@ export function SessionsSidebar({
 				onConfirmDeleteFolder={confirmDeleteFolder}
 				deleting={deleting}
 				setDeleting={setDeleting}
-				onSessionDeleted={onDeleted}
+				onSessionDeleted={(id, mode, graphRevision) => {
+					keepAliveActions?.evictChat(id);
+					onDeleted(id, mode, graphRevision);
+				}}
 				deletingPluginPage={deletingPluginPage}
 				setDeletingPluginPage={setDeletingPluginPage}
 				deletingWorkspace={deletingWorkspace}
@@ -699,6 +708,17 @@ export function SidebarOverlayLayer({ rootRef, close }: { rootRef: React.RefObje
 	return <div data-testid="sidebar-backdrop" aria-hidden="true" className="lh-scrim fixed inset-0 z-30" onClick={close} />;
 }
 
+function AppShellContent({ children, onContentRoot }: { children: React.ReactNode; onContentRoot: (el: HTMLElement | null) => void }) {
+	const keepAliveState = useChatKeepAliveState();
+	const showingKept = keepAliveState?.showingKeptChat ?? false;
+	return (
+		<FilePathDropZone className="relative isolate min-h-dvh min-w-0 flex-1" onContentRoot={onContentRoot}>
+			<ChatKeepAliveHost />
+			<div className={showingKept ? "hidden" : "contents"}>{children}</div>
+		</FilePathDropZone>
+	);
+}
+
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
 export function AppShell({ children }: { children: React.ReactNode }) {
 	const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null);
@@ -707,13 +727,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
 		<InteractionLayersProvider><SettingsDialogProvider>
+		<ChatKeepAliveProvider pathname={pathname}>
 			<SessionsSidebar />
-			<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
+			<AppShellContent onContentRoot={setContentRoot}>{children}</AppShellContent>
 			{/* The single document-level keydown listener (keyboard wave A) —
 			    after the content in the tree, but it's window-level so order only
 			    matters for the events it dispatches, never for DOM priority. */}
 			<KeyboardShortcuts />
 			<PluginWidgets />
+		</ChatKeepAliveProvider>
 		</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>

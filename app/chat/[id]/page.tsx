@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { ChatFromSeed } from "@/components/chat";
+import { ChatRouteBridge } from "@/components/chat-keep-alive";
 import { serializeSessionSeed } from "@/components/session-seed";
 import { slotsConfigured } from "@/src/core";
 import {
@@ -51,7 +51,7 @@ export default async function ChatPage({
 		turns: chat.turns,
 	});
 	return (
-		<ChatFromSeed
+		<ChatRouteBridge
 			key={chat.id}
 			chatId={chat.id}
 			title={chat.title}

@@ -85,6 +85,7 @@ import { ArchivedBanner } from "./archived-banner";
 import { ChatHeading, FloatingTitleField } from "./chat-heading";
 import { SessionTools } from "./session-tools";
 import { SidebarToggle } from "./sidebar";
+import { useChatKeepAliveActions } from "./chat-keep-alive";
 import type { ReferencesSync } from "./sources-panel";
 import { TopicStart, TopicStartDock } from "./topic-start";
 import { useStudyGroup } from "./study-group";
@@ -279,9 +280,10 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
+	const keepAlive = useChatKeepAliveActions();
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, lessonAlreadyStarted, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => router.refresh(), selectedModel });
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => { keepAlive?.evictChat(chatId); router.refresh(); }, selectedModel });
 	const dormant = pendingStart !== undefined && nativeMessages.length === 0;
 	const studyGroup = useStudyGroup(chatId, studyGroupId);
 	useStudyTracker(chatId, !isArchived && chatHasStarted(canonicalMessages));
