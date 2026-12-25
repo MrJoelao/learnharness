@@ -8,6 +8,7 @@ import { ImageCard } from "@/components/artifacts/image-card";
 import { LegacyVisualCard } from "@/components/artifacts/legacy-visual-card";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
+import type { ARTIFACT_RENDERER_NAMES } from "@/components/reserved-renderers";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
 
 /**
@@ -57,7 +58,7 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// discipline (their results are pre-formatted strings too).
 	list_sessions: ToolCallCard,
 	list_propositions: ToolCallCard,
-};
+} satisfies Record<(typeof ARTIFACT_RENDERER_NAMES)[number], ComponentType<ArtifactPartProps>>;
 
 function isDispatchArtifact(Builtin: ComponentType<ArtifactPartProps>) {
 	return Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard;

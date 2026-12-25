@@ -7,7 +7,7 @@ import { SERVER_EVENT_TYPES, type PluginFrontendModule, type ServerEvent } from 
 import { useNotifyHub } from "@/components/server-events";
 import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSnapshot } from "@/components/plugin-manager";
 import { createPluginUiStore, getDefaultPluginUiHostComponent } from "@/components/plugin-ui-store";
-import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
+import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/reserved-renderers";
 import { rightPanelLayouts } from "./right-panel-layout";
 import { openRegisteredSidePanel } from "./right-panel-restoration";
 import { closeRegisteredPageWindow, openRegisteredPageWindow } from "./registered-page-windows";
