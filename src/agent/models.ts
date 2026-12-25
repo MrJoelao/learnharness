@@ -266,10 +266,16 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			// Read the slot preference for every operation, not just engine creation.
 			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
 			const retention = cacheRetention?.();
+			const explicitReasoning = options && "reasoning" in options
+				? (options as SimpleStreamOptions).reasoning
+				: undefined;
+			const resolvedReasoning = explicitReasoning !== undefined
+				? clampThinkingLevel(requestModel, explicitReasoning)
+				: level;
 			const requestOptions = {
 				...options,
 				...(retention !== undefined ? { cacheRetention: retention } : {}),
-				reasoning: level === "off" ? undefined : level,
+				reasoning: resolvedReasoning === "off" ? undefined : resolvedReasoning,
 			};
 			if (custom) {
 				// Revalidate before EVERY upstream model operation, including later
@@ -279,9 +285,11 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				const current = piModels();
 				const currentModel = current.getModel(spec.provider, spec.id);
 				if (!currentModel) return lazyStream(requestModel, async () => { throw new Error("The selected custom model is unavailable."); });
-				const currentLevel = thinkingPreference
-					? clampThinkingLevel(currentModel, thinkingPreference)
-					: defaultThinkingLevel(currentModel);
+				const currentLevel = explicitReasoning !== undefined
+					? clampThinkingLevel(currentModel, explicitReasoning)
+					: thinkingPreference
+						? clampThinkingLevel(currentModel, thinkingPreference)
+						: defaultThinkingLevel(currentModel);
 				const customModel = permitImages(currentModel);
 				return current.streamSimple(
 					customModel,

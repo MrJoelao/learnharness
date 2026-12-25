@@ -35,6 +35,11 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input[type=range]{accent-color:var(--accent);width:150px}input[type=checkbox]{accent-color:var(--accent)}
 select,input[type=number],input[type=text]{font:13px var(--font-sans);color:var(--text);background:transparent;border:1px solid var(--border);border-radius:8px;padding:4px 8px}option{background:var(--surface)}
+.kit-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin:8px 0}
+.kit-table caption{text-align:left;color:var(--text-muted);font-size:12px;margin-bottom:4px}
+.kit-table th,.kit-table td{padding:6px 10px;border:1px solid var(--border);text-align:left}
+.kit-table th{color:var(--text-muted);font-weight:600;background:var(--surface)}
+.kit-table th.num,.kit-table td.num{text-align:right}
 #kit-tip{position:absolute;pointer-events:none;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:12px;white-space:pre;z-index:9}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 `;
@@ -108,6 +113,12 @@ function arrow(parent,key,a,b,color,label){var dx=b[0]-a[0],dy=b[1]-a[1],l=Math.
 function values(list){var row=$("#kit-values");if(!row){row=D.createElement("div");row.id="kit-values";row.className="row";var v=D.querySelector("svg,canvas");if(v)v.after(row);else D.body.append(row)}
  list.forEach(function(q){if(!q)return;var e=put(row,q[0],"span",{});if(!e._n){e._n=[D.createElement("i"),D.createElement("span"),D.createElement("b")];e.append.apply(e,e._n)}
   var t=q[1]==null?"":String(q[1]);e._n[0].hidden=!q[2];e._n[0].style.background=q[2]||"";if(e._n[1].textContent!==q[0])e._n[1].textContent=q[0];if(e._n[2].textContent!==t)e._n[2].textContent=t})}
+function table(parent,headers,rows,o){o=o||{};var t=put(parent,o.key||"kit-table","table",{"class":"kit-table"+(o.className?" "+o.className:"")});
+ while(t.firstChild)t.firstChild.remove();
+ if(o.caption!=null){var cap=D.createElement("caption");cap.textContent=String(o.caption);t.appendChild(cap)}
+ var mk=function(cells,hdr){var tr=D.createElement("tr");(cells||[]).forEach(function(c,i){var el=D.createElement(hdr||o.rowHeaders&&i===0?"th":"td");if(hdr)el.scope="col";else if(o.rowHeaders&&i===0)el.scope="row";if(typeof c==="number")el.className="num";if(o.align&&o.align[i])el.style.textAlign=o.align[i];el.textContent=c==null?"":typeof c==="number"?fmt(c,o.decimals):String(c);tr.appendChild(el)});return tr};
+ if(headers&&headers.length){var th=D.createElement("thead");th.appendChild(mk(headers,true));t.appendChild(th)}
+ var tb=D.createElement("tbody");(rows||[]).forEach(function(r){tb.appendChild(mk(r,false))});t.appendChild(tb);return t}
 function nice(a,b,n){var r=(b-a)/n,p=Math.pow(10,Math.floor(Math.log10(r))),m=r/p;return (m<1.5?1:m<3.5?2:m<7.5?5:10)*p}
 function axes(parent,o){var g=$(parent),v=(g.ownerSVGElement||g).viewBox.baseVal,b=o.box||[v.x+44,v.y+14,v.width-60,v.height-50],x=o.x.slice(),y=o.y.slice();
  if(o.equal){var ux=(x[1]-x[0])/b[2],uy=(y[1]-y[0])/b[3];if(ux<uy){var bw=(x[1]-x[0])/uy;b=[b[0]+(b[2]-bw)/2,b[1],bw,b[3]]}else b=[b[0],b[1],b[2],(y[1]-y[0])/ux]}
@@ -168,7 +179,7 @@ function clip(t){return t.length>${MAX_WIDGET_ANSWER_SUMMARY}?t.slice(0,${MAX_WI
 function answer(v,s){if(S.locked||!acted)return;if(!isJson(v,0)){console.warn("answer() needs plain JSON (no undefined, functions, sparse arrays or non-finite numbers); reporting not ready");v=null}lastAnswer={type:"widget-answer",value:v,summary:v===null||s==null?"":clip(String(s))};parent.postMessage(lastAnswer,"*")}
 function lock(){S.locked=true;D.documentElement.classList.add("locked");D.body.inert=true;set()}
 function save(){var o={};Object.keys(S).forEach(function(k){if(k!=="step"&&k!=="locked"&&mirrored.indexOf(k)<0&&typeof S[k]!=="function"&&typeof S[k]!=="object")o[k]=S[k]});parent.postMessage({type:"widget-state",state:plain(o)},"*")}
-Object.assign(W,{S:S,$:$,fmt:fmt,set:set,state:state,render:render,put:put,arrow:arrow,values:values,layout:layout,tree:tree,every:every,axes:axes,loop:loop,on:on,click:click,drag:drag,answer:answer,onRestoreAnswer:onRestoreAnswer});
+Object.assign(W,{S:S,$:$,fmt:fmt,set:set,state:state,render:render,put:put,arrow:arrow,values:values,table:table,layout:layout,tree:tree,every:every,axes:axes,loop:loop,on:on,click:click,drag:drag,answer:answer,onRestoreAnswer:onRestoreAnswer});
 })();
 `;
 

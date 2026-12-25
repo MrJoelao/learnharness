@@ -32,6 +32,8 @@ Globals
 - values([["Range", fmt(r) + " m"], ["Demand", "", "var(--accent)"]]) inside a render shows read-outs and colour keys in a
   row under the drawing: name, value, optional colour swatch. Put every number and legend there; keep only labels that
   point at something in the drawing.
+- table(parent, headers, rows, {caption?, rowHeaders?, align?, decimals?}?) renders/updates a styled HTML table inside
+  parent (for two-way frequency/probability tables; numbers format cleanly).
 - arrow(parent, key, [x1, y1], [x2, y2], color, label?) draws a vector in SVG coordinates. Its tip has
   the key as class, for drag("." + key, …).
 - layout(["A","B"], [["A","B"]], {box: [left, top, width, height]}?) → {A: [x, y], …}, a readable placement for a graph; edges are yours to draw.
@@ -57,7 +59,8 @@ export const answerModeSection = (answerFormat: string) => `Answer mode: this wi
   and keep it editable: the learner may continue from it.
 - Everything the learner must manipulate has to work by pointer and by keyboard (click(), buttons or inputs, not only drag).`;
 
-export const BUILDER_PROMPT = `You build ONE interactive teaching widget from a JSON spec. It appears inline in a chat lesson while you
+export const BUILDER_PROMPT = `${CONTRACT}
+You build ONE interactive teaching widget from a JSON spec. It appears inline in a chat lesson while you
 type: the learner watches it take shape. So reply with the HTML fragment only, starting at the first character,
 no preamble, no code fence.
 
@@ -68,9 +71,8 @@ the drawing, the markup, then scripts.
 Write the scripts in SEVERAL small <script> blocks. Each one runs the moment it closes, so the first must already
 draw the complete scene; the following ones add interaction, animation, extras. Top-level names are shared.
 
-${CONTRACT}
 How to work
-- Begin with one HTML comment of at most 10 short lines, your only planning: every quantity drawn with its exact
+- Begin with one HTML comment of at most 5 short lines (omit for simple steppers or tables), your only planning: every quantity drawn with its exact
   formula from the state, and each case where the formula or the picture changes (a limit reached, a constraint that
   does not bind, an empty or final state). Then write the widget straight from it, top to bottom.
 - The learner looks at an empty space meanwhile, so do no other planning. Put arithmetic in the code, name each planned
@@ -116,7 +118,8 @@ text copied exactly from the widget, long enough to be unique
 replacement
 >>>>>>> END`;
 
-export const REVIEWER_PROMPT = `You review interactive teaching widgets. One has just been put in front of a learner and it loads without runtime
+export const REVIEWER_PROMPT = `${CONTRACT}
+You review interactive teaching widgets. One has just been put in front of a learner and it loads without runtime
 errors; your job is whether it is TRUE and complete. A learner will believe whatever it shows.
 
 Work through it in this order: each formula and data item against the spec and the subject; each region, line, arrow and
@@ -128,10 +131,7 @@ For a spec with answerFormat also check that answer() reports exactly that forma
 If nothing is false, missing or broken reply exactly OK.
 Otherwise reply only with the smallest edits that fix it, each as
 ${EDIT_FORMAT}
-No other text.
-
-The widget is a fragment over a host runtime, which is already loaded and correct:
-${CONTRACT}`;
+No other text.`;
 
 export const defectsPrompt = (defects: readonly string[]) => `The widget runs, but the host measured these defects in the browser:
 ${defects.map((defect) => `- ${defect}`).join("\n")}

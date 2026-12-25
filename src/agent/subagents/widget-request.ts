@@ -1,6 +1,6 @@
 import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { PiEngine } from "../models.ts";
+import type { PiEngine, ThinkingLevel } from "../models.ts";
 import { runSubagent, type SubagentRunResult } from "./pi-run.ts";
 
 /** The widget builder's requests to its model: one, or several racing to
@@ -8,11 +8,13 @@ import { runSubagent, type SubagentRunResult } from "./pi-run.ts";
 
 /** Requests racing to start writing, and the wait before another one joins. */
 export const MAX_RACERS = 2;
-export const RACE_STEP_MS = 15_000;
+export const RACE_STEP_MS = 7_000;
 
 export interface RequestOptions {
 	/** Test seam: scripted engine; production uses the widgetBuilder role. */
 	engine?: PiEngine;
+	/** Optional per-call thinking level override (clamped to the model). */
+	thinkingLevel?: ThinkingLevel;
 	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
 	abortSignal?: AbortSignal;
 	/** Money channel: one call per agent step. */
@@ -31,6 +33,7 @@ export function ask(asked: Asked, systemPrompt: string, opts: RequestOptions, si
 	return runSubagent([], {
 		role: "widgetBuilder",
 		engine: opts.engine,
+		thinkingLevel: opts.thinkingLevel,
 		systemPrompt,
 		messages: asked.messages,
 		prompt: asked.prompt,

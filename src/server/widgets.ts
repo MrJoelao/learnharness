@@ -41,7 +41,7 @@ import { parseProblemWidget, parseWidgetCheckInput } from "../core/tool-parts.ts
 import type { WidgetBuilderInput, WidgetBuildResult } from "../agent/subagents/widget-builder.ts";
 
 /** Builds running at once across all chats; the rest wait in FIFO order. */
-export const MAX_CONCURRENT_BUILDS = 2;
+export const MAX_CONCURRENT_BUILDS = 4;
 /** Runtime repairs per widget before it fails for good (kind "runtime"). */
 export const MAX_REPAIRS = 3;
 /** Builds of one widget started by restart recovery before it fails. */
@@ -54,6 +54,8 @@ export const BUILD_TIMEOUT_MS = 5 * 60_000;
 export interface WidgetServiceDeps {
 	chatStore: Pick<ChatStore, "getWidget" | "putWidget" | "listWidgets">;
 	build: (chatId: string, input: WidgetBuilderInput, abortSignal: AbortSignal, onPreview: (html: string | null) => void) => Promise<WidgetBuildResult>;
+	/** Optional cheap, idempotent hook to pre-warm the headless browser service. */
+	warmUp?: () => void;
 	/** Test seam; production uses BUILD_TIMEOUT_MS. */
 	buildTimeoutMs?: number;
 }
@@ -102,9 +104,20 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	let running = 0;
 	/** Fence ids already handled per streamed message, so updates re-hash nothing. */
 	const seen = new Map<string, Set<string>>();
+	/** Streamed messages that already triggered pre-warming for an open fence. */
+	const warmedMessages = new Set<string>();
 	const scans = new Set<Promise<void>>();
 	/** widget_check arguments by call id, between execution start and end. */
 	const checkInputs = new Map<string, { widget: object; answerFormat: string }>();
+
+	function warmUp(): void {
+		if (!deps.warmUp) return;
+		try {
+			deps.warmUp();
+		} catch {
+			// Pre-warming is best effort and must never disrupt streaming or builds.
+		}
+	}
 
 	function put(chatId: string, record: WidgetRecord): WidgetRecord {
 		const stored = record.status === "failed" ? { ...record, error: record.error.slice(0, MAX_WIDGET_ERROR_LENGTH) } : record;
@@ -197,6 +210,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	 * the caller checked nothing is in flight. */
 	function start(chatId: string, widget: WidgetIdentity, attempt: number, repair?: BuildJob["repair"]): WidgetRecord {
 		if (busy()) return fail(chatId, widget, "build", "builder busy, retry later");
+		warmUp();
 		const base = identity(widget);
 		const record = put(chatId, { ...base, status: "building", attempt, startedAt: now() });
 		const promise = runBuild({ chatId, widget: base, ...(repair ? { repair } : {}) })
@@ -246,6 +260,21 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		}
 	}
 
+	/** Cheap pre-check so text deltas without a widget fence skip full fence parsing. */
+	function contentMentionsWidgetSpec(content: unknown): boolean {
+		if (!Array.isArray(content)) return false;
+		for (const part of content) {
+			if (!part || typeof part !== "object") continue;
+			const block = part as { type?: unknown; text?: unknown; name?: unknown; arguments?: unknown };
+			if (block.type === "text" && typeof block.text === "string" && block.text.includes("widget-spec")) return true;
+			if (block.type === "toolCall" && block.name === "send_to_user") {
+				const message = (block.arguments as { message?: unknown } | undefined)?.message;
+				if (typeof message === "string" && message.includes("widget-spec")) return true;
+			}
+		}
+		return false;
+	}
+
 	/** Re-scan only when a fence could have closed: a delta with a backtick,
 	 * a finished text or tool-call block, or the message end. */
 	function mayCloseFence(event: AgentEvent): boolean {
@@ -279,7 +308,10 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 		if (event.type === "tool_execution_start") {
 			// widget_check applies the same heal as the tool boundary; a problem is coerced by parseProblemWidget (no heal), as the dock and tool do, so the built spec is the one the UI hashes.
 			const parsed = event.toolName === "widget_check" ? parseWidgetCheckInput(event.args) : parseProblemWidget(event.args);
-			if (parsed) checkInputs.set(event.toolCallId, { widget: parsed.widget, answerFormat: parsed.answerFormat });
+			if (parsed) {
+				checkInputs.set(event.toolCallId, { widget: parsed.widget, answerFormat: parsed.answerFormat });
+				warmUp();
+			}
 		} else {
 			const input = checkInputs.get(event.toolCallId);
 			checkInputs.delete(event.toolCallId);
@@ -296,6 +328,19 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	return {
 		observe(chatId, event) {
 			observeCheck(chatId, event);
+			if (event.type === "message_update") {
+				const update = event.assistantMessageEvent;
+				if (update.type === "text_delta" || update.type === "toolcall_delta") {
+					const message = (event as { message: { role?: string; timestamp?: unknown; content?: unknown } }).message;
+					if (message.role === "assistant" && typeof message.timestamp === "number") {
+						const key = `${chatId}\u0000${message.timestamp}`;
+						if (!warmedMessages.has(key) && contentMentionsWidgetSpec(message.content) && messageWidgetFences(message.content).some((fence) => !fence.closed)) {
+							warmedMessages.add(key);
+							warmUp();
+						}
+					}
+				}
+			}
 			if (!mayCloseFence(event)) return;
 			const message = (event as { message: { role?: string; timestamp?: unknown; content?: unknown } }).message;
 			if (message.role !== "assistant" || typeof message.timestamp !== "number") return;
@@ -304,7 +349,11 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 				.catch((err) => console.error(`[chat ${chatId}] widget detection failed:`, err))
 				.finally(() => {
 					scans.delete(pending);
-					if (event.type === "message_end") seen.delete(`${chatId}\u0000${timestamp}`);
+					if (event.type === "message_end") {
+						const key = `${chatId}\u0000${timestamp}`;
+						seen.delete(key);
+						warmedMessages.delete(key);
+					}
 				});
 			scans.add(pending);
 		},

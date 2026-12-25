@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, type AssistantMessage, type ToolResultMessage, type Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
-import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
+import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { createAppAgent } from "../app-agent.ts";
 import type { RunAcpBinary } from "../antigravity/acp-agent.ts";
@@ -36,6 +36,8 @@ export interface SubagentRunOptions {
 	messages?: AgentMessage[];
 	/** Fresh-run prompt text (mutually exclusive with a continuation). */
 	prompt?: string;
+	/** Optional per-call thinking level override (clamped to the model). */
+	thinkingLevel?: ThinkingLevel;
 	/** Optional assistant-turn cap. Omitted = run until natural completion or a stop rule. */
 	maxTurns?: number;
 	/** Abort mid-model-call (the real-kill semantics). */
@@ -80,6 +82,9 @@ export function subagentEngine(role: ModelRole | undefined, override?: PiEngine)
 export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRunOptions): Promise<SubagentRunResult> {
 	if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 	const engine = subagentEngine(opts.role, opts.engine);
+	const thinkingLevel = opts.thinkingLevel !== undefined
+		? clampThinkingLevel(engine.model, opts.thinkingLevel)
+		: engine.level;
 	let turns = 0;
 	// Debug recorder (owner, 2026-10-04): raw provider events per job run.
 	const providerEvents = opts.chatId && opts.role ? providerEventObserver(opts.chatId, `job:${opts.role}`) : undefined;
@@ -96,7 +101,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 		initialState: {
 			systemPrompt: opts.systemPrompt,
 			model: engine.model,
-			thinkingLevel: engine.level,
+			thinkingLevel,
 			tools,
 			messages: opts.messages ?? [],
 		},

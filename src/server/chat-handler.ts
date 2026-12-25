@@ -3,6 +3,7 @@ import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { runWidgetBuilder } from "../agent/subagents/widget-builder.ts";
+import { getHeadless } from "../agent/subagents/headless.ts";
 import { createWidgetService, type WidgetService } from "./widgets.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
@@ -132,6 +133,7 @@ function resolveEngine(role: ModelRole): PiEngine | undefined {
  *  route entry shares its in-flight builds (turn-liveness precedent). */
 export const widgets: WidgetService = ((globalThis as typeof globalThis & { __lhWidgets?: WidgetService }).__lhWidgets ??= createWidgetService({
 	chatStore: stores.chatStore,
+	warmUp: () => getHeadless().warmUp?.(),
 	build: async (chatId, input, abortSignal, onPreview) => {
 		const engine = resolveEngine("widgetBuilder");
 		if (!engine) return { ok: false, error: "No model is configured for the widget builder (Settings → Models)." };

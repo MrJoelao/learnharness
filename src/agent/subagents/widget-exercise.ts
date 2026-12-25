@@ -14,6 +14,7 @@ export const EXERCISE = String.raw`(async () => {
 	const found = new Map();
 	const report = (key, text) => { if (!found.has(key)) found.set(key, text); };
 	const rest = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
+	const frame = () => new Promise(resolve => queueMicrotask(() => typeof requestAnimationFrame === "function" ? requestAnimationFrame(resolve) : setTimeout(resolve, 0)));
 	const fire = input => { for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true })); };
 	const still = document.head.appendChild(document.createElement("style"));
 	still.textContent = "*{transition:none!important}";
@@ -85,7 +86,7 @@ export const EXERCISE = String.raw`(async () => {
 	const inspect = where => { faults(where); try { look(where); } catch { /* a check that fails says nothing about the widget */ } };
 	const picture = () => [...document.body.children].filter(child => child.localName !== "script").map(child => child.outerHTML).join("") + [...document.querySelectorAll("input,select")].map(input => input.value + input.checked) + [...document.querySelectorAll("canvas")].map(canvas => canvas.toDataURL());
 
-	await rest();
+	await frame();
 	inspect("at load");
 
 	const grips = [...document.querySelectorAll("svg *")].filter(element => getComputedStyle(element).cursor === "grab" && !(element.parentElement && getComputedStyle(element.parentElement).cursor === "grab"));
@@ -104,14 +105,14 @@ export const EXERCISE = String.raw`(async () => {
 				const box = grip.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
 				const send = (type, target, clientX, clientY) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons: 1, clientX, clientY }));
 				send("pointerdown", grip, x, y); send("pointermove", document.body, x + dx / 2, y + dy / 2); send("pointermove", document.body, x + dx, y + dy);
-				await rest(20);
+				await frame();
 				moved ||= picture() !== before;
 				send("pointerup", document.body, x + dx, y + dy);
 				if (error || moved) break;
 			}
 			if (error) report("drag " + name, "dragging \"" + name + "\" fails: " + error);
 			else if (!moved) report("drag " + name, "dragging \"" + name + "\" changes nothing, though its cursor says it can be dragged");
-			Object.assign(S, saved); set(); await rest(20);
+			Object.assign(S, saved); set(); await frame();
 		}
 		removeEventListener("error", catchError);
 	}
@@ -120,15 +121,15 @@ export const EXERCISE = String.raw`(async () => {
 		const before = input.value, name = input.name || input.id || "slider";
 		const drawn = [];
 		for (const end of ["min", "max"]) {
-			input.value = input[end]; fire(input); settle(); await rest(); inspect("with " + name + " at " + end);
+			input.value = input[end]; fire(input); settle(); await frame(); inspect("with " + name + " at " + end);
 			drawn.push([...document.querySelectorAll("svg")].map(svg => svg.innerHTML).join("") + (document.querySelector("#kit-values")?.innerHTML ?? "") + [...document.querySelectorAll("canvas")].map(canvas => canvas.toDataURL()));
 		}
 		if (drawn[0] === drawn[1]) report("dead " + name, "the slider \"" + name + "\" changes nothing in the drawing");
 		input.value = before; fire(input);
 	}
-	for (const button of [...document.querySelectorAll("button")].slice(0, 10)) { if (!button.disabled) button.click(); await rest(); inspect("after " + (button.name || button.textContent)); }
+	for (const button of [...document.querySelectorAll("button")].slice(0, 10)) { if (!button.disabled) button.click(); await frame(); inspect("after " + (button.name || button.textContent)); }
 	const next = () => document.querySelector("nav[data-steps] [name=next]:not(:disabled)");
-	for (let i = 0; i < 12 && next(); i++) { next().click(); await rest(20); inspect("in step " + (document.querySelector("nav[data-steps] .mono")?.textContent ?? i)); }
-	await rest(500);
+	for (let i = 0; i < 12 && next(); i++) { next().click(); await frame(); inspect("in step " + (document.querySelector("nav[data-steps] .mono")?.textContent ?? i)); }
+	await rest(250);
 	return [...found.values()];
 })()`;

@@ -420,15 +420,15 @@ describe("limits", () => {
 	it("fails builds past the queue cap as busy, and they stay retryable", async () => {
 		const { own, finish } = deferredService();
 		const chatId = newChat();
-		const ids = await Promise.all(Array.from({ length: 23 }, (_, n) => idOf(chatId, SPEC, n)));
+		const ids = await Promise.all(Array.from({ length: 25 }, (_, n) => idOf(chatId, SPEC, n)));
 		for (const id of ids) chatStore.putWidget(chatId, { id, specText: SPEC, status: "building", attempt: 1, startedAt: new Date().toISOString() });
 		own.recover(chatId);
 		const busy = chatStore.listWidgets(chatId).filter((record) => record.status === "failed");
-		assert.equal(busy.length, 1, "2 running + 20 queued");
+		assert.equal(busy.length, 1, "4 running + 20 queued");
 		assert.deepEqual(busy[0]?.status === "failed" && [busy[0].kind, busy[0].error], ["build", "builder busy, retry later"]);
 		const refused = own.retry(chatId, busy[0]!.id);
 		assert.equal(refused.ok && refused.widget.retries, undefined, "a busy refusal spends no retry");
-		for (let done = 0; done < 22; done++) {
+		for (let done = 0; done < 24; done++) {
 			await settle();
 			finish[done]!();
 		}
@@ -443,17 +443,17 @@ describe("limits", () => {
 	it("a repair refused for a full queue leaves the ready widget untouched", async () => {
 		const { own, finish } = deferredService();
 		const chatId = newChat();
-		const ids = await Promise.all(Array.from({ length: 23 }, (_, n) => idOf(chatId, SPEC, n)));
+		const ids = await Promise.all(Array.from({ length: 25 }, (_, n) => idOf(chatId, SPEC, n)));
 		const ready = ids.pop()!;
 		const record = { id: ready, specText: SPEC, status: "ready", html: "<p>works</p>", builtAt: new Date().toISOString(), repairs: 0 } as const;
 		for (const id of ids) chatStore.putWidget(chatId, { id, specText: SPEC, status: "building", attempt: 1, startedAt: new Date().toISOString() });
-		own.recover(chatId); // 2 running + 20 queued
+		own.recover(chatId); // 4 running + 20 queued
 		chatStore.putWidget(chatId, record);
 		emitted = [];
 		assert.deepEqual(own.repair(chatId, ready, "boom"), { ok: false, status: 429, error: "builder busy, retry later" });
 		assert.deepEqual(chatStore.getWidget(chatId, ready), record);
 		assert.equal(emitted.length, 0, "nothing was written");
-		for (let done = 0; done < 22; done++) {
+		for (let done = 0; done < 24; done++) {
 			await settle();
 			finish[done]!();
 		}
@@ -491,5 +491,81 @@ describe("restart recovery", () => {
 		const failed = service.get(chatId, id);
 		assert.deepEqual(failed?.status === "failed" && failed.kind, "build");
 		assert.equal(builds.length, 1);
+	});
+});
+
+describe("browser-service warmUp hook", () => {
+	it("calls warmUp on open widget-spec fence, tool_execution_start with widget, and build start", async () => {
+		let warms = 0;
+		const own = createWidgetService({
+			chatStore,
+			warmUp: () => { warms++; },
+			build: async () => ({ ok: true, html: "<p>ok</p>" }),
+		});
+		const chatId = newChat();
+
+		own.observe(chatId, update("plain prose", "prose"));
+		assert.equal(warms, 0);
+
+		own.observe(chatId, update("````markdown\n```widget-spec\n{\"title\":\"Quoted\"}", "-spec"));
+		assert.equal(warms, 0, "quoted widget-spec fence does not pre-warm");
+
+		own.observe(chatId, update(fenced(SPEC, false), "-spec"));
+		assert.equal(warms, 1, "open widget-spec fence pre-warms immediately");
+		own.observe(chatId, update(`${fenced(SPEC, false)}more`, "more"));
+		assert.equal(warms, 1, "same streamed message pre-warms once");
+
+		own.observe(chatId, end(fenced(SPEC, true)));
+		await own.idle();
+		assert.equal(warms, 2, "starting the build calls warmUp");
+
+		own.observe(chatId, {
+			type: "tool_execution_start",
+			toolCallId: "prob-no-widget",
+			toolName: "problem",
+			args: { statement: "Solve x + 1 = 2", solution: "x = 1" },
+		});
+		assert.equal(warms, 2, "problem without a widget does not pre-warm");
+
+		own.observe(chatId, {
+			type: "tool_execution_start",
+			toolCallId: "wc-1",
+			toolName: "widget_check",
+			args: {
+				type: "check",
+				nodeId: "n1",
+				lesson: "Pick a point on the line.",
+				question: "Pick a point",
+				widget: { title: "Pick", description: "Pick a point" },
+				answerFormat: "number",
+				explanation: "The point lies on y = x.",
+			},
+		});
+		assert.equal(warms, 3, "widget_check start pre-warms");
+
+		own.observe(chatId, {
+			type: "tool_execution_start",
+			toolCallId: "prob-with-widget",
+			toolName: "problem",
+			args: {
+				widget: { title: "Table", description: "Fill the table" },
+				answerFormat: "array",
+			},
+		});
+		assert.equal(warms, 4, "problem with a widget pre-warms");
+	});
+
+	it("ignores errors thrown by warmUp", async () => {
+		const own = createWidgetService({
+			chatStore,
+			warmUp: () => { throw new Error("warm failed"); },
+			build: async () => ({ ok: true, html: "<p>ok</p>" }),
+		});
+		const chatId = newChat();
+		own.observe(chatId, update(fenced(SPEC, false), "-spec"));
+		own.observe(chatId, end(fenced(SPEC, true)));
+		await own.idle();
+		const id = await idOf(chatId);
+		assert.equal(chatStore.getWidget(chatId, id)?.status, "ready");
 	});
 });

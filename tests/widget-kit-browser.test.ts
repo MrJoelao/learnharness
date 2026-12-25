@@ -302,4 +302,49 @@ drag(".stuck", () => {});
 			await browser.close();
 		}
 	});
+
+	it("renders and updates safe two-way tables with table()", { timeout: 60_000 }, async () => {
+		const executablePath = resolveChromeExecutablePath();
+		if (!executablePath) return;
+		const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+		try {
+			const page = await browser.newPage();
+			await page.setContent(composeWidgetDocument(`<div id="out"></div><button name="bump">Bump</button><script>
+state({ n: 10 });
+render(S => {
+	table("#out", ["", "Yes", "No"], [["A", S.n, "<img src=x onerror=window.__xss=1>"], ["B", 0.256, 3]], { caption: "Counts", rowHeaders: true });
+});
+on("bump", () => set({ n: S.n + 5 }));
+</script>`, { title: "Table", description: "Two-way counts" }));
+			const read = () => page.evaluate(() => {
+				const t = document.querySelector("#out table.kit-table");
+				return {
+					tables: document.querySelectorAll("#out table").length,
+					caption: t?.querySelector("caption")?.textContent,
+					cols: [...(t?.querySelectorAll("thead th") ?? [])].map((el) => [el.textContent, el.getAttribute("scope")]),
+					rows: [...(t?.querySelectorAll("tbody tr") ?? [])].map((tr) => [...tr.children].map((el) => [el.localName, el.className, el.textContent])),
+					xss: Boolean((window as unknown as { __xss?: unknown }).__xss),
+					imgs: document.querySelectorAll("#out img").length,
+				};
+			});
+			const first = await read();
+			assert.equal(first.tables, 1);
+			assert.equal(first.caption, "Counts");
+			assert.deepEqual(first.cols, [["", "col"], ["Yes", "col"], ["No", "col"]]);
+			assert.deepEqual(first.rows, [
+				[["th", "", "A"], ["td", "num", "10"], ["td", "", "<img src=x onerror=window.__xss=1>"]],
+				[["th", "", "B"], ["td", "num", "0.26"], ["td", "num", "3"]],
+			]);
+			assert.equal(first.xss, false);
+			assert.equal(first.imgs, 0);
+
+			await page.click("button[name=bump]");
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			const second = await read();
+			assert.equal(second.tables, 1);
+			assert.equal(second.rows[0]?.[1]?.[2], "15");
+		} finally {
+			await browser.close();
+		}
+	});
 });

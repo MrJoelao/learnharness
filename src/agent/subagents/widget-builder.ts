@@ -2,6 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { EXERCISE } from "./widget-exercise.ts";
 import { answerModeSection, BUILDER_PROMPT, defectsPrompt, repairPrompt, REVIEWER_PROMPT } from "./widget-prompts.ts";
 import { ask, race, type Asked, type RequestOptions } from "./widget-request.ts";
+import type { ThinkingLevel } from "../models.ts";
 import { applyWidgetEdits, composedFragment, composeWidgetDocument, runnablePrefix, widgetFragment } from "../../core/widget-kit.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
@@ -59,8 +60,6 @@ export interface WidgetBuilderOptions extends RequestOptions {
 export const MAX_WRITES = 3;
 /** Defects named in one request. */
 const MAX_DEFECTS = 6;
-/** Rest after the exercise, for faults in timers and animations it started. */
-const SETTLE_MS = 700;
 
 async function verify(headless: HeadlessApi, html: string, opts: WidgetBuilderOptions, onLoaded?: () => void): Promise<DemoRunResult> {
 	const bytes = utf8Bytes(html);
@@ -70,7 +69,7 @@ async function verify(headless: HeadlessApi, html: string, opts: WidgetBuilderOp
 	opts.abortSignal?.throwIfAborted();
 	const result = await headless.runDemo(html, {
 		widget: true,
-		settleMs: SETTLE_MS,
+		settleMs: 0,
 		probe: EXERCISE,
 		...(onLoaded ? { onLoaded } : {}),
 	});
@@ -91,22 +90,27 @@ const faults = (result: DemoRunResult) => [...new Set([...result.pageErrors, ...
 function createDraftPreview(headless: HeadlessApi, compose: (fragment: string) => string, opts: WidgetBuilderOptions) {
 	let latest: string | null = null;
 	let shown: string | null = null;
+	let cancelled = false;
 	let running: Promise<void> | undefined;
 	const pump = async () => {
-		while (latest !== null && latest !== shown && !opts.abortSignal?.aborted) {
+		while (!cancelled && latest !== null && latest !== shown && !opts.abortSignal?.aborted) {
 			const prefix = shown = latest;
 			const html = compose(prefix);
 			const result = await headless.runDemo(html, { widget: true, settleMs: 0 }).catch(() => null);
-			if (result?.ok && !opts.abortSignal?.aborted) opts.onPreview?.(html);
+			if (result?.ok && !cancelled && !opts.abortSignal?.aborted) opts.onPreview?.(html);
 		}
 	};
 	return {
 		update(text: string) {
-			if (!opts.onPreview) return;
+			if (cancelled || !opts.onPreview) return;
 			const prefix = runnablePrefix(widgetFragment(text));
 			if (prefix === null || prefix === latest) return;
 			latest = prefix;
 			running ??= pump().finally(() => { running = undefined; });
+		},
+		cancel() {
+			cancelled = true;
+			latest = null;
 		},
 		idle: async () => { await running; },
 	};
@@ -118,7 +122,7 @@ async function review(spec: WidgetSpec, fragment: string, opts: WidgetBuilderOpt
 	opts.onActivity?.("review");
 	const prompt = `Widget spec:\n${JSON.stringify(spec, null, 1)}\n\nWidget:\n${fragment}`;
 	try {
-		const { text } = await ask({ messages: [], prompt }, REVIEWER_PROMPT, opts, signal);
+		const { text } = await ask({ messages: [], prompt }, REVIEWER_PROMPT, { ...opts, thinkingLevel: "low" }, signal);
 		return applyWidgetEdits(fragment, text);
 	} catch {
 		return null;
@@ -157,12 +161,13 @@ async function acceptMend({ headless, opts, compose }: Build, fragment: string, 
 
 /** Has the builder write the widget, or edit the draft it already has. An
  *  empty fragment is a reply without a widget. */
-async function write({ headless, opts, compose }: Build, asked: Asked, draft: string | null) {
+async function write({ headless, opts, compose }: Build, asked: Asked, draft: string | null, thinkingLevel?: ThinkingLevel) {
 	const preview = createDraftPreview(headless, compose, opts);
+	const requestOpts = thinkingLevel !== undefined ? { ...opts, thinkingLevel } : opts;
 	const result = draft !== null
-		? await ask(asked, BUILDER_PROMPT, opts, opts.abortSignal)
-		: await race(asked, BUILDER_PROMPT, opts, (text) => preview.update(text));
-	await preview.idle();
+		? await ask(asked, BUILDER_PROMPT, requestOpts, opts.abortSignal)
+		: await race(asked, BUILDER_PROMPT, requestOpts, (text) => preview.update(text));
+	preview.cancel();
 	const spoken: AgentMessage[] = [...asked.messages, { role: "user", content: asked.prompt, timestamp: Date.now() }, ...result.newMessages];
 	const edited = draft === null ? null : applyWidgetEdits(draft, result.text);
 	const fragment = edited ?? widgetFragment(result.text);
@@ -179,15 +184,17 @@ async function deliver(build: Build, fragment: string, spoken: AgentMessage[]): 
 	const correcting = new AbortController();
 	const abort = () => correcting.abort();
 	opts.abortSignal?.addEventListener("abort", abort, { once: true });
+	const reviewPromise = review(spec, fragment, opts, correcting.signal);
 	try {
 		const verdict = await verify(headless, html, opts, () => opts.onPreview?.(html));
 		if (!verdict.ok) {
+			correcting.abort();
 			opts.onPreview?.(null);
 			return { ok: false, error: faults(verdict).join("\n") };
 		}
 		const defects = defectsOf(verdict);
 		const [corrected, edits] = await Promise.all([
-			review(spec, fragment, opts, correcting.signal),
+			reviewPromise,
 			mend({ messages: spoken, prompt: "" }, defects, opts, correcting.signal),
 		]);
 		opts.abortSignal?.throwIfAborted();
@@ -211,12 +218,13 @@ function firstRequest({ spec, repair }: WidgetBuilderInput, previous: string | n
 }
 
 /** Writes, and writes again on a fault, at most MAX_WRITES times. */
-async function writeUntilDelivered(build: Build, request: string, previous: string | null): Promise<WidgetBuildResult> {
+async function writeUntilDelivered(build: Build, request: string, previous: string | null, isRepair: boolean): Promise<WidgetBuildResult> {
 	let asked: Asked = { messages: [], prompt: request };
 	let draft = previous;
 	let error = "";
 	for (let writes = 1; writes <= MAX_WRITES; writes++) {
-		const { fragment, spoken, said } = await write(build, asked, draft);
+		const thinkingLevel = !isRepair && writes === 1 && draft === null ? "low" : undefined;
+		const { fragment, spoken, said } = await write(build, asked, draft, thinkingLevel);
 		if (fragment) {
 			draft = fragment;
 			const delivered = await deliver(build, fragment, spoken);
@@ -240,7 +248,7 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 	const previous = input.repair ? composedFragment(input.repair.previousHtml) : null;
 	const build: Build = { spec: input.spec, headless, opts, compose: (fragment) => composeWidgetDocument(fragment, input.spec) };
 	try {
-		return await writeUntilDelivered(build, firstRequest(input, previous), previous);
+		return await writeUntilDelivered(build, firstRequest(input, previous), previous, Boolean(input.repair));
 	} catch (err) {
 		opts.onPreview?.(null);
 		return { ok: false, error: `the builder crashed — ${err instanceof Error ? err.message : String(err)}` };

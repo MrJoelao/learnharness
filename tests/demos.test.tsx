@@ -49,6 +49,7 @@ import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
 import { RACE_STEP_MS } from "../src/agent/subagents/widget-request.ts";
+import { BUILDER_PROMPT, REVIEWER_PROMPT } from "../src/agent/subagents/widget-prompts.ts";
 import { composeWidgetDocument, runnablePrefix, widgetFragment } from "../src/core/widget-kit.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
@@ -522,6 +523,128 @@ describe("widget builder (fake model + fake headless)", () => {
 		const refused = await runWidgetBuilder({ spec: SPEC }, { engine: widgetEngine([fauxAssistantMessage("I cannot do that.")]), headless: fakeHeadless() });
 		assert.equal(refused.ok, false);
 		if (!refused.ok) assert.match(refused.error, /^the builder never wrote a widget/);
+	});
+
+	it("uses low thinking on first fresh write and review, and engine default on retry, repair, and mend", async () => {
+		const seenLevels: Array<{ role: "builder" | "reviewer"; reasoning: unknown }> = [];
+		const faux = createFauxCore({ tokenSize: { min: 8, max: 8 } });
+		const builderReplies = [
+			fauxAssistantMessage(BROKEN_WIDGET),
+			fauxAssistantMessage(edit("foo()", "render(() => {})")),
+			fauxAssistantMessage(edit("render(() => {})", "render(() => { tidy })")),
+		];
+		const reviewerReplies = [fauxAssistantMessage("OK")];
+		faux.setResponses(Array.from({ length: 8 }, () => async (context, options) => {
+			const reviewing = JSON.stringify(context).includes("You review interactive teaching widgets");
+			seenLevels.push({ role: reviewing ? "reviewer" : "builder", reasoning: options?.reasoning });
+			return (reviewing ? reviewerReplies : builderReplies).shift() ?? fauxAssistantMessage("OK");
+		}));
+		const model = { ...faux.getModel(), reasoning: true };
+		const engine: PiEngine = { model, streamFn: faux.streamSimple, level: "high" };
+		const result = await runWidgetBuilder({ spec: SPEC }, {
+			engine,
+			headless: fakeHeadless({
+				brokenWhenIncludes: "foo()",
+				defects: (html) => html.includes("tidy }") ? [] : ['at load: the text "8" is nearly invisible'],
+			}),
+		});
+		assert.equal(result.ok, true);
+		const builderCalls = seenLevels.filter((c) => c.role === "builder").map((c) => c.reasoning);
+		const reviewerCalls = seenLevels.filter((c) => c.role === "reviewer").map((c) => c.reasoning);
+		assert.deepEqual(builderCalls, ["low", "high", "high"], "first write uses low; retry and mend use engine default");
+		assert.ok(reviewerCalls.length >= 1 && reviewerCalls.every((level) => level === "low"), "review uses low thinking");
+
+		const repairLevels: unknown[] = [];
+		const repairFaux = createFauxCore({ tokenSize: { min: 8, max: 8 } });
+		const repairSteps = [fauxAssistantMessage(edit("foo()", "render(() => {})"))];
+		repairFaux.setResponses(Array.from({ length: 4 }, () => async (context, options) => {
+			const reviewing = JSON.stringify(context).includes("You review interactive teaching widgets");
+			if (!reviewing) repairLevels.push(options?.reasoning);
+			return (reviewing ? [fauxAssistantMessage("OK")] : repairSteps).shift() ?? fauxAssistantMessage("OK");
+		}));
+		const repairEngine: PiEngine = { model: { ...repairFaux.getModel(), reasoning: true }, streamFn: repairFaux.streamSimple, level: "high" };
+		const repaired = await runWidgetBuilder(
+			{ spec: SPEC, repair: { previousHtml: composed(BROKEN_WIDGET), error: "TypeError: late" } },
+			{ engine: repairEngine, headless: fakeHeadless({ brokenWhenIncludes: "foo()" }) },
+		);
+		assert.equal(repaired.ok, true);
+		assert.deepEqual(repairLevels, ["high"], "repair mode keeps engine default thinking");
+	});
+
+	it("starts review concurrently with verify and aborts it if verify fails", async () => {
+		let reviewStarted!: () => void;
+		const started = new Promise<void>((resolve) => { reviewStarted = resolve; });
+		let reviewAborted = false;
+		const faux = createFauxCore({ tokenSize: { min: 8, max: 8 } });
+		const steps = [fauxAssistantMessage(BROKEN_WIDGET)];
+		faux.setResponses(Array.from({ length: 6 }, () => async (context, options) => {
+			const reviewing = JSON.stringify(context).includes("You review interactive teaching widgets");
+			if (!reviewing) return steps.shift() ?? fauxAssistantMessage(BROKEN_WIDGET);
+			reviewStarted();
+			return new Promise((_resolve, reject) => {
+				options?.signal?.addEventListener("abort", () => {
+					reviewAborted = true;
+					reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+				}, { once: true });
+			});
+		}));
+		let releaseVerify!: () => void;
+		const verifyGate = new Promise<void>((resolve) => { releaseVerify = resolve; });
+		let settlePassed: number | undefined;
+		const headless: HeadlessApi = {
+			...fakeHeadless(),
+			async runDemo(_html, opts) {
+				settlePassed = opts?.settleMs;
+				await started;
+				releaseVerify();
+				await verifyGate;
+				return BROKEN_RUN;
+			},
+		};
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine: { model: faux.getModel(), streamFn: faux.streamSimple }, headless });
+		assert.equal(result.ok, false);
+		assert.equal(reviewAborted, true, "review aborted when verify fails");
+		assert.equal(settlePassed, 0, "verify skips extra settleMs when using EXERCISE probe");
+	});
+
+	it("does not block delivery on a slow draft preview and cancels stale previews", async () => {
+		const seen: Array<string | null> = [];
+		let releaseDraft!: () => void;
+		let draftCalls = 0;
+		const headless: HeadlessApi = {
+			...fakeHeadless(),
+			async runDemo(html, opts) {
+				if (!opts?.probe) {
+					draftCalls++;
+					await new Promise<void>((resolve) => { releaseDraft = resolve; });
+					return CLEAN_RUN;
+				}
+				opts.onLoaded?.();
+				return CLEAN_RUN;
+			},
+		};
+		const faux = createFauxCore({ tokenSize: { min: 4, max: 4 }, tokensPerSecond: 500 });
+		faux.setResponses([fauxAssistantMessage(WIDGET), fauxAssistantMessage("OK")]);
+		const result = await runWidgetBuilder({ spec: SPEC }, {
+			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			headless,
+			onPreview: (html) => seen.push(html),
+		});
+		assert.deepEqual(result, { ok: true, html: composed(WIDGET) });
+		assert.equal(draftCalls >= 1, true, "draft preview started while streaming");
+		releaseDraft();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.deepEqual(seen, [composed(WIDGET)], "late draft preview never overwrites the delivered widget");
+	});
+
+	it("shares the static contract prefix between builder and reviewer prompts and tunes racing", () => {
+		assert.equal(RACE_STEP_MS, 7_000);
+		assert.ok(BUILDER_PROMPT.startsWith("Markup the runtime wires for you"));
+		assert.ok(REVIEWER_PROMPT.startsWith("Markup the runtime wires for you"));
+		const contractEnd = BUILDER_PROMPT.indexOf("onRestoreAnswer(fn)");
+		assert.ok(contractEnd > 0);
+		assert.equal(BUILDER_PROMPT.slice(0, contractEnd), REVIEWER_PROMPT.slice(0, contractEnd));
+		assert.match(BUILDER_PROMPT, /at most 5 short lines \(omit for simple steppers or tables\)/);
 	});
 });
 

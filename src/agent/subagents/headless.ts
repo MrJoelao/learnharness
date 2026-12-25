@@ -86,6 +86,8 @@ export interface HeadlessApi {
 	available(): boolean;
 	/** Why not — for error messages. */
 	unavailableReason(): string | null;
+	/** Pre-warm the browser helper in the background (fire-and-forget). */
+	warmUp?(): void;
 	/** Execute HTML in a browser, capture errors, optionally probe. */
 	runDemo(html: string, opts?: RunDemoOptions): Promise<DemoRunResult>;
 	/** Rasterize an SVG to a PNG buffer (for verify-by-looking). */
@@ -184,16 +186,78 @@ export function browserServiceBinary(): string | null {
 
 const BROWSER_SERVICE_TIMEOUT_MS = 15_000;
 export const BROWSER_SERVICE_IDLE_MS = 10 * 60_000;
+const HELPER_PAGE_POOL_SIZE = 3;
 /** Injectable for tests. */
 export const browserServiceIdleMs = { current: BROWSER_SERVICE_IDLE_MS };
-let browserServiceProc: import("node:child_process").ChildProcess | null = null;
 
+type BrowserProc = import("node:child_process").ChildProcess & { __cdpPort?: number };
 type ConnectedBrowserService = {
 	browser: import("puppeteer-core").Browser;
-	proc: import("node:child_process").ChildProcess;
+	proc: BrowserProc;
 };
+interface PooledPage {
+	page: import("puppeteer-core").Page;
+	busy: boolean;
+	primary: boolean;
+}
 
-async function connectBrowserService(): Promise<ConnectedBrowserService | null> {
+let browserServiceProc: BrowserProc | null = null;
+let browserServiceBrowser: import("puppeteer-core").Browser | null = null;
+let browserServiceConnectPromise: Promise<ConnectedBrowserService | null> | null = null;
+let helperPool: PooledPage[] = [];
+let helperPoolBrowser: import("puppeteer-core").Browser | null = null;
+let helperPoolCreating = 0;
+const helperWaiters: Array<() => void> = [];
+let helperJobs = 0;
+let browserServiceIdleTimer: NodeJS.Timeout | null = null;
+
+function wakeHelperWaiters(): void {
+	const waiters = helperWaiters.splice(0, helperWaiters.length);
+	for (const wake of waiters) wake();
+}
+
+function waitForHelperSlot(): Promise<void> {
+	return new Promise<void>((resolve) => {
+		helperWaiters.push(resolve);
+	});
+}
+
+function clearIdleTimer(): void {
+	if (browserServiceIdleTimer) {
+		clearTimeout(browserServiceIdleTimer);
+		browserServiceIdleTimer = null;
+	}
+}
+
+function resetBrowserServiceState(proc: import("node:child_process").ChildProcess): void {
+	if (browserServiceProc === proc) {
+		clearIdleTimer();
+		browserServiceProc = null;
+		browserServiceBrowser = null;
+		helperPool = [];
+		helperPoolBrowser = null;
+		wakeHelperWaiters();
+	}
+}
+
+function killBrowserService(proc: import("node:child_process").ChildProcess): void {
+	proc.kill();
+	resetBrowserServiceState(proc);
+}
+
+function scheduleIdleShutdown(): void {
+	clearIdleTimer();
+	if (helperJobs > 0 || !browserServiceProc) return;
+	const proc = browserServiceProc;
+	browserServiceIdleTimer = setTimeout(() => {
+		browserServiceIdleTimer = null;
+		if (helperJobs > 0 || browserServiceProc !== proc) return;
+		killBrowserService(proc);
+	}, browserServiceIdleMs.current);
+	browserServiceIdleTimer.unref();
+}
+
+async function connectBrowserServiceInner(): Promise<ConnectedBrowserService | null> {
 	const puppeteer = (await import("puppeteer-core")).default;
 	const { spawn } = await import("node:child_process");
 	let port: number | null = null;
@@ -201,7 +265,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 
 	if (proc && proc.exitCode === null) {
 		// Helper alive from a previous run — reuse its endpoint.
-		port = (proc as { __cdpPort?: number }).__cdpPort ?? null;
+		port = proc.__cdpPort ?? null;
 	}
 	if (port === null) {
 		const binary = browserServiceBinary();
@@ -219,9 +283,13 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 			// always present in a real process.env.
 			env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
 			stdio: ["ignore", "pipe", "pipe", "ipc"] as const,
-		});
+		}) as BrowserProc;
 		browserServiceProc = proc;
+		browserServiceBrowser = null;
 		const startingProc = proc;
+		startingProc.once("exit", () => {
+			resetBrowserServiceState(startingProc);
+		});
 		port = await new Promise<number | null>((resolve) => {
 			let buf = "";
 			const timer = setTimeout(() => {
@@ -243,76 +311,198 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 			});
 		});
 		if (port === null) {
-			browserServiceProc = null;
+			resetBrowserServiceState(startingProc);
 			return null;
 		}
-		(proc as { __cdpPort?: number }).__cdpPort = port;
+		proc.__cdpPort = port;
 	}
 
-	if (!proc) return null;
+	if (!proc || proc.exitCode !== null) return null;
 	try {
 		const version = await fetch(`http://127.0.0.1:${port}/json/version`);
 		const info = (await version.json()) as { webSocketDebuggerUrl?: string };
 		if (!info.webSocketDebuggerUrl) return null;
-		// connect ≠ launch: browser.close() below merely disconnects — the
-		// helper stays resident for the next job (IPC-owned lifetime).
+		// connect ≠ launch: keep the Browser cached for the live helper so
+		// subsequent jobs skip /json/version + WS handshake (IPC-owned lifetime).
 		const browser = await puppeteer.connect({
 			browserWSEndpoint: info.webSocketDebuggerUrl,
 			defaultViewport: null,
 		});
+		if (browserServiceProc !== proc || proc.exitCode !== null) return null;
+		browserServiceBrowser = browser;
+		if (typeof browser.once === "function") {
+			browser.once("disconnected", () => {
+				if (browserServiceBrowser === browser) browserServiceBrowser = null;
+				if (helperPoolBrowser === browser) {
+					helperPool = [];
+					helperPoolBrowser = null;
+					wakeHelperWaiters();
+				}
+			});
+		}
 		return { browser, proc };
 	} catch {
 		return null;
 	}
 }
 
-/** Serialize acquisition, page use and invalidation together: the helper owns
- * ONE page target. Queued jobs must acquire after the previous job retires or
- * discards its helper, never capture a Browser while a handshake is pending. */
-let helperPageChain: Promise<unknown> = Promise.resolve();
-let helperJobs = 0;
-let browserServiceIdleTimer: NodeJS.Timeout | null = null;
+async function connectBrowserService(): Promise<ConnectedBrowserService | null> {
+	if (browserServiceProc && browserServiceProc.exitCode === null && browserServiceBrowser?.connected) {
+		return { browser: browserServiceBrowser, proc: browserServiceProc };
+	}
+	if (browserServiceConnectPromise) return browserServiceConnectPromise;
+	const pending = connectBrowserServiceInner();
+	browserServiceConnectPromise = pending;
+	try {
+		return await pending;
+	} finally {
+		if (browserServiceConnectPromise === pending) browserServiceConnectPromise = null;
+	}
+}
+
+function warmUp(): void {
+	if (browserServiceProc && browserServiceProc.exitCode === null && browserServiceBrowser?.connected) {
+		if (helperJobs === 0) scheduleIdleShutdown();
+		return;
+	}
+	if (browserServiceConnectPromise) return;
+	clearIdleTimer();
+	void connectBrowserService()
+		.catch(() => null)
+		.finally(() => {
+			scheduleIdleShutdown();
+		});
+}
+
+type AcquiredHelperPage = {
+	helper: ConnectedBrowserService;
+	entry: PooledPage;
+};
+
+async function acquireHelperPage(): Promise<AcquiredHelperPage | null> {
+	let skipCreate = false;
+	while (true) {
+		const helper = await connectBrowserService();
+		if (!helper) return null;
+
+		if (helperPoolBrowser !== helper.browser) {
+			helperPool = [];
+			helperPoolBrowser = helper.browser;
+			skipCreate = false;
+		}
+
+		if (helperPool.length === 0) {
+			let pages: import("puppeteer-core").Page[];
+			try {
+				pages = await helper.browser.pages();
+			} catch {
+				if (helper.proc.exitCode !== null || !helper.browser.connected) {
+					resetBrowserServiceState(helper.proc);
+					continue;
+				}
+				throw new Error("browser service: failed to list page targets");
+			}
+			if (helperPoolBrowser !== helper.browser) continue;
+			if (helperPool.length === 0) {
+				const primaryPage = pages.find((p) => p.target().type() === "page");
+				if (!primaryPage) throw new Error("browser service: no page target");
+				helperPool.push({ page: primaryPage, busy: false, primary: true });
+			}
+		}
+
+		const idle = helperPool.find((entry) => !entry.busy);
+		if (idle) {
+			idle.busy = true;
+			return { helper, entry: idle };
+		}
+
+		if (!skipCreate && helperPool.length + helperPoolCreating < HELPER_PAGE_POOL_SIZE) {
+			helperPoolCreating++;
+			let newPage: import("puppeteer-core").Page | null = null;
+			try {
+				if (typeof helper.browser.newPage === "function") {
+					newPage = await helper.browser.newPage();
+				}
+			} catch {
+				newPage = null;
+			} finally {
+				helperPoolCreating--;
+			}
+			if (newPage) {
+				if (helperPoolBrowser !== helper.browser || browserServiceProc !== helper.proc || helper.proc.exitCode !== null) {
+					await newPage.close().catch(() => {});
+					wakeHelperWaiters();
+					continue;
+				}
+				const entry: PooledPage = { page: newPage, busy: true, primary: false };
+				helperPool.push(entry);
+				wakeHelperWaiters();
+				return { helper, entry };
+			}
+			skipCreate = true;
+			wakeHelperWaiters();
+		}
+
+		await waitForHelperSlot();
+	}
+}
 
 async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => Promise<T>): Promise<T> {
 	// Helper first (owner ruling 2026-10-10: the app's own Chromium primary,
 	// system Chrome fallback) — deterministic across users, zero install.
 	const run = async (): Promise<{ value: T } | null> => {
-		const helper = await connectBrowserService();
-		if (!helper) return null;
-		const pages = await helper.browser.pages();
-		const page = pages.find((p) => p.target().type() === "page");
-		if (!page) throw new Error("browser service: no page target");
+		const acquired = await acquireHelperPage();
+		if (!acquired) return null;
+		const { helper, entry } = acquired;
+		let discarded = false;
 		try {
-			return { value: await fn(page) };
+			return { value: await fn(entry.page) };
 		} catch (error) {
 			if (error instanceof IsolatedPageCleanupError) {
 				// A failed retirement must never leave a live untrusted document
-				// on the shared target. The next job starts a fresh owned helper.
-				helper.proc.kill();
-				if (browserServiceProc === helper.proc) browserServiceProc = null;
+				// on any target. Extra pages are closed individually; if closing
+				// fails or it is the primary page, kill the whole owned helper.
+				discarded = true;
+				if (!entry.primary) {
+					const idx = helperPool.indexOf(entry);
+					if (idx !== -1) helperPool.splice(idx, 1);
+					try {
+						await entry.page.close();
+					} catch {
+						killBrowserService(helper.proc);
+					}
+				} else {
+					killBrowserService(helper.proc);
+				}
+				wakeHelperWaiters();
 			}
 			throw error;
 		} finally {
-			// Drop all page state (JS heap, listeners) between jobs.
-			await page.goto("about:blank").catch(() => {});
+			if (!discarded) {
+				// Drop all page state (JS heap, listeners) between jobs.
+				// Avoid a redundant navigation when loadIsolatedPage already returned to about:blank.
+				try {
+					if (entry.page.url() !== "about:blank") {
+						await entry.page.goto("about:blank").catch(() => {});
+					}
+				} catch {
+					/* page may have crashed or closed */
+				}
+				entry.busy = false;
+				wakeHelperWaiters();
+			}
 		}
 	};
-	if (browserServiceIdleTimer) clearTimeout(browserServiceIdleTimer);
-	browserServiceIdleTimer = null;
+	clearIdleTimer();
 	helperJobs++;
-	const next = helperPageChain.then(run, run);
-	helperPageChain = next.catch(() => {});
-	const result = await next.finally(() => {
-		// The helper dies only when the whole queue is idle, never mid-request.
-		if (--helperJobs > 0 || !browserServiceProc) return;
-		const proc = browserServiceProc;
-		browserServiceIdleTimer = setTimeout(() => {
-			browserServiceIdleTimer = null;
-			proc.kill();
-			if (browserServiceProc === proc) browserServiceProc = null;
-		}, browserServiceIdleMs.current);
-		browserServiceIdleTimer.unref();
-	});
+	let result: { value: T } | null;
+	try {
+		result = await run();
+	} finally {
+		// The helper dies only when all pooled pages are idle, never mid-request.
+		helperJobs--;
+		scheduleIdleShutdown();
+	}
 	if (result) return result.value;
 
 	// Chrome fallback: per-job launch, close on the way out (old semantics).
@@ -741,6 +931,7 @@ export const realHeadless: HeadlessApi = {
 	unavailableReason() {
 		return browserServiceBinary() === null && resolveChromeExecutablePath() === null ? NO_CHROME_MESSAGE : null;
 	},
+	warmUp,
 	runDemo,
 	renderSvg,
 	renderPdfPages,
