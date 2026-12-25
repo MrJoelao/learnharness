@@ -3,7 +3,7 @@
 import type { UserSettings } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
-export type SettingsResponseBody = { settings?: UserSettings | null };
+export type SettingsResponseBody = { settings?: UserSettings | null; dictationEngine?: unknown };
 
 let inFlight: Promise<SettingsResponseBody | null> | null = null;
 let cached: { body: SettingsResponseBody; at: number } | null = null;
@@ -23,7 +23,7 @@ export function fetchSettingsBody(force = false): Promise<SettingsResponseBody |
 		return Promise.resolve(cached.body);
 	}
 	if (!force && inFlight) return inFlight;
-	const req = fetch("/api/settings")
+	const req = fetch("/api/settings", { cache: "no-store" })
 		.then((res) => (res.ok ? (res.json() as Promise<SettingsResponseBody>) : null))
 		.then((body) => {
 			if (body) cached = { body, at: Date.now() };

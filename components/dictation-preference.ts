@@ -6,13 +6,18 @@ import {
 	type DictationEngineId, type DictationLanguage, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
+import { fetchSettingsBody, type SettingsResponseBody } from "@/components/settings/settings-fetch";
 
 export type DictationRunConfig = Required<DictationSettings>;
 const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
 const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
 
 /** One confirmed section and one write in flight, shared by every surface. */
-export function createDictationLanguageStore(request: typeof fetch, saved: () => void = () => {}) {
+export function createDictationLanguageStore(
+	request: typeof fetch,
+	saved: () => void = () => {},
+	readShared?: () => Promise<SettingsResponseBody | null>,
+) {
 	let snapshot = INITIAL;
 	let reading: Promise<DictationRunConfig> | null = null;
 	let writing: Promise<boolean> | null = null;
@@ -33,12 +38,20 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		needsRead = true;
 		reading = Promise.resolve().then(async () => {
 			try {
-				const res = await request("/api/settings", { cache: "no-store" });
-				if (!res.ok) throw new Error();
-				const body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown };
+				let body: { settings?: UserSettings | null; dictationEngine?: unknown };
+				if (!refresh && readShared) {
+					const shared = await readShared();
+					if (!shared) throw new Error();
+					body = shared;
+				} else {
+					const res = await request("/api/settings", { cache: "no-store" });
+					if (!res.ok) throw new Error();
+					body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown };
+				}
 				if (!("settings" in body)) throw new Error();
-				const record = sanitizeUserSettings(body.settings);
-				if (body.settings !== null && record === null) throw new Error();
+				const rawSettings = body.settings ?? null;
+				const record = sanitizeUserSettings(rawSettings);
+				if (rawSettings !== null && record === null) throw new Error();
 				if (version !== revision) return getConfig();
 				const section = record?.dictation ?? {};
 				needsRead = false;
@@ -129,7 +142,7 @@ let announcingSave = false;
 const store = createDictationLanguageStore((...args) => fetch(...args), () => {
 	announcingSave = true;
 	try { notifySettingsSaved("dictation"); } finally { announcingSave = false; }
-});
+}, () => fetchSettingsBody(false));
 let readers = 0;
 let stopSignals: (() => void) | undefined;
 
