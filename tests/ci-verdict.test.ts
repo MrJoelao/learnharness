@@ -148,11 +148,13 @@ test("CLI writes the verdict JSON and exits non-zero on failure", () => {
 
 test("check table matches the workflow", () => {
 	const yml = fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-	const qaPairs = [...yml.matchAll(/^\s+label: (\S+)\n(?:\s+e2e_scale: \S+\n)?\s+shard: (\S+)$/gm)].map((m) => `QA (${m[1]}, ${m[2]})`);
+	const qaBlock = yml.match(/^  qa-platforms:[\s\S]*?^  standalone:/m)?.[0] ?? "";
+	const qaJobs = [...qaBlock.matchAll(/^\s+- os: \S+\n\s+label: (\S+)(?:\n\s+e2e_scale: \S+)?(?:\n\s+shard: (\S+))?/gm)]
+		.map((m) => (m[2] ? `QA (${m[1]}, ${m[2]})` : `QA (${m[1]})`));
 	const platforms = [...yml.matchAll(/^\s+platform: (\S+)$/gm)].map((m) => m[1]);
 	const expected = [
 		...yml.match(/^ {4}name: (Verify \(typecheck.*\))$/m)!.slice(1),
-		...qaPairs,
+		...qaJobs,
 		...platforms.map((platform) => `Standalone (${platform})`),
 		...yml.match(/^ {4}name: (Verify scripts on Windows)$/m)!.slice(1),
 	];

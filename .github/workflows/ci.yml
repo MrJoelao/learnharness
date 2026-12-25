@@ -246,7 +246,7 @@ jobs:
       - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts tests/hooks-core.test.ts
 
   qa-platforms:
-    name: QA (${{ matrix.label }}, ${{ matrix.shard }})
+    name: QA (${{ matrix.label }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     needs: plan
     if: needs.plan.outputs.run_qa == 'true' && needs.plan.outputs.reused != 'true'
     strategy:
@@ -263,21 +263,14 @@ jobs:
           - os: ubuntu-24.04
             label: linux-x64
             shard: flows
+          # macOS stays unsharded: GitHub's per-account macOS runner concurrency
+          # queues extra legs and cancels them after 15 min.
           - os: macos-15
             label: macos-arm64
             e2e_scale: 2
-            shard: a11y
-          - os: macos-15
-            label: macos-arm64
-            e2e_scale: 2
-            shard: chat
             run_common: true
-          - os: macos-15
-            label: macos-arm64
-            e2e_scale: 2
-            shard: flows
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -372,8 +365,8 @@ jobs:
           node scripts/ui/cli.mjs stop "$SCRATCH"
           [ ! -e "$SCRATCH" ] || { echo "scratch still present: $SCRATCH"; exit 1; }
           node scripts/ui/doctor.mjs
-      # 5. UI e2e shard, including plugin loading (tests/e2e/plugin-launcher).
-      - run: npm run test:e2e -- --shard=${{ matrix.shard }}
+      # 5. UI e2e (sharded on Linux, full suite on macOS), including plugin loading (tests/e2e/plugin-launcher).
+      - run: npm run test:e2e${{ matrix.shard && format(' -- --shard={0}', matrix.shard) || '' }}
         env:
           LH_E2E_TIMEOUT_SCALE: ${{ matrix.e2e_scale || 1 }}
       # A11y reports and failure evidence, uploaded on success and failure.
@@ -381,7 +374,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ui-artifacts-${{ matrix.label }}-${{ matrix.shard }}
+          name: ui-artifacts-${{ matrix.label }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
           path: artifacts/ui/
           retention-days: 7
           if-no-files-found: ignore
