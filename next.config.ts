@@ -59,6 +59,7 @@ const nextConfig: NextConfig = {
 			"chatgpt-credentials.json*",
 			"github-copilot-credentials.json*",
 			"xai-credentials.json*",
+			"google-antigravity-credentials.json*",
 			".env*",
 		],
 	},

@@ -824,14 +824,14 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	graph: {
 		enabled: true,
 		rendering: true,
-		extractionChunkTokens: 4096,
+		extractionChunkTokens: 10_240,
 		topics: {
 			granularity: "broad",
 			unification: "folder",
 			customPrompt: "",
 		},
 	},
-	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	compaction: { thresholdTokens: 80_000, includeReasoning: false },
 	studyTime: { idleMinutes: 5, weekStart: "monday" },
 	sync: { enabled: false, provider: "google-drive", autoSync: true },
 	pluginSources: { repositories: DEFAULT_PLUGIN_SOURCES },

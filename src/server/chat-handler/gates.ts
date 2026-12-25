@@ -155,12 +155,24 @@ function modelCatalogUnavailable(conversation: Conversation): Response {
 	return Response.json({ error }, { status: 503 });
 }
 
+function tryCheapCompactionEngine(cheap: ReturnType<typeof effectiveSettings>["models"]["cheap"]): PiEngine | undefined {
+	if (!cheap || cheap.provider === ANTIGRAVITY_PROVIDER) return undefined;
+	if (!providerKeyPresent(cheap.provider) || !connectionBackgroundAllowed(cheap.provider)) return undefined;
+	try {
+		return piEngineForSpec(cheap, true, undefined, retentionForSlot("cheap"));
+	} catch {
+		return undefined;
+	}
+}
+
 export function buildEngines(record: StoredChat, input: TurnInput, conversation: Conversation) {
 	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
 	const dispatch = new DispatchState();
 	try {
 		const conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, dispatch.lifecycle, retentionForSlot("strong"));
-		const compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
+		const compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER
+			? conversationEngine
+			: tryCheapCompactionEngine(effectiveSettings().models.cheap) ?? piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 		return { callPurpose, dispatch, conversationEngine, compactionEngine };
 	}
 	catch { return modelCatalogUnavailable(conversation); }
@@ -329,8 +341,8 @@ export function compactionGate(ctx: TurnCtx): Promise<void> {
 		{
 			chatStore: stores.chatStore,
 			engine: ctx.compactionEngine,
-			canStart: () => !isTurnRunning(ctx.chatId) && connectionBackgroundAllowed(ctx.conversation.provider),
-			modelId: ctx.modelIdForCompaction,
+			canStart: () => !isTurnRunning(ctx.chatId) && connectionBackgroundAllowed(ctx.compactionEngine.model.provider),
+			modelId: `${ctx.compactionEngine.model.provider}:${ctx.compactionEngine.model.id}`,
 			kind: compactionKind(ctx.record),
 			includeReasoning: ctx.effective.compaction.includeReasoning,
 			thresholdTokens: ctx.thresholdTokens,
@@ -346,22 +358,25 @@ export function compactionGate(ctx: TurnCtx): Promise<void> {
 function kickDeps(chatId: string) {
 	const fresh = effectiveSettings();
 	const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-	if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
+	if (!spec || spec.provider === ANTIGRAVITY_PROVIDER) return null;
+	const cheapEngine = tryCheapCompactionEngine(fresh.models.cheap);
+	if (!cheapEngine && !connectionBackgroundAllowed(spec.provider)) return null;
 	let kickEngine: PiEngine;
-	try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
+	try { kickEngine = cheapEngine ?? piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
+	const convModelId = `${spec.provider}:${spec.id}`;
 	const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 	const freshRecord = stores.chatStore.getChat(chatId);
 	if (!freshRecord) return null;
 	return {
 		chatStore: stores.chatStore,
 		engine: kickEngine,
-		canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
+		canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(kickEngine.model.provider),
 		modelId: kickModelId,
 		kind: compactionKind(freshRecord),
 		includeReasoning: fresh.compaction.includeReasoning,
 		thresholdTokens: effectiveThresholdTokens(
 			fresh.compaction?.thresholdTokens,
-			catalogContextLimits().get(kickModelId),
+			catalogContextLimits().get(convModelId),
 		),
 		systemPromptTokens: Math.ceil(systemPromptFor(freshRecord, fresh.agent.prompts, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 	};

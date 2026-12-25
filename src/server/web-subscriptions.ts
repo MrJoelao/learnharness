@@ -7,6 +7,7 @@ import path from "node:path";
 import { AUTH_FILE } from "../../config.ts";
 import { createChatGPT, fileStore } from "../../electron/chatgpt.cjs";
 import { createSubscriptions } from "../../electron/subscriptions.cjs";
+import { createProvider as createAntigravityProvider } from "../agent/antigravity-provider.cjs";
 import { chatGPTControl } from "../../electron/chatgpt-ipc.cjs";
 import { subscriptionControl } from "../../electron/subscription-ipc.cjs";
 import { emit } from "../core/events.ts";
@@ -28,12 +29,21 @@ function publish(channel: Channel, packet: Packet) {
 	emit("subscriptions-changed", {});
 }
 async function loadSDK() {
-	const [sdk, copilot, xai] = await Promise.all([
+	const [sdk, copilot, xai, events, core] = await Promise.all([
 		import("@earendil-works/pi-ai"),
 		import("@earendil-works/pi-ai/providers/github-copilot"),
 		import("@earendil-works/pi-ai/providers/xai"),
+		import("@earendil-works/pi-ai/utils/event-stream"),
+		import("@cortexkit/antigravity-auth-core").catch(() => null),
 	]);
-	return { ...sdk, ...copilot, ...xai };
+	const providerRuntime = { ...sdk, ...events };
+	const antigravity = core
+		? {
+			antigravityProvider: () => createAntigravityProvider(providerRuntime, core),
+			antigravityCore: core,
+		}
+		: {};
+	return { ...providerRuntime, ...copilot, ...xai, ...antigravity };
 }
 
 /** Injectable factories/stores keep all test authentication offline. */

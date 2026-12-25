@@ -108,24 +108,14 @@ const PDF_ACK =
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
 
 const RESEARCH_DESCRIPTION =
-	"Dispatch a background web-research agent: fact verification, current data, or niche specifics you are not certain about. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the research brief arrives later " +
-	"as a new message and the lesson resumes from it. Cite the brief's sources when you use them. " +
-	"NEVER use it for things you know cold, internal reasoning, or math.";
+	"Async fire-and-forget web-research sub-agent for fact verification, current data, or niche specifics. " +
+	"Resolves immediately so your turn continues; the cited brief arrives later as a new message. Never use for math or internal reasoning.";
 const VISUAL_DESCRIPTION =
-	"Dispatch a background sub-agent that ANNOTATES one of the learner's own images — arrows, outlines and labels drawn on top as SVG — " +
-	"renders it, LOOKS at the render, and iterates until correct. It only annotates: `image` or `pdf` is required. " +
-	"Pass `pdf` ({ path, page }) to annotate a figure on one page of a learner's PDF: the maker crops it from that page itself; " +
-	"name the exact page and describe the figure in the brief so the maker can find it. " +
-	"For anything drawn from scratch, write a widget-spec block in your message instead. Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
-	"as a new message.";
+	"Async fire-and-forget sub-agent that ANNOTATES a learner's image (`image`) or one PDF figure (`pdf: { path, page }`) with SVG arrows/labels and verifies the render. " +
+	"Pass either `image` or `pdf` (never both). For from-scratch diagrams, use a `widget-spec` block instead.";
 const PDF_DESCRIPTION =
-	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
-	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
-	"and you need its CONTENT for the lesson. The call is ASYNC and fire-and-forget — it resolves immediately and your turn " +
-	"continues; the brief arrives later as a new message. For quick looks at plain text or image files, use the read tool " +
-	"directly instead of dispatching. Local PDF paths follow File access settings; use ls to discover allowed folders.";
+	"Async fire-and-forget sub-agent that reads a learner's PDF (triage, extraction, visual page reading) and returns a page-cited brief later as a new message. " +
+	"Use `read` directly for plain text or image files.";
 
 /** Admission check for the pdf tool: the resolved path must be a file. */
 async function checkPdfPath(absolute: string): Promise<void> {

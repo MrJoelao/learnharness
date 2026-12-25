@@ -180,16 +180,16 @@ async function deliver(build: Build, fragment: string, spoken: AgentMessage[]): 
 	const abort = () => correcting.abort();
 	opts.abortSignal?.addEventListener("abort", abort, { once: true });
 	try {
-		// The reviewer starts with the verification: by the time the page
-		// has been exercised it is well into the source.
-		const correction = review(spec, fragment, opts, correcting.signal);
 		const verdict = await verify(headless, html, opts, () => opts.onPreview?.(html));
 		if (!verdict.ok) {
 			opts.onPreview?.(null);
 			return { ok: false, error: faults(verdict).join("\n") };
 		}
 		const defects = defectsOf(verdict);
-		const [corrected, edits] = await Promise.all([correction, mend({ messages: spoken, prompt: "" }, defects, opts, correcting.signal)]);
+		const [corrected, edits] = await Promise.all([
+			review(spec, fragment, opts, correcting.signal),
+			mend({ messages: spoken, prompt: "" }, defects, opts, correcting.signal),
+		]);
 		opts.abortSignal?.throwIfAborted();
 		const mended = await acceptMend(build, corrected ?? fragment, edits, defects);
 		if (mended !== null) return { ok: true, html: mended, notes: corrected === null ? "mended" : "reviewed, mended" };
