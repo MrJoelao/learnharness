@@ -310,4 +310,11 @@ describe("chat server render (React development build)", () => {
 		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "fixture prose after"]);
 		assert.ok(html.includes(`id="${messageAnchorId(sentProse.id)}"`));
 	});
+
+	it("marks the transcript scroll wrapper overflow-auto on initial server render", () => {
+		const { document } = parseHTML(renderChat([{ id: "learner", role: "user", timestamp: 1, content: "Explain." }, prose("lesson", "A short lesson.")]));
+		const scroller = document.querySelector('[role="log"]')?.firstElementChild;
+		assert.ok(scroller, "scroll wrapper exists inside role=log");
+		assert.ok(scroller.classList.contains("overflow-auto"), `expected overflow-auto on scroll wrapper, got "${scroller.className}"`);
+	});
 });

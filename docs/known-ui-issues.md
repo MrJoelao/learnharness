@@ -4,10 +4,6 @@ Pre-existing layout findings recorded by the e2e layout check (`tests/e2e/layout
 
 Found on the `long-content` scenario (huge messages, very long titles) at 1440x900, 1920x1080, 1024x700 and 390x844. Evidence per run: `artifacts/ui/e2e/<run-id>/layout/` (`evidence.json`, `findings.json`).
 
-| Id | Surface | Viewports | Finding |
-| --- | --- | --- | --- |
-| KUI-1 | chat | all four | The scan reports message actions outside the clipped box of a very long user message. Branch and Side conversation appear below it, and Edit and Delete can appear above it. On macOS at 1024x700 the clipped Branch and Side conversation actions also overlap the composer's Attach and Send buttons. |
-
 The teaching-style cards reserve space on the right for their Actions buttons. The overlap detector reports those intentional intersections when both controls are visible.
 
 ## Study tracker
