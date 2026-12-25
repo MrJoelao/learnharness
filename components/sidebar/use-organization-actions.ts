@@ -72,18 +72,28 @@ export function useCommitRename(
 			setRenamingId(null);
 			const title = next.trim();
 			if (title === "") return;
+			const target = chats?.find((c) => c.id === id);
+			const previousTitle = target?.title;
+			const req = renameRequest(target, id, title);
+			if (previousTitle !== undefined && previousTitle !== title) {
+				setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title } : c)) : prev));
+			}
 			try {
-				const req = renameRequest(chats?.find((c) => c.id === id), id, title);
 				const res = await fetch(req.url, {
 					method: req.method,
 					headers: { "Content-Type": "application/json" },
 					body: req.body,
 				});
 				if (!res.ok) throw new Error(`rename failed: ${res.status}`);
-				setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title } : c)) : prev));
+				if (previousTitle === undefined) {
+					setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title } : c)) : prev));
+				}
 				window.dispatchEvent(new CustomEvent(req.eventName, { detail: { id, title } }));
 			} catch (err) {
 				console.error("rename failed:", err);
+				if (previousTitle !== undefined) {
+					setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title: previousTitle } : c)) : prev));
+				}
 			}
 		},
 		[chats, setChats, setRenamingId],

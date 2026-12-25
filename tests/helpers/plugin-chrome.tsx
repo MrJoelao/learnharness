@@ -16,6 +16,7 @@ export const pluginInfo = (id = "fixture", origin: PluginInfo["origin"] = "commu
 
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
 export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, origin = "community", connect = () => ({ close() {}, onOpen() {}, onEvent() {} }), onRefresh = () => {} }: { connect?: () => NotifySource; onRefresh?: () => void } & { origin?: PluginInfo["origin"]; strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
+	await import("../../components/plugin-ui-host.tsx");
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	let width = 900;
 	const globals = {

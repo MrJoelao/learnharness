@@ -21,7 +21,7 @@ import { MessageResponse, ToolContentResponse } from "../components/ai-elements/
 import { chartSize } from "../components/session-overlay.tsx";
 import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
-import { MarkdownCode, codeSource, mdComponents, tableNodeToMarkdown } from "../components/md-blocks.tsx";
+import { MarkdownCode, codeSource, mdComponents, preloadMermaidRender, tableNodeToMarkdown } from "../components/md-blocks.tsx";
 
 function render(md: string): string {
 	return renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
@@ -43,11 +43,11 @@ describe("md-blocks — code surface", () => {
 });
 
 describe("md-blocks — mermaid", () => {
-	it("renders synchronously as an app-owned SVG block, never a code block or visible chart source", () => {
+	it("renders a loading placeholder before the lazy renderer loads, never a code block or visible chart source", () => {
 		const markdown = "```mermaid\ngraph TD\nA --> B\n```";
 		const html = render(markdown);
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
-		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
+		assert.ok(html.includes('aria-busy="true"'), "lazy renderer shows loading skeleton before load");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
@@ -59,7 +59,24 @@ describe("md-blocks — mermaid", () => {
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
 	});
 
-	it("typesets $$...$$ TeX labels, enforces trust:false/maxSize/idPrefix, caps holder in em, and cleans up DOM probe", () => {
+	it("renders synchronously as an app-owned SVG block once mermaid-render is loaded", async () => {
+		await preloadMermaidRender();
+		const markdown = "```mermaid\ngraph TD\nA --> B\n```";
+		const html = render(markdown);
+		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
+		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele once loaded");
+		assert.ok(
+			!html.includes('data-streamdown="code-block"'),
+			"mermaid fences must not render as code blocks",
+		);
+		const { document } = parseHTML(`<html><body>${html}</body></html>`);
+		assert.doesNotMatch(document.body.textContent ?? "", /graph TD/, "chart source is not rendered as text");
+		assert.equal(document.querySelector('[data-testid="md-mermaid"]')?.getAttribute("data-selection-markdown"), markdown);
+		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
+	});
+
+	it("typesets $$...$$ TeX labels, enforces trust:false/maxSize/idPrefix, caps holder in em, and cleans up DOM probe", async () => {
+		await preloadMermaidRender();
 		const mathBox = (chart: string, font?: string, idPrefix?: string) => {
 			const result = renderMermaid(chart, font, idPrefix);
 			assert.equal(result.error, null);

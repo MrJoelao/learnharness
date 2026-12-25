@@ -33,43 +33,10 @@ import type { PanelIntent } from "./right-panel-layout";
 import type { RegisteredPageWindowSource } from "./plugin-manager";
 import { createDockablePageWidget, type DockablePageWidget } from "./dockable-page-widget";
 import { onRightPanelEntryHidden, type RightPanelState } from "./right-panel-state";
-import { isInteractionElementVisible, useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome, type CloseReason, type InteractionLayersController } from "@/components/interaction-layers";
+import { isInteractionElementVisible, useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome, type CloseReason } from "@/components/interaction-layers";
+import { openRegisteredWidget, registerDefaultPluginUiHost, type PluginUiFactoryOptions, type PluginUiHostFactory, type PluginUiRuntime as Runtime, type PluginUiStore, type RegisteredWindowPresentation, type WidgetEntry } from "./plugin-ui-store";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
-
-const openRegisteredWidget = Symbol();
-export interface RegisteredWindowPresentation {
-	boundary: SurfaceBoundary;
-	passive: boolean;
-	pinned?: PanelIntent;
-	frame?: FloatingFrame;
-	intent(frame?: FloatingFrame): PanelIntent;
-	commitFrame(frame: FloatingFrame): void;
-	close(): void;
-	failed(): void;
-}
-
-export interface PluginUiFactoryOptions { signal: AbortSignal; pluginId?: string; onError?: (error: unknown) => void }
-interface Runtime {
-	target: HTMLElement;
-	signal: AbortSignal;
-	activation: AbortSignal;
-	report(error: unknown): void;
-	dispose(): void;
-	closePanel?(): void;
-	beforeDispose?: { current?: () => void };
-	dock?: DockablePageWidget;
-	anchor?: HTMLElement;
-	closePageWidget?(): CloseOutcome;
-	onRenderError?(): void;
-}
-interface WidgetEntry {
-	id: number;
-	surface: boolean;
-	target: HTMLElement;
-	props: unknown;
-	runtime: Runtime;
-	render(props: never, runtime: Runtime): ReactNode;
-}
+export { createPluginUiStore, type PluginUiFactoryOptions, type PluginUiStore, type RegisteredWindowPresentation } from "./plugin-ui-store";
 
 function invoke(callback: (() => void | Promise<void>) | undefined, report: Runtime["report"]) {
 	try { void Promise.resolve(callback?.()).catch(report); } catch (error) { report(error); }
@@ -135,21 +102,11 @@ function orderedChoiceKeys<T>(options: readonly T[], key: (option: T) => string,
 }
 
 /** Imperative plugin calls become portals in the host tree, never isolated React roots. */
-export function createPluginUiStore() {
+const createPluginUiHostBridge: PluginUiHostFactory = ({ getSnapshot, setSnapshot, publish, getInteractions }) => {
 	let serial = 0;
-	let snapshot: readonly WidgetEntry[] = [];
-	let interactions: InteractionLayersController | null = null;
-	const listeners = new Set<() => void>();
-	const publish = () => { for (const listener of listeners) listener(); };
-	const store = {
-		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-		getSnapshot() { return snapshot; },
-		bindInteractions(controller: InteractionLayersController | null) {
-			interactions = controller;
-			return () => { if (interactions === controller) interactions = null; };
-		},
+	const bridge = {
 		mountRegisteredWindow(source: RegisteredPageWindowSource, presentation: RegisteredWindowPresentation) {
-			return store.createUi({ signal: source.signal, pluginId: source.pluginId, onError: source.report })[openRegisteredWidget](source, presentation);
+			return bridge.createUi({ signal: source.signal, pluginId: source.pluginId, onError: source.report })[openRegisteredWidget](source, presentation);
 		},
 		createUi({ signal: lifetime, pluginId, onError }: PluginUiFactoryOptions): PluginUi & {
 			[openRegisteredWidget](source: RegisteredPageWindowSource, presentation: RegisteredWindowPresentation): { dispose(): void };
@@ -182,7 +139,7 @@ export function createPluginUiStore() {
 					nativeSignal?.removeEventListener("abort", dispose);
 					panel?.state.remove(panelId, !panel.signal.aborted);
 					scope.abort();
-					snapshot = snapshot.filter((entry) => entry.id !== id);
+					setSnapshot(getSnapshot().filter((entry) => entry.id !== id));
 					target.remove();
 					publish();
 				};
@@ -240,7 +197,7 @@ export function createPluginUiStore() {
 					lifetime.addEventListener("abort", dispose, { once: true });
 					options.signal.addEventListener("abort", dispose, { once: true });
 					nativeSignal?.addEventListener("abort", dispose, { once: true });
-					snapshot = [...snapshot, entry()];
+					setSnapshot([...getSnapshot(), entry()]);
 					if (panel) {
 						target.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
 						target.tabIndex = -1;
@@ -258,7 +215,7 @@ export function createPluginUiStore() {
 						current = updated;
 						if (runtime.dock && "title" in updated && typeof updated.title === "string") runtime.dock.updateTitle(updated.title);
 						panel?.state.update(panelId, panel.title(current));
-						snapshot = snapshot.map((item) => item.id === id ? entry() : item);
+						setSnapshot(getSnapshot().map((item) => item.id === id ? entry() : item));
 						publish();
 					},
 					dispose,
@@ -310,7 +267,7 @@ export function createPluginUiStore() {
 						opener, title: () => current().title, close, report,
 						memory: registered && { pinned: () => registered.intent(frame ?? frameReady), unpinned: () => kind === "floating" ? registered.intent(frame ?? frameReady) : undefined },
 						expirePopups: roots => {
-							for (const item of [...snapshot].reverse()) if (item.runtime.anchor && roots.some(root => root.contains(item.runtime.anchor!))) item.runtime.dispose();
+							for (const item of [...getSnapshot()].reverse()) if (item.runtime.anchor && roots.some(root => root.contains(item.runtime.anchor!))) item.runtime.dispose();
 						} });
 					if (registered?.pinned && !runtime.dock?.attachRestored(registered.pinned)) throw new Error("Pinned page window target is no longer active");
 				});
@@ -342,7 +299,10 @@ export function createPluginUiStore() {
 					content: (container: HTMLElement) => source.mount(container, presentation.boundary.readPanelContext!, () => presentation.failed()),
 				}, { signal: source.signal, dockable: source.dockable }, undefined, presentation),
 				registerEditorTabHandler: (editor, handle, { signal }) => registerEditorTabHandler(editor, handle, {
-					signal, activation: lifetime, report, eligible: () => !!interactions && isInteractionScopeEligible(editor, interactions),
+					signal, activation: lifetime, report, eligible: () => {
+						const interactions = getInteractions();
+						return !!interactions && isInteractionScopeEligible(editor, interactions);
+					},
 				}),
 				mountModelPicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginModelPicker {...props} onError={runtime.report} />),
 				mountThinkingPicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginThinkingPicker {...props} onError={runtime.report} />),
@@ -397,7 +357,7 @@ export function createPluginUiStore() {
 					if (lifetime.aborted || options.signal.aborted || !anchor.isConnected || anchor.closest("[data-right-panel][hidden], [data-right-panel-entry][hidden]")) return { update() {}, dispose() {} };
 					const existing = menus.get(anchor);
 					if (existing) { existing.close(); return { update() {}, dispose() {} }; }
-					const owner = [...snapshot].reverse().find(entry => (entry.surface || entry.target.hasAttribute("data-right-panel-entry")) && entry.target.contains(anchor));
+					const owner = [...getSnapshot()].reverse().find(entry => (entry.surface || entry.target.hasAttribute("data-right-panel-entry")) && entry.target.contains(anchor));
 					let closeMenu = () => false;
 					return mount(anchor.ownerDocument.body, props, options, (props, runtime) => <PluginMenu anchor={anchor} {...props} runtime={runtime} closeMenu={closeMenu} />, owner?.runtime.signal, false, undefined, [], (runtime, current) => {
 						runtime.anchor = anchor;
@@ -424,6 +384,7 @@ export function createPluginUiStore() {
 					const existing = popovers.get(anchor);
 					if (existing) { existing(); return { update() {}, dispose() {} }; }
 					const doc = anchor.ownerDocument;
+					const interactions = getInteractions();
 					const owner = interactions ? interactions.ownerOf(anchor) : undefined;
 					const modal = interactions?.getActiveModal();
 					if (modal && !(owner && interactions?.belongsTo(owner.id, modal.id))) return { update() {}, dispose() {} };
@@ -480,9 +441,9 @@ export function createPluginUiStore() {
 			};
 		},
 	};
-	return store;
-}
-export type PluginUiStore = ReturnType<typeof createPluginUiStore>;
+	return bridge;
+};
+registerDefaultPluginUiHost(createPluginUiHostBridge, PluginUiHost);
 
 class WidgetErrorBoundary extends Component<{ children: ReactNode; runtime: Runtime }, { failed: boolean }> {
 	state = { failed: false };

@@ -1,15 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { SERVER_EVENT_TYPES, type PluginFrontendModule, type ServerEvent } from "@/src/core";
 import { useNotifyHub } from "@/components/server-events";
 import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSnapshot } from "@/components/plugin-manager";
-import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
+import { createPluginUiStore, getDefaultPluginUiHostComponent } from "@/components/plugin-ui-store";
 import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
 import { rightPanelLayouts } from "./right-panel-layout";
 import { openRegisteredSidePanel } from "./right-panel-restoration";
 import { closeRegisteredPageWindow, openRegisteredPageWindow } from "./registered-page-windows";
+
+const LazyPluginUiHost = dynamic(() => import("@/components/plugin-ui-host").then((m) => m.PluginUiHost), { ssr: false });
 
 const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
 const emptySubscribe = () => () => {};
@@ -143,7 +146,9 @@ export function usePlugins() { return useContext(PluginsContext); }
 /** Render inside SettingsDialogProvider: host widgets keep the real app contexts. */
 export function PluginWidgets() {
 	const { uiStore } = usePluginsStable();
-	return uiStore ? <PluginUiHost store={uiStore} /> : null;
+	if (!uiStore) return null;
+	const Host = getDefaultPluginUiHostComponent();
+	return Host ? <Host store={uiStore} /> : <LazyPluginUiHost store={uiStore} />;
 }
 
 /** Plugins own this DOM subtree (including their own bundled React root if

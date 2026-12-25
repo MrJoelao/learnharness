@@ -4,7 +4,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 const renderToStaticMarkup = (node: ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { PlanPopup, type PopupMessage } from "../components/plan-block.tsx";
+import { PlanPopup, preloadPlanLayout, type PopupMessage } from "../components/plan-block.tsx";
 import {
 	blockLayout,
 	chartMeasure,
@@ -261,7 +261,8 @@ describe("plan popup (live derivation)", () => {
 		];
 	}
 
-	it("derives statuses at click time: latest tagged call → current, earlier → visited (glowing)", () => {
+	it("derives statuses at click time: latest tagged call → current, earlier → visited (glowing)", async () => {
+		await preloadPlanLayout();
 		const html = renderToStaticMarkup(<PlanPopup messages={messages()} onClose={() => {}} />);
 		assert.match(html, /data-testid="plan-popup"/);
 		assert.match(html, /<\/svg><\/div><svg [^>]*data-plan-probe=""/, "the probe sits outside the popup's pan/zoom transform");
@@ -308,7 +309,8 @@ describe("plan popup (live derivation)", () => {
 		}
 	});
 
-	it("dims an arrow when EITHER end is gray — white needs both ends white (owner, 2026-09-26)", () => {
+	it("dims an arrow when EITHER end is gray — white needs both ends white (owner, 2026-09-26)", async () => {
+		await preloadPlanLayout();
 		// x upcoming → y visited: the OLD rule (target-only) painted this
 		// white; the new rule keeps it gray — a gray box's outgoing arrows
 		// stay gray even into covered territory. y → z (visited → current)

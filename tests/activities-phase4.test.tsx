@@ -423,7 +423,7 @@ describe("Activities Phase 4: Sidebar, Archive, and Workspace UX", () => {
 						return Response.json({
 							organization: { version: 2, folders: sampleFolders, placements: {} },
 							folders: sampleFolders,
-							items: [sampleRootWorkspace],
+							items: [sampleRootWorkspace, sampleRootChat],
 						});
 					}
 					return Response.json({

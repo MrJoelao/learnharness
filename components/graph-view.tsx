@@ -240,13 +240,22 @@ export function seedMissingNodePositions(
 
 // ---- Color helpers (canvas wants hex, not oklch) ---------------------------
 
-/** Resolve a CSS variable (oklch in this app) to #rrggbb via the canvas. */
-function cssColorToHex(css: string): string {
+let colorCanvasCtx: CanvasRenderingContext2D | null | undefined;
+
+function getColorCanvasCtx(): CanvasRenderingContext2D | null {
+	if (colorCanvasCtx !== undefined) return colorCanvasCtx;
 	const canvas = document.createElement("canvas");
 	canvas.width = 1;
 	canvas.height = 1;
-	const ctx = canvas.getContext("2d");
+	colorCanvasCtx = canvas.getContext("2d", { willReadFrequently: true });
+	return colorCanvasCtx;
+}
+
+/** Resolve a CSS variable (oklch in this app) to #rrggbb via the canvas. */
+function cssColorToHex(css: string): string {
+	const ctx = getColorCanvasCtx();
 	if (!ctx) return "#888888";
+	ctx.clearRect(0, 0, 1, 1);
 	ctx.fillStyle = css;
 	ctx.fillRect(0, 0, 1, 1);
 	const { data } = ctx.getImageData(0, 0, 1, 1);

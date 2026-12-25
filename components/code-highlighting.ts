@@ -1,16 +1,30 @@
-import { bundledLanguages, bundledLanguagesInfo } from "shiki/langs";
 import type { BundledLanguage } from "shiki";
 import type { CodeHighlighterPlugin } from "streamdown";
 import type { PluginHighlightCodeProps, PluginHighlightCodeResult, PluginWidgetOptions } from "@/src/core";
 
-// Only the catalog's IDs/aliases and import functions are used eagerly. The
-// regex engine, palettes and grammars are loaded only for a highlight request.
-const languages = Object.keys(bundledLanguages) as BundledLanguage[];
-const aliases = new Map<string, BundledLanguage>();
-for (const { id, aliases: names } of bundledLanguagesInfo) {
-	const grammar = id as BundledLanguage; // Shiki types its catalog metadata ID as string.
-	aliases.set(id, grammar);
-	for (const name of names ?? []) aliases.set(name, grammar);
+// Keep the full Shiki language catalog out of the eager module graph. It is
+// loaded lazily the first time a highlight request actually runs.
+interface LanguageCatalog {
+	languages: BundledLanguage[];
+	aliases: Map<string, BundledLanguage>;
+}
+let catalog: LanguageCatalog | undefined;
+let catalogPromise: Promise<LanguageCatalog> | undefined;
+function getLanguageCatalog(): Promise<LanguageCatalog> {
+	return catalogPromise ??= import("shiki/langs").then(({ bundledLanguages, bundledLanguagesInfo }) => {
+		const languages = Object.keys(bundledLanguages) as BundledLanguage[];
+		const aliases = new Map<string, BundledLanguage>();
+		for (const { id, aliases: names } of bundledLanguagesInfo) {
+			const grammar = id as BundledLanguage; // Shiki types its catalog metadata ID as string.
+			aliases.set(id, grammar);
+			for (const name of names ?? []) aliases.set(name, grammar);
+		}
+		catalog = { languages, aliases };
+		return catalog;
+	}, error => {
+		catalogPromise = undefined;
+		throw error;
+	});
 }
 const plainLanguages = new Set(["", "plain", "text", "plaintext", "txt"]);
 type Language = BundledLanguage | "text";
@@ -143,7 +157,9 @@ export async function highlightPluginCode(props: PluginHighlightCodeProps, optio
 	if (language.length > 64 || exceedsSourceBudget(text)) return { status: "plain", reason: "too-large" };
 	const name = language.trim().toLowerCase();
 	if (plainLanguages.has(name)) return { status: "highlighted", ranges: [] };
-	const grammar = aliases.get(name);
+	const resolved = catalog ?? await waitFor(getLanguageCatalog(), signal);
+	signal.throwIfAborted();
+	const grammar = resolved.aliases.get(name);
 	if (!grammar) return { status: "plain", reason: "unsupported-language" };
 	if (pluginRequests >= MAX_PLUGIN_PENDING) return { status: "plain", reason: "unavailable" };
 
@@ -170,13 +186,19 @@ export async function highlightPluginCode(props: PluginHighlightCodeProps, optio
 export const uncachedMarkdownCode: CodeHighlighterPlugin = {
 	name: "shiki", type: "code-highlighter",
 	getThemes: () => [themes.light, themes.dark],
-	getSupportedLanguages: () => [...languages],
-	supportsLanguage: language => aliases.has(language.trim().toLowerCase()),
+	getSupportedLanguages: () => (catalog ? [...catalog.languages] : []),
+	supportsLanguage: language => {
+		const name = language.trim().toLowerCase();
+		return catalog ? catalog.aliases.has(name) : Boolean(name);
+	},
 	highlight({ code: text, language }, callback) {
-		const grammar = aliases.get(language.trim().toLowerCase()) ?? "text";
+		const name = language.trim().toLowerCase();
 		const plain = () => ({ tokens: text.split("\n").map(content => [{ content }]) });
-		void codeRuntime.prepare(grammar, false)
-			.then(engine => engine ? engine.privateMarkdownTokens(text, grammar) : plain())
+		const resolveGrammar: Promise<Language> = catalog
+			? Promise.resolve(catalog.aliases.get(name) ?? "text")
+			: getLanguageCatalog().then(c => c.aliases.get(name) ?? "text");
+		void resolveGrammar
+			.then(grammar => codeRuntime.prepare(grammar, false).then(engine => engine ? engine.privateMarkdownTokens(text, grammar) : plain()))
 			.catch(plain).then(result => callback?.(result));
 		return null;
 	},

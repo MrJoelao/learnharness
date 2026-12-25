@@ -24,17 +24,39 @@ export function usePullRefresh({ busy, onRefresh }: { busy: boolean; onRefresh: 
 	const wasPullingRef = useRef(false);
 	const wheelTimeoutRef = useRef<TimeoutHandle | null>(null);
 	const pullRefreshTimeoutRef = useRef<TimeoutHandle | null>(null);
+	const rafRef = useRef<number | null>(null);
 	const cleanupMouseDragRef = useRef<(() => void) | null>(null);
+
+	const cancelPullFrame = () => {
+		if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(rafRef.current);
+		}
+		rafRef.current = null;
+	};
+
+	const schedulePullDistance = () => {
+		if (typeof requestAnimationFrame !== "function") {
+			setPullDistance(pullDistanceRef.current);
+			return;
+		}
+		if (rafRef.current !== null) return;
+		rafRef.current = requestAnimationFrame(() => {
+			rafRef.current = null;
+			setPullDistance(pullDistanceRef.current);
+		});
+	};
 
 	useEffect(() => {
 		return () => {
 			cleanupMouseDragRef.current?.();
+			cancelPullFrame();
 			clearTimer(wheelTimeoutRef);
 			clearTimer(pullRefreshTimeoutRef);
 		};
 	}, []);
 
 	const resetPull = () => {
+		cancelPullFrame();
 		pullDistanceRef.current = 0;
 		setPullDistance(0);
 		setIsPulling(false);
@@ -77,10 +99,11 @@ export function usePullRefresh({ busy, onRefresh }: { busy: boolean; onRefresh: 
 		if (diff > PULL_DEADZONE + 12) wasPullingRef.current = true;
 		const distance = Math.min(MAX_PULL_DISTANCE, (diff - PULL_DEADZONE) * 0.32);
 		pullDistanceRef.current = distance;
-		setPullDistance(distance);
+		schedulePullDistance();
 	};
 
 	const finishDrag = () => {
+		cancelPullFrame();
 		isDraggingRef.current = false;
 		setIsPulling(false);
 		dragStartYRef.current = null;
@@ -145,7 +168,7 @@ export function usePullRefresh({ busy, onRefresh }: { busy: boolean; onRefresh: 
 		const next = Math.min(MAX_PULL_DISTANCE, pullDistanceRef.current + step);
 		pullDistanceRef.current = next;
 		setIsPulling(true);
-		setPullDistance(next);
+		schedulePullDistance();
 		clearTimer(wheelTimeoutRef);
 		const reachedThreshold = next >= PULL_THRESHOLD;
 		wheelTimeoutRef.current = setTimeout(() => {

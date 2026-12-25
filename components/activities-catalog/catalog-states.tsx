@@ -16,23 +16,23 @@ export function PullIndicator({
 	refreshing: boolean;
 }) {
 	const pulled = pullDistance > 0;
+	const offsetY = refreshing ? 8 : pulled ? Math.min(pullDistance * 0.5, 48) - 20 : -20;
 	return (
 		<div
 			data-testid="activities-pull-indicator"
 			aria-hidden={!pulled && !refreshing}
 			className={cn(
-				"w-full flex justify-center pointer-events-none select-none transition-[height,opacity,margin]",
+				"relative z-10 h-0 w-full flex items-start justify-center overflow-visible pointer-events-none select-none transition-[transform,opacity]",
 				isPulling ? "duration-(--lh-duration-75)" : "duration-(--lh-duration-300) ease-out"
 			)}
 			style={{
-				height: refreshing ? 52 : pulled ? pullDistance : 0,
 				opacity: refreshing ? 1 : pulled ? Math.min(1, pullDistance / 10) : 0,
-				marginBottom: refreshing ? 12 : pulled ? 8 : 0,
+				transform: `translateY(${offsetY}px)`,
 			}}
 		>
 			<div
 				className={cn(
-					"flex items-center justify-center size-10 rounded-full bg-card border border-border shadow-lg relative transition-transform",
+					"flex shrink-0 items-center justify-center size-10 rounded-full bg-card border border-border shadow-lg relative transition-transform",
 					isPulling ? "duration-0" : "duration-(--lh-duration-200) ease-out"
 				)}
 				style={{

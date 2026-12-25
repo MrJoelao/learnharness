@@ -1,10 +1,16 @@
 import { useCallback, useState } from "react";
-import type { ChatOrganization, ChatOrganizationAction, SiblingEntry } from "@/src/core";
+import type { ChatFolder, ChatOrganization, ChatOrganizationAction, SiblingEntry } from "@/src/core";
 import type { OrganizationActionV2 as OrganizationAction, OrganizationV2 } from "@/src/core";
 import { computeUndoAction, type OrganizationFeedback } from "@/components/chat-organization-interactions";
 import type { ArchiveItem } from "./types";
 
 type AnyAction = OrganizationAction | ChatOrganizationAction;
+type ActionSnapshot = {
+	organization?: ChatOrganization | OrganizationV2;
+	folders?: ChatFolder[];
+	items?: ArchiveItem[];
+	chats?: ArchiveItem[];
+};
 
 const isDirectoryKind = (kind: unknown) => kind === "workspace" || kind === "plugin-page";
 
@@ -17,16 +23,19 @@ const isDirectoryAction = (action: AnyAction) =>
 	hasDirectoryEntries(action) ||
 	action.action === "reorder-mixed-siblings";
 
-/** POSTs the action; resolves to an error message, or null on success. */
-async function postAction(action: AnyAction): Promise<string | null> {
+/** POSTs the action; resolves to an error message or the optional response snapshot on success. */
+async function postAction(action: AnyAction): Promise<{ error: string; snapshot: null } | { error: null; snapshot: ActionSnapshot | null }> {
 	const res = await fetch(isDirectoryAction(action) ? "/api/directory" : "/api/chats/organization", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify(action),
 	});
-	if (res.ok) return null;
+	if (res.ok) {
+		const snapshot = (await res.json().catch(() => null)) as ActionSnapshot | null;
+		return { error: null, snapshot };
+	}
 	const data = (await res.json().catch(() => ({}))) as { error?: string };
-	return data.error || `Action failed (${res.status})`;
+	return { error: data.error || `Action failed (${res.status})`, snapshot: null };
 }
 
 export type RestoreTarget = { kind: "chat" | "folder" | "workspace" | "plugin-page"; id: string };
@@ -37,8 +46,9 @@ export function useArchiveActions(args: {
 	recordMotion: (action: AnyAction) => void;
 	organization: ChatOrganization | OrganizationV2 | null;
 	archivedChats: ArchiveItem[];
+	applySnapshot?: (snapshot: ActionSnapshot) => boolean;
 }) {
-	const { refresh, recordMotion, organization, archivedChats } = args;
+	const { refresh, recordMotion, organization, archivedChats, applySnapshot } = args;
 	const [feedback, setFeedback] = useState<OrganizationFeedback | null>(null);
 
 	const executeAction = useCallback(
@@ -48,13 +58,16 @@ export function useArchiveActions(args: {
 		): Promise<boolean> => {
 			const undoPayload = priorState ? computeUndoAction(action, priorState) : null;
 			try {
-				const error = await postAction(action);
-				if (error) {
-					setFeedback({ type: "error", message: error });
+				const result = await postAction(action);
+				if (result.error) {
+					setFeedback({ type: "error", message: result.error });
 					return false;
 				}
 				recordMotion(action);
-				void refresh();
+				const applied = Boolean(applySnapshot && result.snapshot && applySnapshot(result.snapshot));
+				if (!applied) {
+					void refresh();
+				}
 				if (undoPayload) {
 					setFeedback({
 						type: "success",
@@ -71,7 +84,7 @@ export function useArchiveActions(args: {
 				return false;
 			}
 		},
-		[recordMotion, refresh],
+		[recordMotion, refresh, applySnapshot],
 	);
 
 	const restoreItem = useCallback(

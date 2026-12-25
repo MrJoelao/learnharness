@@ -222,6 +222,7 @@ it("HostMarkdown uses only the private adapter and never paints callbacks from r
 });
 
 it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async () => {
+	await import("../components/plugin-ui-host.tsx");
 	const text = "const answer = 42; // 🎨";
 	let ui!: PluginUi, activation!: AbortSignal;
 	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });

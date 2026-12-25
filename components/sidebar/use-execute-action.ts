@@ -43,12 +43,13 @@ async function failureMessage(res: Response): Promise<string> {
 function applyResponse(
 	data: { organization?: Organization; folders?: ChatFolder[]; items?: SidebarItem[]; chats?: SidebarItem[] } | null,
 	setters: { setOrganization: Setter<Organization | null>; setFolders: Setter<ChatFolder[]>; setChats: Setter<SidebarItem[] | null> },
-) {
-	if (!data) return;
+): boolean {
+	if (!data) return false;
 	if (data.organization) setters.setOrganization(data.organization);
 	if (data.folders) setters.setFolders(data.folders);
 	if (data.items) setters.setChats(data.items);
 	else if (data.chats) setters.setChats(data.chats);
+	return Boolean(data.organization && data.folders && data.items);
 }
 
 export function useExecuteAction({
@@ -73,8 +74,10 @@ export function useExecuteAction({
 					setFeedback({ type: "error", message: await failureMessage(res) });
 					return false;
 				}
-				applyResponse(await res.json().catch(() => null), { setOrganization, setFolders, setChats });
-				void refresh();
+				const appliedFullSnapshot = applyResponse(await res.json().catch(() => null), { setOrganization, setFolders, setChats });
+				if (!appliedFullSnapshot) {
+					void refresh();
+				}
 				if (undoPayload) {
 					setFeedback({
 						type: "success",

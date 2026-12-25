@@ -52,6 +52,7 @@ import {
 	type StudyTimeSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
+import { fetchSettingsBody, type SettingsResponseBody } from "./settings-fetch";
 import dynamic from "next/dynamic";
 import { SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
@@ -292,14 +293,14 @@ export function SettingsDialogBody({
 			setRecord(unchanged ? loaded : authority.record ?? loaded);
 			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
 		};
-		fetch("/api/settings")
-			.then((r) =>
-				r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)),
-			)
-			.then((body: { settings: UserSettings | null; fileAccessError?: string }) =>
-				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null),
-			)
-			.catch(() => applyLoaded(null));
+		void fetchSettingsBody().then((body) => {
+			const parsed = body as (SettingsResponseBody & { fileAccessError?: string }) | null;
+			if (!parsed) {
+				applyLoaded(null);
+				return;
+			}
+			applyLoaded(parsed.settings ?? { version: CURRENT_SETTINGS_VERSION }, parsed.fileAccessError ?? null);
+		});
 		return () => { alive = false; };
 	}, [writeOrder]);
 

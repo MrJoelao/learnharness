@@ -28,7 +28,6 @@ import { SessionRow, RenameRow } from "@/components/sidebar";
 import { WorkspaceRow, RenameWorkspaceRow } from "@/components/workspace-row";
 import { PluginPageRow, RenamePluginPageRow } from "@/components/plugin-page-row";
 import { cn } from "@/lib/utils";
-import { useAppearance } from "@/components/settings/appearance";
 import {
 	CHAT_DRAG_TYPE,
 	calculateDropPosition,
@@ -85,6 +84,7 @@ export interface ChatFolderTreeProps {
 	unorganizedExpanded?: boolean;
 	onToggleUnorganized?: () => void;
 	emptyMessage?: string;
+	compact?: boolean;
 }
 
 /** Check if a folder or any of its descendant folders contains matching chats. */
@@ -177,14 +177,15 @@ export function RenameFolderRow({
 	isOpen,
 	onCommit,
 	onCancel,
+	compact = false,
 }: {
 	folder: ChatFolder;
 	depth: number;
 	isOpen: boolean;
 	onCommit: (next: string) => void;
 	onCancel: () => void;
+	compact?: boolean;
 }) {
-	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const [draft, setDraft] = useState(folder.name);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const committedRef = useRef(false);
@@ -273,6 +274,7 @@ export function ChatFolderRow({
 	onDrop,
 	dropIndicator,
 	dragging = false,
+	compact = false,
 }: {
 	folder: ChatFolder;
 	depth: number;
@@ -293,8 +295,8 @@ export function ChatFolderRow({
 	onDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
 	dropIndicator?: DropPosition | null;
 	dragging?: boolean;
+	compact?: boolean;
 }) {
-	const { appearance: { compactSessionList: compact } } = useAppearance();
 	// True only while the row's own click has toggled; any action-button click clears it first.
 	const toggledByRowClickRef = useRef(false);
 	return (
@@ -510,6 +512,7 @@ export function ChatFolderTree({
 	unorganizedExpanded = true,
 	onToggleUnorganized,
 	emptyMessage = "No items match.",
+	compact = false,
 }: ChatFolderTreeProps) {
 	const isSearch = isSearchActive && searchQuery.trim() !== "";
 	// Drag and drop state
@@ -821,6 +824,7 @@ export function ChatFolderTree({
 				<div key={item.id} className="w-full">
 					<RenameRow
 						chat={item}
+						compact={compact}
 						style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
 						onCommit={(next) => onCommitRename?.(item.id, next)}
 						onCancel={() => onCancelRename?.()}
@@ -886,6 +890,7 @@ export function ChatFolderTree({
 						chat={item}
 						active={isActive}
 						kbdSelected={isKbd}
+						compact={compact}
 						onOpen={() => onSelectChat(item.id)}
 						onRename={onRenameChat ? () => onRenameChat(item.id) : undefined}
 						onContextMenu={onContextMenuChat ? (e) => onContextMenuChat(e, item) : undefined}
@@ -936,6 +941,7 @@ export function ChatFolderTree({
 						folder={folder}
 						depth={depth}
 						isOpen={open}
+						compact={compact}
 						onCommit={(next) => onCommitFolderRename?.(folder.id, next)}
 						onCancel={() => onCancelFolderRename?.()}
 					/>
@@ -946,6 +952,7 @@ export function ChatFolderTree({
 						isOpen={open}
 						chatCount={count}
 						selected={isSelected}
+						compact={compact}
 						dropIndicator={isFolderDrop ? dropTarget.position : null}
 						dragging={draggedItem?.id === folder.id}
 						onToggle={() => onToggleFolder(folder.id)}
@@ -1097,6 +1104,7 @@ export function ArchiveView({
 	onRestoreFolder,
 	onContextMenuChat,
 	onContextMenuFolder,
+	compact = false,
 }: {
 	folders: ChatFolder[];
 	chats: ChatDirectoryItem[];
@@ -1109,6 +1117,7 @@ export function ArchiveView({
 	onRestoreFolder?: (folderId: string) => void;
 	onContextMenuChat?: (e: React.MouseEvent<HTMLButtonElement>, chat: ChatDirectoryItem) => void;
 	onContextMenuFolder?: (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => void;
+	compact?: boolean;
 }) {
 	const topFolders = useMemo(() => {
 		return folders.filter((f) => f.parentId === null);
@@ -1218,6 +1227,7 @@ export function ArchiveView({
 									<SessionRow
 										chat={c}
 										active={activeChatId === c.id}
+										compact={compact}
 										onOpen={() => onSelectChat(c.id)}
 										onContextMenu={onContextMenuChat ? (e) => onContextMenuChat(e, c) : undefined}
 										folderPath={getFolderPathString(c.folderId, folders)}
@@ -1283,6 +1293,7 @@ export function ArchiveView({
 										<SessionRow
 											chat={c}
 											active={activeChatId === c.id}
+											compact={compact}
 											onOpen={() => onSelectChat(c.id)}
 											onContextMenu={onContextMenuChat ? (e) => onContextMenuChat(e, c) : undefined}
 										/>

@@ -5,18 +5,46 @@ import { createPortal, flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { endPanDrag, fitGraphView, fitZoomFor, zoomedGraphView, type PanDrag, type Viewport } from "@/components/pan-zoom";
-import {
-	blockLayout,
-	chartMeasure,
-	edgePathD,
-	HEAD_H,
-	HEAD_W,
-	NODE_W_MIN,
-	STROKE_W,
-	type LabelMeasure,
-	type LayoutNode,
-	type PlanLayout,
+import type {
+	LabelMeasure,
+	LayoutNode,
+	PlanLayout,
 } from "@/components/plan-layout";
+
+const NODE_W_MIN = 96;
+const STROKE_W = 1;
+const HEAD_H = 16 * (STROKE_W / 1.5);
+const HEAD_W = 50.2 * (HEAD_H / 104);
+const EMPTY_PLAN_LAYOUT: PlanLayout = {
+	x: new Map(),
+	y: new Map(),
+	nodeH: new Map(),
+	nodeW: new Map(),
+	lines: new Map(),
+	lineH: 11 * (13 / 11),
+	fontSize: 11,
+	edgePts: new Map(),
+	originX: 0,
+	originY: 0,
+	width: 0,
+	height: 0,
+};
+
+type PlanLayoutModule = typeof import("@/components/plan-layout");
+let cachedPlanLayout: PlanLayoutModule | null = null;
+let planLayoutPromise: Promise<PlanLayoutModule> | null = null;
+function loadPlanLayout(): Promise<PlanLayoutModule> {
+	return planLayoutPromise ??= import("@/components/plan-layout").then(mod => {
+		cachedPlanLayout = mod;
+		return mod;
+	}, error => {
+		planLayoutPromise = null;
+		throw error;
+	});
+}
+export function preloadPlanLayout(): Promise<PlanLayoutModule> {
+	return loadPlanLayout();
+}
 import type { PlanBlockData, PlanNodeStatus, PlanTree, PluginSurfaceTarget } from "@/src/core";
 import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
@@ -206,17 +234,26 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 	const sentinel = useRef<SVGTextElement>(null);
 	const measurer = useRef<SVGTextElement>(null);
 	const breaker = useRef<HTMLDivElement>(null);
-	const chart = useMemo(() => blockLayout(nodes, edges, chartMeasure), [nodes, edges]);
+	const [layoutMod, setLayoutMod] = useState<PlanLayoutModule | null>(() => cachedPlanLayout);
+	useEffect(() => {
+		if (nodes.length === 0 || layoutMod) return;
+		let cancelled = false;
+		void loadPlanLayout().then(mod => {
+			if (!cancelled) setLayoutMod(mod);
+		});
+		return () => { cancelled = true; };
+	}, [nodes.length, layoutMod]);
+	const chart = useMemo(() => (layoutMod ? layoutMod.blockLayout(nodes, edges, layoutMod.chartMeasure) : EMPTY_PLAN_LAYOUT), [layoutMod, nodes, edges]);
 	const [measured, setMeasured] = useState<{ nodes: typeof nodes; edges: typeof edges; layout: PlanLayout } | null>(null);
 	useLayoutEffect(() => {
 		const watch = sentinel.current;
 		const el = measurer.current;
 		const box = breaker.current;
-		if (nodes.length === 0 || !watch || !el) return;
+		if (!layoutMod || nodes.length === 0 || !watch || !el) return;
 			if (!box || typeof el.getComputedTextLength !== "function") return;
 		const measure = () => {
 			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+			setMeasured({ nodes, edges, layout: layoutMod.blockLayout(nodes, edges, probeMeasure(el, box)) });
 		};
 		measure();
 		const remeasure = () => flushSync(measure);
@@ -244,7 +281,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 			fonts?.removeEventListener("loadingdone", remeasure);
 			observer?.disconnect();
 		};
-	}, [nodes, edges, fontFamily]);
+	}, [layoutMod, nodes, edges, fontFamily]);
 	const layout = measured && measured.nodes === nodes && measured.edges === edges ? measured.layout : chart;
 	const probe: PlanProbe = { sentinel, measurer, breaker };
 	return { layout, probe };
@@ -428,7 +465,7 @@ export function PlanDiagram({
 				// (mermaid's drawing, owner round 11). Unroutable edges
 				// (dangling endpoints) draw nothing.
 				const pts = layout.edgePts.get(`${e.from}->${e.to}`);
-				if (!pts) return null;
+				if (!pts || !cachedPlanLayout) return null;
 				// The target's box — drives the docking gap + entry-angle clamp.
 				const tx = layout.x.get(e.to);
 				const ty = layout.y.get(e.to);
@@ -447,7 +484,7 @@ export function PlanDiagram({
 				return (
 					<path
 						key={`${e.from}->${e.to}`}
-						d={edgePathD(pts, target)}
+						d={cachedPlanLayout.edgePathD(pts, target)}
 						className={dim ? "fill-none stroke-border" : "fill-none stroke-line-strong"}
 						strokeWidth={STROKE_W}
 						markerEnd={`url(#${markerId}${dim ? "-dim" : ""})`}

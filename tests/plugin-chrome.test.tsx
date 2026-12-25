@@ -143,6 +143,7 @@ describe("explicit plugin chrome", () => {
 	});
 
 	it("custom top-bar items mount only in the winning slot, preserve local keys, and retire child popovers", async () => {
+		await import("../components/plugin-ui-host.tsx");
 		const mounts: PluginTopBarMountContext[] = [], cleaned: AbortSignal[] = [];
 		let unregister!: () => void, finish!: (cleanup: () => void) => void, externalKeys = 0, leafKeys = 0, userCloses = 0, runs = 0;
 		let current = true;

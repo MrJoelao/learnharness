@@ -704,6 +704,14 @@ export class GraphCanvasRenderer {
 	// changes (geoVersion). Camera moves just re-rasterize the same paths.
 	private geoVersion = 0; // bump = geometry inputs changed
 	private builtVersion = -1; // version the cache was built at
+	private labelVersion = 0; // bump = label text, visibility, or font size changed
+	private builtLabelVersion = -1; // version labelLines was wrapped at
+	private fitLabelWidthsKey = "";
+	private fitLabelWidths = new Map<string, number>();
+	private cachedRect: DOMRect | null = null;
+	private regionBufA: Float32Array | null = null;
+	private regionBufB: Float32Array | null = null;
+	private regionBufTmp: Float32Array | null = null;
 	private nodesPath: Path2D | null = null;
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
@@ -764,6 +772,8 @@ export class GraphCanvasRenderer {
 		// preventDefault: the native menu on a full-bleed custom canvas is
 		// never useful; the caller decides what (if anything) opens.
 		canvas.addEventListener("contextmenu", this.onContextMenu);
+		window.addEventListener("scroll", this.invalidateRect, { passive: true, capture: true });
+		window.addEventListener("resize", this.invalidateRect, { passive: true });
 
 		// The persisted camera: replace the default with wherever the user
 		// left the graph. Applied through the zoom behavior so d3's internal
@@ -783,6 +793,7 @@ export class GraphCanvasRenderer {
 		}
 
 		this.resizeObserver = new ResizeObserver(() => {
+			this.cachedRect = null;
 			// The world point under the pre-resize viewport center — the
 			// visual anchor the new transform must preserve. Capture it
 			// BEFORE syncSize (which updates viewW/H to the new size).
@@ -848,12 +859,15 @@ export class GraphCanvasRenderer {
 		this.simCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 		this.buildSim();
 		this.geoVersion++; // new data → rebuild world geometry
+		this.labelVersion++; // new data → re-wrap node labels
 		this.markDirty();
 	}
 
 	setSettings(settings: GraphRenderSettings): void {
+		const prev = this.settings;
 		this.settings = settings;
 		this.geoVersion++; // sizes/wrap width changed → rebuild geometry
+		if (!prev || prev.labelSize !== settings.labelSize) this.labelVersion++;
 		this.markDirty();
 	}
 
@@ -869,6 +883,9 @@ export class GraphCanvasRenderer {
 		if (!this.regionTuning.enabled) {
 			this.regionCanvas = null;
 			this.regionRect = null;
+			this.regionBufA = null;
+			this.regionBufB = null;
+			this.regionBufTmp = null;
 		}
 		this.markDirty();
 	}
@@ -937,6 +954,7 @@ export class GraphCanvasRenderer {
 	setVisible(visible: ReadonlySet<string> | null): void {
 		this.visible = visible;
 		this.geoVersion++; // member visibility changes hulls + paths
+		this.labelVersion++; // visible label set changed
 		this.markDirty();
 	}
 
@@ -981,6 +999,11 @@ export class GraphCanvasRenderer {
 		this.canvas.removeEventListener("pointerup", this.onPointerUp);
 		this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
 		this.canvas.removeEventListener("contextmenu", this.onContextMenu);
+		window.removeEventListener("scroll", this.invalidateRect, true);
+		window.removeEventListener("resize", this.invalidateRect);
+		this.regionBufA = null;
+		this.regionBufB = null;
+		this.regionBufTmp = null;
 		this.canvas.style.cursor = "";
 	}
 
@@ -1036,6 +1059,7 @@ export class GraphCanvasRenderer {
 		// the right-pointerup must never read as a click (the detail card
 		// used to open under the menu).
 		if (e.button !== 0) return;
+		this.cachedRect = null;
 		const pos = this.eventPos(e);
 		const node = this.pickAt(pos.x, pos.y);
 		if (node && this.sim) {
@@ -1121,30 +1145,39 @@ export class GraphCanvasRenderer {
 
 	// ── Internals ──
 
+	private invalidateRect = (): void => {
+		this.cachedRect = null;
+	};
+
 	private eventPos(e: { clientX: number; clientY: number }): Pt {
-		const rect = this.canvas.getBoundingClientRect();
-		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+		if (!this.cachedRect) this.cachedRect = this.canvas.getBoundingClientRect();
+		return { x: e.clientX - this.cachedRect.left, y: e.clientY - this.cachedRect.top };
 	}
 
 	private pickAt(px: number, py: number): CanvasNode | null {
 		if (!this.data || !this.settings) return null;
-		// Screen positions, filtered to visible nodes.
+		// Transform pointer into world space once and scan nodes in place with
+		// zero allocation. nodeSize is world units; the constant screen
+		// PICKING_PAD converts to world units via / k so the halo stays hit-testable.
 		const { x: tx, y: ty, k } = this.transform;
-		// Discs scale with the camera now: their screen radius is
-		// nodeSize × k/kFit; the halo pad stays a constant screen pad.
-		// nodeSize is world units now (2026-09-15): the on-screen hit radius
-		// is the disc's world radius × the camera zoom, plus the constant
-		// screen pad — the whole halo stays hit-testable.
-		const maxDist = this.settings.nodeSize * k + PICKING_PAD;
-		const projected: { id: string; x: number; y: number }[] = [];
+		const wx = (px - tx) / k;
+		const wy = (py - ty) / k;
+		const maxDist = this.settings.nodeSize + PICKING_PAD / k;
+		let best: CanvasNode | null = null;
+		let bestD2 = maxDist * maxDist;
+		const visible = this.visible;
 		for (const n of this.data.nodes) {
-			if (this.visible && !this.visible.has(n.id)) continue;
+			if (visible && !visible.has(n.id)) continue;
 			if (isImpNodeId(n.id)) continue; // pure geometry — never picked
-			projected.push({ id: n.id, x: n.x * k + tx, y: n.y * k + ty });
+			const dx = n.x - wx;
+			const dy = n.y - wy;
+			const d2 = dx * dx + dy * dy;
+			if (d2 < bestD2) {
+				bestD2 = d2;
+				best = n;
+			}
 		}
-		const hit = pickNearest(projected, px, py, maxDist);
-		if (!hit) return null;
-		return this.nodeById.get(hit.id) ?? null;
+		return best;
 	}
 
 	private setHover(nodeId: string | null): void {
@@ -1299,14 +1332,27 @@ export class GraphCanvasRenderer {
 		const k = this.kFit;
 		const key = `${this.geoVersion}|${k}`;
 		if (this.fitLabelIds?.key === key) return this.fitLabelIds.ids;
-		ctx.save();
-		ctx.font = `${LABEL_WEIGHT} ${12 / k}px ${fontFamily}`;
+		const widthsKey = `${this.labelVersion}|${k}|${fontFamily}`;
+		if (this.fitLabelWidthsKey !== widthsKey) {
+			this.fitLabelWidthsKey = widthsKey;
+			this.fitLabelWidths = new Map();
+			ctx.save();
+			ctx.font = `${LABEL_WEIGHT} ${12 / k}px ${fontFamily}`;
+			for (const [id, lines] of this.labelLines) {
+				let maxW = 0;
+				for (const line of lines) {
+					const w = ctx.measureText(line).width;
+					if (w > maxW) maxW = w;
+				}
+				this.fitLabelWidths.set(id, maxW * k);
+			}
+			ctx.restore();
+		}
 		const boxes: FitLabelBox[] = [];
 		for (const [id, lines] of this.labelLines) {
 			const n = this.nodeById.get(id);
-			if (n) boxes.push({ id, x: n.x, y: n.y, width: Math.max(...lines.map((line) => ctx.measureText(line).width)) * k, lineCount: lines.length });
+			if (n) boxes.push({ id, x: n.x, y: n.y, width: this.fitLabelWidths.get(id) ?? 0, lineCount: lines.length });
 		}
-		ctx.restore();
 		const ids = selectFitLabels(boxes, k, (this.world.nodeR + 4 / k) * k, 12 * LABEL_LINE_HEIGHT);
 		this.fitLabelIds = { key, ids };
 		return ids;
@@ -1379,18 +1425,21 @@ export class GraphCanvasRenderer {
 		// low-res bitmap (see buildRegions), on their own rebuild schedule
 		// (live-sim frames skip 2 of 3 rebuilds and blit the last bitmap).
 
-		// Label wrapping: measureText once per node per geometry build,
-		// never per frame. Wrap width keeps the bigger-label/bigger-wrap
-		// behavior from the sigma era.
-		this.labelLines = new Map();
-		const ctx = this.ctx;
-		const prevFont = ctx.font;
-		ctx.font = this.worldLabelFont;
-		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
-		for (const n of data.nodes) {
-			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+		// Label wrapping: measureText once per node per labelVersion,
+		// never per frame or per advanceSim() tick. Wrap width keeps the
+		// bigger-label/bigger-wrap behavior from the sigma era.
+		if (this.builtLabelVersion !== this.labelVersion) {
+			this.builtLabelVersion = this.labelVersion;
+			this.labelLines = new Map();
+			const ctx = this.ctx;
+			const prevFont = ctx.font;
+			ctx.font = this.worldLabelFont;
+			const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+			for (const n of data.nodes) {
+				if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+			}
+			ctx.font = prevFont;
 		}
-		ctx.font = prevFont;
 	}
 
 	/** (Re)create the live sim from data.nodes at their current
@@ -1655,7 +1704,14 @@ export class GraphCanvasRenderer {
 			const blurPx = tuning.blur > 0 ? Math.max(1, Math.round(blurW / cell)) : 0;
 			const img = rctx.getImageData(0, 0, bw, bh);
 			const n = bw * bh * 4;
-			const a = new Float32Array(n);
+			if (!this.regionBufA || this.regionBufA.length < n) {
+				this.regionBufA = new Float32Array(n);
+				this.regionBufB = new Float32Array(n);
+				this.regionBufTmp = new Float32Array(n);
+			}
+			const a = this.regionBufA.subarray(0, n);
+			const b = this.regionBufB!.subarray(0, n);
+			const tmp = this.regionBufTmp!.subarray(0, n); // scratch inside each round only
 			for (let i = 0; i < n; i += 4) {
 				const alpha = img.data[i + 3]! / 255;
 				a[i] = img.data[i]! * alpha;
@@ -1663,8 +1719,6 @@ export class GraphCanvasRenderer {
 				a[i + 2] = img.data[i + 2]! * alpha;
 				a[i + 3] = img.data[i + 3]!;
 			}
-			const b = new Float32Array(n);
-			const tmp = new Float32Array(n); // scratch inside each round only
 			boxBlurRound(a, tmp, b, bw, bh, blurPx); // a → b
 			boxBlurRound(b, tmp, a, bw, bh, blurPx); // b → a
 			boxBlurRound(a, tmp, b, bw, bh, blurPx); // a → b (result)

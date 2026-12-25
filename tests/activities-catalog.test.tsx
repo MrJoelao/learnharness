@@ -1159,7 +1159,8 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 			dom.window.dispatchEvent(moveEvent);
 		});
 
-		assert.ok(pullIndicator.style.height !== "0px" && pullIndicator.style.height !== "", "Indicator has positive height");
+		assert.ok(Number.parseFloat(pullIndicator.style.opacity) > 0, "Indicator is visible via composited opacity");
+		assert.ok(pullIndicator.style.transform.includes("translateY("), "Indicator moves via composited transform");
 
 		// Release mouse to trigger reload
 		await act(async () => {

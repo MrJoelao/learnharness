@@ -52,6 +52,7 @@ import {
 	type ThemeStyle,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
+import { fetchSettingsBody } from "./settings-fetch";
 
 /** Pure: the previously-applied names ABSENT from the next var set —
  *  these get removeProperty so the factory stylesheet value returns.
@@ -248,16 +249,11 @@ export function AppearanceProvider({
 
 	useOptionalServerEvent("settings-changed", () => {
 		void refreshThemes();
-		void fetch("/api/settings")
-			.then((res) => (res.ok ? res.json() : null))
-			.then((body: { settings?: { appearance?: AppearanceSettings } | null } | null) => {
-				if (body && "settings" in body) {
-					onAppearanceChange(body.settings?.appearance);
-				}
-			})
-			.catch(() => {
-				/* keep current appearance when refetch fails */
-			});
+		void fetchSettingsBody().then((body) => {
+			if (body && "settings" in body) {
+				onAppearanceChange(body.settings?.appearance);
+			}
+		});
 	});
 
 	// Saves run one at a time. A save that creates a copy of a preset

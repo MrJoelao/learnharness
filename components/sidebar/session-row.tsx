@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { Hint } from "@/components/ui/hint";
-import { useAppearance } from "@/components/settings/appearance";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { DumbbellIcon, MessageSquareDotIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -131,6 +130,7 @@ export function SessionRow({
 	kbdSelected = false,
 	onContextMenu,
 	folderPath,
+	compact = false,
 	style,
 }: {
 	chat: SessionRowItem;
@@ -145,11 +145,11 @@ export function SessionRow({
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 	/** Optional folder path displayed during search (e.g. "SO Lab / Assembly") */
 	folderPath?: string | null;
+	compact?: boolean;
 	style?: React.CSSProperties;
 }) {
 	const status = sessionStatusText(chat);
 	const isBusy = Boolean(chat.busy || chat.compacting);
-	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const router = useSafeRouter();
 	const prefetchChat = () => router.prefetch(`/chat/${chat.id}`);
 
@@ -214,11 +214,13 @@ export function RenameRow({
 	chat,
 	onCommit,
 	onCancel,
+	compact = false,
 	style,
 }: {
 	chat: SessionRowItem;
 	onCommit: (next: string) => void;
 	onCancel: () => void;
+	compact?: boolean;
 	style?: React.CSSProperties;
 }) {
 	const [draft, setDraft] = useState(chat.title);
@@ -227,7 +229,6 @@ export function RenameRow({
 	const cancelledRef = useRef(false);
 	const status = sessionStatusText(chat);
 	const isBusy = Boolean(chat.busy || chat.compacting);
-	const { appearance: { compactSessionList: compact } } = useAppearance();
 
 	useEffect(() => {
 		const el = inputRef.current;

@@ -37,7 +37,6 @@ import {
 	useIsCodeFenceIncomplete,
 } from "streamdown";
 import type { ExtraProps } from "streamdown";
-import { MERMAID_FONT_SIZE, renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
@@ -157,25 +156,52 @@ function fencedMarkdown(language: string, meta: string, source: string): string 
 	return `${fence}${separator}${info}\n${source}${source && !source.endsWith("\n") ? "\n" : ""}${fence}`;
 }
 
-/** Mermaid, in the message flow: the bare chart rendered synchronously via pele
- *  (components/mermaid-render.ts, styled by --pele-* CSS tokens), the hover
- *  corner with copy + expand, and the house error fallback. No container
- *  chrome, no zoom pill — zoom/pan lives in the session overlay. While the
- *  fence is still streaming, a quiet skeleton avoids doomed parses. */
+const MERMAID_FONT_SIZE = 16;
+type MermaidRenderModule = typeof import("@/components/mermaid-render");
+let cachedMermaidRender: MermaidRenderModule | null = null;
+let mermaidRenderPromise: Promise<MermaidRenderModule> | null = null;
+function loadMermaidRender(): Promise<MermaidRenderModule> {
+	return mermaidRenderPromise ??= import("@/components/mermaid-render").then(mod => {
+		cachedMermaidRender = mod;
+		return mod;
+	}, error => {
+		mermaidRenderPromise = null;
+		throw error;
+	});
+}
+export function preloadMermaidRender(): Promise<MermaidRenderModule> {
+	return loadMermaidRender();
+}
+
+/** Mermaid, in the message flow: the bare chart rendered via pele
+ *  (components/mermaid-render.ts, lazy-loaded so pele + temml stay out of
+ *  the initial bundle), the hover corner with copy + expand, and the house
+ *  error fallback. No container chrome, no zoom pill — zoom/pan lives in
+ *  the session overlay. While the fence is still streaming or the renderer
+ *  chunk is loading, a quiet skeleton avoids doomed parses. */
 function MermaidInline({ chart, getSource }: { chart: string; getSource: () => string }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const chartId = useId();
 	const holderRef = useRef<HTMLDivElement>(null);
 	const [attempt, setAttempt] = useState(0);
+	const [renderer, setRenderer] = useState<MermaidRenderModule | null>(() => cachedMermaidRender);
 	const overlay = useSessionMermaid();
 	const incomplete = useIsCodeFenceIncomplete();
 	const { fontFamily: chartFont, fontEpoch } = useChartFont(holderRef);
+	useEffect(() => {
+		if (incomplete || renderer) return;
+		let cancelled = false;
+		void loadMermaidRender().then(mod => {
+			if (!cancelled) setRenderer(mod);
+		});
+		return () => { cancelled = true; };
+	}, [incomplete, renderer]);
 	const rendered = useMemo(() => {
-		if (incomplete) return null;
+		if (incomplete || !renderer) return null;
 		void attempt;
 		void fontEpoch;
-		return renderMermaid(chart, chartFont, `md-${chartId}`);
-	}, [chart, incomplete, chartFont, fontEpoch, chartId, attempt]);
+		return renderer.renderMermaid(chart, chartFont, `md-${chartId}`);
+	}, [chart, incomplete, renderer, chartFont, fontEpoch, chartId, attempt]);
 	const svg = rendered?.svg ?? null;
 	const error = rendered?.error ?? null;
 	// The font-parity cap (owner rule, 2026-09-19): express the holder's cap in
@@ -185,9 +211,9 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 	// and on live font-size changes without an extra effect pass.
 	const capEm = useMemo(() => (svg ? chartSize(svg).w / MERMAID_FONT_SIZE : null), [svg]);
 
-	if (incomplete) {
+	if (incomplete || !renderer) {
 		return (
-			<div data-testid="md-mermaid" className="my-4 flex justify-center p-4" aria-busy="true">
+			<div data-testid="md-mermaid" data-selection-markdown={displayOnly ? undefined : getSource()} className="my-4 flex justify-center p-4" aria-busy="true">
 				<span className="inline-block size-4 animate-spin rounded-full border border-current border-b-2 text-muted-foreground" />
 			</div>
 		);

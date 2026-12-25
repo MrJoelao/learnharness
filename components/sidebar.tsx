@@ -34,6 +34,7 @@ import {
 import { useActivity } from "@/components/activity-dock";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
+import { useAppearance } from "@/components/settings/appearance";
 import { useGeneralSettings } from "@/components/settings/general-settings";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
@@ -322,6 +323,7 @@ export function SessionsSidebar({
 	initialFolders?: ChatFolder[];
 } = {}) {
 	const { open, narrow, toggle, close } = useSidebar();
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const asideRef = useRef<HTMLElement>(null);
 	const { activities: activitiesEnabled } = useGeneralSettings();
 	const { feed: activityFeed } = useActivity();
@@ -571,6 +573,7 @@ export function SessionsSidebar({
 							unorganizedExpanded={unorganizedExpanded}
 							onToggleUnorganized={() => setUnorganizedExpanded((v) => !v)}
 							emptyMessage={query.trim() ? "No titles match." : "No items yet."}
+							compact={compact}
 						/>
 					)}
 				</div>

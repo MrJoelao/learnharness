@@ -97,9 +97,7 @@ export function ParakeetDictationSettings() {
 	useEffect(() => {
 		mounted.current = true;
 		let cancelled = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const poll = async () => {
-			if (mutating.current) { timer = setTimeout(poll, 1000); return; }
+		const load = async () => {
 			const gen = generation.current;
 			try {
 				const response = await fetch("/api/stt/local");
@@ -108,11 +106,42 @@ export function ParakeetDictationSettings() {
 				if (!cancelled && gen === generation.current) { setStatus(next); setError(null); }
 			} catch {
 				if (!cancelled && gen === generation.current) setError("Could not check speech model");
-			} finally { if (!cancelled) timer = setTimeout(poll, 1000); }
+			}
 		};
-		void poll();
-		return () => { mounted.current = false; cancelled = true; clearTimeout(timer); };
+		void load();
+		return () => { mounted.current = false; cancelled = true; };
 	}, []);
+	const modelState = status?.model.state;
+	useEffect(() => {
+		if (modelState !== "downloading") return;
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const poll = async () => {
+			if (mutating.current) {
+				if (!cancelled) timer = setTimeout(poll, 1000);
+				return;
+			}
+			const gen = generation.current;
+			let keepPolling = true;
+			try {
+				const response = await fetch("/api/stt/local");
+				if (!response.ok) throw new Error("Could not check speech model");
+				const next = await response.json() as LocalSttStatus;
+				if (!cancelled && gen === generation.current) {
+					setStatus(next);
+					setError(null);
+					keepPolling = next.model.state === "downloading";
+				}
+			} catch {
+				keepPolling = false;
+				if (!cancelled && gen === generation.current) setError("Could not check speech model");
+			} finally {
+				if (!cancelled && keepPolling) timer = setTimeout(poll, 1000);
+			}
+		};
+		timer = setTimeout(poll, 1000);
+		return () => { cancelled = true; clearTimeout(timer); };
+	}, [modelState]);
 	async function action(method: "POST" | "DELETE") {
 		if (mutating.current) return;
 		mutating.current = true;
