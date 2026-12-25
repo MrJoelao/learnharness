@@ -49,6 +49,7 @@ import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQ
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
+import { fetchChatRecordCoalesced } from "./chat-record-fetch";
 import { bindStoredReadContents } from "./stored-read-images";
 import { hasUnchangedTranscriptPrefix, keepAssistantTranscriptMounts } from "./transcript-entry-identity";
 
@@ -347,6 +348,7 @@ export class SessionModel {
 	readonly chatId: string;
 	/** Injectable fetch (tests); defaults to the global. */
 	fetch: typeof globalThis.fetch;
+	private readonly hasCustomFetch: boolean;
 	/** Steers sent but not yet drained (the queued indicator's truth). */
 	private steerQueueValue: SteerQueueItem[] = [];
 	private readonly pollMs: number;
@@ -428,6 +430,7 @@ export class SessionModel {
 		// unbound makes every call throw "Illegal invocation" in the browser
 		// (Node's undici doesn't care, so the tests never saw it). Always go
 		// through a receiver-preserving wrapper.
+		this.hasCustomFetch = opts.fetch !== undefined;
 		this.fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
 		this.onMissing = opts.onMissing;
 		this.pollMs = opts.pollMs ?? TURN_POLL_MS;
@@ -577,16 +580,26 @@ export class SessionModel {
 	async readRecord(options: SessionRecordReadOptions = {}): Promise<SessionRecordSnapshot | undefined> {
 		const ticket = ++this.canonicalIssued;
 		const epoch = this.canonicalEpoch;
-		const response = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}`, options.signal, options.recoveringDrop === true);
-		if (!response.ok) {
-			if (response.status === 404) this.onMissing?.();
-			const detail = await response.text();
-			if (options.tolerateHttpFailure) return undefined;
-			throw new Error(detail || "Could not sync the saved session.");
-		}
 		let text: string;
-		try { text = await response.text(); }
-		catch (error) { if (options.recoveringDrop && !options.signal?.aborted) throw new StreamReadError(error); throw error; }
+		if (!this.hasCustomFetch && options.recoveringDrop !== true) {
+			const coalesced = await fetchChatRecordCoalesced(this.chatId, options.signal);
+			if (!coalesced.ok) {
+				if (coalesced.status === 404) this.onMissing?.();
+				if (options.tolerateHttpFailure) return undefined;
+				throw new Error(coalesced.text || "Could not sync the saved session.");
+			}
+			text = coalesced.text;
+		} else {
+			const response = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}`, options.signal, options.recoveringDrop === true);
+			if (!response.ok) {
+				if (response.status === 404) this.onMissing?.();
+				const detail = await response.text();
+				if (options.tolerateHttpFailure) return undefined;
+				throw new Error(detail || "Could not sync the saved session.");
+			}
+			try { text = await response.text(); }
+			catch (error) { if (options.recoveringDrop && !options.signal?.aborted) throw new StreamReadError(error); throw error; }
+		}
 		const record = JSON.parse(text) as SessionRecordSnapshot;
 		if (!Array.isArray(record.messages)) throw new Error("Could not sync the saved session.");
 		if (epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged || options.signal?.aborted || options.isCurrent?.() === false) return undefined;

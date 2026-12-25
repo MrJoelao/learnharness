@@ -201,10 +201,10 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 export { PendingTurnIndicator } from "./chat-transcript-tail";
 
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
-export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs"> & { seedJson: string }) {
-	const { messages, jobs, modelDisplay } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
+export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs" | "initialTurns"> & { seedJson: string }) {
+	const { messages, jobs, modelDisplay, turns } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
 	return <ComposerModelDisplay seed={modelDisplay}>
-		<Chat {...props} initialMessages={messages} initialJobs={jobs} />
+		<Chat {...props} initialMessages={messages} initialJobs={jobs} initialTurns={turns} />
 	</ComposerModelDisplay>;
 }
 
@@ -222,6 +222,7 @@ export function Chat({
 	title,
 	initialMessages,
 	initialJobs,
+	initialTurns,
 	initialError,
 	initialPrompt,
 	initiallyInFlight,
@@ -243,6 +244,8 @@ export function Chat({
 	initialMessages: LhMessage[];
 	/** Dispatch status from disk for the first paint, before the live feed. */
 	initialJobs?: DispatchJobStatus[];
+	/** Turn usage log from disk for the first paint. */
+	initialTurns?: TurnUsage[];
 	/** The record's inline widgets: old chats render them without a fetch. */
 	initialWidgets?: Record<string, WidgetRecord>;
 	/** Memory-only settlement notice supplied on reopening. */
@@ -799,7 +802,7 @@ export function Chat({
 	const planTree = useMemo(() => latestTree(messages), [messages]);
 	const { syncFromServer, jobs, turns, pricing, localStreamRef } = useRecordSync({
 		chatId, status, localStream, turnInFlight, setTurnInFlight, attachToRunningTurn, setCompacting, setCoverageTick,
-		readRecord, readStats, continueIfOwed, clearError, setReattachSettled, initialJobs,
+		readRecord, readStats, continueIfOwed, clearError, setReattachSettled, initialJobs, initialTurns, mountRead,
 	});
 	const dispatchReturns = useMemo(() => savedDispatchReturns(canonicalMessages), [canonicalMessages]);
 	const { abortAsk, abortInFlightTurn, closeAbortAsk, confirmAbort, dismissPending } = useChatAbort({

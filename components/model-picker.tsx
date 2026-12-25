@@ -10,6 +10,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { Hint } from "@/components/ui/hint";
+import { fetchChatRecordCoalesced } from "@/components/chat-record-fetch";
 import { fetchSettingsBody } from "@/components/settings/settings-fetch";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
@@ -98,8 +99,8 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// reads the models section alone.
 	const readRecord = useCallback((force = false) => {
 		if (chatId) {
-			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
+			fetchChatRecordCoalesced(chatId)
+				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return JSON.parse(r.text) as { settings?: ChatSettings }; })
 				.then((body) => setSession({ settings: body.settings }))
 				.catch(() => {
 					/* same read-only posture as a models-section failure */

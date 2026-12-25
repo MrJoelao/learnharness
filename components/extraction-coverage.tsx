@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity, useActivityRefresh } from "@/components/activity-dock";
+import { fetchChatRecordCoalesced } from "@/components/chat-record-fetch";
+import { fetchSettingsBody } from "@/components/settings/settings-fetch";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
 import { timeAgo } from "@/components/sidebar";
@@ -38,9 +40,9 @@ export interface SessionCoverage {
  *  nothing rather than a fake zero; the honest-render doctrine). */
 async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
 	try {
-		const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
+		const res = await fetchChatRecordCoalesced(chatId);
 		if (!res.ok) return null;
-		const body = (await res.json()) as { coverage?: SessionCoverage | null };
+		const body = JSON.parse(res.text) as { coverage?: SessionCoverage | null };
 		return body.coverage ?? null;
 	} catch {
 		return null;
@@ -62,9 +64,8 @@ export interface GraphRead {
  *  raw settings delta to the factory-true graph section. */
 export async function fetchGraphRead(): Promise<GraphRead | null> {
 	try {
-		const res = await fetch("/api/settings");
-		if (!res.ok) return null;
-		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
+		const body = await fetchSettingsBody();
+		if (!body) return null;
 		const graph = resolveSettings(body.settings ?? null).graph;
 		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
 	} catch {

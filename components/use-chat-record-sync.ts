@@ -86,11 +86,15 @@ export function useMountRead({ chatId, seed, initiallyInFlight, attached, readRe
 /** Record adoption, turn-liveness reactions, usage stats and the jobs feed: everything that keeps the view in step with the server record. */
 export function useRecordSync({
 	chatId, status, localStream, turnInFlight, setTurnInFlight, attachToRunningTurn, setCompacting, setCoverageTick,
-	readRecord, readStats, continueIfOwed, clearError, setReattachSettled, initialJobs,
+	readRecord, readStats, continueIfOwed, clearError, setReattachSettled, initialJobs, initialTurns, mountRead,
 }: {
 	chatId: string;
 	/** Dispatch status from disk for the first paint, before the live feed. */
 	initialJobs?: DispatchJobStatus[];
+	/** Seeded turn usage log from disk for the first paint. */
+	initialTurns?: TurnUsage[];
+	/** Mount canonical read: hydrates turns/pricing without a separate ?view=stats fetch. */
+	mountRead?: MountRead;
 	status: Session["status"];
 	localStream: boolean;
 	turnInFlight: boolean;
@@ -118,7 +122,7 @@ export function useRecordSync({
 	// refreshed when the local stream settles (each turn appends to the log
 	// server-side), and kept fresh by syncFromServer whenever it already
 	// fetches the record. No turns yet → the bar renders "—" everywhere.
-	const [turns, setTurns] = useState<TurnUsage[]>([]);
+	const [turns, setTurns] = useState<TurnUsage[]>(() => initialTurns ?? []);
 	const [pricing, setPricing] = useState<SessionPricing | undefined>();
 	const syncFromServer = useCallback(async () => {
 		const record = await readRecord().catch(() => undefined);
@@ -220,10 +224,19 @@ export function useRecordSync({
 			if (statsRequest.current === request) statsRequest.current = null;
 		}
 	}, [readStats]);
+	// Hydrate turns/pricing from the mount canonical read instead of firing a
+	// redundant GET /api/chats/[id]?view=stats on every chat open/switch.
 	useEffect(() => {
+		if (mountRead?.status !== "ready") return;
+		if (Array.isArray(mountRead.record.turns)) setTurns(mountRead.record.turns);
+		if (mountRead.record.pricing !== undefined) setPricing(mountRead.record.pricing);
+	}, [mountRead]);
+	const hasMountRead = mountRead !== undefined;
+	useEffect(() => {
+		if (hasMountRead) return;
 		void syncTurns();
 		return () => statsRequest.current?.abort();
-	}, [syncTurns]);
+	}, [hasMountRead, syncTurns]);
 	// After the learner's own turn ends the log has a fresh entry — and the
 	// Post-turn settle (the SLIMMED watch — push-architecture S3,
 	// 2026-10-02): our own stream just ended. Two instant LOCAL actions

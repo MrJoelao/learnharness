@@ -455,6 +455,33 @@ export function SessionsSidebar({
 		void refresh();
 	}, [open, refresh]);
 
+	// Pre-warm the /chat/[id] route bundle (and dev compilation) once the
+	// sidebar's first chat list arrives on non-chat routes, so opening the
+	// first chat after startup does not wait for cold chunk downloads.
+	const prewarmedChatRouteRef = useRef(false);
+	useEffect(() => {
+		if (prewarmedChatRouteRef.current || !chats?.length) return;
+		if (pathname?.startsWith("/chat/")) {
+			prewarmedChatRouteRef.current = true;
+			return;
+		}
+		const firstChat = chats.find((item) => item.kind !== "workspace" && item.kind !== "plugin-page");
+		if (!firstChat) return;
+		prewarmedChatRouteRef.current = true;
+		const warm = () => {
+			router.prefetch(`/chat/${firstChat.id}`);
+			// Preload the Chat client chunk on idle (keeps "/" initial bundle slim
+			// while ensuring the first chat open never blocks on downloading chat.tsx).
+			void import("@/components/chat").catch(() => {});
+		};
+		if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+			const id = window.requestIdleCallback(warm, { timeout: 600 });
+			return () => window.cancelIdleCallback(id);
+		}
+		const timer = setTimeout(warm, 150);
+		return () => clearTimeout(timer);
+	}, [chats, pathname, router]);
+
 	const prefetchListItem = useCallback((target: EventTarget | null) => {
 		const el = target instanceof HTMLElement ? target : null;
 		const wsId = el?.closest<HTMLElement>("[data-workspace-id]")?.dataset.workspaceId;

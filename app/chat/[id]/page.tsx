@@ -1,8 +1,20 @@
 import { notFound, redirect } from "next/navigation";
 import { ChatFromSeed } from "@/components/chat";
 import { serializeSessionSeed } from "@/components/session-seed";
-import { isChatArchived, slotsConfigured, tryEnterAdmittedWrite } from "@/src/core";
-import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, replacementFor, stores, turnFailure, widgets } from "@/src/server";
+import { slotsConfigured } from "@/src/core";
+import {
+	compactionInFlightBoot,
+	firstComposerModelBoot,
+	getChatBoot,
+	isChatArchivedBoot,
+	isTurnRunning,
+	projectNativePoseMessagesBoot,
+	readDispatchJobStatusesBoot,
+	readSettingsRecord,
+	recoverOrphanedWidgetsBoot,
+	replacementForBoot,
+	turnFailure,
+} from "@/src/server/boot";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +26,10 @@ export default async function ChatPage({
 	searchParams: Promise<{ prompt?: string }>;
 }) {
 	const [{ id }, { prompt }] = await Promise.all([params, searchParams]);
-	const chat = getChat(id);
+	const chat = getChatBoot(id);
 	if (!chat) {
 		// A preparation chat retired after its split: its learner lands on the replacement.
-		const replacement = replacementFor(id);
+		const replacement = replacementForBoot(id);
 		if (replacement) redirect(`/chat/${replacement}?replaced=1`);
 		notFound();
 	}
@@ -25,22 +37,18 @@ export default async function ChatPage({
 	// over the settings record, server-read — the same gate home/new read. The
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
-	const isArchived = isChatArchived(stores.chatOrganizationStore.read(), id);
+	const isArchived = isChatArchivedBoot(id);
 	// Opening a chat restarts widget builds orphaned by a server restart.
-	const release = isArchived || chat.pendingStart ? null : tryEnterAdmittedWrite();
-	if (release) {
-		try {
-			widgets.recover(id);
-		} finally {
-			release();
-		}
+	if (!isArchived && !chat.pendingStart) {
+		recoverOrphanedWidgetsBoot(id, chat.widgets);
 	}
 	const inFlight = isTurnRunning(chat.id);
 	const seedJson = serializeSessionSeed({
 		// Same projection and JSON representation as GET /api/chats/[id].
-		messages: projectNativePoseMessages(chat, inFlight),
-		jobs: readDispatchJobStatuses(chat.id),
-		modelDisplay: firstComposerModel(record?.models, chat.settings),
+		messages: projectNativePoseMessagesBoot(chat, inFlight),
+		jobs: readDispatchJobStatusesBoot(chat.id),
+		modelDisplay: firstComposerModelBoot(record?.models, chat.settings),
+		turns: chat.turns,
 	});
 	return (
 		<ChatFromSeed
@@ -61,7 +69,7 @@ export default async function ChatPage({
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.
 			initiallyInFlight={inFlight}
-			initiallyCompacting={compactionInFlight(chat.id)}
+			initiallyCompacting={compactionInFlightBoot(chat.id)}
 		/>
 	);
 }
