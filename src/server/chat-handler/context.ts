@@ -164,11 +164,9 @@ export function connectionBackgroundAllowed(provider: string): boolean {
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
- * including parked conversations, background loops and compaction.
- * Defaults to "short" so prompt caching stays active unless the user
- * explicitly picks "none" or "long". */
+ * including parked conversations, background loops and compaction. */
 export function retentionForSlot(slot: ModelSlotName) {
-	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention ?? "short";
+	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention;
 }
 
 export function poseAdmission(freshSubmission: boolean, candidate: StoredChat) {

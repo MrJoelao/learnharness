@@ -59,7 +59,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AnyAgentToo
 			label: "probe_done",
 			description:
 				"Conclude probing and hand off to the teacher. Call ONCE when the goal is clear and evidence supports a starting point (refused if a question is open or already concluded). " +
-				"The input IS the learner assessment streamed to the learner; calling cleanly ends your turn immediately — send no duplicate closing summary.",
+				"A topic request alone isn't that evidence. Report bounds supported by the evidence; the input IS the learner assessment streamed to the learner. Calling cleanly ends your turn immediately — send no duplicate closing summary.",
 			// The core-owned schema (contracts/probe.ts) — the SAME schema the UI
 			// parse seam (tool-parts.ts) runs, so boundary-valid ⇔ consumer-parseable.
 			parameters: probeDoneInputSchema,

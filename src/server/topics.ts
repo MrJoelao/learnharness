@@ -59,7 +59,7 @@ export async function refreshGraphTopics(options?: {
 			status: 503,
 		};
 	}
-	const engine = piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.cheap?.cacheRetention ?? "short");
+	const engine = piEngineForSpec(spec, true, undefined, () => stores.settingsStore.readSettings()?.models?.cheap?.cacheRetention);
 
 	try {
 		const count = await runTopicAssign(graph.nodes, {

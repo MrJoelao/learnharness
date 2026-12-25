@@ -1,7 +1,7 @@
 import { chainsForSelection, formatChainLine, tryEnterAdmittedWrite } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
-import { assertNotRestoring, compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, rememberLastTeachingStyle, stageSessionDocuments, stores, teachingStyleRefFor, titleFromPrompt, type StagedDocument } from "@/src/server";
+import { assertNotRestoring, compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, rememberLastTeachingStyle, stageSessionDocuments, startDocumentExtraction, stores, teachingStyleRefFor, titleFromPrompt, type StagedDocument } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -150,6 +150,7 @@ export async function POST(req: Request) {
 			return Response.json({ error: "Session created, but could not place it in the selected folder." }, { status: 500 });
 		}
 	}
+	if (documents.length) startDocumentExtraction(documents);
 	return Response.json({ id: chat.id, title: chat.title });
 	} finally {
 		release();
