@@ -8,11 +8,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# No guessing
+# No guessing (product & design decisions)
 
-All design authority belongs to the human. **Never guess a design or implementation decision.** If anything is ambiguous — naming, behavior, data shapes, UX, defaults, scope boundaries, prompt wording — STOP and ask with the ask-user-question tool before proceeding. If you are "a little unsure," you are unsure: ask. A wrong guess is far more expensive than a question. Ask early, ask specific, one question per call.
+All product, UX, and public API design authority belongs to the human. **Never guess a user-facing design decision.** If naming, UX behavior, defaults, scope boundaries, or prompt wording are ambiguous and materially change what the user gets, STOP and ask with the ask-user-question tool before proceeding. Ask early, ask specific, one question per call.
 
-Concretely: first investigate and plan rigorously (asking the user design questions along the way), get the plan approved by the user, and only then implement. Implementation should be mechanical execution of an approved plan — not interpretation.
+For **reversible internal implementation choices** (helper structure, local refactors, test organization, standard commands) where the goal is already clear, make the reasonable choice and proceed autonomously rather than stalling on approval.
 
 **Delegated workers** (subagents started by another agent with a brief) have no human to ask: the brief is the approved plan. Edit code as the brief says. Skip a target you are unsure about and list it in your report instead of stopping. Report `blocked` only for an environment error (a failing command, a missing tool) after you have tried to fix it, and include its output. Skipping every target is not a result.
 
@@ -31,9 +31,7 @@ Concretely: first investigate and plan rigorously (asking the user design questi
 
 # Electron rules
 
-Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-security.md`](docs/electron-security.md) first. Skip it for any other change.
-
-ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: true`, `contextIsolation: false`, `webSecurity: false` or `sandbox: false`. `lh/electron-browser-window` requires every `new BrowserWindow({…})` to pass `webPreferences` inline with `contextIsolation: true`, `sandbox: true` and `nodeIntegration: false`. A further rule, `lh/electron-open-external`, allows `shell.openExternal` only as a direct call inside the functions listed for each file in its `allow` option in `eslint.config.mjs`. Today that is `openExternalLink` and `openExternalFromMain` in `electron/main.cjs`. The rule also covers references, aliases of `shell`, `.call`/`.apply`/`.bind`, destructured `openExternal` and `shell` stored in an object literal. Functions in its `mainOnly` option (today `openExternalFromMain`) are errors, called or passed as a value, inside an inline `ipcMain`/`*Ipc` `.handle`/`.on`/`.once` callback; a justified exception needs a one-line `eslint-disable-next-line` with a reason. Known limits: `shell` passed as a function argument, runtime-computed keys (`shell[k]`), object literals mutated after creation, and for `mainOnly`, handlers on `webContents.ipc`, on an alias like `const ipc = ipcMain`, or passed by name. Renderer links go through `openExternalLink`. Do not widen that list to get green.
+When editing `electron/` or `electron-builder.yml`, follow [`electron/AGENTS.md`](electron/AGENTS.md) (auto-loaded in `electron/`) and [`docs/electron-security.md`](docs/electron-security.md). Skip them for any other change.
 
 # Verify your work
 
@@ -63,7 +61,7 @@ Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast
 | Graph, topics, chains, layout | `npm run test:graph` |
 
 - `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. It uses the shared QA lifecycle and takes the per-checkout QA lock, so a running `ui:dev`/`start` instance in the same checkout makes it fail fast with the lock message. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a step of the `qa-platforms` matrix job.
-- To see a UI change in the running app, follow the "Agent procedure" in [`docs/agent-ui-testing.md`](docs/agent-ui-testing.md): scenarios (`empty`, `demo`, `populated`, `long-content`, `streaming`, `error`), browsers, evidence and cleanup. The `ui-review` skill (`.claude/skills/ui-review/`, `.agents/skills/ui-review/`) points to it; `.claude/skills/run/SKILL.md` is the launcher reference. Never run against the user's real data or profile.
+- To see a UI change in the running app, follow the "Agent procedure" in [`docs/agent-ui-testing.md`](docs/agent-ui-testing.md): scenarios (`empty`, `demo`, `populated`, `long-content`, `streaming`, `error`), browsers, evidence and cleanup. The `ui-review` skill (`.agents/skills/ui-review/`, `.claude/skills/ui-review/`) points to it; `run` (`.agents/skills/run/SKILL.md`, `.claude/skills/run/SKILL.md`) is the launcher reference. Never run against the user's real data or profile.
 
 ## Test runner guards
 
@@ -82,7 +80,7 @@ Claude Code, Codex and Antigravity run the same two hooks. After an edit, this c
 | --- | --- | --- | --- | --- |
 | Claude Code | `.claude/settings.json` | `Edit`, `Write`, `MultiEdit`. Errors go back to the model | `decision: block` | Cap warning via `systemMessage` |
 | Codex | `.codex/hooks.json` | `apply_patch`. Errors arrive as `additionalContext`, the edit stands | `decision: block` | Shell edits are not linted, the Stop gate catches them |
-| Antigravity | `.agents/hooks.json` | `write_file`, `edit_file`. Errors replace the tool result, which says the edit was applied | `decision: continue` | Cap warning on stderr only. Not tested live |
+| Antigravity | `.agents/hooks.json` | `write_file`, `edit_file`. Errors replace the tool result, which says the edit was applied | `decision: continue` | Cap warning on stderr only. Verified via `hooks:doctor` |
 
 - Codex ignores project config until the project is trusted, then asks you to approve each hook. Review them with `/hooks`. For `codex exec`, pass `--trust`, plus `--dangerously-bypass-hook-trust` if the hooks were never approved. Editing a hook voids its approval.
 - Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
