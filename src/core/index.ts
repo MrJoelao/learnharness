@@ -47,13 +47,15 @@ export * from "./events.ts";
 // from the server. Keeping it out keeps the heavy clustering deps out of the
 // client bundle (verified 2026-09-13: chunks contained it while this
 // line existed). Same logic as layout-settle.ts below.
-export * from "./layout.ts";
+// layout.ts (d3-force) and math-delims.ts (katex + mdast/micromark) are
+// deliberately NOT re-exported from this barrel: they are imported directly
+// via "@/src/core/layout" and "@/src/core/math-delims" (whitelisted in
+// eslint.config.mjs) so non-graph/non-math routes stay ~1.3 MB lighter.
 export * from "./plan-tree.ts";
 export * from "./phases.ts";
 export * from "./pending.ts";
 export * from "./prompt-segments.ts";
 export * from "./teaching-styles.ts";
-export * from "./math-delims.ts";
 // Wave B (owner-approved 2026-09-26): the native record (LhMessage), the
 // and the input-events contract — all
 // pure logic, browser-safe.
@@ -74,7 +76,6 @@ export type { ComposerToken } from "./composer-tokens.ts";
 export * from "./view.ts";
 export { continueTranscriptSource, provisionalTranscriptSource, transcriptViewSource } from "./transcript-view-source.ts";
 export * from "./tool-parts.ts";
-export * from "./answer-presentation.ts";
 export * from "./prices.ts";
 export * from "./context-usage.ts";
 export type { ChatGPTStatus, ChatGPTControlBridge } from "./contracts/chatgpt.ts";

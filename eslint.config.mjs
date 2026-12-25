@@ -69,14 +69,14 @@ export default defineConfig([
 							target: "./components",
 							from: "./src",
 							// NOTE: the plugin resolves `except` relative to the zone's `from` path.
-							except: ["./core/index.ts"],
+							except: ["./core/index.ts", "./core/layout.ts", "./core/math-delims.ts"],
 							message:
-								"Browser shell imports ONLY the pure core barrel: `from \"@/src/core\"` (architecture: docs/architecture.md).",
+								"Browser shell imports ONLY the pure core barrel (`@/src/core`) or its split heavy entrypoints (`@/src/core/layout`, `@/src/core/math-delims`) (architecture: docs/architecture.md).",
 						},
 						{
 							target: "./app",
 							from: "./src",
-							except: ["./core/index.ts", "./server/index.ts", "./server/boot.ts"],
+							except: ["./core/index.ts", "./core/layout.ts", "./core/math-delims.ts", "./server/index.ts", "./server/boot.ts"],
 							message:
 								"app/ (transport + server components) imports ONLY the barrels: `@/src/core`, `@/src/server`, and `@/src/server/boot` (architecture: docs/architecture.md).",
 						},
@@ -105,7 +105,7 @@ export default defineConfig([
 			"no-restricted-syntax": [
 				"error",
 				{
-					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$)|(\\.\\.?\\x2f)+src\\x2f)/]",
+					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$|core\\x2flayout$|core\\x2fmath-delims$)|(\\.\\.?\\x2f)+src\\x2f)/]",
 					message:
 						"Browser shell imports ONLY the pure core barrel: `import(\"@/src/core\")` (architecture: docs/architecture.md).",
 				},
@@ -118,7 +118,7 @@ export default defineConfig([
 			"no-restricted-syntax": [
 				"error",
 				{
-					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$|server$|server\\x2fboot$)|(\\.\\.?\\x2f)+src\\x2f)/]",
+					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$|core\\x2flayout$|core\\x2fmath-delims$|server$|server\\x2fboot$)|(\\.\\.?\\x2f)+src\\x2f)/]",
 					message:
 						"app/ imports ONLY the barrels `@/src/core`, `@/src/server`, and `@/src/server/boot`, also in import() types (architecture: docs/architecture.md).",
 				},

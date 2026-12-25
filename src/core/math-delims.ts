@@ -154,3 +154,5 @@ export function healOverescapedCommands(text: string): string {
 export function repairMathForDisplay(text: string): string {
 	return healOverescapedCommands(restoreMathEscapes(recoverDocumentLayout(text)));
 }
+
+export { answeredOptionLetters, answerForPresentation } from "./answer-presentation.ts";

@@ -10,8 +10,9 @@ import { QuestionDock } from "../components/question-dock.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { QuestionPreview } from "../components/question-preview.tsx";
 import { readContentSpans } from "../src/core/content-reader.ts";
-import { repairMathForDisplay, parseQuizInput, parseAskInput, parseExplainInput, newAnswerResult,
+import { parseQuizInput, parseAskInput, parseExplainInput, newAnswerResult,
 	type QuestionAnswerData } from "../src/core/index.ts";
+import { repairMathForDisplay } from "../src/core/math-delims.ts";
 
 const body = [
 	String.raw`print("\n")`,

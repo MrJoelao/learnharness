@@ -57,22 +57,24 @@ import type { Simulation, SimulationLinkDatum } from "d3-force";
 import { clusterHue, type Pt } from "./cluster-geometry.ts";
 import type { ThemeMode } from "@/src/core";
 import {
-	CHARGE_STRENGTH,
-	CLUSTER_PULL_STRENGTH,
-	createGraphSimulation,
 	DEFAULT_PHYSICS_TUNING,
 	DEFAULT_REGION_TUNING,
 	sanitizePhysicsTuning,
 	sanitizeRegionTuning,
 	type PhysicsTuning,
 	type RegionTuning,
+	type GraphRenderSettings,
+	type Position,
+} from "@/src/core";
+import {
+	CHARGE_STRENGTH,
+	CLUSTER_PULL_STRENGTH,
+	createGraphSimulation,
 	INCREMENTAL_GRAVITY,
 	LINK_DISTANCE,
 	type DepthAnchorMode,
-	type GraphRenderSettings,
 	type LayoutNode,
-	type Position,
-} from "@/src/core";
+} from "@/src/core/layout";
 
 export type { GraphRenderSettings };
 
