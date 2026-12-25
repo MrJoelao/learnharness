@@ -214,8 +214,10 @@ describe("source documents segment", () => {
 		assert.match(prober, /`src_doc` is calculus\.pdf/);
 		assert.match(prober, /Do not describe the plan or begin the lesson before `split_into_topics` succeeds/);
 		assert.match(prober, /No assistant text may appear between the learner's topic answer and a successful split/);
+		assert.match(prober, /### Document outlines/);
 		assert.doesNotMatch(teacher, /Splitting broad material/);
-		assert.ok(prober.startsWith(teacher));
+		assert.doesNotMatch(teacher, /### Document outlines/);
+		assert.match(teacher, /Read the material before anything else/);
 	});
 });
 

@@ -17,7 +17,7 @@
 import * as fs from "node:fs";
 import type { SourceDocumentRef } from "../core/contracts.ts";
 
-const OUTLINE_MAX_CHARS = 4_000;
+const OUTLINE_MAX_CHARS = 8_000;
 const SHORT_DOC_CHARS = 3_000;
 const PAGE_MARKER_RE = /^---\s*Page\s+(\d+)\s*---$/i;
 const HEADING_RE = /^(#{1,3})\s+(.+)$/;
@@ -126,14 +126,11 @@ export function sourceDocumentsSegment(
 			return outline ? `#### Outline: ${doc.name} (\`${doc.sourceId}\`)\n${outline}` : null;
 		}).filter((s): s is string => s !== null)
 		: [];
+	const readGuidance = kind === "prober"
+		? "- **Start from the document outline below — do NOT read large files front-to-back.** When the outline already shows the topics and page ranges, propose the split directly without calling `read`. Use `read` with `offset`/`limit` only on specific pages/lines when you need detail (or for short documents)."
+		: "- **Read the material before anything else.** Use the `read` tool on each path above (continue with `offset` until you have the whole document) BEFORE planning or teaching. The document's content — its topics, its structure, its depth — defines what this lesson covers.";
 	const proberOutlineBlock = kind === "prober" && outlines.length
-		? [
-			"### Document outlines (start here to save context)",
-			"",
-			"When probing or splitting large documents, use the outlines below first and call `read` with `offset`/`limit` only on specific sections where you need detail — avoid reading huge files front-to-back during the probe.",
-			"",
-			...outlines,
-		]
+		? ["### Document outlines", "", ...outlines]
 		: [];
 	return [
 		"## Session source documents",
@@ -142,7 +139,7 @@ export function sourceDocumentsSegment(
 		"",
 		...lines,
 		"",
-		"- **Read the material before anything else.** Use the `read` tool on each path above (continue with `offset` until you have the whole document) BEFORE probing or planning. The document's content — its topics, its structure, its depth — defines what this lesson covers.",
+		readGuidance,
 		"- Their goal text is a lens, not the syllabus: use it to judge emphasis and depth, never to import outside material they did not attach.",
 		"- **Probe their understanding of the document's topics**, exactly as the probe doctrine demands: strands come from the document, and the map locates their edge within them.",
 		"- **Plan and teach through the document's content** in the document's own order when it has one, adapting pace and depth to what probing revealed.",
