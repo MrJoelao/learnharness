@@ -209,7 +209,6 @@ export async function startContext(scenarioName = "empty", options: { testProvid
  */
 const EXPECTED_HTTP_FAILURES: Array<{ status: number; pathname: string; why: string }> = [
 	{ status: 404, pathname: "/favicon.ico", why: "dev server ships no favicon" },
-	{ status: 400, pathname: "/api/study", why: "KUI-6: the study tracker's first 'active' can race the first message's persistence; the server answers chat_not_started and the tracker retries on its next tick" },
 	{ status: 503, pathname: "/api/stt/token", why: "dictation token needs a Deepgram key; none in the isolated instance" },
 ];
 

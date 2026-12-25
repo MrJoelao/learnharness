@@ -281,7 +281,7 @@ export function Chat({
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => router.refresh(), selectedModel });
 	const dormant = pendingStart !== undefined && nativeMessages.length === 0;
 	const studyGroup = useStudyGroup(chatId, studyGroupId);
-	useStudyTracker(chatId, !isArchived && chatHasStarted(nativeMessages));
+	useStudyTracker(chatId, !isArchived && chatHasStarted(canonicalMessages));
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);

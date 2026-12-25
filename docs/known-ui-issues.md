@@ -6,10 +6,6 @@ Found on the `long-content` scenario (huge messages, very long titles) at 1440x9
 
 The teaching-style cards reserve space on the right for their Actions buttons. The overlap detector reports those intentional intersections when both controls are visible.
 
-## Study tracker
-
-KUI-6: in a full `test:e2e` run, a chat turn can show `HTTP 400: /api/study` once (server log `[study] refused active chat_not_started`), followed by a 200. The study tracker (`components/study-tracker.ts`) sends its first `active` as soon as the page considers the chat started, which can precede the server persisting the first message. The server refuses with `chat_not_started` and the tracker retries on its next tick (`retry` flag, covered by the tracker's own protocol), so no study time is lost. The e2e harness lists status 400 on `/api/study` in `EXPECTED_HTTP_FAILURES` (`tests/e2e/harness.ts`). Remove the entry if the server and client are changed so the first `active` is not sent early.
-
 ## Keyboard
 
 On `/chat/new`, pressing Mod+K can focus the sidebar’s **Search items** field instead of the model selector documented in [Keyboard](keyboard.md). The sidebar still registers a direct Mod+K listener alongside the shortcut registry. The keyboard suite opens the selector from its model button, verifies focus on the model search field, and checks that Escape dismisses it. Mod+Shift+F has its own sidebar-search test.
