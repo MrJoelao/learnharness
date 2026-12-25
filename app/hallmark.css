@@ -110,15 +110,6 @@ a,
 	overflow-wrap: anywhere;
 }
 
-/* Exception: composer textarea / path-input — the .lh-input class marks
-   multi-line inputs; revert the white-space rule so they can wrap freely. */
-.lh-input,
-textarea {
-	white-space: pre-wrap;
-	overflow: visible;
-	text-overflow: unset;
-}
-
 /* ─── Gate 61: Image grid safety ────────────────────────────────────────────
    Any CSS grid that holds images must use minmax(0, 1fr) tracks, never bare
    1fr. The .hm-image-grid utility enforces this pattern. */

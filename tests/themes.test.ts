@@ -392,4 +392,11 @@ describe("globals.css cascade", () => {
 		const offenders = unlayeredRules(css).filter((r) => global(r.selector) && /(^|[;\s{])border(-[a-z]+)?-color\s*:/.test(r.body));
 		assert.deepEqual(offenders.map((r) => r.selector), []);
 	});
+
+	it("no unlayered rule forces overflow: visible on .lh-input or textarea, so overflow-y-auto applies", async () => {
+		const css = await buildUtilities(["overflow-y-auto"]);
+		const targets = (selector: string) => selector.split(",").some((part) => /(?:\.lh-input(?![\w-])|(?<![.#\w-])textarea(?![\w-]))/.test(part.trim()));
+		const offenders = unlayeredRules(css).filter((r) => targets(r.selector) && /(^|[;\s{])overflow(-[xy])?\s*:\s*visible\b/.test(r.body));
+		assert.deepEqual(offenders.map((r) => r.selector), []);
+	});
 });
