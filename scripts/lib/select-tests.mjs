@@ -10,6 +10,24 @@ export const RUNTIME_DOCS = [/^skills\//, /^src\/.*\.md$/, /^docs\/plugin-/, /^d
 const SHARED_ROOT = /^(?:package\.json|package-lock\.json|tsconfig[^/]*\.json|eslint\.config\.\w+|next\.config\.\w+|postcss\.config\.\w+|\.nvmrc|\.node-version|electron-builder\.yml)$/;
 /** Shared infrastructure: a change here is exercised by many tests. */
 const SHARED_PATH = [/^scripts\/lib\//, /^scripts\/run-tests\.mjs$/, /^scripts\/test-changed\.mjs$/, /^src\/(?:.*\/)?lib\//, /^\.github\//, /^tests\/(?!e2e\/)(?:.*\/)?[^/]+$/];
+/** Explicit source-to-test mappings for non-JS assets (e.g. stylesheets) that have no matching test basename. */
+const EXPLICIT_TEST_MAP = new Map([
+	["app/hallmark.css", ["tests/themes.test.ts"]],
+	["app/brutalist.css", ["tests/themes.test.ts"]],
+	["app/glass.css", ["tests/themes.test.ts"]],
+	[
+		"app/globals.css",
+		[
+			"tests/themes.test.ts",
+			"tests/code-ligatures.test.tsx",
+			"tests/md-nobreak.test.tsx",
+			"tests/plugin-knowledge-picker.test.tsx",
+			"tests/render-graph-chrome.test.tsx",
+			"tests/render-md-blocks.test.tsx",
+			"tests/session-width-settings.test.tsx",
+		],
+	],
+]);
 
 function matchByName(baseName, allTests, matched) {
 	for (const testFile of allTests) {
@@ -46,6 +64,13 @@ export function selectTests(changed, ctx) {
 		if (SHARED_ROOT.test(file)) return { kind: "full", tests: [], reason: `shared config changed: ${file}` };
 		const shared = SHARED_PATH.find((re) => re.test(file));
 		if (shared) return { kind: "full", tests: [], reason: `shared infrastructure changed: ${file}` };
+		const explicit = EXPLICIT_TEST_MAP.get(file);
+		if (explicit) {
+			const available = explicit.filter((t) => ctx.allTests.includes(t) && ctx.exists(t));
+			if (available.length === 0) return { kind: "full", tests: [], reason: `no matching test for: ${file}` };
+			for (const t of available) matched.add(t);
+			continue;
+		}
 		const stem = path.posix.basename(file).replace(/\.(ts|tsx|js|mjs|cjs|jsx|json)$/, "");
 		if (stem === "index" && CODE_EXT.test(file)) return { kind: "full", tests: [], reason: `index/barrel changed: ${file}` };
 		const dir = path.posix.dirname(file);

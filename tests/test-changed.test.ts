@@ -63,3 +63,28 @@ test("shared infrastructure falls back to the full suite", () => {
 test("an unknown comparison base falls back to the full suite", () => {
 	assert.equal(select(["src/core/sidebar.ts"], { ...ctx, baseKnown: false }).kind, "full");
 });
+
+test("app stylesheets select their mapped tests instead of the full suite", () => {
+	const cssCtx: Ctx = {
+		allTests: [
+			...ctx.allTests,
+			"tests/themes.test.ts",
+			"tests/code-ligatures.test.tsx",
+			"tests/md-nobreak.test.tsx",
+			"tests/render-md-blocks.test.tsx",
+		],
+		exists: () => true,
+		hasIndex: () => false,
+	};
+	assert.deepEqual(select(["app/hallmark.css"], cssCtx).tests, ["tests/themes.test.ts"]);
+	assert.deepEqual(select(["app/brutalist.css", "app/glass.css"], cssCtx).tests, ["tests/themes.test.ts"]);
+	const globals = select(["app/globals.css"], cssCtx);
+	assert.equal(globals.kind, "selected");
+	assert.deepEqual(globals.tests, [
+		"tests/code-ligatures.test.tsx",
+		"tests/md-nobreak.test.tsx",
+		"tests/render-md-blocks.test.tsx",
+		"tests/themes.test.ts",
+	]);
+	assert.equal(select(["app/hallmark.css"], ctx).kind, "full");
+});

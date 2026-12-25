@@ -5,7 +5,7 @@ import * as module from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { computeGlobalSalt, computeTestFileHash, readTestCache, writeTestCache } from "./lib/test-cache.mjs";
+import { computeGlobalSalt, computeTestFileHash, readTestCache, shouldUseTestCache, writeTestCache } from "./lib/test-cache.mjs";
 import { normalizeConcurrency, oomMessage, parseMemoryMax, probeScope, stopScope, takeScopeResult, wrapCommand } from "./lib/test-memory-cap.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,16 +54,16 @@ if (!hasTimeoutArg) {
 	forwardArgs.push(`--test-timeout=${timeoutMs}`);
 }
 
-const useTestCache = process.env.LH_TEST_CACHE === "1" || rawArgs.includes("--cache");
 const fileArgs = [];
 for (const arg of rawArgs) {
-	if (arg === "--cache") continue;
+	if (arg === "--cache" || arg === "--no-cache") continue;
 	if (arg.startsWith("-")) {
 		forwardArgs.push(arg);
 	} else {
 		fileArgs.push(arg);
 	}
 }
+const useTestCache = shouldUseTestCache({ env: process.env, args: rawArgs, explicitFiles: fileArgs.length > 0 });
 
 let selectedFiles;
 if (fileArgs.length === 0) {

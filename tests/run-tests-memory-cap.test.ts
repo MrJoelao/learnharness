@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	DEFAULT_CONCURRENCY,
+	defaultConcurrency,
 	defaultMemoryMax,
 	normalizeConcurrency,
 	oomMessage,
@@ -11,17 +13,30 @@ import {
 	wrapCommand,
 } from "../scripts/lib/test-memory-cap.mjs";
 
+const GIB = 1024 ** 3;
+
+test("defaultConcurrency scales with CPU threads and RAM within [2, 6]", () => {
+	assert.equal(defaultConcurrency(2, 8 * GIB), 2);
+	assert.equal(defaultConcurrency(4, 16 * GIB), 2);
+	assert.equal(defaultConcurrency(8, 15 * GIB), 4);
+	assert.equal(defaultConcurrency(12, 32 * GIB), 6);
+	assert.equal(defaultConcurrency(32, 64 * GIB), 6);
+	assert.equal(defaultConcurrency(16, 8 * GIB), 2);
+	assert.equal(defaultConcurrency(Number.NaN, 16 * GIB), 2);
+});
+
 test("defaultMemoryMax scales with concurrency", () => {
 	assert.equal(defaultMemoryMax(1), "8G");
 	assert.equal(defaultMemoryMax(2), "8G");
 	assert.equal(defaultMemoryMax(3), "9G");
 	assert.equal(defaultMemoryMax(8), "24G");
-	assert.equal(defaultMemoryMax(Number.NaN), "8G");
+	assert.equal(defaultMemoryMax(Number.NaN), defaultMemoryMax(DEFAULT_CONCURRENCY));
 });
 
 test("parseMemoryMax defaults, overrides and disables", () => {
-	assert.deepEqual(parseMemoryMax(undefined), { cap: "8G", invalid: false });
-	assert.deepEqual(parseMemoryMax(""), { cap: "8G", invalid: false });
+	const expectedDefault = defaultMemoryMax(DEFAULT_CONCURRENCY);
+	assert.deepEqual(parseMemoryMax(undefined), { cap: expectedDefault, invalid: false });
+	assert.deepEqual(parseMemoryMax(""), { cap: expectedDefault, invalid: false });
 	assert.deepEqual(parseMemoryMax(undefined, 4), { cap: "12G", invalid: false });
 	assert.deepEqual(parseMemoryMax("6G"), { cap: "6G", invalid: false });
 	assert.deepEqual(parseMemoryMax("256M"), { cap: "256M", invalid: false });
@@ -38,12 +53,12 @@ test("parseMemoryMax rejects garbage and absurdly low caps", () => {
 });
 
 test("resolveConcurrency prefers the CLI arg, then env, then default", () => {
-	assert.equal(resolveConcurrency([], undefined), 2);
+	assert.equal(resolveConcurrency([], undefined), DEFAULT_CONCURRENCY);
 	assert.equal(resolveConcurrency([], "5"), 5);
 	assert.equal(resolveConcurrency(["--test-concurrency=4"], "5"), 4);
 	assert.equal(resolveConcurrency(["--test-concurrency", "6"], undefined), 6);
 	assert.equal(resolveConcurrency(["--test-concurrency=0"], "3"), 3);
-	assert.equal(resolveConcurrency([], "nope"), 2);
+	assert.equal(resolveConcurrency([], "nope"), DEFAULT_CONCURRENCY);
 });
 
 test("normalizeConcurrency strips every user form and returns one effective count", () => {
@@ -62,17 +77,17 @@ test("normalizeConcurrency strips every user form and returns one effective coun
 });
 
 test("normalizeConcurrency falls back to the default for a non-numeric TEST_CONCURRENCY", () => {
-	assert.deepEqual(normalizeConcurrency(["tests/a.test.tsx"], "abc"), { concurrency: 2, args: ["tests/a.test.tsx"] });
+	assert.deepEqual(normalizeConcurrency(["tests/a.test.tsx"], "abc"), { concurrency: DEFAULT_CONCURRENCY, args: ["tests/a.test.tsx"] });
 	assert.deepEqual(normalizeConcurrency(["tests/a.test.tsx"], "7"), { concurrency: 7, args: ["tests/a.test.tsx"] });
 });
 
 test("normalizeConcurrency never swallows a flag or test file after a bare --test-concurrency", () => {
 	assert.deepEqual(normalizeConcurrency(["--test-concurrency", "--test-timeout=5000", "tests/a.test.tsx"], undefined), {
-		concurrency: 2,
+		concurrency: DEFAULT_CONCURRENCY,
 		args: ["--test-timeout=5000", "tests/a.test.tsx"],
 	});
 	assert.deepEqual(normalizeConcurrency(["--test-concurrency", "abc", "tests/a.test.tsx"], undefined), {
-		concurrency: 2,
+		concurrency: DEFAULT_CONCURRENCY,
 		args: ["tests/a.test.tsx"],
 	});
 });

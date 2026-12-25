@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
-import { computeTestFileHash, readTestCache, writeTestCache } from "../scripts/lib/test-cache.mjs";
+import { computeTestFileHash, readTestCache, shouldUseTestCache, writeTestCache } from "../scripts/lib/test-cache.mjs";
 
 const roots: string[] = [];
 after(() => {
@@ -38,4 +38,30 @@ test("readTestCache and writeTestCache round-trip entries safely", () => {
 	assert.deepEqual(readTestCache(cachePath), {});
 	writeTestCache(cachePath, { "tests/sample.test.ts": "abc123" });
 	assert.deepEqual(readTestCache(cachePath), { "tests/sample.test.ts": "abc123" });
+});
+
+test("computeTestFileHash invalidates when referenced CSS and its @imports change", () => {
+	const root = makeFixture();
+	fs.mkdirSync(path.join(root, "app"), { recursive: true });
+	fs.writeFileSync(path.join(root, "app", "hallmark.css"), ".a { color: red; }\n");
+	fs.writeFileSync(path.join(root, "app", "globals.css"), '@import "./hallmark.css";\n');
+	fs.writeFileSync(
+		path.join(root, "tests", "css.test.ts"),
+		'const u = new URL("../app/globals.css", import.meta.url);\nexport const x = u;\n',
+	);
+	const h1 = computeTestFileHash(root, "tests/css.test.ts");
+	fs.writeFileSync(path.join(root, "app", "hallmark.css"), ".a { color: blue; }\n");
+	const h2 = computeTestFileHash(root, "tests/css.test.ts");
+	assert.notEqual(h2, h1);
+});
+
+test("shouldUseTestCache defaults on for local full suites and off for CI, explicit files, or opt-out", () => {
+	assert.equal(shouldUseTestCache({ env: {}, args: [], explicitFiles: false }), true);
+	assert.equal(shouldUseTestCache({ env: {}, args: [], explicitFiles: true }), false);
+	assert.equal(shouldUseTestCache({ env: { CI: "true" }, args: [], explicitFiles: false }), false);
+	assert.equal(shouldUseTestCache({ env: { LH_TEST_CACHE: "0" }, args: [], explicitFiles: false }), false);
+	assert.equal(shouldUseTestCache({ env: {}, args: ["--no-cache"], explicitFiles: false }), false);
+	assert.equal(shouldUseTestCache({ env: { LH_TEST_CACHE: "1" }, args: [], explicitFiles: true }), true);
+	assert.equal(shouldUseTestCache({ env: { CI: "true" }, args: ["--cache"], explicitFiles: false }), true);
+	assert.equal(shouldUseTestCache({ env: { LH_TEST_CACHE: "1" }, args: ["--no-cache"], explicitFiles: false }), false);
 });
