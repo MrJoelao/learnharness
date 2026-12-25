@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ActivityIcon, BotIcon, ChevronDownIcon, ChevronUpIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
@@ -326,14 +326,31 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 /** Abort states per blob id: pending (fired) / failed (backend absent). */
 type AbortState = "pending" | "failed";
 
+/** Maximum rows shown when the Background agents section is collapsed. */
+export const ACTIVITY_COLLAPSED_LIMIT = 2;
+
 export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const ctx = useContext(ActivityContext);
 	const feed = feedProp ?? ctx.feed;
 	const refresh = ctx.refresh;
 	const blobs = useMemo(() => toBlobs(feed), [feed]);
 	const [openBlob, setOpenBlob] = useState<string | null>(null); // detail, inline-expanded
+	const [expanded, setExpanded] = useState(false);
+	const [collapsedHeight, setCollapsedHeight] = useState(0);
 	const [abortStates, setAbortStates] = useState<Record<string, AbortState>>({});
+	const sectionRef = useRef<HTMLElement>(null);
+	const toggleRef = useRef<HTMLButtonElement>(null);
+	const listId = useId();
 	const now = useNow(blobs.length > 0);
+	const hasOverflow = blobs.length > ACTIVITY_COLLAPSED_LIMIT;
+	// Reset expansion once the burst drains so the next burst starts collapsed.
+	if (!hasOverflow && expanded) {
+		setExpanded(false);
+		if (collapsedHeight !== 0) setCollapsedHeight(0);
+	}
+	const isExpanded = hasOverflow && expanded;
+	const visibleBlobs = isExpanded ? blobs : blobs.slice(0, ACTIVITY_COLLAPSED_LIMIT);
+	const hiddenCount = blobs.length - visibleBlobs.length;
 	// Refs for stable abort handlers (no re-created closures per tick).
 	const abortRef = useRef({ blobs, refresh, setAbortStates });
 	abortRef.current = { blobs, refresh, setAbortStates };
@@ -376,37 +393,96 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 		}
 	}, []);
 
+	const toggleExpanded = () => {
+		if (!isExpanded && sectionRef.current) {
+			setCollapsedHeight(sectionRef.current.getBoundingClientRect().height);
+		}
+		setExpanded((v) => !v);
+	};
+
 	// Sidebar-native skin (owner, sidebar round): part of the sidebar's
 	// surface, not a floating card — the border-t separator matches the
 	// sidebar's own edge line, the header matches the "Sessions" label, the
-	// rows match the session rows' hover. Empty means empty: the header sits
-	// alone (the cost span is population, not decoration).
+	// rows match the session rows' hover. When expanded, the section keeps
+	// its collapsed footprint in flow and raises an overlay upward so rows
+	// above never jump. Empty means empty: the header sits alone.
 	return (
-		<section data-testid="activity-section" className="border-t border-border px-3 pb-3 pt-2">
-			<div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground/70">
-				<ActivityIcon className="size-3" />
-				Background agents
+		<section
+			ref={sectionRef}
+			data-testid="activity-section"
+			style={isExpanded && collapsedHeight > 0 ? { height: collapsedHeight } : undefined}
+			onKeyDown={
+				isExpanded
+					? (e) => {
+							if (e.key === "Escape") {
+								e.stopPropagation();
+								setExpanded(false);
+								toggleRef.current?.focus();
+							}
+						}
+					: undefined
+			}
+			className="relative"
+		>
+			<div
+				data-testid={isExpanded ? "activity-overlay" : undefined}
+				className={cn(
+					"flex flex-col border-t border-border px-3 pb-3 pt-2",
+					isExpanded && "lh-surface-raised absolute inset-x-0 bottom-0 z-20 max-h-[60dvh]",
+				)}
+			>
+				<div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground/70">
+					<ActivityIcon className="size-3" />
+					Background agents
+					{blobs.length > 0 && (
+						<span className="ml-auto flex items-center gap-1">
+							<span className="tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
+								{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
+							</span>
+							{hasOverflow && (
+								<button
+									ref={toggleRef}
+									type="button"
+									data-testid="activity-toggle-expand"
+									aria-expanded={isExpanded}
+									aria-controls={listId}
+									aria-label={isExpanded ? "Show fewer background agents" : `Show all ${blobs.length} background agents`}
+									title={isExpanded ? "Show less" : `Show ${hiddenCount} more`}
+									onClick={toggleExpanded}
+									className="-mr-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								>
+									{isExpanded ? (
+										<ChevronDownIcon className="size-3" aria-hidden="true" />
+									) : (
+										<ChevronUpIcon className="size-3" aria-hidden="true" />
+									)}
+								</button>
+							)}
+						</span>
+					)}
+				</div>
 				{blobs.length > 0 && (
-					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
-						{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
-				</span>
+					<div
+						id={listId}
+						className={cn(
+							"flex flex-col gap-1 overflow-y-auto overscroll-contain",
+							isExpanded ? "min-h-0 flex-1" : "max-h-[40dvh]",
+						)}
+					>
+						{visibleBlobs.map((blob) => (
+							<ActivityBlobRow
+								key={blob.id}
+								blob={blob}
+								now={now}
+								detailOpen={openBlob === blob.id}
+								onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
+								abortState={abortStates[blob.id]}
+								onAbort={() => void abort(blob)}
+							/>
+						))}
+					</div>
 				)}
 			</div>
-			{blobs.length > 0 && (
-				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto overscroll-contain">
-					{blobs.map((blob) => (
-						<ActivityBlobRow
-							key={blob.id}
-							blob={blob}
-							now={now}
-							detailOpen={openBlob === blob.id}
-							onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
-							abortState={abortStates[blob.id]}
-							onAbort={() => void abort(blob)}
-						/>
-					))}
-			</div>
-			)}
 		</section>
 	);
 }
