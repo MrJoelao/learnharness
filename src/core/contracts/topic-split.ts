@@ -57,6 +57,12 @@ export const prepareTopicInputSchema = Type.Object({
 
 export const splitIntoTopicsInputSchema = Type.Object({
 	subject: Type.String({ minLength: 1, maxLength: 80 }),
+	topics: Type.Optional(
+		Type.Array(prepareTopicInputSchema, {
+			minItems: 1,
+			description: "Optional: pass all chosen topics directly here in one call instead of calling prepare_topic first.",
+		}),
+	),
 });
 
 /** The frozen commit a successful split result carries. */

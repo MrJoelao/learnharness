@@ -195,6 +195,13 @@ describe("topic split tools", () => {
 		assert.match((await set.run("prepare_topic", prepareArgs(1))).error!, /already concluded/);
 		assert.match((await set.run("split_into_topics", { subject: "Calculus" })).error!, /already concluded/);
 	});
+
+	it("splits in a single split_into_topics call when topics are passed inline", async () => {
+		const set = toolSet(answered(["t1", "t2"], ["t1", "t2"]));
+		const split = await set.runLive("split_into_topics", { subject: "Calculus", topics: [prepareArgs(1), prepareArgs(2)] });
+		assert.equal(split.ok, true);
+		assert.deepEqual(split.commit, { subject: "Calculus", topics: [prepareArgs(1), prepareArgs(2)] });
+	});
 });
 
 describe("source documents segment", () => {

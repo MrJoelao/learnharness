@@ -7,8 +7,8 @@ import { runSubagent, type SubagentRunResult } from "./pi-run.ts";
  *  start writing. */
 
 /** Requests racing to start writing, and the wait before another one joins. */
-export const MAX_RACERS = 3;
-export const RACE_STEP_MS = 2_500;
+export const MAX_RACERS = 2;
+export const RACE_STEP_MS = 15_000;
 
 export interface RequestOptions {
 	/** Test seam: scripted engine; production uses the widgetBuilder role. */

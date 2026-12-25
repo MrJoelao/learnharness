@@ -166,32 +166,23 @@ export const quizInputBase = Type.Object({
 	options: Type.Array(Type.Object(quizOptionProps), {
 		minItems: 2,
 		description:
-			"REQUIRED. The answer options (2 or more) as a JSON ARRAY of option objects — never a " +
-			"JSON-encoded string. Options only — there is no free-text mode. " +
-			"Give each option a stable `value`; you reference the correct one by that value in correctAnswer. " +
-			"Never add your own 'I don't know' option — that choice is added for you.",
+			"REQUIRED. 2+ option objects as a JSON array (never a JSON string). Give each a stable `value` referenced by correctAnswer. Never add 'I don't know' (added automatically).",
 	}),
 	multiSelect: Type.Optional(
 		Type.Boolean({
-			description: "Set to true when more than one option is correct and the learner must select all of them.",
+			description: "True when multiple options are correct and the learner must select all of them.",
 		}),
 	),
 	explanation: Type.String({
 		description:
-			"REQUIRED. Explanation revealed AFTER the learner answers (shown whether they got it right or wrong). " +
-			"Use it to reinforce why the correct answer is correct. It is written BEFORE correctAnswer by design: " +
-			"reason it out first, then commit the answer the reasoning supports.",
+			"REQUIRED. Revealed after the learner answers; written BEFORE correctAnswer so you reason first, then commit.",
 	}),
 	correctAnswer: Type.Union([Type.String(), Type.Array(Type.String())], {
 		description:
-			"REQUIRED. The correct answer as the option value(s) — the `value` field of the option you intend. " +
-			'Single-select: a single string (e.g. "mercury"). Multi-select: an array of strings (e.g. ["belize", "niue"]); ' +
-			"the learner is only correct if their selection matches this set exactly. " +
-			"Always pass the value, not a position number — this is self-checking and prevents miscounting. " +
-			"A value that matches no option fails validation and the call is returned to you to fix.",
+			'REQUIRED. Exact option `value` (or label): string for single-select (e.g. "mercury"), string[] for multiSelect (e.g. ["belize", "niue"]). Never a position number.',
 	}),
 	details: Type.Optional(
-		Type.String({ description: "Optional extra context or instructions shown under the question." }),
+		Type.String({ description: "Optional extra context shown under the question." }),
 	),
 });
 
@@ -244,11 +235,13 @@ export function questionNeedsReveal(tool: string, rawInput: unknown, phase: stri
  *  quote-copy wobble — see the whitehead pins, tests/tool-heal.test.ts). */
 const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check")], {
 	description:
-		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
-		"you teach the step (arrives open, never collapsed); check = posed AFTER the step's teaching is complete " +
-		"(arrives collapsed behind the Check your understanding reveal)."
+		"REQUIRED bare word (no quotes): predict = posed BEFORE teaching the step (arrives open); check = posed AFTER teaching (arrives collapsed).",
 });
 
+const nodeIdField = Type.String({
+	description:
+		"REQUIRED exact `plan_init` node slug this question assesses (validated at call time). Off-map questions use ask_user_question.",
+});
 
 /** The teaching that leads into a teach question, carried by the call
  *  itself (owner, 2026-12-16): models that close their answer after prose
@@ -257,12 +250,7 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
  *  last act. The view renders it as ordinary prose above the question. */
 const lessonField = Type.Optional(Type.String({
 	description:
-		"The teaching this question follows or sets up, as markdown: the full explanation, examples and widgets you " +
-		"would otherwise write as a message before the call. The learner sees it as your message, right above the " +
-		"question. Put the turn's teaching here instead of in ordinary text before the call. Work its examples on a " +
-			"different case from the question's, never on the question's own case: a lesson that solves it gives the " +
-			"answer away. Omit it only when the " +
-		"turn has nothing to say before the question.",
+		"Markdown teaching shown right above the question (explanations, examples, widgets). Put the turn's teaching here instead of text before the call. Work examples on a different case from the question's. Omit only if nothing precedes the question.",
 }));
 
 /** The TEACH-side quiz object. The required pair leads the property
@@ -272,15 +260,7 @@ const lessonField = Type.Optional(Type.String({
  *  commit to the node and the question's role, then write the question. */
 export const quizInputObject = Type.Object({
 	type: predictCheckType,
-	nodeId: Type.String({
-		description:
-			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
-			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
-			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
-			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
-			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
-			"For off-map checks use ask_user_question.",
-	}),
+	nodeId: nodeIdField,
 	lesson: lessonField,
 	...quizInputBase.properties,
 });
@@ -324,13 +304,10 @@ export const explainInputBase = Type.Object({
 	}),
 	correctAnswer: Type.String({
 		description:
-			"REQUIRED. The full correct answer in your own words, reasoning included — COMMITTED before the learner " +
-			"ever sees the question. The commitment is immutable: when his answer returns, grade it strictly against this " +
-			"text — never revise the commitment after seeing his words, and never mark a wrong answer right to be kind. " +
-			"It is shown to him on submit; your next reply grades the nuance of what he wrote.",
+			"REQUIRED. Full committed correct answer with reasoning, shown on submit. Immutable — grade the learner's reply strictly against it.",
 	}),
 	details: Type.Optional(
-		Type.String({ description: "Optional extra context or instructions shown under the question." }),
+		Type.String({ description: "Optional extra context shown under the question." }),
 	),
 });
 
@@ -342,15 +319,7 @@ export const explainInputBase = Type.Object({
  *  exactly as the teach quiz's (owner, 2026-10-09). */
 export const explainInputObject = Type.Object({
 	type: predictCheckType,
-	nodeId: Type.String({
-		description:
-			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
-			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
-			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
-			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
-			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
-			"For off-map checks use ask_user_question.",
-	}),
+	nodeId: nodeIdField,
 	lesson: lessonField,
 	...explainInputBase.properties,
 });
@@ -388,37 +357,31 @@ export const QUIZ_TOOL_NAMES = ["quiz", "explain"] as const;
 
 const widgetCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check")], {
 	description:
-		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
-		"you teach the step; check = posed AFTER the step's teaching is complete. The exercise always arrives open " +
-		"(the interaction itself).",
+		"REQUIRED bare word (no quotes): predict = before teaching; check = after teaching. Always arrives open.",
 });
 
 export const widgetInputSchema = Type.Object({
 	title: Type.String(),
-	description: Type.String({ description: "What the widget shows and every element the learner manipulates, precisely enough to build it." }),
+	description: Type.String({ description: "What the widget shows and every element the learner manipulates, precise enough to build." }),
 	type: Type.Optional(Type.String()),
 	steps: Type.Optional(Type.Array(Type.Object({ title: Type.String(), state: Type.Optional(Type.Unknown()) }))),
 	controls: Type.Optional(Type.Array(Type.String())),
 	interactions: Type.Optional(Type.Array(Type.String())),
-}, { description: "The widget spec, same shape as a widget-spec fence. It must NOT contain a submit button or reveal the answer." });
+}, { description: "Widget spec (same shape as a widget-spec fence). No submit button and never reveal the answer." });
 
 export const widgetCheckInputObject = Type.Object({
 	type: widgetCheckType,
-	nodeId: Type.String({
-		description:
-			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
-			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you).",
-	}),
+	nodeId: nodeIdField,
 	lesson: lessonField,
-	question: Type.String({ description: "The task shown above the widget, e.g. \"Put the steps in order\"." }),
+	question: Type.String({ description: 'Task shown above the widget, e.g. "Put the steps in order".' }),
 	widget: widgetInputSchema,
 	answerFormat: Type.String({
-		description: "What value the widget reports as the learner's answer, in one short phrase, e.g. \"array of item ids in the learner's order\".",
+		description: 'Value the widget reports, e.g. "array of item ids in order".',
 	}),
 	correctAnswer: Type.Optional(Type.Unknown({
-		description: "The correct submitted value as JSON, exactly in answerFormat: pass the value itself, not JSON text (a string holding a JSON array or object is rejected; plain strings like \"3\" are fine). When given, the answer is graded by deep equality. Never null. Omit for an open task you will assess yourself.",
+		description: 'Correct JSON value in answerFormat (actual value, not JSON text; never null). Graded by deep equality; omit to grade yourself.',
 	})),
-	explanation: Type.String({ description: "REQUIRED. Revealed after the learner answers. Reason it out before committing correctAnswer." }),
+	explanation: Type.String({ description: "REQUIRED. Revealed after submit; reason before committing correctAnswer." }),
 });
 
 /** The widget_check authoring contract, enforced at the call boundary. */

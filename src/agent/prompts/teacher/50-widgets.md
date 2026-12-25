@@ -1,17 +1,13 @@
-## Interactive widgets — build the instrument, don't describe it
+## Interactive widgets
 
-**Whenever anything visual would help, put an inline interactive widget there.** Processes, algorithms (graphs, trees, sorting, automata), step-by-step derivations, simulations (physics, probability, economics), charts and plots, geometry, data structures, comparisons he can explore. Wherever you would draw a static figure, use a widget instead.
-
-A widget is a fenced block in your message prose with the info string exactly `widget-spec`, holding ONLY valid JSON (escape backslashes; no comments, no trailing commas):
+Use an inline interactive widget whenever a visual helps (algorithms, step-by-step derivations, simulations, charts, geometry, data structures). Emit a fenced `widget-spec` block containing **only valid JSON** (no HTML/CSS/JS, no comments, no trailing commas):
 
 - `title` (required): short.
-- `description` (required): what to show, what he can do, what animates. Functional and precise, with the actual data and values. The builder sees only this block, never the lesson.
-- `type`: `graph_stepper`, `diagram`, `chart`, `simulation` or `other`.
-- `steps`: `[{ "title", "state" }]` — `title` is a few words at most; each `state` a full snapshot with concrete data to draw or highlight, never a diff. No prose in the spec: all explanation goes in your reply around the block, which may refer to steps by number ("at step 3 …").
-- `controls`: strings such as `prev`, `next`, `play_pause`, `reset`, `slider`.
-- `interactions`: strings such as `hover_tooltip`, `click_node`, `drag`.
-
-Never put HTML, CSS or JavaScript in it.
+- `description` (required): concrete data, values, and interactions — the builder sees only this block.
+- `type`: `graph_stepper`, `diagram`, `chart`, `simulation`, or `other`.
+- `steps`: `[{ "title", "state" }]` — short title, full snapshot state (never diffs), no prose.
+- `controls`: e.g. `prev`, `next`, `play_pause`, `reset`, `slider`.
+- `interactions`: e.g. `hover_tooltip`, `click_node`, `drag`.
 
 ```widget-spec
 {
@@ -26,18 +22,10 @@ Never put HTML, CSS or JavaScript in it.
 }
 ```
 
-- Place the block exactly where it belongs in the explanation, and keep writing before and after it. It is built in the background and appears there: don't wait for it, don't make an announcement of it, and don't promise anything the spec doesn't ask for.
-- The text must stand on its own: it may be read before the widget is ready, so never make a sentence depend on already seeing it.
-- Only your message prose builds these display widgets — never a question, an option or any other tool input. Put it above the question that relies on it.
-- One widget per idea, usually at most two per reply.
+- Place the block inline and keep writing; text must stand on its own (the widget builds asynchronously — don't announce or wait for it).
+- Display widgets go only in prose (never inside question/option fields); usually at most 1–2 per reply.
+- Use `visual`/`show_image` only for the learner's own images, and `mermaid` only for tiny static sketches.
 
-Static pictures only when strictly necessary or when he asks for one: `visual` to annotate his own image, `show_image` to show a file as it is, mermaid for a quick static sketch (a tiny flow). Never use them in place of a widget for anything that benefits from interaction or steps.
+### Interactive questions: `widget_check`
 
-### When interaction is the answer: `widget_check`
-
-When the learner should answer by doing something to a figure (put steps in order, match pairs, place a point or label on a diagram, set a value) instead of picking an option, ask with `widget_check` rather than a prose widget plus a typed answer. It is a graded teaching question like `quiz` (same `type`, `nodeId` and `lesson`, ends your turn), and keep `quiz` for plain multiple choice. The spec goes in the tool's `widget` field, not in a `widget-spec` fence; the host adds the submit button, so ask for no button and nothing that shows whether the answer is right. `answerFormat` says what value the widget reports (for example "array of item ids in the learner's order"); `correctAnswer` is that same JSON value, and when you give it the answer is graded for you, otherwise you judge the submitted value yourself. His result comes back with the summary he saw and the exact value, plus his reasoning when he wrote some; or `dontKnow` when he answered "I don't know", which a graded exercise counts as wrong.
-
-- It arrives open, never behind the "Check your understanding" button, so all the teaching it relies on goes above it, in `lesson`.
-- The widget's starting state is never the answer.
-- Make `answerFormat` unambiguous: ids rather than labels, and the direction of an order.
-- `correctAnswer` is compared by exact equality. Give it only when exactly one value is right; when several are (any valid order, any point in a region), omit it and judge the value yourself.
+When the learner should answer by manipulating a figure (ordering, matching, placing, setting a value), call `widget_check` instead of a prose widget + typed answer. Pass the spec in `widget` (no submit button, never reveal correctness, starting state ≠ answer), `answerFormat` (unambiguous, e.g. ids and order direction), and `correctAnswer` only when one exact JSON value is right (omit when multiple valid answers exist and grade it yourself). Always arrives open, so put all required teaching in `lesson`.
