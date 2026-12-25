@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -7,11 +8,18 @@ import { AUTH_FILE } from "../../config.ts";
 import appIdentity from "../../electron/app-identity.json";
 import { offeredAgentModelIds } from "../agent/antigravity-provider.cjs";
 import { DICTATION_LANGUAGES } from "../core/dictation.ts";
-import { DICTATION_SUBSCRIPTION_MAX_SECONDS } from "../core/dictation.ts";
 import { codexDictationAuth } from "./codex-dictation.ts";
 import { readDictationBytes } from "./dictation-body.ts";
+import {
+	INVALID_SUBSCRIPTION_AUDIO_ERROR,
+	SUBSCRIPTION_CHUNK_MAX_BYTES,
+	SUBSCRIPTION_MAX_BYTES,
+	SUBSCRIPTION_SAMPLE_RATE,
+	joinDictationTranscripts,
+	splitSubscriptionPcm,
+} from "./subscription-dictation.ts";
 
-export const MAX_DICTATION_BYTES = 24_000 * 2 * DICTATION_SUBSCRIPTION_MAX_SECONDS;
+export const MAX_DICTATION_BYTES = SUBSCRIPTION_CHUNK_MAX_BYTES;
 const LOGIN_ERROR = "Connect your Google Antigravity account in Settings to use dictation.";
 
 export function pcmToWav(pcm: Buffer, sampleRate = 24000): Buffer {
@@ -269,28 +277,36 @@ export async function transcribeAntigravityDictation(
 	signal: AbortSignal,
 	language?: string,
 ): Promise<string> {
-	if (!pcm.length || pcm.length % 2 || pcm.length > MAX_DICTATION_BYTES) {
-		throw new Error("Invalid dictation audio. Record up to two minutes and try again.");
+	if (!pcm.length || pcm.length % 2 || pcm.length > SUBSCRIPTION_MAX_BYTES) {
+		throw new Error(INVALID_SUBSCRIPTION_AUDIO_ERROR);
 	}
-	if (pcm.length < 4_800 || isSilence(pcm)) return "";
+	const chunks = splitSubscriptionPcm(pcm).filter((chunk) => chunk.length >= 4_800 && !isSilence(chunk));
+	if (!chunks.length) return "";
 
 	signal.throwIfAborted();
 	const auth = await antigravityDictationAuth(signal);
-	const model = await findDictationModel(auth, signal);
-	if (!model) throw new Error("No Antigravity model is available for dictation on this account.");
-	const base64Audio = pcmToWav(pcm, 24_000).toString("base64");
+	const initialModel = await findDictationModel(auth, signal);
+	if (!initialModel) throw new Error("No Antigravity model is available for dictation on this account.");
+	let model: string = initialModel;
 
-	try {
-		return await requestDictation(auth, model, base64Audio, signal, language);
-	} catch (error) {
-		if (!(error instanceof DictationModelUnavailableError)) throw error;
-		const replacement = await findDictationModel(auth, signal, model).catch(() => {
-			signal.throwIfAborted();
-			throw error;
-		});
-		if (!replacement) throw error;
-		return requestDictation(auth, replacement, base64Audio, signal, language);
+	const transcripts: string[] = [];
+	for (const chunk of chunks) {
+		signal.throwIfAborted();
+		const base64Audio = pcmToWav(chunk, SUBSCRIPTION_SAMPLE_RATE).toString("base64");
+		try {
+			transcripts.push(await requestDictation(auth, model, base64Audio, signal, language));
+		} catch (error) {
+			if (!(error instanceof DictationModelUnavailableError)) throw error;
+			const replacement = await findDictationModel(auth, signal, model).catch(() => {
+				signal.throwIfAborted();
+				throw error;
+			});
+			if (!replacement) throw error;
+			model = replacement;
+			transcripts.push(await requestDictation(auth, model, base64Audio, signal, language));
+		}
 	}
+	return joinDictationTranscripts(transcripts);
 }
 
 async function requestDictation(
@@ -301,7 +317,7 @@ async function requestDictation(
 	language?: string,
 ): Promise<string> {
 	sessionStore ??= new core.AgyRequestSessionStore("learnharness-stt");
-	const sessionScope = sessionStore.beginRequest(`stt-${Date.now()}`);
+	const sessionScope = sessionStore.beginRequest(`stt-${randomUUID()}`);
 
 	const langInfo = language ? DICTATION_LANGUAGES.find((item) => item.code === language) : undefined;
 	const langLabel = langInfo?.label ?? language;

@@ -1,4 +1,6 @@
-/** Subscription transports reject longer clips. */
+/** Maximum duration of a batch dictation recording in seconds. */
+export const DICTATION_MAX_SECONDS = 10 * 60;
+/** Subscription backends accept at most two minutes per transcription request. */
 export const DICTATION_SUBSCRIPTION_MAX_SECONDS = 120;
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
@@ -6,8 +8,8 @@ export const DICTATION_ENGINES = [
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
-	{ id: "codex", label: "Codex CLI", maxSeconds: DICTATION_SUBSCRIPTION_MAX_SECONDS },
-	{ id: "antigravity", label: "Google Antigravity", maxSeconds: DICTATION_SUBSCRIPTION_MAX_SECONDS },
+	{ id: "codex", label: "Codex CLI" },
+	{ id: "antigravity", label: "Google Antigravity" },
 ] as const;
 export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
@@ -20,11 +22,10 @@ export function isGroqDictationModel(value: unknown): value is GroqDictationMode
 }
 export const DICTATION_SAMPLE_RATE = 16000;
 /** Batch engines buffer at most ten minutes of mono s16le audio. */
-export const DICTATION_MAX_PCM_BYTES = 10 * 60 * DICTATION_SAMPLE_RATE * 2;
+export const DICTATION_MAX_PCM_BYTES = DICTATION_MAX_SECONDS * DICTATION_SAMPLE_RATE * 2;
 /** Capture bytes at which a batch recording stops itself. */
-export function dictationMaxPcmBytes(id: DictationEngineId): number {
-	const engine = DICTATION_ENGINES.find(engine => engine.id === id)!;
-	return "maxSeconds" in engine ? engine.maxSeconds * DICTATION_SAMPLE_RATE * 2 : DICTATION_MAX_PCM_BYTES;
+export function dictationMaxPcmBytes(_id: DictationEngineId): number {
+	return DICTATION_MAX_PCM_BYTES;
 }
 
 /** Preserve configured legacy Deepgram setups without picking a cloud

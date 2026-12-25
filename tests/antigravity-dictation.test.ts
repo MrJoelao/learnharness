@@ -9,6 +9,7 @@ import {
 	transcribeAntigravityDictation,
 	MAX_DICTATION_BYTES,
 } from "../src/server/antigravity-dictation.ts";
+import { SUBSCRIPTION_MAX_BYTES } from "../src/server/subscription-dictation.ts";
 
 describe("Antigravity dictation audio formatting", () => {
 	it("converts 24kHz 16-bit mono PCM into standard RIFF WAVE", () => {
@@ -49,7 +50,7 @@ describe("Antigravity dictation audio formatting", () => {
 			/Invalid dictation audio/,
 		);
 
-		const hugeBuffer = Buffer.alloc(MAX_DICTATION_BYTES + 2);
+		const hugeBuffer = Buffer.alloc(SUBSCRIPTION_MAX_BYTES + 2);
 		await assert.rejects(
 			transcribeAntigravityDictation(hugeBuffer, new AbortController().signal),
 			/Invalid dictation audio/,
@@ -147,4 +148,160 @@ for (const scenario of modelFailures) it(`dictation ${scenario.name}`, async (t)
 	else assert.equal(await result, "Ciao.");
 	assert.deepEqual(requestedModels, scenario.error ? [oldModel] : [oldModel, newModel]);
 	assert.equal(catalogReads, !scenario.error || scenario.sameCatalog ? 2 : 1);
+});
+
+function tonePcm(bytes: number, amplitude = 1000): Buffer {
+	const buf = Buffer.alloc(bytes);
+	for (let offset = 0; offset < buf.length; offset += 2) {
+		buf.writeInt16LE(offset % 4 === 0 ? amplitude : -amplitude, offset);
+	}
+	return buf;
+}
+
+function writeValidCreds() {
+	writeFileSync(path.join(testDir, "google-antigravity-credentials.json"), JSON.stringify({
+		accounts: [{ id: "account", access: "access-fixture", refresh: "refresh-fixture||project-fixture", expires: Date.now() + 3600_000 }],
+	}));
+}
+
+describe("Antigravity multi-chunk dictation", () => {
+	it("splits recordings longer than 2 minutes into valid WAV chunks, skips silence, and joins transcripts", async (t) => {
+		writeValidCreds();
+		// Two speech chunks plus a silent trailing chunk; place a quiet gap at the end of chunk 2
+		// so the trailing silence stays completely silent.
+		const pcm = Buffer.concat([
+			tonePcm(MAX_DICTATION_BYTES),
+			tonePcm(MAX_DICTATION_BYTES - 96_000),
+			Buffer.alloc(96_000 + 48_000),
+		]);
+		let catalogReads = 0;
+		const chunkByteLengths: number[] = [];
+		const replies = ["First chunk.", "  Second chunk.  "];
+
+		t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+			const payload = JSON.parse(String(init.body));
+			if (url.endsWith(":fetchAvailableModels")) {
+				catalogReads++;
+				return Response.json({
+					models: { "gemini-flash": { supportsAudio: true } },
+					agentModelSorts: [{ groups: [{ modelIds: ["gemini-flash"] }] }],
+				});
+			}
+			const wav = Buffer.from(payload.request.contents[0].parts[0].inlineData.data, "base64");
+			assert.equal(wav.subarray(0, 4).toString(), "RIFF");
+			assert.equal(wav.readUInt32LE(24), 24_000);
+			const dataBytes = wav.readUInt32LE(40);
+			assert.equal(wav.length, dataBytes + 44);
+			assert.ok(dataBytes <= MAX_DICTATION_BYTES);
+			chunkByteLengths.push(dataBytes);
+			const reply = replies[chunkByteLengths.length - 1] ?? "";
+			return new Response(`data: {"response":{"candidates":[{"content":{"parts":[{"text":${JSON.stringify(reply)}}]}}]}}\n\n`);
+		});
+
+		const result = await transcribeAntigravityDictation(pcm, new AbortController().signal);
+		assert.equal(catalogReads, 1);
+		assert.equal(chunkByteLengths.length, 2);
+		assert.ok(chunkByteLengths.reduce((sum, n) => sum + n, 0) < pcm.length);
+		assert.equal(result, "First chunk. Second chunk.");
+	});
+
+	it("returns empty string for a >2-minute recording of pure silence without network calls", async (t) => {
+		writeValidCreds();
+		const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+			assert.fail("expected no network requests for silent audio");
+		});
+		const pcm = Buffer.alloc(MAX_DICTATION_BYTES + 48_000);
+		assert.equal(await transcribeAntigravityDictation(pcm, new AbortController().signal), "");
+		assert.equal(fetchMock.mock.callCount(), 0);
+	});
+
+	it("sends exactly one chunk at the 2-minute boundary", async (t) => {
+		writeValidCreds();
+		const pcm = tonePcm(MAX_DICTATION_BYTES);
+		const dataLengths: number[] = [];
+		t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+			if (url.endsWith(":fetchAvailableModels")) {
+				return Response.json({
+					models: { "gemini-flash": { supportsAudio: true } },
+					agentModelSorts: [{ groups: [{ modelIds: ["gemini-flash"] }] }],
+				});
+			}
+			const payload = JSON.parse(String(init.body));
+			const wav = Buffer.from(payload.request.contents[0].parts[0].inlineData.data, "base64");
+			dataLengths.push(wav.readUInt32LE(40));
+			return new Response('data: {"response":{"candidates":[{"content":{"parts":[{"text":"Exact boundary."}]}}]}}\n\n');
+		});
+		assert.equal(await transcribeAntigravityDictation(pcm, new AbortController().signal), "Exact boundary.");
+		assert.deepEqual(dataLengths, [MAX_DICTATION_BYTES]);
+	});
+
+	it("propagates a chunk failure instead of returning partial text", async (t) => {
+		writeValidCreds();
+		const pcm = tonePcm(MAX_DICTATION_BYTES + 96_000);
+		let calls = 0;
+		t.mock.method(globalThis, "fetch", async (url: string) => {
+			if (url.endsWith(":fetchAvailableModels")) {
+				return Response.json({
+					models: { "gemini-flash": { supportsAudio: true } },
+					agentModelSorts: [{ groups: [{ modelIds: ["gemini-flash"] }] }],
+				});
+			}
+			calls++;
+			if (calls === 1) {
+				return new Response('data: {"response":{"candidates":[{"content":{"parts":[{"text":"First."}]}}]}}\n\n');
+			}
+			return new Response(null, { status: 429 });
+		});
+		await assert.rejects(
+			transcribeAntigravityDictation(pcm, new AbortController().signal),
+			/HTTP 429/,
+		);
+		assert.equal(calls, 2);
+	});
+
+	it("persists a fallback model discovered on chunk 1 for subsequent chunks", async (t) => {
+		writeValidCreds();
+		const pcm = tonePcm(MAX_DICTATION_BYTES + 96_000);
+		const oldModel = "gemini-old-flash";
+		const newModel = "gemini-new-flash";
+		const requestedModels: string[] = [];
+		t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+			if (url.endsWith(":fetchAvailableModels")) {
+				return Response.json({
+					models: {
+						[oldModel]: { supportsAudio: true },
+						[newModel]: { supportsAudio: true },
+					},
+					agentModelSorts: [{ groups: [{ modelIds: [oldModel, newModel] }] }],
+				});
+			}
+			const payload = JSON.parse(String(init.body));
+			requestedModels.push(payload.model);
+			if (payload.model === oldModel) return new Response(null, { status: 404 });
+			const text = requestedModels.length === 2 ? "One." : "Two.";
+			return new Response(`data: {"response":{"candidates":[{"content":{"parts":[{"text":"${text}"}]}}]}}\n\n`);
+		});
+		assert.equal(await transcribeAntigravityDictation(pcm, new AbortController().signal), "One. Two.");
+		assert.deepEqual(requestedModels, [oldModel, newModel, newModel]);
+	});
+
+	it("stops before the next chunk when aborted", async (t) => {
+		writeValidCreds();
+		const pcm = tonePcm(MAX_DICTATION_BYTES + 96_000);
+		const controller = new AbortController();
+		let calls = 0;
+		t.mock.method(globalThis, "fetch", async (url: string) => {
+			if (url.endsWith(":fetchAvailableModels")) {
+				return Response.json({
+					models: { "gemini-flash": { supportsAudio: true } },
+					agentModelSorts: [{ groups: [{ modelIds: ["gemini-flash"] }] }],
+				});
+			}
+			calls++;
+			controller.abort();
+			return new Response('data: {"response":{"candidates":[{"content":{"parts":[{"text":"Partial."}]}}]}}\n\n');
+		});
+		await assert.rejects(transcribeAntigravityDictation(pcm, controller.signal));
+		assert.equal(calls, 1);
+	});
 });
