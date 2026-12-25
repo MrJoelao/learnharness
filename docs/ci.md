@@ -68,7 +68,7 @@ Force a full run: start CI manually with `workflow_dispatch` and `tier=deep` (di
 - Manual runs: `ci-dispatch-<ref>-<tier>`, an overlapping run of the same ref and tier replaces the older one.
 - Pushes: `ci-<ref>`.
 
-There is no `max-parallel`: only two macOS jobs exist per run (one `qa-platforms` leg, one `standalone` leg), so a cap would only serialize the matrix.
+There is no `max-parallel`: `qa-platforms` shards E2E across 3 legs per OS (`a11y`, `chat`, `flows`) so each leg finishes in a few minutes rather than serializing the full suite.
 
 ## Caching
 

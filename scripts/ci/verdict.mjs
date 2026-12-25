@@ -20,7 +20,19 @@ export const STATUSES = /** @type {const} */ (["PASS", "FAIL", "SKIPPED", "NOT_R
  */
 export const CHECKS = [
 	{ name: "quality", need: "quality", flag: "run_quality", jobs: ["Verify (typecheck, lint, generated, ratchet, plugins, tests)"] },
-	{ name: "qa-platforms", need: "qa-platforms", flag: "run_qa", jobs: ["QA (linux-x64)", "QA (macos-arm64)"] },
+	{
+		name: "qa-platforms",
+		need: "qa-platforms",
+		flag: "run_qa",
+		jobs: [
+			"QA (linux-x64, a11y)",
+			"QA (linux-x64, chat)",
+			"QA (linux-x64, flows)",
+			"QA (macos-arm64, a11y)",
+			"QA (macos-arm64, chat)",
+			"QA (macos-arm64, flows)",
+		],
+	},
 	{ name: "standalone", need: "standalone", flag: "run_standalone", jobs: ["Standalone (mac-arm64)", "Standalone (windows-x64)", "Standalone (linux-x64)"] },
 	{ name: "windows-scripts", need: "windows-scripts", flag: "run_windows", jobs: ["Verify scripts on Windows"] },
 ];

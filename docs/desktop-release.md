@@ -6,7 +6,7 @@ This is a maintainer reference. For installation and normal use, start with [Get
 
 | Platform | Release runner | Packages | In-app update |
 | --- | --- | --- | --- |
-| macOS, Apple Silicon | `macos-26` arm64 | DMG + ZIP, unsigned in this fork (see [Signing secrets](#signing-secrets)) | None: the app reports a newer version and links to GitHub Releases |
+| macOS, Apple Silicon | `macos-26` arm64 | DMG (`ULFO`), unsigned in this fork (see [Signing secrets](#signing-secrets)) | None: the app reports a newer version and links to GitHub Releases |
 | Windows, x64 | `windows-2025` | Unsigned per-user NSIS installer | NSIS |
 | Linux, x64 | `ubuntu-24.04` | AppImage + `.deb` | AppImage replacement; `.deb` through dpkg/apt, with elevation if needed |
 
@@ -78,18 +78,17 @@ A release starts from one of three entry points:
 
 [`scripts/verify-release.ts`](../scripts/verify-release.ts) runs after all packaging jobs. It requires one draft matched by `v<version>` or bare `<version>`, refusing zero/two matches or a published match. Bare-version matches warn because later runs could split assets across tags.
 
-The draft must contain **exactly 11 uploaded, nonempty assets**:
+The draft must contain **exactly 9 uploaded, nonempty assets**:
 
 | Assets | Purpose |
 | --- | --- |
 | `LearnHarness-forked-<v>-arm64.dmg` + `.blockmap` | macOS installer |
-| `LearnHarness-forked-<v>-arm64-mac.zip` + `.blockmap` | macOS updater |
 | `LearnHarness-forked-<v>-x64-setup.exe` + `.blockmap` | Windows installer/updater |
 | `LearnHarness-forked-<v>-x86_64.AppImage` | Linux AppImage |
 | `LearnHarness-forked-<v>-amd64.deb` | Debian package |
 | `latest-mac.yml`, `latest.yml`, `latest-linux.yml` | Updater feeds |
 
-Feed versions, exact referenced asset sets, bare filenames, sizes, and legacy path/hash fields must agree; macOS's ZIP must be first. Missing/stale extra assets, path traversal/URLs, or builder naming drift fail validation. The validator does not download/hash every installer; it checks draft metadata and downloaded feeds.
+Feed versions, exact referenced asset sets, bare filenames, sizes, and legacy path/hash fields must agree. Missing/stale extra assets, path traversal/URLs, or builder naming drift fail validation. The validator does not download/hash every installer; it checks draft metadata and downloaded feeds.
 
 The verification job needs `contents: write` to list private drafts but performs GET-only operations. Its token is exposed only to release listing/feed download, not dependency installation or offline validation.
 
@@ -126,7 +125,7 @@ Before you start, agree the scope and version and finish the human functional ac
    - the release of the previous (highest) tag is still a draft or does not exist. Use **Re-run failed jobs** on its run, or publish it. To abandon it, see [Failure after the tag exists](#failure-after-the-tag-exists).
    - the next tag, or a release for it, already exists on origin.
    - package.json is already at or above the next version. The pipeline does the bump, so a manual version bump on dev is refused. Remove it from the ref and run again. The one exception is a retry of an abandoned release: when main's package.json (read before the merge) already equals the next version, package.json may equal it too. The run then skips the bump and still makes the `release: vX.Y.Z` commit.
-3. Wait for the run to finish, then inspect the single draft's tag, notes, 11 assets, and feeds. Rewrite the generated notes as needed. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
+3. Wait for the run to finish, then inspect the single draft's tag, notes, 9 assets, and feeds. Rewrite the generated notes as needed. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
 4. If editing draft metadata, include canonical **`tag_name: "v<version>"` in every metadata PATCH**, even for title/body changes; omission has reset tags before. Re-read tag, draft status, and assets afterward. A tag correction does not authorize deleting/recreating a release.
 5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Publishing is still manual. Confirm public installers/feeds and website links; use a prior installed version for real update-path checks.
 

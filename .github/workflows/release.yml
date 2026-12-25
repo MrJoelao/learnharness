@@ -232,10 +232,23 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - id: node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
-          package-manager-cache: false
+          cache: npm
+      - id: versions
+        shell: bash
+        run: |
+          echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
       # The mac icon is the Icon Composer document (build/icon.icon);
       # compiling it needs both macOS 26+ and actool ≥ 26 (Xcode 26+).
       # Xcode 26's asset compiler crashes on macOS 15's older frameworks.
@@ -252,11 +265,18 @@ jobs:
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
-      # Next type-checks the whole app inside next build; on macos-15 that ran out
-      # of the default ~2 GB heap (0.8.4 release). Linux and Windows fit today.
+      - name: Restore Next build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
+      # Typecheck already ran in CI (tsgo); skipping Next's redundant typecheck saves ~2 min on macOS.
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          LH_SKIP_NEXT_TYPECHECK: "1"
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
@@ -368,7 +388,9 @@ jobs:
             echo "::warning::demo runtime smoke failed on first attempt; retrying once"
             smoke
           fi
+      # Rehearsal runs do not upload to a GitHub release, so retain installers as workflow artifacts.
       - name: Save installers and update metadata
+        if: needs.gate.outputs.release != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: learnharness-${{ matrix.platform }}
@@ -376,7 +398,6 @@ jobs:
           if-no-files-found: error
           path: |
             dist/*.dmg
-            dist/*.zip
             dist/*.exe
             dist/*.AppImage
             dist/*.deb
@@ -385,11 +406,11 @@ jobs:
 
   # The last gate before a human publishes: after ALL three packaging jobs
   # have uploaded, fail the run unless the tag's single draft release holds
-  # exactly the 11 verified assets (4 installers + mac updater ZIP + their
-  # blockmaps + 3 latest*.yml feeds) and the feeds reference those uploads
-  # by exact name at the package.json version. Read-only: it never creates,
-  # edits, publishes, or deletes anything. Manual rehearsals upload nothing,
-  # so there is no draft to verify and the job stays skipped.
+  # exactly the 9 verified assets (4 installers + dmg/exe blockmaps + 3
+  # latest*.yml feeds) and the feeds reference those uploads by exact name
+  # at the package.json version. Read-only: it never creates, edits, publishes,
+  # or deletes anything. Manual rehearsals upload nothing, so there is no
+  # draft to verify and the job stays skipped.
   verify:
     name: Verify draft release
     needs: [gate, package]
@@ -410,7 +431,10 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
-      - run: npm ci
+      - name: Install js-yaml for release verification
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/js-yaml'].version")
+          npm install --no-save --no-package-lock --no-audit --no-fund "js-yaml@${version}"
       - name: List every release, drafts included
         env:
           GH_TOKEN: ${{ github.token }}
@@ -421,7 +445,7 @@ jobs:
         # Machine JSON on stdout (release id + asset ids); warnings on stderr.
         env:
           TAG: ${{ needs.gate.outputs.tag }}
-        run: npx tsx scripts/verify-release.ts select "$RUNNER_TEMP/releases.json" --tag "$TAG" > "$RUNNER_TEMP/draft.json"
+        run: node scripts/verify-release.ts select "$RUNNER_TEMP/releases.json" --tag "$TAG" > "$RUNNER_TEMP/draft.json"
       - name: Download the three update feeds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -442,4 +466,4 @@ jobs:
       - name: Verify draft assets and update feeds
         env:
           TAG: ${{ needs.gate.outputs.tag }}
-        run: npx tsx scripts/verify-release.ts verify "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/metadata" --tag "$TAG"
+        run: node scripts/verify-release.ts verify "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/metadata" --tag "$TAG"
