@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { ActivitySection, toBlobs, type ActivityFeed, type FeedExtraction } from "../components/activity-dock.tsx";
+import { ACTIVITY_COLLAPSED_LIMIT, ActivitySection, toBlobs, type ActivityFeed, type FeedExtraction } from "../components/activity-dock.tsx";
 import { jobCost } from "../src/server/pricing.ts";
 
 // The section's pure layer: folds, formatting, and blob order — then the SSR
@@ -222,5 +222,41 @@ describe("activity section render", () => {
 		// two identical priced jobs → 2 × $0.00139 = $0.00278 → $0.0028 total
 		// (pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34 per 1M)
 		assert.match(html, /activity-total-cost[^>]*>\$0\.0028</);
+	});
+
+	it("does not render an expand toggle at or below the collapsed limit", () => {
+		const jobs = Array.from({ length: ACTIVITY_COLLAPSED_LIMIT }, (_, i) =>
+			job({ id: `job-${i}`, createdAt: new Date(NOW - (10 - i) * 1000).toISOString() }),
+		);
+		const html = renderToStaticMarkup(<ActivitySection feed={{ jobs, extractions: [] }} />);
+		assert.equal((html.match(/data-activity-id=/g) ?? []).length, ACTIVITY_COLLAPSED_LIMIT);
+		assert.doesNotMatch(html, /data-testid="activity-toggle-expand"/);
+	});
+
+	it("caps collapsed rows oldest-first, shows hidden count, and sums total cost across all jobs", () => {
+		const usage = {
+			model: "openrouter:z-ai/glm-5.3-flash",
+			inputTokens: 10_000,
+			outputTokens: 1000,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			steps: 1,
+		};
+		const jobs = Array.from({ length: 5 }, (_, i) =>
+			job({ id: `job-${i}`, usage, createdAt: new Date(NOW - (50 - i * 10) * 1000).toISOString() }),
+		);
+		const html = renderToStaticMarkup(<ActivitySection feed={{ jobs, extractions: [] }} />);
+		assert.equal((html.match(/data-activity-id=/g) ?? []).length, ACTIVITY_COLLAPSED_LIMIT);
+		assert.match(html, /data-activity-id="job-0"/);
+		assert.match(html, /data-activity-id="job-1"/);
+		assert.doesNotMatch(html, /data-activity-id="job-2"/);
+		assert.doesNotMatch(html, /data-activity-id="job-3"/);
+		assert.doesNotMatch(html, /data-activity-id="job-4"/);
+		assert.match(html, /data-testid="activity-toggle-expand"/);
+		assert.match(html, /aria-expanded="false"/);
+		assert.match(html, /title="Show 3 more"/);
+		// 5 × $0.00139 = $0.00695 (IEEE-754: 0.0069499999999999995 → $0.0069; all jobs counted, not just the visible 2)
+		assert.match(html, /activity-total-cost[^>]*>\$0\.0069</);
 	});
 });

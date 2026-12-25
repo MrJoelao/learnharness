@@ -59,7 +59,6 @@ test("activity route and expanded dock link only existing sessions", async () =>
 		assert.equal(response.status, 200);
 		const feed = await response.json() as ActivityFeed;
 		await act(async () => root.render(<ActivitySection feed={feed} />));
-		const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-activity-id]"));
 		const expected = new Map([
 			[`${chat.id}#1`, `/chat/${chat.id}`],
 			[`${chat.id}#2`, `/chat/${chat.id}`],
@@ -67,6 +66,18 @@ test("activity route and expanded dock link only existing sessions", async () =>
 			["src_notes#1", null],
 			[deleted.id, null],
 		]);
+		const collapsedRows = Array.from(document.querySelectorAll<HTMLElement>("[data-activity-id]"));
+		assert.equal(collapsedRows.length, 2, "starts collapsed to 2 visible rows");
+		const toggle = document.querySelector<HTMLButtonElement>("[data-testid='activity-toggle-expand']");
+		assert.ok(toggle, "renders expand toggle when more than 2 rows exist");
+		assert.equal(toggle.getAttribute("aria-expanded"), "false");
+		assert.equal(toggle.getAttribute("title"), "Show 3 more");
+		assert.equal(document.querySelector("[data-testid='activity-overlay']"), null);
+		await act(async () => toggle.click());
+		assert.equal(toggle.getAttribute("aria-expanded"), "true");
+		assert.equal(toggle.getAttribute("title"), "Show less");
+		assert.ok(document.querySelector("[data-testid='activity-overlay']"), "expanded view renders as overlay");
+		const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-activity-id]"));
 		assert.deepEqual(rows.map(row => row.dataset.activityId).sort(), [...expected.keys()].sort());
 		for (const row of rows) {
 			const button = row.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
@@ -86,6 +97,18 @@ test("activity route and expanded dock link only existing sessions", async () =>
 		assert.equal(feed.extractions.find(r => r.chatId === chat.id)?.sessionId, chat.id);
 		assert.equal(feed.extractions.find(r => r.chatId === "src_notes")?.sessionId, undefined);
 		assert.equal(feed.extractions.find(r => r.chatId === deleted.id)?.sessionId, undefined);
+
+		// Shrinking to <= 2 clears expanded state, so the next burst starts collapsed.
+		const shortFeed: ActivityFeed = { ...feed, extractions: feed.extractions.slice(0, 1) };
+		await act(async () => root.render(<ActivitySection feed={shortFeed} />));
+		assert.equal(document.querySelector("[data-testid='activity-toggle-expand']"), null);
+		assert.equal(document.querySelector("[data-testid='activity-overlay']"), null);
+		assert.equal(document.querySelectorAll("[data-activity-id]").length, 2);
+		await act(async () => root.render(<ActivitySection feed={feed} />));
+		assert.equal(document.querySelectorAll("[data-activity-id]").length, 2, "next burst starts collapsed");
+		const resetToggle = document.querySelector<HTMLButtonElement>("[data-testid='activity-toggle-expand']");
+		assert.equal(resetToggle?.getAttribute("aria-expanded"), "false");
+		assert.equal(resetToggle?.getAttribute("title"), "Show 3 more");
 	} finally {
 		await act(async () => root.unmount());
 		state.__lhExtractionRuns = previousRegistry;
