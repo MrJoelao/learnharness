@@ -37,7 +37,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 		assert.equal(ignore(`${root}/node_modules/gcp-metadata/build/src/index.js`), false);
 	});
 	it("preserves all secret exclusions exactly", () => {
-		assert.deepEqual(patterns, ["**/data/**/*", "auth.json", "chatgpt-credentials.json*", "github-copilot-credentials.json*", "xai-credentials.json*", ".env*"]);
+		assert.deepEqual(patterns, ["**/data/**/*", "auth.json", "chatgpt-credentials.json*", "github-copilot-credentials.json*", "xai-credentials.json*", "google-antigravity-credentials.json*", ".env*"]);
 	});
 	it("limits the workaround to its three packages, never learner data or unrelated dependencies", () => {
 		const closure = ["node_modules/gcp-metadata/**/*", "node_modules/json-bigint/**/*", "node_modules/bignumber.js/**/*"];
