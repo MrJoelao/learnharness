@@ -369,21 +369,27 @@ export function SessionsSidebar({
 		[router, selectedFolderId],
 	);
 
+	const isArchiveModeRef = useRef(isArchiveMode);
+	isArchiveModeRef.current = isArchiveMode;
+
 	const refreshInFlightRef = useRef(false);
-	const refresh = useCallback(async () => {
+	const refresh = useCallback(async (options?: { includeArchived?: boolean }) => {
 		if (refreshInFlightRef.current) return;
 		refreshInFlightRef.current = true;
+		const includeArchived = (options?.includeArchived ?? true) || isArchiveModeRef.current;
 		try {
-			const responses = await fetchSnapshotResponses();
+			const responses = await fetchSnapshotResponses({ includeArchived });
 			await loadActiveSnapshot(responses, (active) => {
 				setOrganization(active.organization);
 				setFolders(active.folders);
 				setChats(active.items);
 			});
-			const archived = await loadArchivedSnapshot(responses);
-			if (archived) {
-				setArchivedFolders(archived.folders);
-				setArchivedChats(archived.chats);
+			if (includeArchived) {
+				const archived = await loadArchivedSnapshot(responses);
+				if (archived) {
+					setArchivedFolders(archived.folders);
+					setArchivedChats(archived.chats);
+				}
 			}
 		} catch {
 			setChats((prev) => prev ?? []);
@@ -392,11 +398,12 @@ export function SessionsSidebar({
 		}
 	}, []);
 
+	const refreshActiveOnly = useCallback(() => refresh({ includeArchived: false }), [refresh]);
 	useChatRestoredEvent(setArchivedChats, refresh);
 	const createFolder = useCreateFolder({ selectedFolderId, refresh, setExpandedFolderIds });
 	useRenameEvents(setChats);
-	useTurnStateSync(chats, setChats, refresh);
-	useServerRefresh(refresh);
+	useTurnStateSync(chats, setChats, refreshActiveOnly);
+	useServerRefresh(refresh, chats, setChats);
 
 	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -444,7 +451,21 @@ export function SessionsSidebar({
 	useEffect(() => {
 		if (!open) return;
 		void refresh();
-	}, [open, pathname, refresh]);
+	}, [open, refresh]);
+
+	const prefetchListItem = useCallback((target: EventTarget | null) => {
+		const el = target instanceof HTMLElement ? target : null;
+		const wsId = el?.closest<HTMLElement>("[data-workspace-id]")?.dataset.workspaceId;
+		if (wsId) {
+			router.prefetch(`/workspaces/${wsId}`);
+			return;
+		}
+		const ppId = el?.closest<HTMLElement>("[data-plugin-page-id]")?.dataset.pluginPageId;
+		if (ppId) {
+			const page = chats?.find((c): c is PluginPageDirectoryEntry => c.kind === "plugin-page" && c.id === ppId);
+			if (page) router.prefetch(pluginPagePath(page));
+		}
+	}, [chats, router]);
 
 	// Successful navigation (links, Back/Forward) closes the narrow overlay.
 	const navigationKey = `${pathname}?${searchParams?.toString() ?? ""}`;
@@ -477,7 +498,12 @@ export function SessionsSidebar({
 					/>
 				)}
 
-				<div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain p-2">
+				<div
+					ref={listRef}
+					className="flex-1 overflow-y-auto overscroll-contain p-2"
+					onPointerOver={(e) => prefetchListItem(e.target)}
+					onFocus={(e) => prefetchListItem(e.target)}
+				>
 					{isArchiveMode ? (
 						<SidebarArchiveNavigation
 							archivedFolders={archivedFolders}

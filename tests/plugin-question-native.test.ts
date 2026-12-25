@@ -120,7 +120,8 @@ test("native validated-call object binding distinguishes identical IDs within on
 	assert.equal(snapshot.occurrence.contentIndex, 2, "the failed first occurrence cannot claim the later success");
 	assert.equal(snapshot.occurrence.toolCallId, "call~2");
 	const replay = readEvents(await new Response(handle.subscribe()).text());
-	assert.deepEqual(replay, wire);
+	const compactedWire = wire.filter((event, index) => !(event.type === "message_update" && wire[index + 1]?.type === "message_update"));
+	assert.deepEqual(replay, compactedWire);
 	for (const event of replay) {
 		if (event.message?.lhQuestions) for (const annotation of Object.values(event.message.lhQuestions) as any[]) assert.equal(annotation.questionId, undefined);
 		if (event.type === "turn_end") assert.equal(event.toolResults.length, 2, "only attested ack removed, including when failed sibling shares its ID");

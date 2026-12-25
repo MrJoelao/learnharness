@@ -64,7 +64,7 @@ function safeResolveUnder(rootDir, relPath) {
 	return target;
 }
 
-function tryServeStatic(req, res, serverDir) {
+function tryServeStatic(req, res, serverDir, immutableStatCache) {
 	if (req.method !== "GET" && req.method !== "HEAD") return false;
 	const rawPath = (req.url || "/").split("?")[0];
 	let pathname;
@@ -94,21 +94,30 @@ function tryServeStatic(req, res, serverDir) {
 	}
 	if (!filePath) return false;
 
-	let stat;
-	try {
-		stat = fs.statSync(filePath);
-		if (!stat.isFile()) return false;
-	} catch {
-		return false;
-	}
+	let headers;
+	const cached = immutable && immutableStatCache ? immutableStatCache.get(filePath) : null;
+	if (cached) {
+		headers = cached.headers;
+	} else {
+		let stat;
+		try {
+			stat = fs.statSync(filePath);
+			if (!stat.isFile()) return false;
+		} catch {
+			return false;
+		}
 
-	const ext = path.extname(filePath).toLowerCase();
-	const headers = {
-		"Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-		"Content-Length": String(stat.size),
-		"Cache-Control": immutable ? "public, max-age=31536000, immutable" : "public, max-age=3600",
-		"X-LH-Fast-Boot": "static",
-	};
+		const ext = path.extname(filePath).toLowerCase();
+		headers = {
+			"Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+			"Content-Length": String(stat.size),
+			"Cache-Control": immutable ? "public, max-age=31536000, immutable" : "public, max-age=3600",
+			"X-LH-Fast-Boot": "static",
+		};
+		if (immutable && immutableStatCache) {
+			immutableStatCache.set(filePath, { size: stat.size, headers });
+		}
+	}
 	res.writeHead(200, headers);
 	if (req.method === "HEAD") {
 		res.end();
@@ -131,11 +140,11 @@ function readCachedHtml(cacheFile, buildId, themeKey) {
 	return null;
 }
 
-function writeCachedHtml(cacheFile, buildId, themeKey, html) {
+async function writeCachedHtml(cacheFile, buildId, themeKey, html) {
 	if (!cacheFile || !html || html.length > MAX_CACHED_HTML_BYTES || !html.includes("<html")) return;
 	try {
-		fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-		fs.writeFileSync(cacheFile, JSON.stringify({ buildId, themeKey, html }));
+		await fs.promises.mkdir(path.dirname(cacheFile), { recursive: true });
+		await fs.promises.writeFile(cacheFile, JSON.stringify({ buildId, themeKey, html }));
 	} catch {
 		/* best effort cache */
 	}
@@ -184,6 +193,7 @@ async function createFastBootProxy({
 	log = () => {},
 }) {
 	const buildId = readBuildId(serverDir);
+	const immutableStatCache = new Map();
 	let backendPort = null;
 	let backendReady = false;
 	let resolveReady;
@@ -229,7 +239,7 @@ async function createFastBootProxy({
 						upRes.on("end", () => {
 							res.end();
 							if (total <= MAX_CACHED_HTML_BYTES && chunks.length > 0) {
-								writeCachedHtml(cacheFile, buildId, themeKey, Buffer.concat(chunks).toString("utf8"));
+								void writeCachedHtml(cacheFile, buildId, themeKey, Buffer.concat(chunks).toString("utf8"));
 							}
 						});
 					} else {
@@ -275,7 +285,7 @@ async function createFastBootProxy({
 		}
 
 		// Direct disk fast-path for immutable Next static assets and public assets.
-		if (tryServeStatic(req, res, serverDir)) return;
+		if (tryServeStatic(req, res, serverDir, immutableStatCache)) return;
 
 		// While backend is still booting, serve cached HTML snapshot (or themed shell) for `/`
 		// and direct disk read for GET /api/settings so first paint + initial state never stall.

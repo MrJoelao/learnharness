@@ -20,7 +20,7 @@ it("native boot projection stays identical to every core preset and its color vo
 		assert.deepEqual(PRESET_APPEARANCE[theme.id], { mode: theme.mode, background: theme.colors.background });
 		for (const background of [undefined, "#101010", "#fff"]) {
 			record({ theme: theme.id, background });
-			assert.deepEqual(readAppearance(data), { mode: theme.mode, background: background ?? theme.colors.background });
+			assert.deepEqual(readAppearance(data), { theme: theme.id, mode: theme.mode, background: background ?? theme.colors.background });
 		}
 	}
 });
@@ -32,14 +32,14 @@ it("selected custom files resolve before a renderer; missing or malformed files 
 		record({ theme: "custom-paper" });
 		const parsed = sanitizeThemeFile(raw);
 		const resolved = resolveTheme("custom-paper", parsed ? [{ ...parsed, id: "custom-paper", builtin: false }] : []);
-		assert.deepEqual(readAppearance(data), { mode: resolved.mode, background: resolved.colors.background });
+		assert.deepEqual(readAppearance(data), { theme: resolved.id, mode: resolved.mode, background: resolved.colors.background });
 	}
 	fs.unlinkSync(path.join(data, "themes", "custom-paper.json"));
 	record({ theme: "custom-paper", background: "#abc" });
-	assert.deepEqual(readAppearance(data), { mode: "dark", background: "#abc" });
+	assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: "#abc" });
 	for (const theme of ["../outside", "__proto__", "constructor", "unknown"]) {
 		record({ theme });
-		assert.deepEqual(readAppearance(data), { mode: "dark", background: DEFAULT_THEME.colors.background });
+		assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: DEFAULT_THEME.colors.background });
 	}
 });
 
@@ -53,41 +53,41 @@ it("custom theme files of format 1 and 2 both project the window background", ()
 	const v2 = { format: 2, ...mine(), colors: { ...mine().colors, border: "auto" }, style: "default", fonts: { ui: null, reading: null }, headingWeight: 600, sessionNameSerif: false, basedOn: null };
 	writeTheme(v2);
 	record({ theme: "mine" }, 2);
-	assert.deepEqual(readAppearance(data), { mode: "light", background: "#123456" });
+	assert.deepEqual(readAppearance(data), { theme: "mine", mode: "light", background: "#123456" });
 	writeTheme(mine());
 	record({ theme: "mine" }, 1);
-	assert.deepEqual(readAppearance(data), { mode: "light", background: "#123456" });
+	assert.deepEqual(readAppearance(data), { theme: "mine", mode: "light", background: "#123456" });
 	writeTheme({ ...mine(), colors: { ...mine().colors, border: "auto" } });
-	assert.deepEqual(readAppearance(data), { mode: "dark", background: DEFAULT_THEME.colors.background }, "format 1 cannot use auto border");
+	assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: DEFAULT_THEME.colors.background }, "format 1 cannot use auto border");
 });
 
 it("unknown theme format falls back to Default", () => {
 	record({ theme: "mine" }, 2);
 	for (const format of [0, 3, "2", null]) {
 		writeTheme({ format, ...mine() });
-		assert.deepEqual(readAppearance(data), { mode: "dark", background: DEFAULT_THEME.colors.background });
+		assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: DEFAULT_THEME.colors.background });
 	}
 });
 
 it("legacy background override applies to v1 records only", () => {
 	writeTheme(mine());
 	record({ theme: "mine", background: "#abcdef" }, 1);
-	assert.deepEqual(readAppearance(data), { mode: "light", background: "#abcdef" });
+	assert.deepEqual(readAppearance(data), { theme: "mine", mode: "light", background: "#abcdef" });
 	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ appearance: { theme: "mine", background: "#abcdef" } }));
-	assert.deepEqual(readAppearance(data), { mode: "light", background: "#abcdef" }, "unversioned = v1");
+	assert.deepEqual(readAppearance(data), { theme: "mine", mode: "light", background: "#abcdef" }, "unversioned = v1");
 	record({ theme: "mine", background: "#abcdef" }, 2);
-	assert.deepEqual(readAppearance(data), { mode: "light", background: "#123456" });
+	assert.deepEqual(readAppearance(data), { theme: "mine", mode: "light", background: "#123456" });
 	record({ theme: "default", background: "#abcdef" }, 2);
-	assert.deepEqual(readAppearance(data), { mode: "dark", background: "#141414" });
+	assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: "#141414" });
 });
 
 it("absent and corrupt records fall back; renderer reports are normalized", () => {
-	assert.deepEqual(readAppearance(data), { mode: "dark", background: "#141414" });
+	assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: "#141414" });
 	fs.writeFileSync(path.join(data, "settings.json"), "{");
-	assert.deepEqual(readAppearance(data), { mode: "dark", background: "#141414" });
+	assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: "#141414" });
 	for (const theme of [null, [], {}, { toString: null }, 123, true]) {
 		record({ theme });
-		assert.deepEqual(readAppearance(data), { mode: "dark", background: "#141414" });
+		assert.deepEqual(readAppearance(data), { theme: "default", mode: "dark", background: "#141414" });
 	}
 	assert.deepEqual(normalizeAppearance({ mode: "light", background: "#fff" }), { mode: "light", background: "#fff" });
 	assert.deepEqual(normalizeAppearance({ mode: "system", background: "white" }), { mode: "dark", background: null });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GLASS_LENS_ID_PREFIX, type GlassLens, glassLensFor, glassHighlightPixels, glassLensKey, glassLensPixels } from "@/src/core";
 
 // Only Chromium (and so Electron) accepts an SVG filter in backdrop-filter;
@@ -42,6 +42,43 @@ function lensOf(el: HTMLElement): GlassLens | null {
 	return glassLensFor(w, h, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
 }
 
+function syncLensStyle(el: HTMLElement, value: string | null): void {
+	const current = el.style.getPropertyValue("--lh-glass-lens");
+	if (value === null) {
+		if (current !== "") el.style.removeProperty("--lh-glass-lens");
+		return;
+	}
+	if (current !== value) el.style.setProperty("--lh-glass-lens", value);
+}
+
+function nodeAffectsLensSurfaces(node: Node, observed: WeakSet<Element>): boolean {
+	if (node.nodeType !== 1) return false;
+	const el = node as Element;
+	return observed.has(el) || el.matches(LENS_SURFACES) || el.querySelector(LENS_SURFACES) !== null;
+}
+
+function hasRelevantMutation(records: MutationRecord[], observed: WeakSet<Element>): boolean {
+	for (const record of records) {
+		if (record.type === "attributes") {
+			const target = record.target;
+			if (target.nodeType === 1) {
+				const el = target as Element;
+				if (observed.has(el) || el.matches(LENS_SURFACES)) return true;
+			}
+			continue;
+		}
+		if (record.type === "childList") {
+			for (const node of record.addedNodes) {
+				if (nodeAffectsLensSurfaces(node, observed)) return true;
+			}
+			for (const node of record.removedNodes) {
+				if (nodeAffectsLensSurfaces(node, observed)) return true;
+			}
+		}
+	}
+	return false;
+}
+
 /**
  * Each glass surface gets a displacement map for its own size and corner
  * radius (src/core/glass-refraction.ts). Surfaces are found as they mount
@@ -51,21 +88,26 @@ function lensOf(el: HTMLElement): GlassLens | null {
 export default function GlassRefraction() {
 	const [filters, setFilters] = useState<ReadonlyMap<string, LensFilter>>(new Map());
 	const [wanted, setWanted] = useState<ReadonlyMap<HTMLElement, string>>(new Map());
+	const appliedRef = useRef<Set<HTMLElement>>(new Set());
 
 	useEffect(() => {
 		if (!IS_CHROMIUM()) return;
 		const root = document.documentElement;
+		const applied = appliedRef.current;
 		root.dataset.refract = "";
 		const lenses = new Map<HTMLElement, GlassLens>();
 		const observed = new WeakSet<Element>();
+		let publishedWanted = new Map<HTMLElement, string>();
+		let publishedKeys = new Set<string>();
 		let frame = 0;
 		let rescan = false;
 
 		const publish = () => {
 			frame = 0;
+			const isGlass = root.dataset.style === "glass";
 			if (rescan) {
 				rescan = false;
-				if (root.dataset.style === "glass") {
+				if (isGlass) {
 					for (const el of document.querySelectorAll<HTMLElement>(LENS_SURFACES)) {
 						if (observed.has(el)) continue;
 						observed.add(el);
@@ -73,16 +115,42 @@ export default function GlassRefraction() {
 					}
 				}
 			}
-			for (const el of lenses.keys()) if (!el.isConnected) lenses.delete(el);
-			const snapshot = [...lenses].map(([el, lens]) => [el, lens, glassLensKey(lens)] as const);
-			setWanted(new Map(snapshot.map(([el, , key]) => [el, key])));
-			setFilters((prev) => {
-				const next = new Map<string, LensFilter>();
-				for (const [, lens, key] of snapshot) {
-					if (!next.has(key)) next.set(key, prev.get(key) ?? lensFilter(lens));
+			for (const el of lenses.keys()) {
+				if (!isGlass || !el.isConnected || !el.matches(LENS_SURFACES)) {
+					lenses.delete(el);
+					resize.unobserve(el);
+					observed.delete(el);
 				}
-				return next;
-			});
+			}
+			const snapshot = [...lenses].map(([el, lens]) => [el, lens, glassLensKey(lens)] as const);
+			const wantedUnchanged =
+				publishedWanted.size === snapshot.length && snapshot.every(([el, , key]) => publishedWanted.get(el) === key);
+			if (!wantedUnchanged) {
+				const nextWanted = new Map(snapshot.map(([el, , key]) => [el, key]));
+				publishedWanted = nextWanted;
+				setWanted((prev) => {
+					if (prev.size === nextWanted.size && snapshot.every(([el, , key]) => prev.get(el) === key)) {
+						return prev;
+					}
+					return nextWanted;
+				});
+			}
+			const nextKeys = new Set(snapshot.map(([, , key]) => key));
+			const keysUnchanged =
+				publishedKeys.size === nextKeys.size && [...nextKeys].every((key) => publishedKeys.has(key));
+			if (!keysUnchanged) {
+				publishedKeys = nextKeys;
+				setFilters((prev) => {
+					const next = new Map<string, LensFilter>();
+					for (const [, lens, key] of snapshot) {
+						if (!next.has(key)) next.set(key, prev.get(key) ?? lensFilter(lens));
+					}
+					if (next.size === prev.size && [...next.keys()].every((key) => prev.has(key))) {
+						return prev;
+					}
+					return next;
+				});
+			}
 		};
 		const schedule = () => {
 			if (!frame) frame = requestAnimationFrame(publish);
@@ -102,7 +170,9 @@ export default function GlassRefraction() {
 			rescan = true;
 			schedule();
 		};
-		const mutations = new MutationObserver(scan);
+		const mutations = new MutationObserver((records) => {
+			if (hasRelevantMutation(records, observed)) scan();
+		});
 		let observingBody = false;
 		const syncBodyObserver = () => {
 			const isGlass = root.dataset.style === "glass";
@@ -125,13 +195,27 @@ export default function GlassRefraction() {
 			resize.disconnect();
 			if (frame) cancelAnimationFrame(frame);
 			delete root.dataset.refract;
+			for (const el of applied) {
+				if (el.isConnected) syncLensStyle(el, null);
+			}
+			applied.clear();
 		};
 	}, []);
 
 	// Point each surface at its filter once that filter has rendered.
 	useEffect(() => {
+		const applied = appliedRef.current;
+		for (const el of applied) {
+			const key = wanted.get(el);
+			if (key === undefined || !filters.has(key)) {
+				if (el.isConnected) syncLensStyle(el, null);
+				applied.delete(el);
+			}
+		}
 		for (const [el, key] of wanted) {
-			if (filters.has(key)) el.style.setProperty("--lh-glass-lens", `url(#${GLASS_LENS_ID_PREFIX}${key})`);
+			if (!filters.has(key)) continue;
+			syncLensStyle(el, `url(#${GLASS_LENS_ID_PREFIX}${key})`);
+			applied.add(el);
 		}
 	}, [wanted, filters]);
 

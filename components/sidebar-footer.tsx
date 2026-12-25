@@ -5,6 +5,7 @@ import { ActivitySection } from "@/components/activity-dock";
 import { MenuShell } from "@/components/menu-shell";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { Hint } from "@/components/ui/hint";
+import { useSafeRouter } from "@/components/use-safe-router";
 import type { useSidebarMenus } from "@/components/use-sidebar-menus";
 
 interface SidebarFooterProps {
@@ -31,6 +32,8 @@ export function SidebarFooter({
 	openSettings,
 }: SidebarFooterProps) {
 	const { isNewMenuOpen, setIsNewMenuOpen, newMenuAnchorRef } = newSessionMenu;
+	const router = useSafeRouter();
+	const prefetchArchive = () => router.prefetch("/archive");
 
 	return (
 		<>
@@ -149,6 +152,8 @@ export function SidebarFooter({
 						data-testid="archive-nav-button"
 						aria-label="Browse archive"
 						onClick={onOpenArchive}
+						onPointerEnter={prefetchArchive}
+						onFocus={prefetchArchive}
 						className={cn(
 							"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
 							(pathname === "/archive" || isArchiveMode) && "bg-accent text-foreground font-semibold",

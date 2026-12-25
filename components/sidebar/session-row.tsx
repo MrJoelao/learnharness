@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
+import { useSafeRouter } from "@/components/use-safe-router";
 import { DumbbellIcon, MessageSquareDotIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { cn } from "@/lib/utils";
@@ -149,6 +150,8 @@ export function SessionRow({
 	const status = sessionStatusText(chat);
 	const isBusy = Boolean(chat.busy || chat.compacting);
 	const { appearance: { compactSessionList: compact } } = useAppearance();
+	const router = useSafeRouter();
+	const prefetchChat = () => router.prefetch(`/chat/${chat.id}`);
 
 	return (
 		<button
@@ -159,6 +162,8 @@ export function SessionRow({
 			}}
 			onDoubleClick={onRename}
 			onContextMenu={onContextMenu}
+			onPointerEnter={prefetchChat}
+			onFocus={prefetchChat}
 			data-session-id={chat.id}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			className={cn(

@@ -32,24 +32,54 @@ export function useChatRestoredEvent(
 }
 
 /** Debounced refresh on server-pushed changes, plus an immediate one after a resync. */
-export function useServerRefresh(refresh: () => Promise<void>) {
+export function useServerRefresh(
+	refresh: (options?: { includeArchived?: boolean }) => Promise<void>,
+	chats?: SidebarItem[] | null,
+	setChats?: Dispatch<SetStateAction<SidebarItem[] | null>>,
+) {
 	const refreshRef = useRef(refresh);
 	refreshRef.current = refresh;
+	const chatsRef = useRef(chats);
+	chatsRef.current = chats;
 	const eventDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	const scheduleEventRefresh = () => {
+	const pendingIncludeArchivedRef = useRef(false);
+	const scheduleEventRefresh = (includeArchived = true) => {
+		if (includeArchived) pendingIncludeArchivedRef.current = true;
 		if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);
 		eventDebounceRef.current = setTimeout(() => {
 			eventDebounceRef.current = undefined;
-			void refreshRef.current();
+			const shouldIncludeArchived = pendingIncludeArchivedRef.current;
+			pendingIncludeArchivedRef.current = false;
+			void refreshRef.current({ includeArchived: shouldIncludeArchived });
 		}, 250);
 	};
-	useServerEvent("chats-changed", scheduleEventRefresh);
-	useServerEvent("chat-organization-changed", scheduleEventRefresh);
-	useServerEvent("workspaces-changed", scheduleEventRefresh);
-	useServerEvent("turn-started", scheduleEventRefresh);
-	useServerEvent("turn-settled", scheduleEventRefresh);
-	useServerEvent("compaction-changed", scheduleEventRefresh);
-	useServerResync(() => void refreshRef.current());
+	const patchChatFlag = (chatId: string | undefined, patch: { busy?: boolean; compacting?: boolean }): boolean => {
+		if (!chatId || !setChats || !chatsRef.current?.some((c) => c.id === chatId)) return false;
+		setChats((prev) =>
+			prev
+				? prev.map((c) =>
+						c.id === chatId && c.kind !== "workspace" && c.kind !== "plugin-page"
+							? { ...c, ...patch }
+							: c,
+					)
+				: prev,
+		);
+		return true;
+	};
+	useServerEvent("chats-changed", () => scheduleEventRefresh(false));
+	useServerEvent("chat-organization-changed", () => scheduleEventRefresh(true));
+	useServerEvent("workspaces-changed", () => scheduleEventRefresh(false));
+	useServerEvent("turn-started", ({ chatId }) => {
+		if (!patchChatFlag(chatId, { busy: true })) scheduleEventRefresh(false);
+	});
+	useServerEvent("turn-settled", ({ chatId }) => {
+		patchChatFlag(chatId, { busy: false });
+		scheduleEventRefresh(false);
+	});
+	useServerEvent("compaction-changed", ({ chatId, running }) => {
+		if (!patchChatFlag(chatId, { compacting: running })) scheduleEventRefresh(false);
+	});
+	useServerResync(() => void refreshRef.current({ includeArchived: true }));
 	useEffect(
 		() => () => {
 			if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);

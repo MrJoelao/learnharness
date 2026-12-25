@@ -174,6 +174,7 @@ let subscriptionChild = null;
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+let trustedAppWindowsList = [];
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -318,6 +319,7 @@ function waitUntilUp(url, tries = 1200) {
 				res.resume();
 				resolve(res.statusCode !== undefined);
 			});
+			req.setTimeout?.(1000, () => req.destroy());
 			req.on("error", () => {
 				if (n <= 0) reject(new Error(`server never answered on ${url}`));
 				else setTimeout(() => attempt(n - 1), 25);
@@ -464,7 +466,11 @@ function createWindow(url) {
 	});
 
 	trustedAppWindows.add(win);
-	win.once("closed", () => trustedAppWindows.delete(win));
+	trustedAppWindowsList = [...trustedAppWindows];
+	win.once("closed", () => {
+		trustedAppWindows.delete(win);
+		trustedAppWindowsList = [...trustedAppWindows];
+	});
 	const allowedOrigin = () => new URL(url).origin;
 	// Deny-by-default; the ONLY grants are media (mic/STT groundwork) and
 	// clipboard-sanitized-write — the copy affordances in the transcript
@@ -856,7 +862,7 @@ async function main() {
 		const ownedOrigin = new URL(url).origin;
 		// All URLs, not only /api: remove the header again on external redirects.
 		session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
-			callback({ requestHeaders: desktopAPIHeaders(details, ownedOrigin, desktopAPISecret, [...trustedAppWindows]) });
+			callback({ requestHeaders: desktopAPIHeaders(details, ownedOrigin, desktopAPISecret, trustedAppWindowsList) });
 		});
 		chatgpt = createChatGPT({
 			store: fileStore(path.join(app.getPath("userData"), "chatgpt-credentials.json")),

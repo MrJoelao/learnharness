@@ -194,22 +194,29 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	};
 
 	let flushTimer: ReturnType<typeof setTimeout> | undefined;
+	let lastFlushAt = 0;
 	const flushPending = () => {
 		if (flushTimer !== undefined) {
 			clearTimeout(flushTimer);
 			flushTimer = undefined;
 		}
 		if (pending.size === 0) return;
+		lastFlushAt = Date.now();
 		const batch = [...pending.values()];
 		pending.clear();
 		for (const sub of subscribers) for (const event of batch) sub.push(event);
 	};
 	const armFlush = () => {
 		if (flushTimer !== undefined) return;
+		const elapsed = Date.now() - lastFlushAt;
+		if (elapsed >= updateFlushMs) {
+			flushPending();
+			return;
+		}
 		flushTimer = setTimeout(() => {
 			flushTimer = undefined;
 			flushPending();
-		}, updateFlushMs);
+		}, Math.max(1, updateFlushMs - elapsed));
 		// Never holds the process (or the test runner) open for a straggler.
 		(flushTimer as { unref?: () => void }).unref?.();
 	};

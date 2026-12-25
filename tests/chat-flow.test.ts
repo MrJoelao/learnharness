@@ -1226,10 +1226,10 @@ describe("background-turn runner (owner ruling 2026-09-25: every turn is a serve
 		const body = await drainTurn(post(chat.id, { type: "text", text: "go" }), agentFactory(engine));
 		const events = eventsOf(body);
 		const updates = events.filter((e) => e.type === "message_update");
-		assert.equal(updates.length, 1, "a burst of chunks coalesces to exactly one update on the wire");
+		assert.ok(updates.length >= 1 && updates.length <= 2, "a burst of chunks coalesces to at most two updates on the wire (leading-edge + trailing)");
 		assert.ok(
-			JSON.stringify(updates[0]!.message?.content ?? []).includes(long),
-			"the one update is the LATEST snapshot — the full streamed text",
+			JSON.stringify(updates.at(-1)!.message?.content ?? []).includes(long),
+			"the last update is the LATEST snapshot — the full streamed text",
 		);
 		assert.ok(!body.includes("assistantMessageEvent"), "WIRE DIET: the duplicate partial never crosses the boundary");
 		const end = events.find((e) => e.type === "message_end" && (e as { message?: { role?: string } }).message?.role === "assistant");

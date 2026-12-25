@@ -83,11 +83,17 @@ describe("electron fast-boot proxy", () => {
 			assert.equal(healthz.status, 204);
 			assert.equal(healthz.headers["x-lh-fast-boot"], "healthz");
 
-			// 2. Static assets served directly from disk
+			// 2. Static assets served directly from disk (and immutable stats cached across requests)
 			const js = await request(`${proxy.url}/_next/static/chunks/app.js`);
 			assert.equal(js.status, 200);
 			assert.equal(js.headers["x-lh-fast-boot"], "static");
 			assert.equal(js.body, "console.log('ok');");
+
+			const jsRepeat = await request(`${proxy.url}/_next/static/chunks/app.js`);
+			assert.equal(jsRepeat.status, 200);
+			assert.equal(jsRepeat.headers["x-lh-fast-boot"], "static");
+			assert.equal(jsRepeat.headers["content-length"], js.headers["content-length"]);
+			assert.equal(jsRepeat.body, "console.log('ok');");
 
 			// 3. Path traversal is refused immediately (not served from disk)
 			const traversal = await request(`${proxy.url}/_next/static/..%2f..%2fdata/settings.json`);
@@ -113,10 +119,13 @@ describe("electron fast-boot proxy", () => {
 			assert.equal(echo.status, 200);
 			assert.deepEqual(JSON.parse(echo.body), { ok: true });
 
-			// 7. Once backend is ready, `/` proxies real SSR and populates HTML cache
+			// 7. Once backend is ready, `/` proxies real SSR and populates HTML cache asynchronously
 			const realHome = await request(`${proxy.url}/`);
 			assert.equal(realHome.status, 200);
 			assert.ok(realHome.body.includes("SSR Real Home"));
+			for (let i = 0; i < 100 && !fs.existsSync(cacheFile); i++) {
+				await new Promise((r) => setTimeout(r, 10));
+			}
 			assert.ok(fs.existsSync(cacheFile), "HTML cache written after real SSR");
 		} finally {
 			await proxy.close();

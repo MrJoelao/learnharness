@@ -43,7 +43,10 @@ function boot({ existingCompileCache, modules = {}, events = [], singleInstance 
 	const http = {
 		get: (url: string) => {
 			requests.push(url);
-			const req = new EventEmitter();
+			const req = Object.assign(new EventEmitter(), {
+				setTimeout(_ms: number, _cb: () => void) {},
+				destroy() {},
+			});
 			Promise.resolve().then(() => req.emit("error", new Error("ECONNREFUSED")));
 			return req;
 		},

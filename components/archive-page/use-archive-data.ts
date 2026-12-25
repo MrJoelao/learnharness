@@ -76,6 +76,9 @@ export function useArchiveData(initial: Initial) {
 	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [loading, setLoading] = useState(initial.loading);
 
+	const activeFoldersRef = useRef(activeFolders);
+	activeFoldersRef.current = activeFolders;
+
 	const refreshInFlightRef = useRef(false);
 	const refreshQueuedRef = useRef(false);
 	const refresh = useCallback(async function refreshArchive() {
@@ -97,7 +100,8 @@ export function useArchiveData(initial: Initial) {
 				if (archived.activeFolders) setActiveFolders(archived.activeFolders);
 			}
 
-			const org = await readOrganization(orgDirRes, !activeFolders.length);
+			const hasActiveFolders = Boolean(archived?.activeFolders?.length) || activeFoldersRef.current.length > 0;
+			const org = await readOrganization(orgDirRes, !hasActiveFolders);
 			if (org) {
 				setOrganization(org.organization);
 				if (org.activeFolders) setActiveFolders(org.activeFolders);
@@ -112,15 +116,31 @@ export function useArchiveData(initial: Initial) {
 				void refreshArchive();
 			}
 		}
-	}, [activeFolders.length]);
+	}, []);
 
 	useEffect(() => {
 		void refresh();
 	}, [refresh]);
 
-	useServerEvent("chat-organization-changed", () => void refresh());
-	useServerEvent("chats-changed", () => void refresh());
-	useServerEvent("workspaces-changed", () => void refresh());
+	const eventDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const scheduleEventRefresh = useCallback(() => {
+		if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);
+		eventDebounceRef.current = setTimeout(() => {
+			eventDebounceRef.current = undefined;
+			void refresh();
+		}, 250);
+	}, [refresh]);
+
+	useEffect(
+		() => () => {
+			if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);
+		},
+		[],
+	);
+
+	useServerEvent("chat-organization-changed", scheduleEventRefresh);
+	useServerEvent("chats-changed", scheduleEventRefresh);
+	useServerEvent("workspaces-changed", scheduleEventRefresh);
 	useServerResync(() => void refresh());
 
 	return { archivedFolders, archivedChats, setArchivedChats, activeFolders, organization, loading, refresh };

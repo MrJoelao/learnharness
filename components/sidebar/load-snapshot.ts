@@ -23,11 +23,14 @@ export type SnapshotResponses = {
 	archDirRes: Response | null;
 };
 
-export async function fetchSnapshotResponses(): Promise<SnapshotResponses> {
+export async function fetchSnapshotResponses(
+	options?: { includeArchived?: boolean },
+): Promise<SnapshotResponses> {
+	const includeArchived = options?.includeArchived ?? true;
 	const [dirRes, chatsRes, archDirRes] = await Promise.all([
 		fetch("/api/directory", NO_STORE).catch(() => null),
 		fetch("/api/chats", NO_STORE).catch(() => null),
-		fetch("/api/directory?archived=true", NO_STORE).catch(() => null),
+		includeArchived ? fetch("/api/directory?archived=true", NO_STORE).catch(() => null) : Promise.resolve(null),
 	]);
 	return { dirRes, chatsRes, archDirRes };
 }

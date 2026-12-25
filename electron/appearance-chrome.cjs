@@ -53,8 +53,10 @@ function readAppearance(dataDir) {
 		version = record?.version;
 	} catch { /* absent/corrupt record = factory */ }
 	const id = typeof a?.theme === "string" ? a.theme : undefined;
-	let theme = Object.hasOwn(PRESET_APPEARANCE, id) ? PRESET_APPEARANCE[id] : PRESET_APPEARANCE.default;
-	if (typeof id === "string" && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !Object.hasOwn(PRESET_APPEARANCE, id)) {
+	const hasPreset = Object.hasOwn(PRESET_APPEARANCE, id);
+	let theme = hasPreset ? PRESET_APPEARANCE[id] : PRESET_APPEARANCE.default;
+	let resolvedThemeId = hasPreset ? id : "default";
+	if (typeof id === "string" && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !hasPreset) {
 		try {
 			const custom = JSON.parse(fs.readFileSync(path.join(dataDir, "themes", `${id}.json`), "utf8"));
 			// Match the data-only core parser: malformed files render Default,
@@ -66,13 +68,14 @@ function readAppearance(dataDir) {
 				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && (HEX.test(custom.colors[key]) || (key === "border" && format === 2 && custom.colors[key] === "auto")));
 			if ((format === 1 || format === 2) && validName && (custom.mode === "dark" || custom.mode === "light") && validColors) {
 				theme = { mode: custom.mode, background: custom.colors.background };
+				resolvedThemeId = id;
 			}
 		} catch { /* missing/invalid selected file = Default */ }
 	}
 	// Only a pre-migration (v1) record may carry a legacy background override;
 	// from v2 on the theme file is the single source.
 	const legacy = typeof version === "number" && version >= 2 ? null : normalizeAppearance(a).background;
-	return { mode: theme.mode, background: legacy ?? theme.background };
+	return { theme: resolvedThemeId, mode: theme.mode, background: legacy ?? theme.background };
 }
 
 function luminance(hex) {

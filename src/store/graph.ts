@@ -51,7 +51,10 @@ import type { GraphStore } from "../core/ports.ts";
 
 // ─── JSONL primitives ────────────────────────────────────────────────────────
 
+const ledgerCache = new Map<string, { mtimeMs: number; size: number; items: unknown[] }>();
+
 function appendLine<T>(file: string, record: T): void {
+	ledgerCache.delete(file);
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
 	fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf-8");
@@ -87,7 +90,20 @@ const isString = (v: unknown): v is string => typeof v === "string";
 /** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
 function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	return readRawLines(file).filter(isValid);
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(file);
+	} catch {
+		ledgerCache.delete(file);
+		return [];
+	}
+	const cached = ledgerCache.get(file);
+	if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+		return (cached.items as T[]).slice();
+	}
+	const items = readRawLines(file).filter(isValid);
+	ledgerCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, items });
+	return items.slice();
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -223,6 +239,7 @@ export const graphStore: GraphStore = {
 		} as const;
 		for (const [key, records] of Object.entries(next) as [keyof typeof files, unknown[]][]) {
 			const file = files[key];
+			ledgerCache.delete(file);
 			fs.mkdirSync(path.dirname(file), { recursive: true });
 			// JSONL: one record per line, trailing newline — the reader
 			// must see exactly what appendLine would have written.

@@ -72,8 +72,18 @@ function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 }
 // Ordinary saves keep the Windows in-place fallback even if they carry a
 // resume reference forward. Native input, settlement and reference barriers do not.
+const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: ChatSummary }>();
+
+function cloneSummary(summary: ChatSummary): ChatSummary {
+	return summary.settings
+		? { ...summary, settings: { ...summary.settings } }
+		: { ...summary };
+}
+
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+	const filePath = chatFile(record.id);
+	summaryCache.delete(filePath);
+	writeFileAtomicSync(filePath, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
 
 function isJsonObject(value: unknown): value is object {
@@ -193,7 +203,8 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
-		return fs
+		const seenPaths = new Set<string>();
+		const summaries = fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => {
@@ -201,15 +212,28 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 				// Neither reading one record nor projecting its messages may
 				// blank the whole sidebar.
 				try {
+					const filePath = chatFile(id);
+					seenPaths.add(filePath);
+					const stat = fs.statSync(/* turbopackIgnore: true */ filePath);
+					if (!projectMessages) {
+						const cached = summaryCache.get(filePath);
+						if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+							return cloneSummary(cached.summary);
+						}
+					}
 					const record = getChat(id);
-					if (!record) return null;
+					if (!record) {
+						summaryCache.delete(filePath);
+						return null;
+					}
 					if (typeof record.updatedAt !== "string") {
 						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+						summaryCache.delete(filePath);
 						return null;
 					}
 					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, replacesChatId, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
 					const projected = projectMessages?.(record) ?? messages;
-					return {
+					const computed: ChatSummary = {
 						// turns and extractions stay out of the list payload (list =
 						// summaries; usage aggregates ride the full record, the picker
 						// never needs them).
@@ -234,6 +258,10 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						...(studyGroup ? { studyGroupId: studyGroup.groupId } : {}),
 						...(replacesChatId ? { replacesChatId } : {}),
 					};
+					if (!projectMessages) {
+						summaryCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary: computed });
+					}
+					return cloneSummary(computed);
 				} catch (err) {
 					console.error(`[chat ${id}] summary read or projection failed:`, err);
 					return null;
@@ -241,6 +269,10 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 			})
 			.filter((s) => s !== null)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+		for (const key of summaryCache.keys()) {
+			if (!seenPaths.has(key)) summaryCache.delete(key);
+		}
+		return summaries;
 	} catch {
 		return [];
 	}
@@ -447,8 +479,10 @@ function renameChat(id: string, title: string): ChatRecord {
  *  choreography (core/graph-deletion.ts), not the store's. */
 function deleteChat(id: string): boolean {
 	try {
-		fs.unlinkSync(chatFile(id));
-		removeLeftoverTemps(chatFile(id));
+		const filePath = chatFile(id);
+		summaryCache.delete(filePath);
+		fs.unlinkSync(filePath);
+		removeLeftoverTemps(filePath);
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
 	} catch {
