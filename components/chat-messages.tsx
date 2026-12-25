@@ -98,8 +98,43 @@ const WidgetSourceMessage = memo(function WidgetSourceMessage({
 	);
 });
 
-const INITIAL_TAIL_MESSAGES = 8;
-const TAIL_CHUNK_SIZE = 10;
+const INITIAL_TAIL_ENTRIES = 8;
+const TAIL_ENTRY_CHUNK = 8;
+
+function isVisibleEntryKind(kind: TranscriptEntryKind): boolean {
+	return kind !== "anchor" && kind !== "attached";
+}
+
+function countVisibleEntries(groups: readonly TranscriptGroup[]): number {
+	let count = 0;
+	for (const group of groups) {
+		for (const entry of group.entries) {
+			if (isVisibleEntryKind(entry.kind)) count++;
+		}
+	}
+	return count;
+}
+
+function sliceGroupsFromTail(groups: readonly TranscriptGroup[], maxVisible: number): TranscriptGroup[] {
+	let remaining = maxVisible;
+	const kept: TranscriptGroup[] = [];
+	for (let gi = groups.length - 1; gi >= 0 && remaining > 0; gi--) {
+		const group = groups[gi]!;
+		let cutIndex = 0;
+		for (let ei = group.entries.length - 1; ei >= 0; ei--) {
+			if (isVisibleEntryKind(group.entries[ei]!.kind)) {
+				remaining--;
+				if (remaining === 0) {
+					cutIndex = ei;
+					break;
+				}
+			}
+		}
+		kept.push(cutIndex === 0 ? group : { ...group, entries: group.entries.slice(cutIndex) });
+	}
+	kept.reverse();
+	return kept;
+}
 
 /** The transcript: every message becomes a group of flow entries (prose,
  * work, blocks, learner rows, cuts), followed by the session tail. The flow
@@ -357,30 +392,33 @@ export const ChatMessages = memo(function ChatMessages({
 		return learner;
 	};
 
-	// Tail-first progressive mount: render the bottom messages synchronously on
-	// first paint so long transcripts open immediately, then hydrate earlier
-	// history in interruptible chunks via startTransition. SSR and short chats
-	// render all messages immediately.
-	const [visibleTail, setVisibleTail] = useState<number>(() =>
-		typeof window !== "undefined" && messages.length > INITIAL_TAIL_MESSAGES
-			? INITIAL_TAIL_MESSAGES
-			: Number.MAX_SAFE_INTEGER,
+	const allMessageGroups: TranscriptGroup[] = [];
+	for (let mi = 0; mi < messages.length; mi++) {
+		allMessageGroups.push(renderTranscriptMessage(messages[mi]!, mi));
+	}
+	const totalVisibleEntries = countVisibleEntries(allMessageGroups);
+
+	// Tail-first progressive mount: render only the bottom visible entries
+	// synchronously on first paint (and SSR) so long transcripts — including
+	// multi-quiz sessions merged into a few assistant LhViewMessages — open
+	// immediately, then hydrate earlier history in interruptible chunks via
+	// startTransition.
+	const [visibleEntries, setVisibleEntries] = useState<number>(() =>
+		totalVisibleEntries > INITIAL_TAIL_ENTRIES ? INITIAL_TAIL_ENTRIES : Number.MAX_SAFE_INTEGER,
 	);
 	useEffect(() => {
-		if (visibleTail >= messages.length) return;
+		if (visibleEntries >= totalVisibleEntries) return;
 		const id = window.requestAnimationFrame(() => {
 			startTransition(() => {
-				setVisibleTail((prev) => Math.min(messages.length, prev + TAIL_CHUNK_SIZE));
+				setVisibleEntries((prev) => Math.min(totalVisibleEntries, prev + TAIL_ENTRY_CHUNK));
 			});
 		});
 		return () => window.cancelAnimationFrame(id);
-	}, [visibleTail, messages.length]);
+	}, [visibleEntries, totalVisibleEntries]);
 
-	const startIndex = visibleTail >= messages.length ? 0 : Math.max(0, messages.length - visibleTail);
-	const groups: TranscriptGroup[] = [];
-	for (let mi = startIndex; mi < messages.length; mi++) {
-		groups.push(renderTranscriptMessage(messages[mi]!, mi));
-	}
+	const groups: TranscriptGroup[] = visibleEntries >= totalVisibleEntries
+		? allMessageGroups
+		: sliceGroupsFromTail(allMessageGroups, visibleEntries);
 	groups.push({ key: "session-tail:", entries: tail });
 	return renderTranscriptFlow(groups, pluginActions);
 });
