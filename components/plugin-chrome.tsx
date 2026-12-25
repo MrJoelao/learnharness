@@ -130,13 +130,14 @@ export function PluginSidebarActions({ children }: { children: ReactNode }) {
 
 export function PluginGraphActions() {
 	const { snapshot } = usePlugins();
-	const { open } = useSidebar();
+	const { open, narrow } = useSidebar();
 	const actions = placedPluginActions(snapshot.plugins, GRAPH_CONTEXT);
 	if (!actions.length) return null;
+	const docked = open && !narrow;
 	// Only buttons intercept canvas input. Wheel events over a button still
 	// bubble to this scroll container; transparent gaps target the canvas.
 	return <div data-testid="plugin-graph-actions" aria-label="Plugin graph actions"
-		className={`lh-plugin-scroll lh-no-drag pointer-events-none absolute bottom-0 left-0 z-10 flex w-[3.25rem] flex-col gap-2 overflow-y-auto p-2 ${open ? "top-0" : "lh-plugin-graph-closed top-11"}`}>
+		className={`lh-plugin-scroll lh-no-drag pointer-events-none absolute top-0 bottom-0 z-10 flex w-[3.25rem] flex-col gap-2 overflow-y-auto p-2 ${docked ? "left-0" : "lh-plugin-graph-closed left-12"}`}>
 		{actions.map(item => <ActionButton key={item.key} item={item} context={GRAPH_CONTEXT} iconOnly
 			className="pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-xl border lh-surface-floating text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" />)}
 	</div>;

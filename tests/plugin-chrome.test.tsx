@@ -80,7 +80,7 @@ describe("explicit plugin chrome", () => {
 		assert.equal(renderToStaticMarkup(<PluginTopBarActions context={pluginView} />), "");
 	});
 
-	it("graph actions stay below the closed sidebar toggle", async () => {
+	it("graph actions sit beside the closed sidebar toggle at the top", async () => {
 		function GraphRail() {
 			const { toggle } = useSidebar();
 			return <><button data-testid="toggle-sidebar" onClick={toggle}>Toggle</button><PluginGraphActions /></>;
@@ -96,10 +96,10 @@ describe("explicit plugin chrome", () => {
 			} }, <SidebarProvider><GraphRail /></SidebarProvider>);
 			await f.resize(1200);
 			const rail = () => f!.document.querySelector('[data-testid="plugin-graph-actions"]')!;
-			assert.ok(rail().classList.contains("top-0"), "open sidebar leaves the first row free");
+			assert.ok(rail().classList.contains("top-0") && rail().classList.contains("left-0"), "open sidebar leaves the first row free");
 			assert.ok(!rail().classList.contains("lh-plugin-graph-closed"));
 			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="toggle-sidebar"]')!);
-			assert.ok(rail().classList.contains("lh-plugin-graph-closed") && rail().classList.contains("left-0"));
+			assert.ok(rail().classList.contains("lh-plugin-graph-closed") && rail().classList.contains("top-0") && rail().classList.contains("left-12"));
 			assert.deepEqual([...rail().querySelectorAll('button')].map(button => button.dataset.pluginAction), ["fixture/first", "fixture/second"]);
 		} finally {
 			await f?.close();
@@ -247,7 +247,7 @@ describe("explicit plugin chrome", () => {
 			assert.equal(grid().querySelectorAll("button").length, 12);
 			assert.ok(grid().className.includes("max-h-[10.25rem]") && grid().className.includes("overflow-y-auto"));
 			const rail = f.document.querySelector('[data-testid="plugin-graph-actions"]')!;
-			assert.ok(rail.className.includes("top-11") && rail.className.includes("p-2") && rail.className.includes("bottom-0"), "closed sidebar reserves floating toggle and native lights row; inner padding keeps buttons at 8px edges");
+			assert.ok(rail.className.includes("top-0") && rail.className.includes("left-12") && rail.className.includes("p-2") && rail.className.includes("bottom-0"), "closed sidebar shifts the rail beside the floating toggle at the top; inner padding keeps buttons at 8px edges");
 			assert.ok(rail.classList.contains("pointer-events-none"), "transparent rail and gaps pass pointer/wheel input through to the canvas");
 			assert.ok(rail.classList.contains("overflow-y-auto"), "bounded rail remains a scroll ancestor for wheel input over buttons");
 			const graphButton = rail.querySelector<HTMLButtonElement>("button")!;

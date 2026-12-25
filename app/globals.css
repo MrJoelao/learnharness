@@ -1354,10 +1354,10 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	margin-right: var(--lh-wco-right, 0px);
 }
 
-/* A closed graph rail starts below the floating toggle/native lights band.
+/* A closed graph rail sits beside the floating toggle/native lights band.
    Like the existing light gutter, its physical clearance survives desktop zoom. */
 .lh-electron[data-lh-platform="darwin"] .lh-plugin-graph-closed {
-	top: max(2.75rem, calc(44px / var(--lh-zoom)));
+	left: calc(3rem + var(--lh-traffic-lights-width) / var(--lh-zoom));
 }
 
 /* The chrome-less Home keeps its existing graph/chain controls beside the
