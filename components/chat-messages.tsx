@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, startTransition, useEffect, useMemo, useState, type ReactNode } from "react";
 import { UserMessage } from "./user-message";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
@@ -97,6 +97,9 @@ const WidgetSourceMessage = memo(function WidgetSourceMessage({
 		</WidgetSourceContext.Provider>
 	);
 });
+
+const INITIAL_TAIL_MESSAGES = 8;
+const TAIL_CHUNK_SIZE = 10;
 
 /** The transcript: every message becomes a group of flow entries (prose,
  * work, blocks, learner rows, cuts), followed by the session tail. The flow
@@ -354,5 +357,30 @@ export const ChatMessages = memo(function ChatMessages({
 		return learner;
 	};
 
-	return renderTranscriptFlow([...messages.map((m, mi) => renderTranscriptMessage(m, mi)), { key: "session-tail:", entries: tail }], pluginActions);
+	// Tail-first progressive mount: render the bottom messages synchronously on
+	// first paint so long transcripts open immediately, then hydrate earlier
+	// history in interruptible chunks via startTransition. SSR and short chats
+	// render all messages immediately.
+	const [visibleTail, setVisibleTail] = useState<number>(() =>
+		typeof window !== "undefined" && messages.length > INITIAL_TAIL_MESSAGES
+			? INITIAL_TAIL_MESSAGES
+			: Number.MAX_SAFE_INTEGER,
+	);
+	useEffect(() => {
+		if (visibleTail >= messages.length) return;
+		const id = window.requestAnimationFrame(() => {
+			startTransition(() => {
+				setVisibleTail((prev) => Math.min(messages.length, prev + TAIL_CHUNK_SIZE));
+			});
+		});
+		return () => window.cancelAnimationFrame(id);
+	}, [visibleTail, messages.length]);
+
+	const startIndex = visibleTail >= messages.length ? 0 : Math.max(0, messages.length - visibleTail);
+	const groups: TranscriptGroup[] = [];
+	for (let mi = startIndex; mi < messages.length; mi++) {
+		groups.push(renderTranscriptMessage(messages[mi]!, mi));
+	}
+	groups.push({ key: "session-tail:", entries: tail });
+	return renderTranscriptFlow(groups, pluginActions);
 });
