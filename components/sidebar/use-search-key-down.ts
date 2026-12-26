@@ -6,12 +6,6 @@ import { pluginPagePath } from "./paths";
 type Router = ReturnType<typeof useSafeRouter>;
 type SetKbdIndex = Dispatch<SetStateAction<number | null>>;
 
-function itemHref(target: SidebarItem): string {
-	if (target.kind === "plugin-page") return pluginPagePath(target);
-	if (target.kind === "workspace") return `/workspaces/${target.id}`;
-	return `/chat/${target.id}`;
-}
-
 function stepKbdIndex(i: number | null, dir: 1 | -1, n: number): number {
 	return i === null || i >= n ? (dir === 1 ? 0 : n - 1) : (i + dir + n) % n;
 }
@@ -22,6 +16,7 @@ export function useSearchKeyDown(
 	kbdIndex: number | null,
 	setKbdIndex: SetKbdIndex,
 	router: Router,
+	selectChat: (id: string) => void,
 ) {
 	return (e: ReactKeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "Escape") {
@@ -47,7 +42,9 @@ export function useSearchKeyDown(
 			const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 			if (!target) return;
 			e.preventDefault();
-			router.push(itemHref(target));
+			if (target.kind === "plugin-page") router.push(pluginPagePath(target));
+			else if (target.kind === "workspace") router.push(`/workspaces/${target.id}`);
+			else selectChat(target.id);
 			setKbdIndex(null);
 			e.currentTarget.blur();
 		}

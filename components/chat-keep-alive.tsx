@@ -169,9 +169,12 @@ const KeptChatBody = memo(function KeptChatBody({ props }: { props: ChatFromSeed
 export function ChatKeepAliveHost() {
 	const state = useChatKeepAliveState();
 	if (!state || state.entries.length === 0) return null;
+	// The LRU order changes on navigation. Moving a mounted layer can reset
+	// its transcript scroll, so keep the DOM order independent of recency.
+	const layers = [...state.entries].sort((a, b) => a.chatId.localeCompare(b.chatId));
 	return (
 		<>
-			{state.entries.map((entry) => {
+			{layers.map((entry) => {
 				const isActive = state.activeChatId === entry.chatId;
 				return (
 					<div

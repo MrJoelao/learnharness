@@ -36,7 +36,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { JobsContext, SavedDispatchReturnsContext, savedDispatchReturns } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent } from "@/components/server-events";
-import { isProviderKeyRefusal, firstSourceTextParts, firstTeachingStepByNode, messageAnchorId, cliContextWindowOf, sideEntryPoints, kbdEventForAction as kbdEventForChat, DISCLOSURE_KINDS, DISCLOSURES, type ChatInput, type LhMessage, type ModelSlotName, chatHasStarted, type PendingStart } from "@/src/core";
+import { isProviderKeyRefusal, firstSourceTextParts, firstTeachingStepByNode, messageAnchorId, messageIdFromHash, cliContextWindowOf, sideEntryPoints, kbdEventForAction as kbdEventForChat, DISCLOSURE_KINDS, DISCLOSURES, type ChatInput, type LhMessage, type ModelSlotName, chatHasStarted, type PendingStart } from "@/src/core";
 import { latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { SessionMermaidContext } from "@/components/session-overlay";
@@ -199,6 +199,8 @@ export function retryFailedResponse(
 /** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
+const transcriptScrollByChat = new Map<string, number>();
+
 export { PendingTurnIndicator } from "./chat-transcript-tail";
 
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
@@ -301,6 +303,30 @@ export function Chat({
 	const { submissionRunner, submissionModel, submissionMounted, submissionLive, inputViewReader, refreshPluginActions, preparationError, setPreparationError, runSubmission, textTarget } =
 		useSubmissionRuntime({ chatId, kind, surfaceTarget, pluginManager, nativeMessages });
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	useIsoLayoutEffect(() => {
+		const context = scrollContextRef.current;
+		const element = context?.scrollRef.current;
+		if (!context || !element) return;
+		const { state, stopScroll } = context;
+		const savedTop = transcriptScrollByChat.get(chatId);
+		const messageId = messageIdFromHash(window.location.hash);
+		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
+		const hasMessageTarget = target !== null && element.contains(target);
+		if (hasMessageTarget || savedTop !== undefined) stopScroll();
+		// The library's initial "instant" scroll waits for ResizeObserver and a frame.
+		if (!hasMessageTarget) state.scrollTop = savedTop ?? state.calculatedTargetScrollTop;
+		const save = () => {
+			// Optimistic navigation can hide the inline route before it unmounts.
+			if (element.clientHeight === 0) return;
+			if (element.scrollHeight - element.clientHeight - element.scrollTop <= 1) {
+				transcriptScrollByChat.delete(chatId);
+			} else {
+				transcriptScrollByChat.set(chatId, element.scrollTop);
+			}
+		};
+		element.addEventListener("scroll", save, { passive: true });
+		return () => element.removeEventListener("scroll", save);
+	}, [chatId]);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const [chatWidgets] = useState(() => ({ chatId, records: new Map(Object.entries(initialWidgets ?? {})) }));
 	const newestTurnFrom = newestLearnerTurnFrom(messages);

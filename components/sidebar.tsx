@@ -414,7 +414,12 @@ export function SessionsSidebar({
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
-	const onSearchKeyDown = useSearchKeyDown({ query, setQuery, shown }, kbdIndex, setKbdIndex, router);
+	const selectChat = (id: string) => {
+		setKbdIndex(null);
+		keepAliveActions?.selectKeptChat(id);
+		router.push(`/chat/${id}`, { scroll: false });
+	};
+	const onSearchKeyDown = useSearchKeyDown({ query, setQuery, shown }, kbdIndex, setKbdIndex, router, selectChat);
 
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
@@ -568,11 +573,7 @@ export function SessionsSidebar({
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
 							expandedFolderIds={expandedFolderIds}
 							onToggleFolder={toggleFolder}
-							onSelectChat={(id) => {
-								setKbdIndex(null);
-								keepAliveActions?.selectKeptChat(id);
-								router.push(`/chat/${id}`);
-							}}
+							onSelectChat={selectChat}
 							onSelectWorkspace={(id) => {
 								setKbdIndex(null);
 								keepAliveActions?.clearOptimistic();
