@@ -18,10 +18,9 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { ChosenDocumentsSummary, useDocumentMeasurements, useHomeDocuments } from "@/components/session-documents";
-import { measureComposerOrigin, TopicSplitOverlay, type ComposerOriginRect } from "@/components/topic-split-overlay";
+import { useHomeDocuments } from "@/components/session-documents";
+import { SessionCreationComposer } from "@/components/session-creation-composer";
 import { cn } from "@/lib/utils";
-import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { TurnUsage } from "@/src/core";
@@ -36,8 +35,6 @@ const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center 
  * under the header and the new-session dock, both of which float over it
  * with no gradient scrims. Sessions live in the toggleable sidebar.
  */
-const NO_DOCUMENTS: readonly File[] = [];
-
 export function Home({
 	initialConfigured,
 	rendering = true,
@@ -137,41 +134,6 @@ export function Home({
 	const styleId = teachingStyles.styleId;
 	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
 	const { documents, documentsRef, setDocuments: applyDocuments, removeDocuments } = useHomeDocuments();
-	const docMeasurements = useDocumentMeasurements(mode === "teach" ? documents : NO_DOCUMENTS);
-	const composerShellRef = useRef<HTMLDivElement>(null);
-	const splitButtonRef = useRef<HTMLButtonElement>(null);
-	const summaryButtonRef = useRef<HTMLButtonElement>(null);
-	const splitOpenerRef = useRef<"inline" | "menu">("inline");
-	const splitFilesRef = useRef<File[]>([]);
-	const restoreSplitFocusRef = useRef(false);
-	const [splitOpen, setSplitOpen] = useState(false);
-	const [splitOrigin, setSplitOrigin] = useState<ComposerOriginRect | null>(null);
-	const openTopicSplit = useCallback((source: "inline" | "menu") => {
-		if (documentsRef.current.length === 0 || splitOpen) return;
-		splitOpenerRef.current = source;
-		splitFilesRef.current = documentsRef.current.slice();
-		setSplitOrigin(measureComposerOrigin(composerShellRef.current));
-		setSplitOpen(true);
-	}, [documentsRef, splitOpen]);
-	const handleTopicSplitClosed = useCallback((committed: boolean) => {
-		const committedFiles = splitFilesRef.current;
-		splitFilesRef.current = [];
-		if (committed) {
-			restoreSplitFocusRef.current = false;
-			setSplitOpen(false);
-			removeDocuments(committedFiles);
-			return;
-		}
-		restoreSplitFocusRef.current = true;
-		setSplitOpen(false);
-	}, [removeDocuments]);
-	useEffect(() => {
-		if (splitOpen || !restoreSplitFocusRef.current) return;
-		restoreSplitFocusRef.current = false;
-		const preferred = splitOpenerRef.current === "inline" ? splitButtonRef.current : summaryButtonRef.current;
-		const target = preferred?.isConnected ? preferred : summaryButtonRef.current ?? topicInputRef.current;
-		target?.focus({ preventScroll: true });
-	}, [splitOpen]);
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -315,66 +277,24 @@ export function Home({
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
 					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
-					<div
-						ref={composerShellRef}
-						data-attachment-composer=""
-						data-glass="panel"
-						aria-hidden={splitOpen || undefined}
-						inert={splitOpen || undefined}
-						style={splitOpen ? { opacity: 0 } : undefined}
-						className="rounded-2xl border bg-card shadow-lg"
-					>
-						<Composer
-							inputRef={topicInputRef}
-							value={topic}
-							onChange={(value) => {
-								topicRef.current = value;
-								setTopic(value);
-							}}
-							onSend={start}
-							onStop={() => {}}
-							busy={false}
-							starting={busy}
-							canSend={!!topic.trim() || dictation.active}
-							submitLabel="Start session"
-							sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
-							documentSummarySlot={mode === "teach" && documents.length > 0 ? (
-								<ChosenDocumentsSummary
-									documents={documents}
-									onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))}
-									buttonRef={summaryButtonRef}
-									fallbackFocusRef={topicInputRef}
-									disabled={busy || splitOpen}
-									belowThresholdAction={!docMeasurements.suggested ? {
-										label: "Split into topics",
-										onClick: () => openTopicSplit("menu"),
-									} : undefined}
-								/>
-							) : undefined}
-							documentActionSlot={mode === "teach" && docMeasurements.suggested ? (
-								<>
-									<span data-testid="topic-split-volume" className="hidden font-ui text-xs tabular-nums text-muted-foreground sm:inline">
-										{docMeasurements.volumeLabel}
-									</span>
-									<button
-										ref={splitButtonRef}
-										type="button"
-										data-testid="split-into-topics"
-										aria-expanded={splitOpen}
-										aria-haspopup="dialog"
-										disabled={busy}
-										onClick={() => openTopicSplit("inline")}
-										className="h-9 shrink-0 cursor-pointer rounded-md px-2 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
-									>
-										Split into topics
-									</button>
-								</>
-							) : undefined}
-							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
-							autoFocus
-						/>
-					</div>
+					<SessionCreationComposer
+						mode={mode}
+						inputRef={topicInputRef}
+						value={topic}
+						onChange={(value) => {
+							topicRef.current = value;
+							setTopic(value);
+						}}
+						onSend={start}
+						starting={busy}
+						canSend={!!topic.trim() || dictation.active}
+						sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+						onRemoveDocuments={removeDocuments}
+						styleId={teachingStyles.startStyleId}
+						onModelsNeeded={openSetup}
+						onEscape={dictation.active ? dictation.cancel : undefined}
+						autoFocus
+					/>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
 					    while the RIGHT keeps the strong-slot control (fix wave: the
@@ -423,16 +343,6 @@ export function Home({
 			    interception's landing surface — stage 1 is the self-contained
 			    first-key screen (zero-keys wave); Save never sends — the
 			    draft stays for the learner to send (owner 2026-10-09). */}
-			<TopicSplitOverlay
-				open={splitOpen}
-				files={documents}
-				instructions={topic}
-				styleId={teachingStyles.startStyleId}
-				origin={splitOrigin}
-				getOriginRect={() => measureComposerOrigin(composerShellRef.current)}
-				onModelsNeeded={openSetup}
-				onCloseComplete={handleTopicSplitClosed}
-			/>
 			<SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}

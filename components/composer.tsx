@@ -199,7 +199,196 @@ export function Composer({
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
+	const formRef = useRef<HTMLFormElement>(null);
+	const attachWrapRef = useRef<HTMLDivElement>(null);
+	const summaryWrapRef = useRef<HTMLDivElement>(null);
+	const actionWrapRef = useRef<HTMLDivElement>(null);
+	const submitWrapRef = useRef<HTMLDivElement>(null);
 	const hasAttachedDocs = Boolean(sourceDocuments && sourceDocuments.documents.length > 0 && (documentSummarySlot || documentActionSlot));
+	const hasActionSlot = Boolean(hasAttachedDocs && documentActionSlot);
+	const prevAttachedDocsRef = useRef(hasAttachedDocs);
+	const prevActionSlotRef = useRef(hasActionSlot);
+	const prevLayoutRef = useRef<{
+		formHeight: number;
+		attachLeft: number | null;
+	} | null>(null);
+	const activeAnimsRef = useRef<Animation[]>([]);
+
+	// Keep the baseline layout snapshot current while idle so the FLIP transition
+	// starts from exact geometry even after window resizes or multiline edits.
+	useLayoutEffect(() => {
+		const form = formRef.current;
+		if (!form) return;
+		const capture = () => {
+			if (activeAnimsRef.current.length > 0) return;
+			prevLayoutRef.current = {
+				formHeight: form.getBoundingClientRect().height,
+				attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
+			};
+		};
+		capture();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(capture);
+		observer.observe(form);
+		return () => observer.disconnect();
+	}, []);
+
+	// Organic FLIP transition when switching between 1-row and 2-row document layout.
+	useLayoutEffect(() => {
+		const form = formRef.current;
+		const prevAttached = prevAttachedDocsRef.current;
+		prevAttachedDocsRef.current = hasAttachedDocs;
+		if (!form) return;
+
+		if (prevAttached === hasAttachedDocs) {
+			if (activeAnimsRef.current.length === 0) {
+				prevLayoutRef.current = {
+					formHeight: form.getBoundingClientRect().height,
+					attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
+				};
+			}
+			return;
+		}
+
+		// Snapshot live visual rects before cancelling any in-flight animations so
+		// rapid attach/remove toggles retarget cleanly without jumping.
+		const prevSnapshot = activeAnimsRef.current.length > 0
+			? {
+				formHeight: form.getBoundingClientRect().height,
+				attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
+			}
+			: prevLayoutRef.current;
+		for (const anim of activeAnimsRef.current) anim.cancel();
+		activeAnimsRef.current = [];
+		form.style.overflow = "";
+
+		const nextFormHeight = form.getBoundingClientRect().height;
+		const nextAttachLeft = attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null;
+		prevLayoutRef.current = { formHeight: nextFormHeight, attachLeft: nextAttachLeft };
+
+		if (!prevSnapshot || typeof form.animate !== "function") return;
+		const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		const rawDuration = typeof window !== "undefined"
+			? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-duration"))
+			: 150;
+		const baseMs = Number.isFinite(rawDuration) ? rawDuration : 150;
+		if (baseMs <= 0) return;
+
+		const easeOut = "cubic-bezier(0.23, 1, 0.32, 1)";
+		const duration = reducedMotion ? Math.round(baseMs * 0.8) : Math.round(baseMs * 1.45);
+		const anims: Animation[] = [];
+
+		if (reducedMotion) {
+			if (hasAttachedDocs && summaryWrapRef.current) {
+				anims.push(summaryWrapRef.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" }));
+			}
+		} else {
+			const deltaH = nextFormHeight - prevSnapshot.formHeight;
+			if (Math.abs(deltaH) > 0.5) {
+				form.style.overflow = "hidden";
+				anims.push(
+					form.animate(
+						[{ height: `${prevSnapshot.formHeight}px` }, { height: `${nextFormHeight}px` }],
+						{ duration, easing: easeOut },
+					),
+				);
+			}
+
+			const attachEl = attachWrapRef.current;
+			if (attachEl && prevSnapshot.attachLeft !== null && nextAttachLeft !== null) {
+				const dx = prevSnapshot.attachLeft - nextAttachLeft;
+				if (Math.abs(dx) > 0.5 || Math.abs(deltaH) > 0.5) {
+					anims.push(
+						attachEl.animate(
+							[{ transform: `translate(${dx}px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
+							{ duration, easing: easeOut },
+						),
+					);
+				}
+			}
+
+			const submitEl = submitWrapRef.current;
+			if (submitEl && Math.abs(deltaH) > 0.5) {
+				anims.push(
+					submitEl.animate(
+						[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
+						{ duration, easing: easeOut },
+					),
+				);
+			}
+
+			const summaryEl = summaryWrapRef.current;
+			if (hasAttachedDocs && summaryEl) {
+				anims.push(
+					summaryEl.animate(
+						[{ transform: `translate(-8px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
+						{ duration, easing: easeOut },
+					),
+					summaryEl.animate(
+						[{ opacity: 0 }, { opacity: 0, offset: 0.2 }, { opacity: 1 }],
+						{ duration, easing: "ease-out" },
+					),
+				);
+			}
+
+			const actionEl = actionWrapRef.current;
+			if (hasAttachedDocs && actionEl) {
+				anims.push(
+					actionEl.animate(
+						[{ transform: `translate(8px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
+						{ duration, easing: easeOut },
+					),
+					actionEl.animate(
+						[{ opacity: 0 }, { opacity: 0, offset: 0.2 }, { opacity: 1 }],
+						{ duration, easing: "ease-out" },
+					),
+				);
+			}
+		}
+
+		activeAnimsRef.current = anims;
+		if (anims.length > 0) {
+			void Promise.allSettled(anims.map((anim) => anim.finished)).then(() => {
+				if (activeAnimsRef.current === anims) {
+					activeAnimsRef.current = [];
+					form.style.overflow = "";
+					prevLayoutRef.current = {
+						formHeight: form.getBoundingClientRect().height,
+						attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
+					};
+				}
+			});
+		}
+	}, [hasAttachedDocs]);
+
+	// Gentle entrance when the volume label + Split into topics action arrives
+	// asynchronously after document measurement completes.
+	useLayoutEffect(() => {
+		const prevAction = prevActionSlotRef.current;
+		prevActionSlotRef.current = hasActionSlot;
+		if (prevAction || !hasActionSlot) return;
+		if (activeAnimsRef.current.length > 0) return;
+		const actionEl = actionWrapRef.current;
+		if (!actionEl || typeof actionEl.animate !== "function") return;
+		const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		const rawDuration = typeof window !== "undefined"
+			? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-duration"))
+			: 150;
+		const baseMs = Number.isFinite(rawDuration) ? rawDuration : 150;
+		if (baseMs <= 0) return;
+
+		const anim = reducedMotion
+			? actionEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Math.round(baseMs * 0.8), easing: "ease-out" })
+			: actionEl.animate(
+				[
+					{ opacity: 0, transform: "translateX(8px) scale(0.96)" },
+					{ opacity: 1, transform: "translateX(0px) scale(1)" },
+				],
+				{ duration: Math.round(baseMs * 1.33), easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+			);
+		return () => anim.cancel();
+	}, [hasActionSlot]);
+
 	const pathInput = (
 		<PathInput
 			ref={editorRef}
@@ -232,10 +421,7 @@ export function Composer({
 			}}
 			placeholder={placeholder}
 			autoFocus={autoFocus}
-			className={cn(
-				"field-sizing-content lh-input max-h-48 min-h-10 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground",
-				hasAttachedDocs ? "w-full" : "flex-1",
-			)}
+			className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 		/>
 	);
 	const submitControl = starting ? (
@@ -278,6 +464,7 @@ export function Composer({
 	);
 	return (
 		<form
+			ref={formRef}
 			data-testid="composer"
 			aria-busy={starting || undefined}
 			inert={starting || undefined}
@@ -288,25 +475,34 @@ export function Composer({
 			}}
 		>
 			{images && <LearnerImageStrip clipboard={images} />}
-			{hasAttachedDocs ? (
-				<>
+			<div
+				className={cn(
+					"lh-composer-row flex gap-1.5",
+					hasAttachedDocs ? "flex-wrap items-center" : "items-end",
+				)}
+			>
+				<div className={cn("min-w-0", hasAttachedDocs ? "basis-full" : "flex-1")}>
 					{pathInput}
-					<div className="lh-composer-row flex items-center gap-1.5">
-						{!disabled && <AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />}
-						<div className="flex min-w-0 flex-1 items-center gap-1.5">
-							{documentSummarySlot}
-						</div>
-						{documentActionSlot && <div className="flex shrink-0 items-center gap-2">{documentActionSlot}</div>}
-						{submitControl}
+				</div>
+				{!disabled && (
+					<div ref={attachWrapRef} className="shrink-0">
+						<AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />
 					</div>
-				</>
-			) : (
-				<div className="lh-composer-row flex items-end gap-1.5">
-					{pathInput}
-					{!disabled && <AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />}
+				)}
+				{hasAttachedDocs && (
+					<div ref={summaryWrapRef} className="flex min-w-0 flex-1 items-center gap-1.5">
+						{documentSummarySlot}
+					</div>
+				)}
+				{hasActionSlot && (
+					<div ref={actionWrapRef} className="flex shrink-0 items-center gap-2">
+						{documentActionSlot}
+					</div>
+				)}
+				<div ref={submitWrapRef} className="shrink-0">
 					{submitControl}
 				</div>
-			)}
+			</div>
 		</form>
 	);
 }

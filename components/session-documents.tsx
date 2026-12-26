@@ -250,8 +250,8 @@ export function ChosenDocumentsSummary({
 				disabled={disabled}
 				onClick={() => setOpen((prev) => !prev)}
 				className={cn(
-					"flex h-9 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 font-ui text-xs text-foreground transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50",
-					open ? "border-border bg-accent" : "border-border bg-transparent",
+					"flex h-9 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-ui text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50",
+					open && "text-foreground",
 				)}
 			>
 				<FileTextIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />

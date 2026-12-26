@@ -57,7 +57,12 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 	const generation = catalogGeneration;
 	catalogError = false;
 	catalogInflight = fetch("/api/models")
-		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogHttpResponse>; })
+		.then(async (r) => {
+			if (!r.ok) throw new Error(`catalog request failed: ${r.status}`);
+			const data = await r.json() as ModelCatalogHttpResponse;
+			if (!Array.isArray(data?.models)) throw new Error("invalid catalog response");
+			return data;
+		})
 		.then((c) => {
 			if (generation === catalogGeneration) acceptCatalog(c, discoverAntigravity);
 		})

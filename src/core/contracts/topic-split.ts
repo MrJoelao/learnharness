@@ -76,6 +76,28 @@ export const splitDraftSchema = Type.Object({
 	documents: Type.Array(splitDraftDocumentSchema),
 });
 
+export const MAX_PLAN_CHAT_TURNS = 12;
+export const planChatInstructionSchema = Type.String({ minLength: 1, maxLength: 2000 });
+export const planChatReplySchema = Type.String({ minLength: 1, maxLength: 4000 });
+const planChatStyleIdSchema = Type.String({ minLength: 1, maxLength: 120 });
+const planChatTurnSchema = Type.Object({
+	instruction: planChatInstructionSchema,
+	reply: planChatReplySchema,
+});
+export type PlanChatTurn = Static<typeof planChatTurnSchema>;
+
+export const planChatContextSchema = Type.Object({
+	history: Type.Array(planChatTurnSchema, { maxItems: MAX_PLAN_CHAT_TURNS }),
+	styleId: Type.Optional(planChatStyleIdSchema),
+	selectedTopicIds: Type.Array(Type.String({ minLength: 1 }), { maxItems: 20 }),
+});
+
+export const planChatResponseSchema = Type.Object({
+	reply: planChatReplySchema,
+	draft: Type.Optional(splitDraftSchema),
+	styleId: Type.Optional(planChatStyleIdSchema),
+});
+
 export const prepareTopicInputSchema = Type.Object({
 	topicId: topicIdSchema,
 	title: Type.String({ minLength: 1, maxLength: 80 }),

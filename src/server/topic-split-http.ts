@@ -4,20 +4,23 @@
  * `strong`-slot engine without hitting real providers.
  */
 
+import { Value } from "typebox/value";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "../../lib/notes-import-limits.ts";
+import { planChatContextSchema } from "../core/contracts/topic-split.ts";
 import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { effectiveMaxTopics, modelsNotConfigured, providerKeyMissing } from "../core/settings.ts";
 import { resolveConversationSpec, resolveSettings } from "../core/settings-resolution.ts";
-import { countLines, type SplitDraft, type TopicDraft } from "../core/topic-split.ts";
+import { countLines, type SplitDraft } from "../core/topic-split.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { sanitizeDiagnostic } from "../core/turn-error.ts";
 import { openPdfBytes } from "../agent/subagents/pdf-ops.ts";
-import { planTopics, refineTopics } from "../agent/subagents/topic-planner.ts";
+import { converseAboutTopicPlan, planTopics, refineTopics } from "../agent/subagents/topic-planner.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { FormBodyLimitError, readBoundedForm } from "./notes-file.ts";
 import { stores } from "./stores.ts";
 import { assertNotRestoring } from "./sync/active-work.ts";
+import { listEffectiveBuiltinStyles } from "./teaching-styles.ts";
 import {
 	cancelTopicSplitDraft,
 	createTopicSplitDraft,
@@ -395,6 +398,7 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 			subject?: unknown;
 			topics?: unknown;
 			instruction?: unknown;
+			conversation?: unknown;
 		} | null;
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 			return Response.json({ error: "Invalid JSON body." }, { status: 400 });
@@ -408,6 +412,10 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 		const instruction = raw.instruction.trim();
 		if (instruction.length > MAX_INSTRUCTION_CHARS) {
 			return Response.json({ error: `Refinement instruction must be at most ${MAX_INSTRUCTION_CHARS} characters.` }, { status: 400 });
+		}
+		const conversation = raw.conversation;
+		if (conversation !== undefined && !Value.Check(planChatContextSchema, conversation)) {
+			return Response.json({ error: "Invalid plan chat context." }, { status: 400 });
 		}
 
 		const engineCheck = resolvePlannerEngine(deps);
@@ -425,28 +433,37 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 			}
 
 			try {
-				const refined = await refineTopics({
+				const options = {
 					engine: engineCheck.engine,
 					documents: draft.documents,
 					maxTopics: engineCheck.maxTopics,
 					existingTopicTitles,
-					current: { subject: validated.subject, topics: validated.topics as readonly TopicDraft[] },
+					current: { subject: validated.subject, topics: validated.topics },
 					instruction,
 					abortSignal: signal,
+				};
+				const chatReply = conversation && await converseAboutTopicPlan({
+					...options,
+					conversation,
+					styles: [...listEffectiveBuiltinStyles().active, ...stores.teachingStyleStore.listStyles().styles]
+						.map(({ id, name, description }) => ({ id, name, description })),
 				});
+				const refined = chatReply ? chatReply.plan : await refineTopics(options);
 				if (hasTopicSplitCommit(draft.draftId)) {
 					return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
 				}
 				if (signal.aborted || req.signal.aborted) {
 					return Response.json({ error: "Refinement cancelled." }, { status: 499 });
 				}
-				const responseDraft: SplitDraft = {
+				const responseDraft: SplitDraft | undefined = refined && {
 					draftId: draft.draftId,
 					subject: refined.subject,
 					topics: refined.topics,
 					documents: toPublicDraftDocuments(draft.documents),
 				};
-				return Response.json({ draft: responseDraft });
+				return Response.json(chatReply
+					? { reply: chatReply.reply, draft: responseDraft, styleId: chatReply.styleId }
+					: { draft: responseDraft });
 			} catch (error) {
 				if (hasTopicSplitCommit(draft.draftId)) {
 					return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });

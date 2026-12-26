@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
-import { createFauxCore, fauxAssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
 
 assert.equal(process.env.NODE_ENV, "test", "Run with NODE_ENV=test; these tests must not invoke real providers.");
@@ -38,7 +38,7 @@ const {
 } = await import("../src/server/topic-split-http.ts");
 const { materialPageCount, slicePages } = await import("../src/core/topic-split.ts");
 const { CURRENT_SETTINGS_VERSION } = await import("../src/core/settings.ts");
-const { SUBMIT_TOPIC_PLAN_TOOL } = await import("../src/agent/subagents/topic-planner.ts");
+const { SUBMIT_TOPIC_PLAN_TOOL, SUBMIT_PLAN_CHAT_REPLY_TOOL } = await import("../src/agent/subagents/topic-planner.ts");
 const { tinyPdf } = await import("./helpers/tiny-pdf.ts");
 
 after(() => {
@@ -530,6 +530,47 @@ describe("topic-split route handlers", () => {
 		assert.equal(res.status, 500);
 		const entries = fs.existsSync(topicSplitDraftsRoot()) ? fs.readdirSync(topicSplitDraftsRoot()) : [];
 		assert.equal(entries.length, 0);
+	});
+
+	it("answers plan questions and applies only validated outline and style changes on a follow-up", async () => {
+		const staged = await createTopicSplitDraft([new File(["Limits come before derivatives."], "notes.md")]);
+		assert.ok(staged.ok);
+		const { draftId, documents } = staged.draft;
+		const topics = [{ id: "limits", title: "Limits", goal: "Understand limits", material: [{ kind: "whole", sourceId: documents[0]!.sourceId }] }];
+		const submit = (id: string, args: ToolCall["arguments"]) => fauxAssistantMessage([
+			{ type: "toolCall", id, name: SUBMIT_PLAN_CHAT_REPLY_TOOL, arguments: args },
+		]);
+		const turn = (instruction: string, history: { instruction: string; reply: string }[], engine: PiEngine) =>
+			handleTopicSplitRefine(new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				body: JSON.stringify({ draftId, subject: "Calculus", topics, instruction,
+					conversation: { history, styleId: "socratic", selectedTopicIds: ["limits"] } }),
+			}), { engine });
+
+		const question = "Why are limits first?";
+		const reply = "Limits are prerequisites for derivatives.";
+		const answer = await turn(question, [], makeFauxEngine([submit("answer", { reply })]));
+		assert.equal(answer.status, 200);
+		assert.deepEqual(await answer.json(), { reply });
+
+		const nextTopics = [{ ...topics[0]!, title: "Limits from graphs" }];
+		const seen: string[] = [];
+		const edit = await turn("Reflect that prerequisite in the title and use Guided lesson.", [{ instruction: question, reply }], makeFauxEngine([
+			submit("invalid-style", { reply: "Changed the style.", styleId: "unavailable-style" }),
+			submit("invalid-plan", { reply: "Changed the lesson.", editScope: { subject: false, structure: false, topics: [{ id: "limits", fields: ["material"] }] }, plan: { subject: "Calculus", topics: [{
+				...nextTopics[0], material: [{ kind: "whole", sourceId: "foreign-draft" }],
+			}] } }),
+			submit("update", { reply: "I clarified the title and applied Guided lesson.", styleId: "guided-lesson", editScope: { subject: false, structure: false, topics: [{ id: "limits", fields: ["title"] }] }, plan: { subject: "Unwanted subject", topics: [{ ...nextTopics[0], goal: "Unwanted goal" }] } }),
+		], (context) => seen.push(context)));
+		assert.equal(edit.status, 200);
+		assert.deepEqual(await edit.json(), {
+			reply: "I clarified the title and applied Guided lesson.",
+			styleId: "guided-lesson",
+			draft: { draftId, subject: "Calculus", topics: nextTopics, documents: [{ sourceId: documents[0]!.sourceId, name: "notes.md", lines: 1, nonblankLines: 1 }] },
+		});
+		assert.ok(seen[0]?.includes(question) && seen[0].includes(reply));
+		assert.equal(seen.length, 3);
+		assert.equal(readTopicSplitDraft(draftId)?.draftId, draftId);
 	});
 
 	it("refines an active draft, rejects foreign sourceIds and out-of-bounds ranges, and blocks committed drafts", async () => {

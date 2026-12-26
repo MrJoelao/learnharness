@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
-import { Composer } from "@/components/composer";
+import { SessionCreationComposer } from "@/components/session-creation-composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -19,6 +19,7 @@ import { ComposerActions, NodePickerControl } from "@/components/composer-action
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
+import type { SourceDocumentsConfig } from "@/components/attach-files-button";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
@@ -57,9 +58,10 @@ export async function startDraftSession(
 	styleId?: string,
 	files: readonly File[] = [],
 	signal?: AbortSignal,
+	sourceDocuments: readonly File[] = [],
 ): Promise<string | null> {
 	const t = text.trim();
-	if (!t && !files.length) return null;
+	if (!t && !files.length && !sourceDocuments.length) return null;
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
@@ -72,6 +74,7 @@ export async function startDraftSession(
 		settingsIdentity,
 		files,
 		signal,
+		sourceDocuments,
 	);
 }
 
@@ -94,6 +97,10 @@ export function DraftShell({
 	onOpenPicker,
 	onClearPicks,
 	overlay,
+	sourceDocuments,
+	onRemoveDocuments,
+	styleId,
+	onModelsNeeded,
 }: {
 	busy: boolean;
 	text: string;
@@ -124,6 +131,10 @@ export function DraftShell({
 	 *  the graph view (the overlay fills its column, never the sidebar).
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
+	sourceDocuments?: SourceDocumentsConfig;
+	onRemoveDocuments?: (files: readonly File[]) => void;
+	styleId?: string;
+	onModelsNeeded?: () => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
@@ -204,34 +215,31 @@ export function DraftShell({
 						<div data-glass="dock" className="bg-background pb-4">
 							<div className={DOCK}>
 								<ComposerActions
-									picker={(picks.length > 0 || mode === "practice") && (
-										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
-									)}
+									picker={
+										(picks.length > 0 || mode === "practice") && (
+											<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
+										)
+									}
 									setup={setupCta}
 								/>
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								{styleGone && <p role="alert" data-testid="teaching-style-gone" className="pointer-events-auto mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
 								{stylePicker && <div className="pointer-events-auto">{stylePicker}</div>}
-								<div data-attachment-composer="" data-glass="panel" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-									<Composer
-										busy={false}
-										starting={busy}
-										submitLabel="Start session"
-										value={text}
-										onChange={onChange}
-										onSend={handleSend}
-										onStop={() => {}}
-										canSend={canSend}
-										inputRef={composerInputRef}
-										autoFocus
-										onEscape={dictation.active ? dictation.cancel : undefined}
-										// The opening question, same as the graph view's new-session
-										// input (owner refinement round, 2026-09-24) — no lesson has
-										// started yet, so the composer must not read like one is in
-										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
-									/>
-								</div>
+								<SessionCreationComposer
+									mode={mode}
+									starting={busy}
+									value={text}
+									onChange={onChange}
+									onSend={handleSend}
+									canSend={canSend}
+									inputRef={composerInputRef}
+									autoFocus
+									onEscape={dictation.active ? dictation.cancel : undefined}
+									sourceDocuments={sourceDocuments}
+									onRemoveDocuments={onRemoveDocuments}
+									styleId={styleId}
+									onModelsNeeded={onModelsNeeded}
+								/>
 								<StatsBar
 									dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 									turns={[]}
@@ -269,6 +277,20 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 		textRef.current = v;
 		setText(v);
 	};
+	const [documents, setDocuments] = useState<File[]>([]);
+	const documentsRef = useRef<File[]>([]);
+	const applyDocuments = useCallback((next: File[]) => {
+		documentsRef.current = next;
+		setDocuments(next);
+	}, []);
+	const removeDocuments = useCallback((sent: readonly File[]) => {
+		if (sent.length === 0) return;
+		const sentSet = new Set(sent);
+		const next = documentsRef.current.filter((file) => !sentSet.has(file));
+		if (next.length === documentsRef.current.length) return;
+		documentsRef.current = next;
+		setDocuments(next);
+	}, []);
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => startingRef.current?.abort(), []);
@@ -320,7 +342,8 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 		if (startingRef.current) return;
 		const draft = textRef.current.trim();
 		const files = captureImages?.().files ?? [];
-		if (!draft && !files.length) return;
+		const sourceDocuments = mode === "teach" ? documentsRef.current : [];
+		if (!draft && !files.length && !sourceDocuments.length) return;
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
@@ -333,7 +356,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 				return;
 			}
 			return startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-				starterRef.current, JSON.stringify(ready.strong), folderId, ready.styleId, files, start.signal)
+				starterRef.current, JSON.stringify(ready.strong), folderId, ready.styleId, files, start.signal, sourceDocuments)
 				.then((target) => {
 					start.signal.throwIfAborted();
 					if (target) router.push(target);
@@ -362,6 +385,10 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+				onRemoveDocuments={removeDocuments}
+				styleId={teachingStyles.startStyleId}
+				onModelsNeeded={openSetup}
 				stylePicker={mode === "teach" ? (
 					<TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />
 				) : undefined}

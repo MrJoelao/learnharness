@@ -575,22 +575,14 @@ describe("topic-split v3 AI refine helpers and subject eligibility", () => {
 		});
 	});
 
-	it("merges refine response preserving server order, surviving selections and manual edits, and selecting new rows", () => {
+	it("merges refine response preserving server edits, order, and surviving selections while selecting new rows", () => {
 		const result = applyRefineDraftResult({
 			sentVersion: 3,
 			currentVersion: 3,
-			sentSubject: "My Subject",
 			sentTopics: [
 				{ id: "t1", title: "Custom Limits", goal: "Server Goal Old", material: range(1, 20), selected: false },
 				{ id: "t2", title: "Old Derivatives", goal: "Custom Goal", material: range(21, 40), selected: true },
 			],
-			manualEdits: {
-				subject: true,
-				rows: new Map([
-					["t1", { title: true, goal: false }],
-					["t2", { title: false, goal: true }],
-				]),
-			},
 			serverDraft: {
 				draftId: "draft-1",
 				subject: "Server Subject",
@@ -604,13 +596,13 @@ describe("topic-split v3 AI refine helpers and subject eligibility", () => {
 		});
 		assert.equal(result.applied, true);
 		if (!result.applied) return;
-		assert.equal(result.subject, "My Subject");
+		assert.equal(result.subject, "Server Subject");
 		assert.deepEqual(
 			result.topics.map((t) => ({ id: t.id, title: t.title, goal: t.goal, selected: t.selected, material: t.material })),
 			[
 				{ id: "t3", title: "New Intro", goal: "Warm up", selected: true, material: range(1, 5) },
-				{ id: "t2", title: "Renamed Derivatives", goal: "Custom Goal", selected: true, material: range(21, 50) },
-				{ id: "t1", title: "Custom Limits", goal: "Updated Goal", selected: false, material: range(6, 20) },
+				{ id: "t2", title: "Renamed Derivatives", goal: "Server Goal", selected: true, material: range(21, 50) },
+				{ id: "t1", title: "Server Limits", goal: "Updated Goal", selected: false, material: range(6, 20) },
 			],
 		);
 	});
@@ -619,9 +611,7 @@ describe("topic-split v3 AI refine helpers and subject eligibility", () => {
 		const result = applyRefineDraftResult({
 			sentVersion: 2,
 			currentVersion: 3,
-			sentSubject: "Calculus",
 			sentTopics: [{ id: "t1", title: "Limits", goal: "Goal", material: range(1, 20), selected: true }],
-			manualEdits: { rows: new Map() },
 			serverDraft: {
 				draftId: "draft-1",
 				subject: "Updated",
@@ -737,11 +727,14 @@ test("TopicSplitOverlay sends visible draft for AI refine, discards stale respon
 			const input = host.querySelector<HTMLInputElement>('[data-testid="topic-split-refine-input"]')!;
 			setNativeInputValue(input, "Split derivatives into two", mounted.document.defaultView!.Event);
 		});
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-read-t1"]')!.click());
+		await act(async () => setNativeInputValue(host.querySelector<HTMLInputElement>('[data-testid="topic-split-title-input-t1"]')!, "My edited title", mounted.document.defaultView!.Event));
 		await act(async () => {
 			submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!);
 		});
 		await tick();
 		assert.equal(refineBodies.length, 1);
+		assert.equal(refineBodies[0]!.topics.find((topic) => topic.id === "t1")!.title, "My edited title");
 		assert.deepEqual(refineBodies[0]!.topics.map((t) => t.id), ["t2", "t1"]);
 		assert.equal(refineBodies[0]!.instruction, "Split derivatives into two");
 
@@ -749,6 +742,7 @@ test("TopicSplitOverlay sends visible draft for AI refine, discards stale respon
 		await act(async () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t2"]')!.click());
 		assert.equal(refineAborted, 1);
 		releaseRefine!(Response.json({
+			reply: "I updated the outline.",
 			draft: {
 				...initialDraft,
 				topics: [{ id: "t99", title: "Stale Topic", goal: "Should not appear", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 60 }] }],
@@ -758,12 +752,26 @@ test("TopicSplitOverlay sends visible draft for AI refine, discards stale respon
 		assert.equal(host.querySelector('[data-testid="topic-split-row-t99"]'), null);
 		assert.notEqual(host.querySelector('[data-testid="topic-split-row-t1"]'), null);
 
+		for (const invalidTopics of [
+			[initialDraft.topics[0]!, initialDraft.topics[0]!],
+			[{ ...initialDraft.topics[0]!, title: "   " }],
+			[{ ...initialDraft.topics[0]!, goal: "   " }],
+		]) {
+			await act(async () => submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!));
+			await tick();
+			releaseRefine!(Response.json({ reply: "Updated", draft: { ...initialDraft, topics: invalidTopics } }));
+			await tick();
+			assert.match(host.querySelector('[data-testid="topic-split-refine-error"]')!.textContent!, /invalid reply/i);
+			assert.notEqual(host.querySelector('[data-testid="topic-split-row-t2"]'), null);
+		}
+
 		// Submit a fresh refine and let it complete cleanly.
 		await act(async () => {
 			submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!);
 		});
 		await tick();
 		releaseRefine!(Response.json({
+			reply: "I updated the outline.",
 			draft: {
 				...initialDraft,
 				topics: [
@@ -913,6 +921,7 @@ test("TopicSplitOverlay aborts pending refine synchronously on move and on first
 		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-move-down-t1"]')!.click());
 		assert.equal(refineAborted, 1, "move must abort pending refine synchronously");
 		releaseRefine!(Response.json({
+			reply: "I updated the outline.",
 			draft: {
 				...initialDraft,
 				topics: [{ id: "stale1", title: "Stale Move", goal: "No", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 60 }] }],
@@ -937,6 +946,7 @@ test("TopicSplitOverlay aborts pending refine synchronously on move and on first
 		});
 		assert.equal(refineAborted, 2, "first inline keystroke must abort pending refine synchronously");
 		releaseRefine!(Response.json({
+			reply: "I updated the outline.",
 			draft: {
 				...initialDraft,
 				topics: [{ id: "stale2", title: "Stale Input", goal: "No", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 60 }] }],
@@ -1549,7 +1559,7 @@ test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/
 			fetch: async (input, init) => {
 				const url = String(input);
 				if (url === "/api/topic-split/plan") { planCalls++; return Response.json({ draft: initialDraft }); }
-				if (url === "/api/topic-split/refine") { refineCalls++; return Response.json({ draft: initialDraft }); }
+				if (url === "/api/topic-split/refine") { refineCalls++; return Response.json({ reply: "Outline updated.", draft: initialDraft }); }
 				if (url === "/api/topic-split/commit") { commitCalls++; return Response.json({ groupId: "g", firstChatId: "c1", chatIds: ["c1"] }); }
 				if (url.startsWith("/api/topic-split/drafts/") && init?.method === "DELETE") { deleteCalls++; return Response.json({ ok: true }); }
 				return Response.json({ ok: true });

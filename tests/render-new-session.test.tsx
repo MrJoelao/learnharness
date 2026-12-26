@@ -97,6 +97,37 @@ describe("DraftShell — the sessionless surface", () => {
 		assert.match(html, /<div[^>]*role="textbox"[^>]*contentEditable="true"[^>]*>keep all my text<\/div>/);
 	});
 
+	it("teach drafts expose the same lesson-document attachment option as the graph composer", () => {
+		const documents: File[] = [];
+		const html = renderToStaticMarkup(
+			<DraftShell
+				busy={false}
+				text=""
+				onChange={() => {}}
+				onSend={() => {}}
+				mode="teach"
+				sourceDocuments={{ documents, onFiles: () => {} }}
+			/>,
+		);
+		assert.ok(html.includes('data-testid="attach-documents-input"'));
+	});
+
+	it("teach drafts render attached documents inside the unified composer pill", () => {
+		const documents = [new File(["hello"], "notes.pdf", { type: "application/pdf" })];
+		const html = renderToStaticMarkup(
+			<DraftShell
+				busy={false}
+				text=""
+				onChange={() => {}}
+				onSend={() => {}}
+				mode="teach"
+				sourceDocuments={{ documents, onFiles: () => {} }}
+			/>,
+		);
+		assert.ok(html.includes('data-testid="chosen-documents-summary"'));
+		assert.equal(html.includes('data-testid="chosen-documents"'), false);
+	});
+
 });
 describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 	it("startDraftSession carries the picks as graphContext (the home practice contract)", async () => {
