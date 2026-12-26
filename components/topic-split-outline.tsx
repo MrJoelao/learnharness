@@ -1,10 +1,9 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { HostCloseButton } from "@/components/host-close-button";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { materialRangeLabel } from "@/components/topic-cards";
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,6 @@ export interface TopicSplitOutlineProps {
 	/** Destination wording hook: "create" for Home split, "add" for T-4b folder append. */
 	mode: "create" | "add";
 	subject: string;
-	onSubjectChange: (next: string) => void;
 	topics: readonly OutlineTopicItem[];
 	documents: readonly SplitDraftDocument[];
 	onToggle: (id: string) => void;
@@ -26,10 +24,6 @@ export interface TopicSplitOutlineProps {
 	onEdit: (id: string, next: { title: string; goal: string }) => void;
 	onMove: (index: number, direction: -1 | 1) => void;
 	onSubmit: () => void;
-	onClose: () => void;
-	headerActions?: ReactNode;
-	footerLeading?: ReactNode;
-	hideCloseButton?: boolean;
 	/** Compact mode for the right-side floating card when chat is expanded (title lives above the chat). */
 	compact?: boolean;
 	committing?: boolean;
@@ -43,7 +37,6 @@ export interface TopicSplitOutlineProps {
 export function TopicSplitOutline({
 	mode,
 	subject,
-	onSubjectChange,
 	topics,
 	documents,
 	onToggle,
@@ -51,10 +44,6 @@ export function TopicSplitOutline({
 	onEdit,
 	onMove,
 	onSubmit,
-	onClose,
-	headerActions,
-	footerLeading,
-	hideCloseButton = false,
 	compact = false,
 	committing = false,
 	locked = false,
@@ -85,36 +74,7 @@ export function TopicSplitOutline({
 	};
 
 	return (
-		<div data-testid="topic-split-outline" className={compact ? "flex w-full flex-col px-3.5 py-2.5" : "mx-auto flex w-full max-w-3xl flex-col px-4 pt-3 pb-5 sm:px-7"}>
-			{!compact && (
-				<header className="flex flex-wrap items-end justify-between gap-3 pb-4">
-					<div className="min-w-0 flex-1 basis-52">
-						<input
-							type="text"
-							spellCheck={false}
-							maxLength={80}
-							value={subject}
-							disabled={editDisabled}
-							aria-label="Subject name"
-							data-testid="topic-split-subject"
-							onChange={(event) => onSubjectChange(event.target.value)}
-							className="w-full min-w-0 rounded-md bg-transparent font-title text-[clamp(1.5rem,4vw,2.25rem)] leading-tight tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
-						/>
-						<p className="mt-1 text-xs text-muted-foreground">{documents.length} {documents.length === 1 ? "document" : "documents"}</p>
-					</div>
-					{headerActions}
-					{!hideCloseButton && (
-						<HostCloseButton
-							aria-label="Close topic outline"
-							data-testid="topic-split-close"
-							disabled={committing}
-							onClick={onClose}
-							className="size-9 rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
-						/>
-					)}
-				</header>
-			)}
-
+		<div data-testid="topic-split-outline" className={compact ? "flex w-full flex-col px-3.5 py-2.5" : "mx-auto flex w-full max-w-3xl flex-col px-4 pb-3 sm:px-7"}>
 			<ol data-testid="topic-split-list" className={compact ? "divide-y divide-border/40" : "divide-y divide-border border-y border-border"}>
 				{topics.map((topic, index) => (
 					<motion.li
@@ -167,7 +127,6 @@ export function TopicSplitOutline({
 
 			<footer className={compact ? "mt-3 flex flex-wrap items-center justify-between gap-2" : "mt-4 flex flex-wrap items-center justify-between gap-3"}>
 				<div className="flex min-w-0 items-center gap-3">
-					{footerLeading}
 					<span role="status" data-testid="topic-split-selection-status" className="font-ui text-xs tabular-nums text-muted-foreground">
 						{selectedCount} of {topics.length} selected
 					</span>
@@ -274,7 +233,7 @@ function TopicOutlineRow({
 	};
 
 	return (
-		<div className="grid grid-cols-[1.25rem_1.25rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 py-3 sm:gap-x-3">
+		<div className="grid grid-cols-[1.25rem_1.25rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 py-2 sm:gap-x-3">
 			<span aria-hidden="true" className="pt-1 text-center font-ui text-xs tabular-nums text-muted-foreground">
 				{number}
 			</span>
@@ -358,7 +317,7 @@ function TopicOutlineRow({
 						<span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{topic.title}</span>
 						<PencilIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
 					</button>
-					<p id={goalId} className="mt-1 px-1 font-prose text-sm text-muted-foreground [overflow-wrap:anywhere]">{topic.goal}</p>
+					<p id={goalId} className="px-1 font-prose text-sm text-muted-foreground [overflow-wrap:anywhere]">{topic.goal}</p>
 				</div>
 			)}
 

@@ -53,3 +53,17 @@ export function populateLevel(
 ): ThinkingLevel {
 	return explicit ?? defaultOrderLevel(supported);
 }
+
+const thinkingScale: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** Mirrors Pi's clamp against the supported levels published by the server. */
+export function resolveCatalogThinkingLevel(
+	preference: ThinkingLevel | undefined,
+	supported: readonly ThinkingLevel[],
+): ThinkingLevel {
+	if (!preference) return defaultOrderLevel(supported);
+	const index = thinkingScale.indexOf(preference);
+	return thinkingScale.slice(index).find((level) => supported.includes(level))
+		?? thinkingScale.slice(0, index).reverse().find((level) => supported.includes(level))
+		?? "off";
+}

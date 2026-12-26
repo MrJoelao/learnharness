@@ -6,11 +6,11 @@
 
 import { Value } from "typebox/value";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "../../lib/notes-import-limits.ts";
-import { planChatContextSchema } from "../core/contracts/topic-split.ts";
+import { planChatContextSchema, planChatModelSchema } from "../core/contracts/topic-split.ts";
 import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { effectiveMaxTopics, modelsNotConfigured, providerKeyMissing } from "../core/settings.ts";
-import { resolveConversationSpec, resolveSettings } from "../core/settings-resolution.ts";
-import { countLines, type SplitDraft } from "../core/topic-split.ts";
+import { resolveConversationSpec, resolveSettings, type EffectiveModelSpec } from "../core/settings-resolution.ts";
+import { countLines, supportsTopicPlanner, type SplitDraft } from "../core/topic-split.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { sanitizeDiagnostic } from "../core/turn-error.ts";
 import { openPdfBytes } from "../agent/subagents/pdf-ops.ts";
@@ -234,13 +234,18 @@ function formatAndLogPlannerError(
 	return Response.json({ error: classified.error, code: classified.code }, { status: classified.status });
 }
 
-function resolvePlannerEngine(deps?: TopicSplitRouteDeps): { ok: true; engine: PiEngine; maxTopics: number; provider?: string; model?: string } | { ok: false; response: Response } {
+function resolvePlannerEngine(deps?: TopicSplitRouteDeps, model?: EffectiveModelSpec): { ok: true; engine: PiEngine; maxTopics: number; provider?: string; model?: string } | { ok: false; response: Response } {
 	const rawSettings = readSettingsRecord();
 	const maxTopics = effectiveMaxTopics(rawSettings ?? undefined);
-	if (deps?.engine) return { ok: true, engine: deps.engine, maxTopics };
-
 	const resolved = resolveSettings(rawSettings);
-	const spec = resolveConversationSpec(undefined, resolved.models.strong);
+	const spec = model ?? resolveConversationSpec(undefined, resolved.models.strong);
+	if (spec && !supportsTopicPlanner(spec.provider)) {
+		return {
+			ok: false,
+			response: Response.json({ error: "Antigravity models are unavailable for topic planning. Choose another model and try again.", code: "model_unavailable" }, { status: 503 }),
+		};
+	}
+	if (deps?.engine) return { ok: true, engine: deps.engine, maxTopics };
 	if (!spec) {
 		return { ok: false, response: Response.json(modelsNotConfigured(["strong"]), { status: 503 }) };
 	}
@@ -399,6 +404,7 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 			topics?: unknown;
 			instruction?: unknown;
 			conversation?: unknown;
+			model?: unknown;
 		} | null;
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 			return Response.json({ error: "Invalid JSON body." }, { status: 400 });
@@ -418,7 +424,12 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 			return Response.json({ error: "Invalid plan chat context." }, { status: 400 });
 		}
 
-		const engineCheck = resolvePlannerEngine(deps);
+		const model = raw.model;
+		if (model !== undefined && !Value.Check(planChatModelSchema, model)) {
+			return Response.json({ error: "Invalid plan chat model." }, { status: 400 });
+		}
+
+		const engineCheck = resolvePlannerEngine(deps, model);
 		if (!engineCheck.ok) return engineCheck.response;
 
 		const leased = await withDraftLease(raw.draftId, req.signal, async (draft, signal) => {

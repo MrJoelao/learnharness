@@ -12,13 +12,13 @@ import { HostCloseButton } from "@/components/host-close-button";
 import { HostContentRootContext } from "@/components/host-content-root";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer } from "@/components/interaction-layers";
-import { PlanModelControl } from "@/components/plan-model-control";
+import { PlanModelControl, usePlanModelDefault } from "@/components/plan-model-control";
 import { TopicSplitOutline, type OutlineTopicItem } from "@/components/topic-split-outline";
 import { useTeachingStyles } from "@/components/teaching-style-picker";
 import { announceTopicSplitToast, formatTopicSplitToast } from "@/components/topic-split-toast";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MAX_PLAN_CHAT_TURNS, planChatResponseSchema, type PlanChatTurn, type SplitDraft, type TopicDraft } from "@/src/core";
+import { MAX_PLAN_CHAT_TURNS, planChatResponseSchema, type EffectiveModelSpec, type PlanChatTurn, type SplitDraft, type TopicDraft } from "@/src/core";
 
 export interface ComposerOriginRect {
 	top: number;
@@ -474,6 +474,9 @@ function TopicSplitOverlayInner({
 	const [commitLocked, setCommitLocked] = useState(false);
 	const [refineInstruction, setRefineInstruction] = useState("");
 	const [chatExpanded, setChatExpanded] = useState(false);
+	const strongModel = usePlanModelDefault();
+	const [planModel, setPlanModel] = useState<EffectiveModelSpec>();
+	const planModelTrigger = useRef<HTMLButtonElement>(null);
 	const [conversation, setConversation] = useState<PlanChatTurn[]>([]);
 	const [refining, setRefining] = useState(false);
 	const [selectedPlanStyleId, setSelectedPlanStyleId] = useState<string>();
@@ -1342,6 +1345,7 @@ function TopicSplitOverlayInner({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					...payload,
+					model: planModel,
 					conversation: {
 						history: conversation.slice(-MAX_PLAN_CHAT_TURNS),
 						styleId: planStyleId,
@@ -1357,7 +1361,6 @@ function TopicSplitOverlayInner({
 				if (res.status === 503 && (parsed.code === "models_not_configured" || parsed.code === "provider_key_missing")) {
 					setRefineError(parsed.error);
 					setRefineCanSwitchModel(true);
-					onModelsNeededRef.current();
 					return;
 				}
 				setRefineError(parsed.error);
@@ -1399,7 +1402,7 @@ function TopicSplitOverlayInner({
 				setRefining(false);
 			}
 		}
-	}, [draft, phase, commitLocked, commitConflict, refineInstruction, subject, conversation, planStyleId, styles, reloadStyles]);
+	}, [draft, phase, commitLocked, commitConflict, refineInstruction, subject, conversation, planStyleId, planModel, styles, reloadStyles]);
 
 	const executeCommit = useCallback(async (payload: CanonicalCommitPayload) => {
 		if (closingRef.current || committingRef.current) return;
@@ -1599,11 +1602,50 @@ function TopicSplitOverlayInner({
 				<MotionConfig reducedMotion="user" transition={{ duration: reduceMotion ? 0 : layoutDuration, ease: [0.16, 1, 0.3, 1] }}>
 				<div ref={motionRef} data-testid="topic-split-motion" className="relative min-h-0 flex-1 origin-top @container">
 				{ready && draft ? (
+					<div className="flex h-full min-h-0 flex-col">
+						<header
+							className="mx-auto flex w-full max-w-[44rem] shrink-0 flex-col gap-1 px-4 pt-3 pb-2 sm:px-7"
+						>
+							<div className="pr-12 @min-[52rem]:pr-0">
+								<input
+									type="text"
+									spellCheck={false}
+									maxLength={80}
+									value={subject}
+									disabled={refineDisabled}
+									aria-label="Subject name"
+									data-testid="topic-split-subject"
+									onChange={(event) => handleSubjectChange(event.target.value)}
+									className="w-full min-w-0 rounded-md bg-transparent font-title text-[clamp(1.5rem,4vw,2.25rem)] leading-tight tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
+								/>
+							</div>
+							<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+								<p className="text-xs text-muted-foreground">{draft.documents.length} {draft.documents.length === 1 ? "document" : "documents"}</p>
+								<label className="flex min-w-0 items-center gap-2 font-ui text-xs text-muted-foreground">
+									Teaching style
+									<select
+										value={selectedPlanStyleId ?? displayedStyleId ?? ""}
+										disabled={refineDisabled || styles.length === 0}
+										onChange={(event) => {
+											markLocalDraftChange();
+											setSelectedPlanStyleId(event.target.value);
+										}}
+										className="lh-field min-w-0 max-w-44 rounded-md border border-border px-2 py-1 text-foreground"
+									>
+										{styles.length === 0 && !selectedPlanStyleId && <option value="">Default</option>}
+										{selectedPlanStyleId && !styles.some((style) => style.id === selectedPlanStyleId) && (
+											<option value={selectedPlanStyleId}>{selectedPlanStyleId}</option>
+										)}
+										{styles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
+									</select>
+								</label>
+							</div>
+						</header>
 						<div
 							data-testid="topic-split-workspace"
 							data-chat-expanded={chatExpanded}
 							className={cn(
-								"flex h-full min-h-0 w-full flex-col pt-14",
+								"flex min-h-0 w-full flex-1 flex-col",
 								chatExpanded && "@min-[52rem]:flex-row @min-[52rem]:items-stretch @min-[52rem]:gap-5 @min-[52rem]:px-5",
 							)}
 						>
@@ -1622,7 +1664,6 @@ function TopicSplitOverlayInner({
 								<TopicSplitOutline
 									mode={mode}
 									subject={subject}
-									onSubjectChange={handleSubjectChange}
 									topics={topics}
 									documents={draft.documents}
 									onToggle={handleToggle}
@@ -1630,34 +1671,12 @@ function TopicSplitOverlayInner({
 									onEdit={handleEdit}
 									onMove={handleMove}
 									onSubmit={handleSubmit}
-									onClose={() => void requestClose()}
-									hideCloseButton
 									compact={chatExpanded}
 									committing={phase === "committing"}
 									locked={commitLocked}
 									conflict={commitConflict}
 									error={commitError}
 									onRetry={commitLocked && !commitConflict ? handleSubmit : undefined}
-									headerActions={
-										<label className="flex min-w-0 items-center gap-2 font-ui text-xs text-muted-foreground">
-											Teaching style
-											<select
-												value={selectedPlanStyleId ?? displayedStyleId ?? ""}
-												disabled={refineDisabled || styles.length === 0}
-												onChange={(event) => {
-													markLocalDraftChange();
-													setSelectedPlanStyleId(event.target.value);
-												}}
-												className="lh-field min-w-0 max-w-48 rounded-md border border-border px-2 py-1.5 text-foreground"
-											>
-												{styles.length === 0 && !selectedPlanStyleId && <option value="">Default</option>}
-												{selectedPlanStyleId && !styles.some((style) => style.id === selectedPlanStyleId) && (
-													<option value={selectedPlanStyleId}>{selectedPlanStyleId}</option>
-												)}
-												{styles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
-											</select>
-										</label>
-									}
 								/>
 							</motion.section>
 							<motion.section
@@ -1669,50 +1688,6 @@ function TopicSplitOverlayInner({
 									chatExpanded ? "flex-1 @min-[52rem]:order-1" : "shrink-0",
 								)}
 							>
-								<AnimatePresence initial={false}>
-									{chatExpanded && (
-										<motion.header
-											key="chat-subject-header"
-											initial={reduceMotion ? false : { opacity: 0, y: -8 }}
-											animate={{ opacity: 1, y: 0 }}
-											exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
-											className="mx-auto flex w-full max-w-[44rem] shrink-0 flex-wrap items-end justify-between gap-3 px-4 pt-2 pb-3"
-										>
-											<div className="min-w-0 flex-1 basis-52">
-												<input
-													type="text"
-													spellCheck={false}
-													maxLength={80}
-													value={subject}
-													disabled={refineDisabled}
-													aria-label="Subject name"
-													data-testid="topic-split-subject"
-													onChange={(event) => handleSubjectChange(event.target.value)}
-													className="w-full min-w-0 rounded-md bg-transparent font-title text-[clamp(1.35rem,3vw,1.85rem)] leading-tight tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
-												/>
-												<p className="mt-0.5 text-xs text-muted-foreground">{draft.documents.length} {draft.documents.length === 1 ? "document" : "documents"}</p>
-											</div>
-											<label className="flex min-w-0 items-center gap-2 font-ui text-xs text-muted-foreground">
-												Teaching style
-												<select
-													value={selectedPlanStyleId ?? displayedStyleId ?? ""}
-													disabled={refineDisabled || styles.length === 0}
-													onChange={(event) => {
-														markLocalDraftChange();
-														setSelectedPlanStyleId(event.target.value);
-													}}
-													className="lh-field min-w-0 max-w-44 rounded-md border border-border px-2 py-1 text-foreground"
-												>
-													{styles.length === 0 && !selectedPlanStyleId && <option value="">Default</option>}
-													{selectedPlanStyleId && !styles.some((style) => style.id === selectedPlanStyleId) && (
-														<option value={selectedPlanStyleId}>{selectedPlanStyleId}</option>
-													)}
-													{styles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
-												</select>
-											</label>
-										</motion.header>
-									)}
-								</AnimatePresence>
 								<AnimatePresence initial={false}>
 									{chatExpanded && (
 										<motion.div
@@ -1752,8 +1727,8 @@ function TopicSplitOverlayInner({
 										<div className="mb-1 flex flex-wrap items-center gap-2">
 											<p role="alert" data-testid="topic-split-refine-error" className="text-sm text-destructive">{refineError}</p>
 											{refineCanSwitchModel && (
-												<Button type="button" variant="outline" size="xs" data-testid="topic-split-refine-switch-model" disabled={closing}
-													onClick={() => { if (!closingRef.current) onModelsNeededRef.current(); }}>
+												<Button type="button" variant="outline" size="xs" data-testid="topic-split-refine-switch-model" disabled={refineDisabled || refining || closing}
+													onClick={() => planModelTrigger.current?.click()}>
 													Switch model
 												</Button>
 											)}
@@ -1814,12 +1789,13 @@ function TopicSplitOverlayInner({
 											</Button>
 										)}
 									</div>
-									<div className="flex h-10 flex-wrap items-center gap-1">
-										<PlanModelControl disabled={refineDisabled || closing} />
+									<div className="flex min-h-7 flex-wrap items-center gap-1">
+										<PlanModelControl selected={planModel ?? strongModel} onChange={setPlanModel} triggerRef={planModelTrigger} disabled={refineDisabled || refining || closing} />
 									</div>
 								</form>
 							</motion.section>
 						</div>
+					</div>
 				) : (
 					<div className="relative flex h-full min-h-full w-full flex-col overflow-hidden">
 						{/* Blurred preview of Screen #2 (full-screen outline) */}
@@ -1877,7 +1853,7 @@ function TopicSplitOverlayInner({
 						</div>
 						<div className="relative flex h-10 items-center">
 							<div ref={composerMetaRef} className="flex flex-wrap items-center gap-1">
-								<PlanModelControl disabled />
+								<PlanModelControl selected={strongModel} disabled />
 							</div>
 							{/* Ghost of the originating Home composer action row during morph transitions
 							    so attach/files/volume/Split-into-topics/send glide out and back in smoothly. */}

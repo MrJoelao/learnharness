@@ -460,6 +460,29 @@ describe("topic-split route handlers", () => {
 		assert.equal(body.code, "models_not_configured");
 	});
 
+	it("rejects Antigravity for both configured Strong and explicit planner selections", async () => {
+		const nativeModel = { provider: "antigravity", id: "native-planner" };
+		stores.settingsStore.writeSettings({
+			version: CURRENT_SETTINGS_VERSION,
+			models: { strong: { model: nativeModel } },
+		});
+		const plan = await handleTopicSplitPlan(planRequest([new File(["hello"], "notes.md", { type: "text/markdown" })]));
+		assert.equal(plan.status, 503);
+		assert.equal((await plan.json()).code, "model_unavailable");
+
+		for (const model of [undefined, nativeModel]) {
+			const refine = await handleTopicSplitRefine(new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ draftId: "11111111-1111-4111-8111-111111111111", instruction: "Explain the outline", model }),
+			}));
+			assert.equal(refine.status, 503);
+			const body = await refine.json();
+			assert.equal(body.code, "model_unavailable");
+			assert.match(body.error, /Antigravity models are unavailable for topic planning/);
+		}
+	});
+
 	it("validates targetGroupId, returns draft without server paths, and forwards existing titles", async () => {
 		const engineMissing = makeFauxEngine([]);
 		const badGroup = await handleTopicSplitPlan(

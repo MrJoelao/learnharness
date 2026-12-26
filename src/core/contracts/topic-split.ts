@@ -92,6 +92,15 @@ export const planChatContextSchema = Type.Object({
 	selectedTopicIds: Type.Array(Type.String({ minLength: 1 }), { maxItems: 20 }),
 });
 
+export const planChatModelSchema = Type.Object({
+	provider: Type.String({ minLength: 1, maxLength: 120 }),
+	id: Type.String({ minLength: 1, maxLength: 256 }),
+	thinkingLevel: Type.Optional(Type.Union([
+		Type.Literal("off"), Type.Literal("minimal"), Type.Literal("low"), Type.Literal("medium"),
+		Type.Literal("high"), Type.Literal("xhigh"), Type.Literal("max"),
+	])),
+});
+
 export const planChatResponseSchema = Type.Object({
 	reply: planChatReplySchema,
 	draft: Type.Optional(splitDraftSchema),

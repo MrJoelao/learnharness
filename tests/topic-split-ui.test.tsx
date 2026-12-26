@@ -440,7 +440,7 @@ describe("topic-split v3 UI helpers and outline", () => {
 		];
 		const docs = [{ sourceId: "d1", name: "a.pdf", pages: 20 }, { sourceId: "d2", name: "notes.md", lines: 50 }];
 		const createHtml = renderToStaticMarkup(
-			<TopicSplitOutline mode="create" subject="Calculus" onSubjectChange={() => {}} topics={topics} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} onClose={() => {}} />,
+			<TopicSplitOutline mode="create" subject="Calculus" topics={topics} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} />,
 		);
 		assert.match(createHtml, /Create 1 topic/);
 		assert.match(createHtml, /1 of 2 selected/);
@@ -450,7 +450,7 @@ describe("topic-split v3 UI helpers and outline", () => {
 		assert.match(createHtml, /data-testid="topic-split-move-down-t2"[^>]*disabled/);
 
 		const addHtml = renderToStaticMarkup(
-			<TopicSplitOutline mode="add" subject="Calculus" onSubjectChange={() => {}} topics={topics.map((t) => ({ ...t, selected: true }))} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} onClose={() => {}} />,
+			<TopicSplitOutline mode="add" subject="Calculus" topics={topics.map((t) => ({ ...t, selected: true }))} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} />,
 		);
 		assert.match(addHtml, /Add 2 topics/);
 	});

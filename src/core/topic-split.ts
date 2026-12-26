@@ -10,6 +10,7 @@
 import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import { Type } from "typebox";
+import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { ProbeAssessment } from "./contracts/probe.ts";
 import {
@@ -23,6 +24,10 @@ import {
 import type { LhMessage } from "./native-messages.ts";
 import { tailIgnoringNeutralMarkers, trailingToolResultStart } from "./native-messages/record-primitives.ts";
 import { parseAskInput, parsePrepareTopicInput } from "./tool-parts.ts";
+
+export function supportsTopicPlanner(provider: string): boolean {
+	return provider !== ANTIGRAVITY_PROVIDER;
+}
 
 export type MaterialRange =
 	| { kind: "pages"; sourceId: string; fromPage: number; toPage: number }

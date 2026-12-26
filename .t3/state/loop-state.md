@@ -18,3 +18,8 @@ Goal: Fix issues #26, #75, and #80 in separate worktrees, audit with 1 Gemini Ne
 | Audit integrato | In attesa | Tre revisioni dopo l'implementazione |
 
 L'implementazione ha superato 199 test mirati e il flusso Chromium con tre layout e zero violazioni axe. I nove errori di `verify` sono riproducibili su HEAD. Audit Terra in corso su UI, contratti, regressioni e attribuzione delle divergenze E2E.
+
+## Lista argomenti, layout e selettore Shell Desk
+
+- Implementazione e audit finale completati.
+- Verifica mirata: 193 test e controlli Playwright passati. `verify`: 5/6, tre errori preesistenti confermati su HEAD.
