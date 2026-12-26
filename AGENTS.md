@@ -16,37 +16,25 @@ For **reversible internal implementation choices** (helper structure, local refa
 
 **Delegated workers** (subagents started by another agent with a brief) have no human to ask: the brief is the approved plan. Edit code as the brief says. Skip a target you are unsure about and list it in your report instead of stopping. Report `blocked` only for an environment error (a failing command, a missing tool) after you have tried to fix it, and include its output. Skipping every target is not a result.
 
-# UI rules
+# Scoped guides
 
-**Pill buttons:** before writing or reviewing any UI with a fully rounded element that holds text (pill, chip, badge, pill segmented control), read and follow [`docs/pill-buttons.md`](docs/pill-buttons.md). It is mandatory: use `.lh-pill`, never equal hand-picked padding.
+Read only the guide for the area you touch:
 
-**Surfaces:** floating chrome, popovers, tinted cards, fields and scrims use the surface roles in [`docs/themes.md`](docs/themes.md#surface-roles) (`.lh-surface-floating`, `-raised`, `-subtle`, `.lh-field`, `.lh-scrim`), never hand-rolled translucent fills or backdrop blur. `lh/surface-roles` enforces it. Style values (radius, shadow, blur, motion) come from the `--lh-*` tokens through `styledThemeVars`, never a literal.
+- **UI, styling, layout, routing (`components/`, `app/`, `app/globals.css`)**: follow [`components/AGENTS.md`](components/AGENTS.md) (auto-loaded in `components/`), [`DESIGN.md`](DESIGN.md), and the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)).
+- **Electron (`electron/`, `electron-builder.yml`)**: follow [`electron/AGENTS.md`](electron/AGENTS.md) (auto-loaded in `electron/`) and [`docs/electron-security.md`](docs/electron-security.md).
+- **Verify internals, hooks, test runner guards, ratchet**: [`docs/agent-tooling.md`](docs/agent-tooling.md).
 
-# UI changes
+# Subagent delegation
 
-- A change that touches UI, routing or layout uses the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)).
-- Check it in a real browser on an isolated instance (`npm run ui:dev -- --profile demo`), plus targeted tests for the area.
-- Attach evidence to the report: screenshots, the a11y report, commands and exit codes. Make no claim about a check you did not run.
-- E2E (`npm run test:e2e`) is not part of the Stop gate or `verify`; run it separately.
-
-# Electron rules
-
-When editing `electron/` or `electron-builder.yml`, follow [`electron/AGENTS.md`](electron/AGENTS.md) (auto-loaded in `electron/`) and [`docs/electron-security.md`](docs/electron-security.md). Skip them for any other change.
+- Use a **strong model** for UI, visual polish, motion/animation, and architectural decisions. Reserve fast/cheap models for mechanical refactors, boilerplate, and focused test writing.
+- During active UI iteration with the user, keep verification proportionate (targeted tests + browser inspection). Run full-suite tests, E2E, and multi-agent audits once the UI is approved.
 
 # Verify your work
 
-Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast` before every push (verify without tests, then `test:changed`, which runs the full suite when a changed file has no matching test or is shared infrastructure; `node scripts/test-changed.mjs --list` shows the decision); `npm run qa:verify` before marking a PR ready (setup, `verify --full`, build, UI tooling tests, e2e); `npm run qa:deep` for high-risk changes (adds the standalone smokes). Each prints a PASS/FAIL/NOT_RUN summary, and `--list` after `node scripts/qa.mjs <tier>` shows the plan. CI tiers: draft PR = fast, ready PR = standard, `ci:deep` label = deep.
+`npm run verify` is the definition of done before reporting a task finished (runs `typecheck`, `lint`, `generated`, `ratchet`, `plugins`, and `tests` via `test:changed`). Tiered local checks mirror CI ([`docs/ci.md`](docs/ci.md)): `npm run qa:fast` before every push, `npm run qa:verify` before marking a PR ready, `npm run qa:deep` for high-risk changes.
 
-`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
-
-- `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
-- `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this, with `--stream`.
-- `--stream` pipes each step's output live, prefixed with `[<step>]` (or grouped with `::group::` when `GITHUB_ACTIONS` is set), so a hanging step is visible. It is on by default when `CI` is set; `--no-stream` turns it off. The Stop hook never streams.
-- `--skip=<step>[,<step>]` skips named steps.
-- Exit codes: `0` all steps passed, `1` a step failed, `2` bad argument or lock/IO error (verify did not run), `3` lock wait timed out, `130`/`143`/`129` interrupted by SIGINT/SIGTERM/SIGHUP. On interrupt, verify stops the running step's whole process tree before it releases the lock.
-- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. The Stop hook waits only 5 seconds, then warns that another verify holds the lock (pid N) and does not block. A lock whose holder is dead, or older than 30 minutes, is taken over.
-- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When any changed source file has no matching test, or a changed file is shared infrastructure (`package.json`, lockfile, tsconfig, `scripts/lib/**`, `src/**/lib/**`, index files, test helpers) or runtime documentation (`AGENTS.md`, `CLAUDE.md`, `README.md`, `skills/**`, `docs/plugin-*` and similar), or no comparison base resolves, it runs the full suite and prints why. `--list` prints the decision without running.
-- Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
+- Run single test files with `node scripts/run-tests.mjs tests/<name>.test.ts` (never raw `tsx --test`, which bypasses the memory cap and DOM-safe asserts).
+- Full `npm test` takes ~4–5 minutes. Prefer the area script during development:
 
 | Area | Script |
 | --- | --- |
@@ -60,70 +48,15 @@ Tiered local checks mirror CI (see [`docs/ci.md`](docs/ci.md)): `npm run qa:fast
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. It uses the shared QA lifecycle and takes the per-checkout QA lock, so a running `ui:dev`/`start` instance in the same checkout makes it fail fast with the lock message. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a step of the `qa-platforms` matrix job.
-- To see a UI change in the running app, follow the "Agent procedure" in [`docs/agent-ui-testing.md`](docs/agent-ui-testing.md): scenarios (`empty`, `demo`, `populated`, `long-content`, `streaming`, `error`), browsers, evidence and cleanup. The `ui-review` skill (`.agents/skills/ui-review/`, `.claude/skills/ui-review/`) points to it; `run` (`.agents/skills/run/SKILL.md`, `.claude/skills/run/SKILL.md`) is the launcher reference. Never run against the user's real data or profile.
+- `npm run test:e2e` is not part of `verify`; run it separately after UI, routing, or layout changes (stop any running dev server in the same checkout first).
+- See [`docs/agent-tooling.md`](docs/agent-tooling.md) for `verify` flags/locks, test runner guards, automatic hooks (`npm run hooks:doctor`), and ratchet/plugin checks.
 
-## Test runner guards
+# Hard rules
 
-`npm test` and the `test:*` scripts (except `test:e2e`) run through `scripts/run-tests.mjs`, which adds two guards. A failing assertion on a DOM node once used about 50 GB and froze the machine (2026-12-10).
-
-- Memory cap. On Linux with a systemd user manager, the run goes into a transient user scope with no swap and `MemoryMax=max(8G, 3G per worker)`. Workers come from `--test-concurrency` or `TEST_CONCURRENCY` (default 2). `TEST_MEMORY_MAX` sets another cap, `off` or `0` disables it, and values under 256M are rejected with a note and the default is used. OOM kills the whole scope. Only a real cap OOM prints one `run-tests: killed by the ... memory cap` line and exits 137. Ctrl-C and SIGTERM stop the scope. macOS, Windows, and Linux without a user manager run uncapped, and Linux prints one stderr note.
-- DOM-safe asserts. `tests/support/dom-safe-assert.ts` is preloaded with `--import`. It covers `equal`, `strictEqual`, `deepEqual`, `deepStrictEqual`, `partialDeepStrictEqual`, their `not*` forms, and `match`/`doesNotMatch` with a node. Nodes anywhere in the operands (any depth, class instances, symbol keys, Maps, Sets) are found by a fail-safe walk, and Node's own pass/fail logic then runs with a sentinel Error message so no diff is built; a short message replaces it. Other failures keep Node's diff. Nodes hidden behind getters are not seen. Still assert on plain values: `menu() === null`, text content, attributes.
-
-Bypasses: `tsx --test` run directly, `test:e2e`, and the CI `npx electron --import tsx --test ...` steps in `.github/workflows/ci.yml` and `release.yml` skip both guards. Run single files with `node scripts/run-tests.mjs tests/<name>.test.ts`.
-
-## Automatic checks
-
-Claude Code, Codex and Antigravity run the same two hooks. After an edit, this checkout's ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file inside it; files in other repos are skipped. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify -- --failures-only` and sends the failures back, each failing step with its own tail. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning. Exit codes 2, 3 and 129/130/143 only warn: they mean verify could not start, the lock is held, or something other than the hook's own timeout interrupted verify, which the agent cannot fix by editing code, so the hook never blocks on them. If `git status` or `git diff HEAD` fails, the hook prints one `[stop-gate]` line on stderr and allows the stop.
-
-| Agent | Config | Per-file lint | Stop gate | Notes |
-| --- | --- | --- | --- | --- |
-| Claude Code | `.claude/settings.json` | `Edit`, `Write`, `MultiEdit`. Errors go back to the model | `decision: block` | Cap warning via `systemMessage` |
-| Codex | `.codex/hooks.json` | `apply_patch`. Errors arrive as `additionalContext`, the edit stands | `decision: block` | Shell edits are not linted, the Stop gate catches them |
-| Antigravity | `.agents/hooks.json` | `write_file`, `edit_file`. Errors replace the tool result, which says the edit was applied | `decision: continue` | Cap warning on stderr only. Verified via `hooks:doctor` |
-
-- Codex ignores project config until the project is trusted, then asks you to approve each hook. Review them with `/hooks`. For `codex exec`, pass `--trust`, plus `--dangerously-bypass-hook-trust` if the hooks were never approved. Editing a hook voids its approval.
-- Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
-- The Codex and Antigravity hook commands run through POSIX `sh` (Linux, macOS, WSL or Git Bash). Claude Code's hooks call `node` directly.
-- Without `node_modules`, per-file lint is skipped and the Stop hook warns instead of blocking. Run `npm ci`.
-- If verify hits the Stop hook's 280 s limit, the hook warns and names the step that was running, so run that step yourself.
-- The Stop hook keeps its per-session state in `lh-stop-verify-<hash>.json` in the OS temp dir. The name is a hash of the session id. Files older than 7 days are deleted at session start.
-- Known limitations, not covered by tests against the real agents: Antigravity's `overwriteResult` (the per-file lint reply) has not been checked live; Codex hooks need a trusted project (`--trust` for `codex exec`) and per-file lint covers only `apply_patch`; both configs run through POSIX `sh -c`, so they do not run on native Windows.
-- `npm run hooks:doctor` checks that hooks can run in this checkout: git and a work tree, the Node version against `engines.node`, POSIX `sh`, `node_modules/.bin`, ESLint, that each agent config parses and points at existing adapters, and a session-start dry run per adapter. It is read-only and exits 1 when a required check fails. Run it when a hook seems silent.
-- Hook logic lives in `scripts/hooks/core/` (`lint-file.mjs`, `stop-gate.mjs`). The files in `scripts/hooks/adapters/` only translate each agent's payloads, so change behavior in core.
-
-# Generated files
-
-`docs/plugin-api/` is generated. Never edit it by hand. Run `npm run generate:plugin-api` and commit the result. `npm run check:generated` fails when the committed files drift.
-
-# Lint baseline and ratchet
-
-ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import law, React hooks rules, `lh/pill-class` and `lh/theme-tokens`. Existing violations are frozen in `eslint-suppressions.json`. `reportUnusedDisableDirectives` is an error, so a stale `eslint-disable` fails lint.
-
-- Never add entries to `eslint-suppressions.json`. Do not run `eslint --suppress-all` or `--suppress-rule` to silence new code.
-- After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
-- Never add `eslint-disable` comments to get around these rules without the user's approval.
-
-`npm run check:ratchet` (`scripts/check-ratchet.mjs`, the `ratchet` verify step) fails when a debt marker count grows in any file that differs from the base (see below). It counts per file:
-
-- entries in `eslint-suppressions.json`
-- `eslint-disable` comments that name `lh/*` or `react-hooks/*`, or name no rule
-- `@ts-expect-error` and `@ts-ignore`
-- skipped and todo tests
-- `any` types, found with the TypeScript AST (markers inside strings do not count)
-
-`check:ratchet`, `check:plugins` and `test:changed` share one base (`scripts/lib/base-ref.mjs`): the merge-base of `HEAD` with `--base <ref>` (not available on `test:changed`), else `LH_RATCHET_BASE`, else `origin/dev`, else `dev`. With no default base they warn and skip (exit 0). An explicit ref that does not resolve exits 2. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
-
-Never suppress, disable or skip to get green. Fix the cause: the lint error, the type error, the failing test. A test that only applies to one platform returns early (`if (IS_WINDOWS) return;`) instead of using `skip`, because the ratchet counts every skip.
-
-# Plugin checks
-
-`npm run check:plugins` (`scripts/check-plugins.mjs`, the `plugins` verify step) validates the plugins under `plugins/` and `examples/plugins/` that differ from the shared base. `--all` validates every plugin; `--base <ref>` overrides the base (an unresolvable one exits 2). Before validating, it runs `plugins:build-core` when a `plugins/*` plugin is in scope, and `npm run build` in each non-core `plugins/*` package that has a `build` script. Exit 1 on any failure. If a `plugins/*` package declares dependencies that are not installed, it exits 1 before building and says to run `npm run plugins:setup` first.
-
-# Tests and fixtures
-
-- Never hand-edit golden fixtures to make a test pass. See [`tests/fixtures/golden-data/README.md`](tests/fixtures/golden-data/README.md).
-- Never delete or skip a failing test to get green. Ask the user. `check:ratchet` fails on new skips.
+- **Generated files**: `docs/plugin-api/` is generated. Never edit it by hand; run `npm run generate:plugin-api` and commit the result.
+- **Lint baseline & ratchet**: Never add entries to `eslint-suppressions.json`, never run `eslint --suppress-all`/`--suppress-rule`, and never add `eslint-disable` comments to bypass `lh/*` or `react-hooks/*` without user approval. After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
+- **Never suppress, disable, or skip to get green**: Fix the cause. Platform-specific tests return early (`if (IS_WINDOWS) return;`) instead of using `skip`, because `check:ratchet` fails on new skips, `any`, `@ts-expect-error`, or `@ts-ignore`.
+- **Tests & fixtures**: Never hand-edit golden fixtures to make a test pass ([`tests/fixtures/golden-data/README.md`](tests/fixtures/golden-data/README.md)). Never delete or skip a failing test; ask the user.
 
 # Code map
 

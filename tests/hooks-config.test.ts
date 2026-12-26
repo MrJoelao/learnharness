@@ -1,6 +1,6 @@
 /**
  * Config contract for the agent hooks (.claude/settings.json, .codex/hooks.json, .agents/hooks.json).
- * Static checks parse the three configs and compare their matchers with the edit tools in AGENTS.md.
+ * Static checks parse the three configs and compare their matchers with the edit tools in docs/agent-tooling.md.
  * Run checks execute every configured command against a temp git repo that holds a copy of scripts/hooks/
  * (and scripts/lib/kill-timing.mjs, which stop-gate imports).
  * They never touch the real checkout: a real Stop there would run `npm run verify`.
@@ -60,12 +60,12 @@ function loadHooks(agent: Agent): Hook[] {
 }
 
 /**
- * Edit tools per agent, read from the "Per-file lint" column of the AGENTS.md automatic-checks table.
+ * Edit tools per agent, read from the "Per-file lint" column of the docs/agent-tooling.md automatic-checks table.
  * Only the sentence before the first ". " counts: later backticked words are outcomes, not tools.
  */
-function editToolsFromAgentsMd(): Record<Agent, string[]> {
+function editToolsFromToolingDoc(): Record<Agent, string[]> {
 	const rows = fs
-		.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8")
+		.readFileSync(path.join(ROOT, "docs", "agent-tooling.md"), "utf8")
 		.split("\n")
 		.filter((line) => /^\| (Claude Code|Codex|Antigravity) \|/.test(line));
 	const tools: Partial<Record<Agent, string[]>> = {};
@@ -75,7 +75,7 @@ function editToolsFromAgentsMd(): Record<Agent, string[]> {
 		const toolSentence = (cells[3] ?? "").split(". ")[0] ?? "";
 		if (agent) tools[agent] = [...toolSentence.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "");
 	}
-	assert.equal(Object.keys(tools).length, AGENTS.length, "AGENTS.md automatic-checks table must list all three agents");
+	assert.equal(Object.keys(tools).length, AGENTS.length, "docs/agent-tooling.md automatic-checks table must list all three agents");
 	return tools as Record<Agent, string[]>;
 }
 
@@ -109,8 +109,8 @@ test("antigravity: learnharness namespace is enabled", () => {
 });
 
 for (const agent of AGENTS) {
-	test(`${agent}: PostToolUse matcher covers the edit tools listed in AGENTS.md`, () => {
-		const tools = editToolsFromAgentsMd()[agent];
+	test(`${agent}: PostToolUse matcher covers the edit tools listed in docs/agent-tooling.md`, () => {
+		const tools = editToolsFromToolingDoc()[agent];
 		assert.ok(tools.length > 0, `no edit tools listed for ${agent}`);
 		const matchers = loadHooks(agent)
 			.filter((hook) => hook.event === "PostToolUse")
