@@ -45,9 +45,18 @@ export async function register() {
 			try { await initializePlugins(); }
 			catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
 
-			const { recoverTopicSplits } = await import("./src/server/topic-split.ts");
-			try { await recoverTopicSplits(); }
-			catch (error) { console.error("[topic-split] Recovery failed:", error); }
+			const { isRestoreBlocked } = await import("./src/core/restore-gate.ts");
+			if (!isRestoreBlocked()) {
+				const { recoverTopicSplitCommits } = await import("./src/server/topic-split-commit.ts");
+				try { await recoverTopicSplitCommits(); }
+				catch (error) { console.error("[topic-split] v3 commit recovery failed:", error); }
+			}
+
+			if (!isRestoreBlocked()) {
+				const { recoverTopicSplits } = await import("./src/server/topic-split.ts");
+				try { await recoverTopicSplits(); }
+				catch (error) { console.error("[topic-split] Recovery failed:", error); }
+			}
 
 			// Only import the full SyncEngine (chokidar + googleapis) when sync is enabled in settings.
 			const { readSettings } = await import("./src/store/settings.ts");

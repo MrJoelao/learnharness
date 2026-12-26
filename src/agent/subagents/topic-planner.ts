@@ -1,0 +1,323 @@
+/**
+ * Topic split v3 planner subagent.
+ *
+ * Reads fair-budget document outlines, optionally inspects the draft's staged
+ * immutable files through a bounded allowlisted `read` tool, and ends with a
+ * validated `submit_topic_plan` call. Runs on the caller-supplied `strong`
+ * engine outside the background worker-request pool and honors `abortSignal`.
+ */
+
+import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
+import * as path from "node:path";
+import type { Usage } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { topicDraftSchema } from "../../core/contracts/topic-split.ts";
+import {
+	pageIndex,
+	preparedTopicProblems,
+	resolvePhysicalPageCount,
+	type SplitDraftDocument,
+	type TopicDocument,
+	type TopicDraft,
+} from "../../core/topic-split.ts";
+import type { PiEngine } from "../models.ts";
+import { allocateOutlineBudgets, buildDocumentOutline, TOTAL_OUTLINE_BUDGET_CHARS } from "../source-documents.ts";
+import { serverExecute, type AnyAgentTool } from "../tool-execute.ts";
+import { readTextSlice } from "../tools/read.ts";
+import { runSubagent } from "./pi-run.ts";
+
+export const SUBMIT_TOPIC_PLAN_TOOL = "submit_topic_plan";
+const DEFAULT_MAX_TURNS = 12;
+
+export interface TopicPlannerDocument extends SplitDraftDocument {
+	/** Absolute path to the draft's immutable converted markdown/text file. */
+	path: string;
+	/** Measured physical PDF page count when converted from a real PDF. */
+	physicalPages?: number;
+}
+
+export interface TopicPlannerResult {
+	subject: string;
+	topics: TopicDraft[];
+}
+
+export interface TopicPlannerOptions {
+	engine: PiEngine;
+	documents: readonly TopicPlannerDocument[];
+	maxTopics: number;
+	instructions?: string;
+	existingTopicTitles?: readonly string[];
+	abortSignal?: AbortSignal;
+	maxTurns?: number;
+	onUsage?: (usage: Usage) => void;
+}
+
+export interface TopicRefineOptions extends TopicPlannerOptions {
+	current: { subject: string; topics: readonly TopicDraft[] };
+	instruction: string;
+}
+
+const readDraftInput = Type.Object({
+	path: Type.String({ minLength: 1, description: "Staged document path or sourceId from the document list" }),
+	offset: Type.Optional(Type.Integer({ minimum: 1, description: "Line number to start reading from (1-indexed)" })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum number of lines to read" })),
+});
+
+const submitTopicPlanInput = Type.Object({
+	subject: Type.String({ minLength: 1, maxLength: 80, description: "Short subject name for the folder holding these topics." }),
+	topics: Type.Array(topicDraftSchema, { minItems: 1, maxItems: 20, description: "Ordered study topics covering the material." }),
+});
+
+function loadTopicDocuments(documents: readonly TopicPlannerDocument[]): Map<string, TopicDocument> {
+	const loaded = new Map<string, TopicDocument>();
+	for (const doc of documents) {
+		try {
+			const markdown = fs.readFileSync(doc.path, "utf-8");
+			const physicalPages = resolvePhysicalPageCount(markdown, doc);
+			loaded.set(doc.sourceId, {
+				name: doc.name,
+				markdown,
+				...(physicalPages !== undefined ? { pages: physicalPages } : {}),
+			});
+		} catch {
+			// Missing or unreadable file surfaces as a range validation error.
+		}
+	}
+	return loaded;
+}
+
+function buildAllowlist(documents: readonly TopicPlannerDocument[]): Map<string, string> {
+	const allowed = new Map<string, string>();
+	for (const doc of documents) {
+		const resolved = path.resolve(doc.path);
+		let canonical = resolved;
+		try {
+			canonical = fs.realpathSync(resolved);
+		} catch {
+			// Keep resolved path; read will fail cleanly if absent.
+		}
+		allowed.set(doc.sourceId, canonical);
+		allowed.set(resolved, canonical);
+		allowed.set(canonical, canonical);
+	}
+	return allowed;
+}
+
+function createBoundedReadTool(documents: readonly TopicPlannerDocument[]): AnyAgentTool {
+	const allowlist = buildAllowlist(documents);
+	return {
+		name: "read",
+		label: "read",
+		description:
+			"Read a staged document from this draft only (by its sourceId or listed path). " +
+			"Output is capped at 2000 lines or 50.0KB; use offset (1-indexed) and limit to inspect specific sections.",
+		parameters: readDraftInput,
+		execute: serverExecute("read", readDraftInput, async ({ path: target, offset, limit }, { signal }) => {
+			const trimmed = target.trim();
+			const canonical = allowlist.get(trimmed) ?? allowlist.get(path.resolve(trimmed));
+			if (!canonical) {
+				throw new Error(`Access denied: "${trimmed}" is not a staged document in this draft.`);
+			}
+			const text = await fsp.readFile(canonical, { encoding: "utf-8", signal });
+			return readTextSlice(text, offset, limit);
+		}),
+	};
+}
+
+function validateSubmittedPlan(
+	input: { subject: string; topics: TopicDraft[] },
+	docs: Map<string, TopicDocument>,
+	maxTopics: number,
+): { ok: true; plan: TopicPlannerResult } | { ok: false; error: string } {
+	const subject = input.subject.trim();
+	const problems: string[] = [];
+	if (!subject) problems.push("subject must not be empty.");
+	if (subject.length > 80) problems.push("subject must be at most 80 characters.");
+	if (input.topics.length === 0) problems.push("topics must contain at least 1 topic.");
+	if (input.topics.length > maxTopics) {
+		problems.push(`At most ${maxTopics} topics are allowed (got ${input.topics.length}).`);
+	}
+
+	const seenIds = new Set<string>();
+	const normalizedTopics: TopicDraft[] = [];
+	for (const topic of input.topics) {
+		const id = topic.id.trim();
+		const title = topic.title.trim();
+		const goal = topic.goal.trim();
+		if (!id) problems.push("Each topic must have a non-empty id.");
+		else if (seenIds.has(id)) problems.push(`Duplicate topic id "${id}".`);
+		else seenIds.add(id);
+
+		if (!title) problems.push(`Topic "${id || "?"}" must have a non-empty title.`);
+		else if (title.length > 80) problems.push(`Topic "${id || "?"}" title exceeds 80 characters.`);
+		if (!goal) problems.push(`Topic "${id || "?"}" must have a non-empty goal.`);
+		else if (goal.length > 600) problems.push(`Topic "${id || "?"}" goal exceeds 600 characters.`);
+		if (topic.material.length === 0) problems.push(`Topic "${id || "?"}" must reference at least 1 material range.`);
+		if (topic.material.length > 8) problems.push(`Topic "${id || "?"}" may reference at most 8 material ranges.`);
+
+		const rangeErrs = preparedTopicProblems(topic, docs);
+		for (const err of rangeErrs) problems.push(`Topic "${id || "?"}": ${err}`);
+
+		normalizedTopics.push({ id, title, goal, material: topic.material });
+	}
+
+	if (problems.length > 0) return { ok: false, error: problems.join(" ") };
+	return { ok: true, plan: { subject, topics: normalizedTopics } };
+}
+
+function docMetadataLine(doc: TopicPlannerDocument, loaded?: TopicDocument): string {
+	if (doc.pages !== undefined) {
+		if (loaded?.pages !== undefined) {
+			const sparse = doc.textPages !== undefined && doc.textPages !== loaded.pages
+				? ` (${doc.textPages} with extracted text markers)`
+				: "";
+			return `${loaded.pages} pages${sparse} (use kind: "pages" with fromPage/toPage, or kind: "whole")`;
+		}
+		if (loaded) {
+			const index = pageIndex(loaded.markdown);
+			if (index.length > 0) {
+				const first = index[0]!.page;
+				const last = index[index.length - 1]!.page;
+				const range = first !== 1 || last !== doc.pages ? ` (page markers ${first}\u2013${last})` : "";
+				return `${doc.pages} pages${range} (use kind: "pages" with fromPage/toPage, or kind: "whole")`;
+			}
+		}
+		const sparse = doc.textPages !== undefined && doc.textPages !== doc.pages
+			? ` (${doc.textPages} with extracted text markers)`
+			: "";
+		return `${doc.pages} pages${sparse} (use kind: "pages" with fromPage/toPage, or kind: "whole")`;
+	}
+	if (doc.lines !== undefined) return `Lines 1\u2013${doc.lines}${doc.nonblankLines !== undefined ? ` (${doc.nonblankLines} non-blank)` : ""} (use kind: "lines" with 1-based inclusive fromLine/toLine, or kind: "whole")`;
+	return `use kind: "whole"`;
+}
+
+function buildDocumentsSection(documents: readonly TopicPlannerDocument[], docs: Map<string, TopicDocument>): string {
+	const budgets = allocateOutlineBudgets(documents.length, TOTAL_OUTLINE_BUDGET_CHARS);
+	const blocks = documents.map((doc, i) => {
+		const outline = buildDocumentOutline(doc.path, budgets[i]!) ?? "(outline unavailable; use `read` to inspect)";
+		return [
+			`### ${doc.name} (\`${doc.sourceId}\`)`,
+			`- Path: \`${doc.path}\``,
+			`- Range format: ${docMetadataLine(doc, docs.get(doc.sourceId))}`,
+			outline,
+		].join("\n");
+	});
+	return blocks.join("\n\n");
+}
+
+function buildSystemPrompt(maxTopics: number): string {
+	return [
+		"You are a curriculum planner that organizes attached study documents into an ordered sequence of focused lesson topics.",
+		"Use the provided document outlines first; call `read` with `offset`/`limit` only on the listed staged files when you need more detail to set accurate boundaries or goals.",
+		`Propose between 1 and ${maxTopics} topics in logical study order (prerequisites first).`,
+		"Each topic needs a stable `id` (e.g. `t1`, `t2`, ...), a concise `title` (1..80 chars), a clear `goal` (1..600 chars), and 1..8 `material` ranges.",
+		"Range rules:",
+		"- Paginated PDF documents (with `--- Page N ---` markers): use `{ kind: \"pages\", sourceId, fromPage, toPage }` (inclusive) or `{ kind: \"whole\", sourceId }`.",
+		"- Unpaginated Markdown/text documents: use `{ kind: \"lines\", sourceId, fromLine, toLine }` (inclusive, 1-based) or `{ kind: \"whole\", sourceId }`.",
+		"- Never use `pages` on an unpaginated document or `lines` on a paginated document.",
+		"Syllabus recognition: if one of the documents is a syllabus, course program, or exam outline, use it to guide topic titles, boundaries, and order rather than turning the syllabus itself into a standalone topic (unless it is the only document).",
+		`Finish by calling \`${SUBMIT_TOPIC_PLAN_TOOL}\`. If it reports validation errors, fix them and call \`${SUBMIT_TOPIC_PLAN_TOOL}\` again. Do not reply with plain text instead of calling the tool.`,
+	].join("\n");
+}
+
+function buildExistingTopicsSection(existingTopicTitles?: readonly string[]): string[] {
+	const cleaned = (existingTopicTitles ?? []).map((t) => t.trim()).filter(Boolean);
+	if (!cleaned.length) return [];
+	return [
+		"",
+		"## Existing topics already in this subject folder",
+		"Do NOT duplicate these topics. Propose topics only for the new material attached above:",
+		...cleaned.map((title) => `- ${title}`),
+	];
+}
+
+async function runPlanner(
+	opts: TopicPlannerOptions,
+	userPrompt: string,
+	docs: Map<string, TopicDocument>,
+): Promise<TopicPlannerResult> {
+	const maxTopics = Math.max(1, Math.min(20, opts.maxTopics));
+	let submitted: TopicPlannerResult | null = null;
+
+	const tools: AnyAgentTool[] = [
+		createBoundedReadTool(opts.documents),
+		{
+			name: SUBMIT_TOPIC_PLAN_TOOL,
+			label: SUBMIT_TOPIC_PLAN_TOOL,
+			description: "Submit the validated ordered topic plan for this draft.",
+			parameters: submitTopicPlanInput,
+			executionMode: "sequential",
+			execute: serverExecute(SUBMIT_TOPIC_PLAN_TOOL, submitTopicPlanInput, (input) => {
+				const check = validateSubmittedPlan(input, docs, maxTopics);
+				if (!check.ok) return { ok: false, error: check.error };
+				submitted = check.plan;
+				return { text: "Topic plan recorded.", details: { ok: true } };
+			}),
+		},
+	];
+
+	await runSubagent(tools, {
+		engine: opts.engine,
+		systemPrompt: buildSystemPrompt(maxTopics),
+		prompt: userPrompt,
+		maxTurns: opts.maxTurns ?? DEFAULT_MAX_TURNS,
+		abortSignal: opts.abortSignal,
+		onUsage: opts.onUsage,
+		bypassWorkerRequestAdmission: true,
+		shouldStop: (_message, toolResults) =>
+			toolResults.some(
+				(r) => r.toolName === SUBMIT_TOPIC_PLAN_TOOL && !r.isError
+					&& r.details !== null && typeof r.details === "object"
+					&& (r.details as { ok?: unknown }).ok === true,
+			),
+	});
+
+	if (!submitted) {
+		throw new Error("Topic planner did not submit a valid plan.");
+	}
+	return submitted;
+}
+
+export async function planTopics(opts: TopicPlannerOptions): Promise<TopicPlannerResult> {
+	const docs = loadTopicDocuments(opts.documents);
+	const prompt = [
+		"Organize these staged documents into an ordered topic plan.",
+		"",
+		"## Attached documents",
+		buildDocumentsSection(opts.documents, docs),
+		...buildExistingTopicsSection(opts.existingTopicTitles),
+		...(opts.instructions?.trim() ? ["", "## Learner instructions", opts.instructions.trim()] : []),
+		"",
+		`Call \`${SUBMIT_TOPIC_PLAN_TOOL}\` when ready.`,
+	].join("\n");
+	return runPlanner(opts, prompt, docs);
+}
+
+export async function refineTopics(opts: TopicRefineOptions): Promise<TopicPlannerResult> {
+	const docs = loadTopicDocuments(opts.documents);
+	const currentJson = JSON.stringify(
+		{ subject: opts.current.subject, topics: opts.current.topics },
+		null,
+		2,
+	);
+	const prompt = [
+		"Refine the current topic plan according to the learner's instruction.",
+		"Keep existing topic `id` values where a topic remains the same or is edited in place; assign new unique `id` values for split or added topics.",
+		"",
+		"## Attached documents",
+		buildDocumentsSection(opts.documents, docs),
+		...buildExistingTopicsSection(opts.existingTopicTitles),
+		"",
+		"## Current draft plan",
+		"```json",
+		currentJson,
+		"```",
+		"",
+		"## Refinement instruction",
+		opts.instruction.trim(),
+		"",
+		`Call \`${SUBMIT_TOPIC_PLAN_TOOL}\` with the updated full plan.`,
+	].join("\n");
+	return runPlanner(opts, prompt, docs);
+}

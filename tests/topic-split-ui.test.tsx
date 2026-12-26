@@ -10,11 +10,17 @@ import { Chat } from "../components/chat.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { SessionRow } from "../components/sidebar.tsx";
 import { TopicStartDock } from "../components/topic-start.tsx";
+import { TopicSplitOutline } from "../components/topic-split-outline.tsx";
+import { applyRefineDraftResult, buildRefineRequestBody, TopicSplitOverlay } from "../components/topic-split-overlay.tsx";
+import { isEligibleSubjectFolder } from "../components/sidebar-context-menus.tsx";
+import { formatTopicSplitToast } from "../components/topic-split-toast.tsx";
+import { ChosenDocumentsSummary, formatMeasuredVolumeLabel } from "../components/session-documents.tsx";
 import { studyGroupLabel, studyGroupView, type StudyDirectory } from "../components/study-group.ts";
-import { countPreparedTopics, PrepareTopicCard, SplitTopicsCard, TopicSeedCard } from "../components/topic-cards.tsx";
+import { countPreparedTopics, materialRangeLabel, pagesLabel, PrepareTopicCard, SplitTopicsCard, TopicSeedCard } from "../components/topic-cards.tsx";
 import { parseTeachingSettingsBody } from "../src/server/settings-body.ts";
-import type { ChatListItem, LhViewMessage, LhViewPart, PendingStart } from "../src/core/index.ts";
+import { topicSeedMarker, type ChatListItem, type LhViewMessage, type LhViewPart, type PendingStart } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { dropdownMenu } from "./helpers/dropdown.ts";
 
 const item = (id: string, order: number | undefined, extra: Partial<StudyDirectory["items"][number]> = {}) =>
 	({ kind: "chat", id, title: `Titolo ${id}`, createdAt: `2026-01-0${id.at(-1)}`, folderId: "g", order, studyGroupId: "g", ...extra });
@@ -393,4 +399,1222 @@ test("a reconnect while a turn runs attaches to it and continues nothing", async
 		assert.deepEqual(posts, []);
 		assert.equal(attached, 1);
 	} finally { open.forEach((controller) => controller.close()); await view.close(); }
+});
+
+describe("topic-split v3 UI helpers and outline", () => {
+	it("formats inclusive PDF page and MD/TXT line ranges", () => {
+		assert.equal(pagesLabel([{ kind: "pages", sourceId: "s", fromPage: 1, toPage: 12 }]), "pp. 1–12");
+		assert.equal(pagesLabel([{ kind: "lines", sourceId: "s", fromLine: 10, toLine: 45 }]), "Lines 10–45");
+		assert.equal(
+			materialRangeLabel(
+				[{ kind: "whole", sourceId: "pdf1" }, { kind: "whole", sourceId: "md1" }, { kind: "lines", sourceId: "md2", fromLine: 5, toLine: 25 }],
+				[{ sourceId: "pdf1", name: "a.pdf", pages: 120 }, { sourceId: "md1", name: "b.md", lines: 80, nonblankLines: 60 }, { sourceId: "md2", name: "c.md", lines: 100 }],
+			),
+			"120 pages, 80 lines, Lines 5–25",
+		);
+	});
+
+	it("formats split summary toasts for create and add modes", () => {
+		assert.equal(formatTopicSplitToast({ mode: "create", count: 3, subject: "Calculus" }), "Created 3 topics in “Calculus”.");
+		assert.equal(formatTopicSplitToast({ mode: "create", count: 1, subject: "Calculus" }), "Created 1 topic in “Calculus”.");
+		assert.equal(formatTopicSplitToast({ mode: "add", count: 2, subject: "Calculus" }), "Added 2 topics to “Calculus”.");
+	});
+
+	it("formats measured volume labels for PDF-only and equivalent-page sets", () => {
+		assert.equal(formatMeasuredVolumeLabel([{ name: "a.pdf", pages: 300 }]), "300 pages");
+		assert.equal(formatMeasuredVolumeLabel([{ name: "a.pdf", pages: 30 }, { name: "b.md", nonblankLines: 1200 }]), "60 eq. pp.");
+	});
+
+	it("renders compact attachment summary with latest name and +N counter", () => {
+		const files = Array.from({ length: 6 }, (_, i) => new File(["x"], `Doc${i + 1}.pdf`, { type: "application/pdf" }));
+		const html = renderToStaticMarkup(<ChosenDocumentsSummary documents={files} onRemove={() => {}} />);
+		assert.match(html, /Doc6\.pdf/);
+		assert.match(html, /\+5/);
+		assert.doesNotMatch(html, /Doc1\.pdf/);
+	});
+
+	it("renders shared outline with destination button labels and reorder boundaries", () => {
+		const topics = [
+			{ id: "t1", title: "Limits", goal: "Understand limits", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 20 }], selected: true },
+			{ id: "t2", title: "Derivatives", goal: "Compute derivatives", material: [{ kind: "lines" as const, sourceId: "d2", fromLine: 1, toLine: 50 }], selected: false },
+		];
+		const docs = [{ sourceId: "d1", name: "a.pdf", pages: 20 }, { sourceId: "d2", name: "notes.md", lines: 50 }];
+		const createHtml = renderToStaticMarkup(
+			<TopicSplitOutline mode="create" subject="Calculus" onSubjectChange={() => {}} topics={topics} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} onClose={() => {}} />,
+		);
+		assert.match(createHtml, /Create 1 topic/);
+		assert.match(createHtml, /1 of 2 selected/);
+		assert.match(createHtml, /pp\. 1–20/);
+		assert.match(createHtml, /Lines 1–50/);
+		assert.match(createHtml, /data-testid="topic-split-move-up-t1"[^>]*disabled/);
+		assert.match(createHtml, /data-testid="topic-split-move-down-t2"[^>]*disabled/);
+
+		const addHtml = renderToStaticMarkup(
+			<TopicSplitOutline mode="add" subject="Calculus" onSubjectChange={() => {}} topics={topics.map((t) => ({ ...t, selected: true }))} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} onClose={() => {}} />,
+		);
+		assert.match(addHtml, /Add 2 topics/);
+	});
+});
+
+test("dormant v3 chat shows goal, chooses style, and sends probe or from-zero", async () => {
+	const posts: unknown[] = [];
+	const pendingStart: PendingStart = { topicTitle: "Limits", goal: "Master epsilon-delta limits" };
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="v3" title="Limits" initialMessages={[]} pendingStart={pendingStart} initialConfigured initialTeachingStyleId="socratic"
+		sourceDocuments={[{ sourceId: "mat_1", name: "Limits", path: "/x.md", origin: [{ kind: "lines", sourceId: "s", fromLine: 10, toLine: 40 }] }]} />, {
+		pathname: "/chat/v3",
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/v3") });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/chat" && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)));
+				return Response.json({ code: "already-started" }, { status: 409 });
+			}
+			if (url === "/api/styles") return Response.json({
+				styles: [
+					{ id: "socratic", name: "Socratic", description: "Ask", icon: "Lightbulb", builtin: true },
+					{ id: "guided", name: "Guided", description: "Guide", icon: "BookOpen", builtin: true },
+				],
+				hiddenBuiltins: [],
+			});
+			if (url === "/api/settings") return Response.json({ settings: { teaching: { lastStyleId: "socratic" } } });
+			if (url === "/api/chats/v3/stream") return new Response("data: [DONE]\n\n");
+			if (url === "/api/chats/v3") return Response.json({ id: "v3", messages: [], turnInFlight: false });
+			if (url === "/api/models") return Response.json({ providers: [], models: [] });
+			return Response.json({ threads: [], jobs: [], turnInFlight: false });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		assert.match(host.querySelector('[data-testid="topic-start-goal"]')!.textContent!, /Master epsilon-delta limits/);
+		assert.match(host.textContent!, /Lines 10–40/);
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="teaching-style-guided"]')!.click());
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-from-zero"]')!.click());
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+		assert.deepEqual(posts, [
+			{ chatId: "v3", input: { type: "start-lesson", mode: "from-zero", styleId: "guided" } },
+			{ chatId: "v3", input: { type: "start-lesson", mode: "probe", styleId: "guided" } },
+		]);
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("interrupted accepted seed offers Resume lesson and sends start-lesson without mode or styleId", async () => {
+	const posts: unknown[] = [];
+	const seedMsg = topicSeedMarker("seed1", { topicTitle: "Limits", goal: "Understand limits" });
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="seed1" title="Limits" initialMessages={[seedMsg]} initialConfigured />, {
+		pathname: "/chat/seed1",
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/seed1") });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/chat" && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)));
+				return Response.json({ ok: true });
+			}
+			if (url === "/api/chats/seed1/stream") return new Response("data: [DONE]\n\n");
+			if (url === "/api/chats/seed1") return Response.json({ id: "seed1", messages: [seedMsg], turnInFlight: false });
+			if (url === "/api/models") return Response.json({ providers: [], models: [] });
+			return Response.json({ threads: [], jobs: [], turnInFlight: false });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		const resumeButton = host.querySelector<HTMLElement>('[data-testid="resume-lesson"]');
+		assert.notEqual(resumeButton, null, "resume button should appear for interrupted seed");
+		await act(async () => resumeButton!.click());
+		assert.deepEqual(posts, [{ chatId: "seed1", input: { type: "start-lesson" } }]);
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+describe("topic-split v3 AI refine helpers and subject eligibility", () => {
+	const range = (fromPage: number, toPage: number) => [{ kind: "pages" as const, sourceId: "d1", fromPage, toPage }];
+
+	it("builds refine payload with visible order, current trimmed text, and all rows including unchecked", () => {
+		const payload = buildRefineRequestBody({
+			draftId: "draft-1",
+			subject: "  Calculus I  ",
+			fallbackSubject: "Original Subject",
+			topics: [
+				{ id: "t2", title: "  Derivatives  ", goal: "  Compute  ", material: range(21, 40), selected: false },
+				{ id: "t1", title: "Limits", goal: "Understand", material: range(1, 20), selected: true },
+			],
+			instruction: "  Split topic 2  ",
+		});
+		assert.deepEqual(payload, {
+			draftId: "draft-1",
+			subject: "Calculus I",
+			topics: [
+				{ id: "t2", title: "Derivatives", goal: "Compute", material: range(21, 40) },
+				{ id: "t1", title: "Limits", goal: "Understand", material: range(1, 20) },
+			],
+			instruction: "Split topic 2",
+		});
+	});
+
+	it("merges refine response preserving server order, surviving selections and manual edits, and selecting new rows", () => {
+		const result = applyRefineDraftResult({
+			sentVersion: 3,
+			currentVersion: 3,
+			sentSubject: "My Subject",
+			sentTopics: [
+				{ id: "t1", title: "Custom Limits", goal: "Server Goal Old", material: range(1, 20), selected: false },
+				{ id: "t2", title: "Old Derivatives", goal: "Custom Goal", material: range(21, 40), selected: true },
+			],
+			manualEdits: {
+				subject: true,
+				rows: new Map([
+					["t1", { title: true, goal: false }],
+					["t2", { title: false, goal: true }],
+				]),
+			},
+			serverDraft: {
+				draftId: "draft-1",
+				subject: "Server Subject",
+				documents: [{ sourceId: "d1", name: "calc.pdf", pages: 60 }],
+				topics: [
+					{ id: "t3", title: "New Intro", goal: "Warm up", material: range(1, 5) },
+					{ id: "t2", title: "Renamed Derivatives", goal: "Server Goal", material: range(21, 50) },
+					{ id: "t1", title: "Server Limits", goal: "Updated Goal", material: range(6, 20) },
+				],
+			},
+		});
+		assert.equal(result.applied, true);
+		if (!result.applied) return;
+		assert.equal(result.subject, "My Subject");
+		assert.deepEqual(
+			result.topics.map((t) => ({ id: t.id, title: t.title, goal: t.goal, selected: t.selected, material: t.material })),
+			[
+				{ id: "t3", title: "New Intro", goal: "Warm up", selected: true, material: range(1, 5) },
+				{ id: "t2", title: "Renamed Derivatives", goal: "Custom Goal", selected: true, material: range(21, 50) },
+				{ id: "t1", title: "Custom Limits", goal: "Updated Goal", selected: false, material: range(6, 20) },
+			],
+		);
+	});
+
+	it("discards refine response after any further local draft change", () => {
+		const result = applyRefineDraftResult({
+			sentVersion: 2,
+			currentVersion: 3,
+			sentSubject: "Calculus",
+			sentTopics: [{ id: "t1", title: "Limits", goal: "Goal", material: range(1, 20), selected: true }],
+			manualEdits: { rows: new Map() },
+			serverDraft: {
+				draftId: "draft-1",
+				subject: "Updated",
+				documents: [{ sourceId: "d1", name: "calc.pdf", pages: 20 }],
+				topics: [{ id: "t1", title: "Different", goal: "Different", material: range(1, 20) }],
+			},
+		});
+		assert.deepEqual(result, { applied: false });
+	});
+
+	it("detects eligible subject folders from studyGroupId chats only", () => {
+		const rows: Array<Parameters<typeof isEligibleSubjectFolder>[1] extends ReadonlyArray<infer T> | null ? T : never> = [
+			{ kind: "teach", id: "c1", title: "Limits", createdAt: "", updatedAt: "", folderId: "sub", archivedAt: null, messageCount: 0, pendingQuestion: false, pendingProblem: false, busy: false, compacting: false, studyGroupId: "sub" },
+			{ kind: "workspace", id: "w1", title: "Lab", pluginId: "p", modeId: "m", createdAt: "", updatedAt: "", folderId: "plain", archivedAt: null, availability: "available" },
+		];
+		assert.equal(isEligibleSubjectFolder("sub", rows), true);
+		assert.equal(isEligibleSubjectFolder("plain", rows), false);
+		assert.equal(isEligibleSubjectFolder("empty", rows), false);
+		assert.equal(isEligibleSubjectFolder("sub", null), false);
+	});
+});
+
+function setNativeInputValue(input: HTMLInputElement, value: string, EventCtor: typeof Event) {
+	const reactKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
+	input.value = value;
+	if (reactKey) {
+		const props = (input as unknown as Record<string, { onChange?: (event: { target: HTMLInputElement; currentTarget: HTMLInputElement }) => void }>)[reactKey];
+		props?.onChange?.({ target: input, currentTarget: input });
+		return;
+	}
+	input.dispatchEvent(new EventCtor("input", { bubbles: true }));
+	input.dispatchEvent(new EventCtor("change", { bubbles: true }));
+}
+
+function submitForm(form: HTMLFormElement) {
+	const reactKey = Object.keys(form).find((key) => key.startsWith("__reactProps$"));
+	if (reactKey) {
+		const props = (form as unknown as Record<string, { onSubmit?: (event: { preventDefault(): void }) => void }>)[reactKey];
+		props?.onSubmit?.({ preventDefault() {} });
+		return;
+	}
+	form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+}
+
+test("TopicSplitOverlay sends visible draft for AI refine, discards stale responses, and supports Add mode", async () => {
+	const planRequests: Array<{ targetGroupId?: string; instructions?: string }> = [];
+	const refineBodies: Array<{ draftId: string; subject: string; topics: Array<{ id: string; title: string; goal: string }>; instruction: string }> = [];
+	let releaseRefine: ((res: Response) => void) | null = null;
+	let refineAborted = 0;
+
+	const initialDraft = {
+		draftId: "11111111-1111-4111-8111-111111111111",
+		subject: "Calculus I",
+		documents: [{ sourceId: "d1", name: "calc.pdf", pages: 60 }],
+		topics: [
+			{ id: "t1", title: "Limits", goal: "Understand limits", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 20 }] },
+			{ id: "t2", title: "Derivatives", goal: "Compute derivatives", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 21, toPage: 60 }] },
+		],
+	};
+
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const files = [new File(["%PDF-1.4"], "calc.pdf", { type: "application/pdf" })];
+	const mounted = await mountPluginChrome({ activate() {} }, (
+		<TopicSplitOverlay
+			open
+			mode="add"
+			targetGroupId="group-calc"
+			targetGroupName="Calculus Folder"
+			files={files}
+			instructions=""
+			origin={null}
+			getOriginRect={() => null}
+			onModelsNeeded={() => {}}
+			onCloseComplete={() => {}}
+		/>
+	), {
+		pathname: "/",
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/topic-split/plan") {
+				const form = init?.body as FormData;
+				const raw = form.get("request");
+				planRequests.push(typeof raw === "string" ? JSON.parse(raw) : {});
+				return Response.json({ draft: initialDraft });
+			}
+			if (url === "/api/topic-split/refine") {
+				refineBodies.push(JSON.parse(String(init?.body)));
+				const signal = init?.signal;
+				if (signal) {
+					signal.addEventListener("abort", () => { refineAborted++; }, { once: true });
+				}
+				return new Promise<Response>((resolve) => { releaseRefine = resolve; });
+			}
+			return Response.json({ ok: true });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		assert.deepEqual(planRequests, [{ targetGroupId: "group-calc" }]);
+		assert.match(host.querySelector('[data-testid="topic-split-confirm"]')!.textContent!, /Add 2 topics/);
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-subject"]')!.value, "Calculus Folder");
+
+		// Uncheck t1 and reorder t2 above t1 before refining.
+		await act(async () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.click());
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-move-down-t1"]')!.click());
+		await act(async () => {
+			const input = host.querySelector<HTMLInputElement>('[data-testid="topic-split-refine-input"]')!;
+			setNativeInputValue(input, "Split derivatives into two", mounted.document.defaultView!.Event);
+		});
+		await act(async () => {
+			submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!);
+		});
+		await tick();
+		assert.equal(refineBodies.length, 1);
+		assert.deepEqual(refineBodies[0]!.topics.map((t) => t.id), ["t2", "t1"]);
+		assert.equal(refineBodies[0]!.instruction, "Split derivatives into two");
+
+		// Make a local change while refine is in flight -> request aborts and late response is discarded.
+		await act(async () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t2"]')!.click());
+		assert.equal(refineAborted, 1);
+		releaseRefine!(Response.json({
+			draft: {
+				...initialDraft,
+				topics: [{ id: "t99", title: "Stale Topic", goal: "Should not appear", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 60 }] }],
+			},
+		}));
+		await tick();
+		assert.equal(host.querySelector('[data-testid="topic-split-row-t99"]'), null);
+		assert.notEqual(host.querySelector('[data-testid="topic-split-row-t1"]'), null);
+
+		// Submit a fresh refine and let it complete cleanly.
+		await act(async () => {
+			submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!);
+		});
+		await tick();
+		releaseRefine!(Response.json({
+			draft: {
+				...initialDraft,
+				topics: [
+					{ id: "t1", title: "Server Limits", goal: "Updated", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 20 }] },
+					{ id: "t3", title: "Chain Rule", goal: "New topic", material: [{ kind: "pages", sourceId: "d1", fromPage: 21, toPage: 60 }] },
+				],
+			},
+		}));
+		await tick();
+		const rows = [...host.querySelectorAll('[data-testid^="topic-split-row-"]')].map((el) => el.getAttribute("data-testid"));
+		assert.deepEqual(rows, ["topic-split-row-t1", "topic-split-row-t3"]);
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.checked, false);
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t3"]')!.checked, true);
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-refine-input"]')!.value, "");
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("TopicSplitOverlay keeps draft and single /plan across parent rerenders with new callback identities", async () => {
+	let planCalls = 0;
+	let draftDeletes = 0;
+	const initialDraft = {
+		draftId: "22222222-2222-4222-8222-222222222222",
+		subject: "Linear Algebra",
+		documents: [{ sourceId: "d1", name: "la.pdf", pages: 40 }],
+		topics: [
+			{ id: "t1", title: "Vectors", goal: "Understand vectors", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 20 }] },
+			{ id: "t2", title: "Matrices", goal: "Multiply matrices", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 21, toPage: 40 }] },
+		],
+	};
+	const files = [new File(["%PDF-1.4"], "la.pdf", { type: "application/pdf" })];
+	let triggerRerender: (() => void) | null = null;
+	function Parent() {
+		const [tickCount, setTickCount] = React.useState(0);
+		triggerRerender = () => setTickCount((n) => n + 1);
+		return (
+			<div data-tick={tickCount}>
+				<TopicSplitOverlay
+					open
+					mode="add"
+					targetGroupId="group-la"
+					targetGroupName="Linear Algebra"
+					files={files}
+					instructions=""
+					origin={null}
+					getOriginRect={() => null}
+					onModelsNeeded={() => {}}
+					onCloseComplete={() => {}}
+				/>
+			</div>
+		);
+	}
+
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, <Parent />, {
+		pathname: "/",
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/topic-split/plan") {
+				planCalls++;
+				return Response.json({ draft: initialDraft });
+			}
+			if (url.startsWith("/api/topic-split/drafts/") && init?.method === "DELETE") {
+				draftDeletes++;
+				return Response.json({ ok: true });
+			}
+			return Response.json({ ok: true });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		assert.equal(planCalls, 1);
+		assert.equal(draftDeletes, 0);
+		await act(async () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.click());
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.checked, false);
+		await act(async () => triggerRerender!());
+		await act(async () => triggerRerender!());
+		await tick();
+		assert.equal(planCalls, 1, "parent rerenders with new inline callbacks must not restart /plan");
+		assert.equal(draftDeletes, 0, "parent rerenders must not delete or orphan the draft");
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.checked, false, "local edit must survive parent rerenders");
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("TopicSplitOverlay aborts pending refine synchronously on move and on first inline input keystroke", async () => {
+	let releaseRefine: ((res: Response) => void) | null = null;
+	let refineAborted = 0;
+	const initialDraft = {
+		draftId: "33333333-3333-4333-8333-333333333333",
+		subject: "Physics",
+		documents: [{ sourceId: "d1", name: "phys.pdf", pages: 60 }],
+		topics: [
+			{ id: "t1", title: "Kinematics", goal: "Motion basics", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 20 }] },
+			{ id: "t2", title: "Dynamics", goal: "Force laws", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 21, toPage: 60 }] },
+		],
+	};
+	const files = [new File(["%PDF-1.4"], "phys.pdf", { type: "application/pdf" })];
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, (
+		<TopicSplitOverlay
+			open
+			mode="create"
+			files={files}
+			instructions=""
+			origin={null}
+			getOriginRect={() => null}
+			onModelsNeeded={() => {}}
+			onCloseComplete={() => {}}
+		/>
+	), {
+		pathname: "/",
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/topic-split/plan") return Response.json({ draft: initialDraft });
+			if (url === "/api/topic-split/refine") {
+				init?.signal?.addEventListener("abort", () => { refineAborted++; }, { once: true });
+				return new Promise<Response>((resolve) => { releaseRefine = resolve; });
+			}
+			return Response.json({ ok: true });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	const EventCtor = mounted.document.defaultView!.Event;
+	try {
+		await tick();
+		// 1) Move aborts pending refine synchronously and discards stale response.
+		await act(async () => {
+			setNativeInputValue(host.querySelector<HTMLInputElement>('[data-testid="topic-split-refine-input"]')!, "Reorder", EventCtor);
+		});
+		await act(async () => {
+			submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!);
+		});
+		await tick();
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-move-down-t1"]')!.click());
+		assert.equal(refineAborted, 1, "move must abort pending refine synchronously");
+		releaseRefine!(Response.json({
+			draft: {
+				...initialDraft,
+				topics: [{ id: "stale1", title: "Stale Move", goal: "No", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 60 }] }],
+			},
+		}));
+		await tick();
+		assert.equal(host.querySelector('[data-testid="topic-split-row-stale1"]'), null);
+		assert.deepEqual(
+			[...host.querySelectorAll('[data-testid^="topic-split-row-"]')].map((el) => el.getAttribute("data-testid")),
+			["topic-split-row-t2", "topic-split-row-t1"],
+		);
+
+		// 2) First keystroke inside uncommitted inline editor aborts pending refine, keeps editor open with typed input, and Escape cancels cleanly.
+		await act(async () => {
+			submitForm(host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!);
+		});
+		await tick();
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-read-t1"]')!.click());
+		const titleInput = host.querySelector<HTMLInputElement>('[data-testid="topic-split-title-input-t1"]')!;
+		await act(async () => {
+			setNativeInputValue(titleInput, "Kinematics Draft", EventCtor);
+		});
+		assert.equal(refineAborted, 2, "first inline keystroke must abort pending refine synchronously");
+		releaseRefine!(Response.json({
+			draft: {
+				...initialDraft,
+				topics: [{ id: "stale2", title: "Stale Input", goal: "No", material: [{ kind: "pages", sourceId: "d1", fromPage: 1, toPage: 60 }] }],
+			},
+		}));
+		await tick();
+		assert.equal(host.querySelector('[data-testid="topic-split-row-stale2"]'), null);
+		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-title-input-t1"]')?.value, "Kinematics Draft", "stale refine must not unmount inline editor or discard input");
+		await act(async () => {
+			const editor = host.querySelector<HTMLDivElement>('[data-testid="topic-split-editor-t1"]')!;
+			const reactKey = Object.keys(editor).find((key) => key.startsWith("__reactProps$"));
+			const props = reactKey ? (editor as unknown as Record<string, { onKeyDown?: (event: unknown) => void }>)[reactKey] : undefined;
+			props?.onKeyDown?.({ key: "Escape", nativeEvent: { isComposing: false, preventDefault() {}, stopPropagation() {} }, preventDefault() {}, stopPropagation() {} });
+		});
+		await tick();
+		assert.equal(host.querySelector('[data-testid="topic-split-editor-t1"]'), null, "Escape must still cancel inline editing");
+		assert.match(host.querySelector('[data-testid="topic-split-read-t1"]')!.textContent!, /Kinematics/, "Escape must restore original title");
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("legacy v2 dormant chat omits mode on Start lesson and sends explicit from-zero on Start from zero", async () => {
+	const posts: unknown[] = [];
+	const pendingStart: PendingStart = { topicTitle: "Limiti", goal: "Capire i limiti", assessment };
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="v2" title="Limiti" initialMessages={[]} pendingStart={pendingStart} initialConfigured />, {
+		pathname: "/chat/v2",
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/v2") });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: async (input, init) => {
+			const url = String(input);
+			if (url === "/api/chat" && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)));
+				return Response.json({ code: "already-started" }, { status: 409 });
+			}
+			if (url === "/api/chats/v2/stream") return new Response("data: [DONE]\n\n");
+			if (url === "/api/chats/v2") return Response.json({ id: "v2", messages: [], turnInFlight: false });
+			if (url === "/api/models") return Response.json({ providers: [], models: [] });
+			return Response.json({ threads: [], jobs: [], turnInFlight: false });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-from-zero"]')!.click());
+		assert.deepEqual(posts, [
+			{ chatId: "v2", input: { type: "start-lesson" } },
+			{ chatId: "v2", input: { type: "start-lesson", mode: "from-zero" } },
+		]);
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("unpinned dormant chat persists displayed preselected style without click; pinned chat keeps snapshot unless changed", async () => {
+	const stylesFetch = async (input: RequestInfo | URL, init?: RequestInit, posts?: unknown[]) => {
+		const url = String(input);
+		if (url === "/api/chat" && init?.method === "POST") {
+			posts?.push(JSON.parse(String(init.body)));
+			return Response.json({ code: "already-started" }, { status: 409 });
+		}
+		if (url === "/api/styles") return Response.json({
+			styles: [
+				{ id: "socratic", name: "Socratic", description: "Ask", icon: "Lightbulb", builtin: true },
+				{ id: "guided", name: "Guided", description: "Guide", icon: "BookOpen", builtin: true },
+			],
+			hiddenBuiltins: [],
+		});
+		if (url === "/api/settings") return Response.json({ settings: { teaching: { lastStyleId: "guided" } } });
+		if (url.endsWith("/stream")) return new Response("data: [DONE]\n\n");
+		if (url === "/api/models") return Response.json({ providers: [], models: [] });
+		return Response.json({ id: "x", messages: [], turnInFlight: false });
+	};
+	const pendingStart: PendingStart = { topicTitle: "Limits", goal: "Master limits" };
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+
+	const unpinnedPosts: unknown[] = [];
+	const unpinned = await mountPluginChrome({ activate() {} }, <Chat chatId="unpinned" title="Limits" initialMessages={[]} pendingStart={pendingStart} initialConfigured />, {
+		pathname: "/chat/unpinned",
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/unpinned") });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: (input, init) => stylesFetch(input, init, unpinnedPosts),
+	});
+	try {
+		await tick();
+		assert.equal(unpinned.document.body.querySelector('[data-testid="teaching-style-guided"]')?.getAttribute("aria-checked"), "true");
+		await act(async () => unpinned.document.body.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+		assert.deepEqual(unpinnedPosts, [{ chatId: "unpinned", input: { type: "start-lesson", mode: "probe", styleId: "guided" } }]);
+	} finally {
+		await unpinned.close();
+	}
+
+	const pinnedPosts: unknown[] = [];
+	const pinned = await mountPluginChrome({ activate() {} }, <Chat chatId="pinned" title="Limits" initialMessages={[]} pendingStart={pendingStart} initialConfigured initialTeachingStyleId="socratic" />, {
+		pathname: "/chat/pinned",
+		prepareDom(dom) {
+			const prototype = dom.window.HTMLElement.prototype;
+			Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/pinned") });
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+			Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+			Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+			return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+		},
+		fetch: (input, init) => stylesFetch(input, init, pinnedPosts),
+	});
+	try {
+		await tick();
+		assert.equal(pinned.document.body.querySelector('[data-testid="teaching-style-socratic"]')?.getAttribute("aria-checked"), "true");
+		await act(async () => pinned.document.body.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+		await act(async () => pinned.document.body.querySelector<HTMLElement>('[data-testid="teaching-style-guided"]')!.click());
+		await act(async () => pinned.document.body.querySelector<HTMLElement>('[data-testid="start-from-zero"]')!.click());
+		assert.deepEqual(pinnedPosts, [
+			{ chatId: "pinned", input: { type: "start-lesson", mode: "probe" } },
+			{ chatId: "pinned", input: { type: "start-lesson", mode: "from-zero", styleId: "guided" } },
+		]);
+	} finally {
+		await pinned.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("closed TopicSplitOverlay renders without AppRouterContext", () => {
+	const html = renderToStaticMarkup(
+		<TopicSplitOverlay
+			open={false}
+			files={[]}
+			instructions=""
+			origin={null}
+			getOriginRect={() => null}
+			onModelsNeeded={() => {}}
+			onCloseComplete={() => {}}
+		/>,
+	);
+	assert.equal(html, "");
+});
+
+test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade once, respects reduced motion, and sends one /plan", async () => {
+	interface AnimateCall {
+		testId: string | null;
+		keyframes: Keyframe[] | PropertyIndexedKeyframes | null;
+		options: number | KeyframeAnimationOptions | undefined;
+	}
+	const makeMockAnimation = () => {
+		const listeners = new Map<string, Array<() => void>>();
+		return {
+			addEventListener(type: string, cb: () => void) {
+				listeners.set(type, [...(listeners.get(type) ?? []), cb]);
+			},
+			cancel() {},
+			finish() {
+				for (const cb of listeners.get("finish") ?? []) cb();
+			},
+		};
+	};
+
+	const runScenario = async (opts: { origin: { top: number; left: number; right: number; bottom: number; width: number; height: number; radius: string } | null; reducedMotion: boolean; mode: "create" | "add" }) => {
+		let planCalls = 0;
+		const animateCalls: AnimateCall[] = [];
+		const animations: Array<ReturnType<typeof makeMockAnimation>> = [];
+		let triggerRerender: (() => void) | null = null;
+		const files = [new File(["%PDF-1.4"], "calc.pdf", { type: "application/pdf" })];
+		const initialDraft = {
+			draftId: "44444444-4444-4444-8444-444444444444",
+			subject: "Calc",
+			documents: [{ sourceId: "d1", name: "calc.pdf", pages: 40 }],
+			topics: [{ id: "t1", title: "Limits", goal: "Understand limits", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 40 }] }],
+		};
+
+		function Harness() {
+			const [n, setN] = React.useState(0);
+			triggerRerender = () => setN((v) => v + 1);
+			return (
+				<div data-rerender={n}>
+					<TopicSplitOverlay
+						open
+						mode={opts.mode}
+						files={[...files]}
+						instructions=""
+						origin={opts.origin ? { ...opts.origin } : null}
+						getOriginRect={() => opts.origin}
+						onModelsNeeded={() => {}}
+						onCloseComplete={() => {}}
+					/>
+				</div>
+			);
+		}
+
+		const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+		Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		const mounted = await mountPluginChrome({ activate() {} }, <Harness />, {
+			strictMode: true,
+			pathname: "/",
+			prepareDom(dom) {
+				const proto = dom.window.HTMLElement.prototype;
+				const prevGetRect = proto.getBoundingClientRect;
+				const prevAnimate = (proto as unknown as { animate?: unknown }).animate;
+				Object.defineProperty(dom.window, "matchMedia", {
+					configurable: true,
+					value: (query: string) => ({ matches: opts.reducedMotion && query.includes("reduce"), addEventListener() {}, removeEventListener() {} }),
+				});
+				Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: dom.window.matchMedia });
+				proto.getBoundingClientRect = function (this: HTMLElement) {
+					if (this.hasAttribute("data-testid") && this.getAttribute("data-testid") === "topic-split-overlay") {
+						return { top: 0, left: 0, right: 900, bottom: 700, width: 900, height: 700, x: 0, y: 0, toJSON() {} } as DOMRect;
+					}
+					return prevGetRect.call(this);
+				};
+				Object.defineProperty(proto, "animate", {
+					configurable: true,
+					value(this: HTMLElement, keyframes: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions) {
+						animateCalls.push({ testId: this.getAttribute("data-testid"), keyframes, options });
+						const anim = makeMockAnimation();
+						animations.push(anim);
+						return anim;
+					},
+				});
+				return () => {
+					proto.getBoundingClientRect = prevGetRect;
+					if (prevAnimate !== undefined) Object.defineProperty(proto, "animate", { configurable: true, value: prevAnimate });
+					else Reflect.deleteProperty(proto, "animate");
+				};
+			},
+			fetch: async (input) => {
+				if (String(input) === "/api/topic-split/plan") {
+					planCalls++;
+					return Response.json({ draft: initialDraft });
+				}
+				return Response.json({ ok: true });
+			},
+		});
+		try {
+			await tick();
+			// Complete any pending WAAPI animations (StrictMode's second pass).
+			await act(async () => {
+				for (const anim of animations.slice()) anim.finish();
+			});
+			const countAfterOpen = animateCalls.length;
+			await act(async () => triggerRerender!());
+			await act(async () => triggerRerender!());
+			await tick();
+			assert.equal(planCalls, 1, "StrictMode + parent rerenders with new props must send exactly one /plan");
+			assert.equal(animateCalls.length, countAfterOpen, "parent rerenders must not re-run opening animation");
+			return animateCalls;
+		} finally {
+			await mounted.close();
+			if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
+			else Reflect.deleteProperty(globalThis, "matchMedia");
+			for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	};
+
+	// 1. Create mode with composer rect -> clipPath transform + content fade.
+	const createCalls = await runScenario({
+		mode: "create",
+		reducedMotion: false,
+		origin: { top: 520, left: 120, right: 780, bottom: 680, width: 660, height: 160, radius: "16px" },
+	});
+	const frameTracks = createCalls.filter((c) => c.testId === "topic-split-overlay");
+	assert.ok(frameTracks.length >= 1, "frame clipPath animation must run once portal mounts");
+	assert.deepEqual(frameTracks.at(-1)!.keyframes, [
+		{ clipPath: "inset(520px 120px 20px 120px round 16px)" },
+		{ clipPath: "inset(0px 0px 0px 0px round 0px)" },
+	]);
+	const contentFades = createCalls.filter((c) => c.testId === null);
+	assert.ok(contentFades.length >= 1, "content fade animation must run in create mode");
+
+	// 2. Add mode without composer rect -> fade only.
+	const addCalls = await runScenario({ mode: "add", reducedMotion: false, origin: null });
+	assert.equal(addCalls.filter((c) => c.testId === "topic-split-overlay").length, 0, "add mode must not run clipPath transform");
+	assert.ok(addCalls.filter((c) => c.testId === null).length >= 1, "add mode must fade content in");
+
+	// 3. Reduced motion -> zero WAAPI animations.
+	const reducedCalls = await runScenario({
+		mode: "create",
+		reducedMotion: true,
+		origin: { top: 520, left: 120, right: 780, bottom: 680, width: 660, height: 160, radius: "16px" },
+	});
+	assert.equal(reducedCalls.length, 0, "reduced motion must apply final state immediately with zero WAAPI calls");
+});
+
+test("dormant chat shows deleted custom-style snapshot as selected and preserves it without mutating catalog or settings", async () => {
+	const posts: unknown[] = [];
+	const styleMutations: string[] = [];
+	const settingsMutations: string[] = [];
+	const pendingStart: PendingStart = { topicTitle: "Limits", goal: "Master limits" };
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome(
+		{ activate() {} },
+		<Chat
+			chatId="deleted-style"
+			title="Limits"
+			initialMessages={[]}
+			pendingStart={pendingStart}
+			initialConfigured
+			initialTeachingStyleId="custom-deleted"
+			initialTeachingStyle={{ id: "custom-deleted", name: "My Custom Style" }}
+		/>,
+		{
+			pathname: "/chat/deleted-style",
+			prepareDom(dom) {
+				const prototype = dom.window.HTMLElement.prototype;
+				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/deleted-style") });
+				Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+				Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+				Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+				return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+			},
+			fetch: async (input, init) => {
+				const url = String(input);
+				const method = init?.method ?? "GET";
+				if (url.startsWith("/api/styles") && method !== "GET") {
+					styleMutations.push(`${method} ${url}`);
+					return Response.json({}, { status: 500 });
+				}
+				if (url.startsWith("/api/settings") && method !== "GET") {
+					settingsMutations.push(`${method} ${url}`);
+					return Response.json({}, { status: 500 });
+				}
+				if (url === "/api/chat" && method === "POST") {
+					posts.push(JSON.parse(String(init?.body)));
+					return Response.json({ code: "already-started" }, { status: 409 });
+				}
+				if (url === "/api/styles") return Response.json({
+					styles: [
+						{ id: "socratic", name: "Socratic", description: "Ask", icon: "Lightbulb", builtin: true },
+						{ id: "guided", name: "Guided", description: "Guide", icon: "BookOpen", builtin: true },
+					],
+					hiddenBuiltins: [],
+				});
+				if (url === "/api/settings") return Response.json({ settings: { teaching: { lastStyleId: "guided" } } });
+				if (url.endsWith("/stream")) return new Response("data: [DONE]\n\n");
+				if (url === "/api/models") return Response.json({ providers: [], models: [] });
+				return Response.json({ id: "deleted-style", messages: [], turnInFlight: false });
+			},
+		},
+	);
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		const snapshotCard = host.querySelector<HTMLElement>('[data-testid="teaching-style-custom-deleted"]');
+		assert.notEqual(snapshotCard, null, "deleted custom-style snapshot must render in dormant picker");
+		assert.match(snapshotCard!.textContent!, /My Custom Style/);
+		assert.equal(snapshotCard!.getAttribute("aria-checked"), "true", "snapshot must be selected");
+		assert.equal(host.querySelector('[data-testid="teaching-style-socratic"]')?.getAttribute("aria-checked"), "false");
+		assert.equal(host.querySelector('[data-testid="teaching-style-actions-custom-deleted"]'), null, "snapshot card must not expose edit/duplicate/delete menu");
+
+		// Starting without choosing a replacement omits styleId to preserve the snapshot.
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+		// Choosing a live style sends that replacement.
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="teaching-style-guided"]')!.click());
+		assert.equal(host.querySelector('[data-testid="teaching-style-guided"]')?.getAttribute("aria-checked"), "true");
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-from-zero"]')!.click());
+		// Switching back to the snapshot card omits styleId again so the server preserves the snapshot.
+		await act(async () => snapshotCard!.click());
+		assert.equal(snapshotCard!.getAttribute("aria-checked"), "true");
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+
+		assert.deepEqual(posts, [
+			{ chatId: "deleted-style", input: { type: "start-lesson", mode: "probe" } },
+			{ chatId: "deleted-style", input: { type: "start-lesson", mode: "from-zero", styleId: "guided" } },
+			{ chatId: "deleted-style", input: { type: "start-lesson", mode: "probe" } },
+		]);
+		assert.deepEqual(styleMutations, []);
+		assert.deepEqual(settingsMutations, []);
+
+		// New style dialog 'Start from' must exclude snapshotOnly styles so no invalid GET is issued.
+		await act(async () => host.querySelector<HTMLElement>('[data-testid="teaching-style-new"]')!.click());
+		await tick();
+		const startFromTrigger = host.querySelector<HTMLElement>('[data-testid="teaching-style-start-from"]')!;
+		await act(async () => startFromTrigger.click());
+		await tick();
+		const options = [...dropdownMenu(startFromTrigger).querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].map((el) => ({ value: el.getAttribute("value"), label: el.textContent?.replace(/✓$/, "").trim() }));
+		assert.deepEqual(options, [
+			{ value: "", label: "Empty" },
+			{ value: "socratic", label: "Socratic" },
+			{ value: "guided", label: "Guided" },
+		]);
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("dormant chat keeps renamed or changed catalog style snapshot active, allows selecting live version by distinct identity, and excludes snapshot from Start from", async () => {
+	const runCase = async (opts: { liveName: string; liveRequireQuestion: boolean; snapshotName: string; snapshotRequireQuestion: boolean }) => {
+		const posts: unknown[] = [];
+		const pendingStart: PendingStart = { topicTitle: "Limits", goal: "Master limits" };
+		const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		const mounted = await mountPluginChrome(
+			{ activate() {} },
+			<Chat
+				chatId="renamed-style"
+				title="Limits"
+				initialMessages={[]}
+				pendingStart={pendingStart}
+				initialConfigured
+				initialTeachingStyleId="user-custom"
+				initialTeachingStyle={{ id: "user-custom", name: opts.snapshotName, requireQuestion: opts.snapshotRequireQuestion }}
+			/>,
+			{
+				pathname: "/chat/renamed-style",
+				prepareDom(dom) {
+					const prototype = dom.window.HTMLElement.prototype;
+					Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/renamed-style") });
+					Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+					Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+					Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+					return () => { Reflect.deleteProperty(prototype, "getAnimations"); Reflect.deleteProperty(prototype, "offsetWidth"); };
+				},
+				fetch: async (input, init) => {
+					const url = String(input);
+					if (url === "/api/chat" && init?.method === "POST") {
+						posts.push(JSON.parse(String(init.body)));
+						return Response.json({ code: "already-started" }, { status: 409 });
+					}
+					if (url === "/api/styles") return Response.json({
+						styles: [
+							{ id: "socratic", name: "Socratic", description: "Ask", icon: "Lightbulb", builtin: true, requireQuestion: false },
+							{ id: "user-custom", name: opts.liveName, description: "Live version", icon: "BookOpen", builtin: false, requireQuestion: opts.liveRequireQuestion },
+						],
+						hiddenBuiltins: [],
+					});
+					if (url === "/api/settings") return Response.json({ settings: { teaching: { lastStyleId: "user-custom" } } });
+					if (url.endsWith("/stream")) return new Response("data: [DONE]\n\n");
+					if (url === "/api/models") return Response.json({ providers: [], models: [] });
+					return Response.json({ id: "renamed-style", messages: [], turnInFlight: false });
+				},
+			},
+		);
+		const host = mounted.document.body as unknown as HTMLElement;
+		try {
+			await tick();
+			const snapshotCard = host.querySelector<HTMLElement>('[data-testid="teaching-style-snapshot:user-custom"]');
+			const liveCard = host.querySelector<HTMLElement>('[data-testid="teaching-style-user-custom"]');
+			assert.notEqual(snapshotCard, null, "snapshot card must render with distinct UI identity");
+			assert.notEqual(liveCard, null, "live card with same id must remain selectable");
+			assert.match(snapshotCard!.textContent!, new RegExp(opts.snapshotName));
+			assert.match(liveCard!.textContent!, new RegExp(opts.liveName));
+			assert.equal(snapshotCard!.getAttribute("aria-checked"), "true", "original snapshot must be active by default");
+			assert.equal(liveCard!.getAttribute("aria-checked"), "false");
+
+			// Default start preserves saved snapshot (omits styleId).
+			await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+			// Explicitly selecting live card with same id sends replacement styleId.
+			await act(async () => liveCard!.click());
+			assert.equal(liveCard!.getAttribute("aria-checked"), "true");
+			assert.equal(snapshotCard!.getAttribute("aria-checked"), "false");
+			await act(async () => host.querySelector<HTMLElement>('[data-testid="start-from-zero"]')!.click());
+			// Switching back to snapshot omits styleId again.
+			await act(async () => snapshotCard!.click());
+			assert.equal(snapshotCard!.getAttribute("aria-checked"), "true");
+			await act(async () => host.querySelector<HTMLElement>('[data-testid="start-lesson"]')!.click());
+
+			assert.deepEqual(posts, [
+				{ chatId: "renamed-style", input: { type: "start-lesson", mode: "probe" } },
+				{ chatId: "renamed-style", input: { type: "start-lesson", mode: "from-zero", styleId: "user-custom" } },
+				{ chatId: "renamed-style", input: { type: "start-lesson", mode: "probe" } },
+			]);
+
+			// Start from excludes the snapshot card so only live entries appear.
+			await act(async () => host.querySelector<HTMLElement>('[data-testid="teaching-style-new"]')!.click());
+			await tick();
+			const startFromTrigger = host.querySelector<HTMLElement>('[data-testid="teaching-style-start-from"]')!;
+			await act(async () => startFromTrigger.click());
+			await tick();
+			const options = [...dropdownMenu(startFromTrigger).querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].map((el) => ({ value: el.getAttribute("value"), label: el.textContent?.replace(/✓$/, "").trim() }));
+			assert.deepEqual(options, [
+				{ value: "", label: "Empty" },
+				{ value: "socratic", label: "Socratic" },
+				{ value: "user-custom", label: opts.liveName },
+			]);
+		} finally {
+			await mounted.close();
+			for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	};
+
+	await runCase({ snapshotName: "Original Style", snapshotRequireQuestion: false, liveName: "Renamed Style", liveRequireQuestion: false });
+	await runCase({ snapshotName: "Same Name", snapshotRequireQuestion: false, liveName: "Same Name", liveRequireQuestion: true });
+});
+
+test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/refine/commit synchronously, and avoids close/commit race", async () => {
+	const makeAnim = () => {
+		const listeners = new Map<string, Array<() => void>>();
+		return {
+			addEventListener(type: string, cb: () => void) {
+				listeners.set(type, [...(listeners.get(type) ?? []), cb]);
+			},
+			cancel() {},
+			finish() {
+				for (const cb of listeners.get("finish") ?? []) cb();
+			},
+		};
+	};
+
+	// Case 1: close starts exit animation -> actions become inert and synchronous Retry/refine/commit are blocked.
+	{
+		let planCalls = 0;
+		let refineCalls = 0;
+		let commitCalls = 0;
+		let deleteCalls = 0;
+		let closeDone: boolean[] = [];
+		const anims: Array<ReturnType<typeof makeAnim>> = [];
+		const initialDraft = {
+			draftId: "55555555-5555-4555-8555-555555555555",
+			subject: "Math",
+			documents: [{ sourceId: "d1", name: "math.pdf", pages: 10 }],
+			topics: [{ id: "t1", title: "Algebra", goal: "Basics", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 10 }] }],
+		};
+		const files = [new File(["%PDF-1.4"], "math.pdf", { type: "application/pdf" })];
+		const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+		Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		const mounted = await mountPluginChrome({ activate() {} }, (
+			<TopicSplitOverlay
+				open
+				mode="create"
+				files={files}
+				instructions=""
+				origin={{ top: 500, left: 100, right: 700, bottom: 650, width: 600, height: 150, radius: "16px" }}
+				getOriginRect={() => ({ top: 500, left: 100, right: 700, bottom: 650, width: 600, height: 150, radius: "16px" })}
+				onModelsNeeded={() => {}}
+				onCloseComplete={(committed) => { closeDone.push(committed); }}
+			/>
+		), {
+			pathname: "/",
+			prepareDom(dom) {
+				const proto = dom.window.HTMLElement.prototype;
+				const prevAnimate = (proto as unknown as { animate?: unknown }).animate;
+				Object.defineProperty(dom.window, "matchMedia", {
+					configurable: true,
+					value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+				});
+				Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: dom.window.matchMedia });
+				Object.defineProperty(proto, "animate", {
+					configurable: true,
+					value() {
+						const anim = makeAnim();
+						anims.push(anim);
+						return anim;
+					},
+				});
+				return () => {
+					if (prevAnimate !== undefined) Object.defineProperty(proto, "animate", { configurable: true, value: prevAnimate });
+					else Reflect.deleteProperty(proto, "animate");
+				};
+			},
+			fetch: async (input, init) => {
+				const url = String(input);
+				if (url === "/api/topic-split/plan") { planCalls++; return Response.json({ draft: initialDraft }); }
+				if (url === "/api/topic-split/refine") { refineCalls++; return Response.json({ draft: initialDraft }); }
+				if (url === "/api/topic-split/commit") { commitCalls++; return Response.json({ groupId: "g", firstChatId: "c1", chatIds: ["c1"] }); }
+				if (url.startsWith("/api/topic-split/drafts/") && init?.method === "DELETE") { deleteCalls++; return Response.json({ ok: true }); }
+				return Response.json({ ok: true });
+			},
+		});
+		const host = mounted.document.body as unknown as HTMLElement;
+		const EventCtor = mounted.document.defaultView!.Event;
+		try {
+			await tick();
+			await act(async () => { for (const a of anims.splice(0)) a.finish(); });
+			await act(async () => {
+				setNativeInputValue(host.querySelector<HTMLInputElement>('[data-testid="topic-split-refine-input"]')!, "Split", EventCtor);
+			});
+			// Start closing and synchronously try to trigger refine + confirm BEFORE exit animation finishes.
+			const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!;
+			const confirmBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-confirm"]')!;
+			const refineForm = host.querySelector<HTMLFormElement>('[data-testid="topic-split-refine-form"]')!;
+			await act(async () => {
+				closeBtn.click();
+				submitForm(refineForm);
+				confirmBtn.click();
+			});
+			assert.equal(planCalls, 1);
+			assert.equal(refineCalls, 0, "refine must be synchronously guarded after close starts");
+			assert.equal(commitCalls, 0, "commit must be synchronously guarded after close starts");
+			assert.equal(deleteCalls, 1, "draft DELETE must run once on close");
+			assert.equal(closeDone.length, 0, "onCloseComplete waits for exit animation");
+			const inertContainer = host.querySelector('[data-testid="topic-split-outline"]')!.parentElement!;
+			assert.equal(inertContainer.hasAttribute("inert"), true, "outline actions must be inert throughout exit animation");
+			assert.equal(inertContainer.getAttribute("aria-hidden"), "true");
+			assert.match(inertContainer.className, /pointer-events-none/);
+
+			// Finish exit animation -> onCloseComplete(false) runs.
+			await act(async () => { for (const a of anims.splice(0)) a.finish(); });
+			assert.deepEqual(closeDone, [false]);
+		} finally {
+			await mounted.close();
+			if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
+			else Reflect.deleteProperty(globalThis, "matchMedia");
+			for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+
+	// Case 2: confirm + close in the same tick before React re-renders phase="committing" must NOT race accepted commit.
+	{
+		let releaseCommit!: (res: Response) => void;
+		let commitCalls = 0;
+		let deleteCalls = 0;
+		const closeDone: boolean[] = [];
+		const initialDraft = {
+			draftId: "66666666-6666-4666-8666-666666666666",
+			subject: "Physics",
+			documents: [{ sourceId: "d1", name: "phys.pdf", pages: 10 }],
+			topics: [{ id: "t1", title: "Motion", goal: "Basics", material: [{ kind: "pages" as const, sourceId: "d1", fromPage: 1, toPage: 10 }] }],
+		};
+		const files = [new File(["%PDF-1.4"], "phys.pdf", { type: "application/pdf" })];
+		const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+		Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+		const mounted = await mountPluginChrome({ activate() {} }, (
+			<TopicSplitOverlay
+				open
+				mode="create"
+				files={files}
+				instructions=""
+				origin={null}
+				getOriginRect={() => null}
+				onModelsNeeded={() => {}}
+				onCloseComplete={(committed) => { closeDone.push(committed); }}
+			/>
+		), {
+			pathname: "/",
+			prepareDom(dom) {
+				Object.defineProperty(dom.window, "matchMedia", {
+					configurable: true,
+					value: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+				});
+				Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: dom.window.matchMedia });
+				return () => {};
+			},
+			fetch: async (input, init) => {
+				const url = String(input);
+				if (url === "/api/topic-split/plan") return Response.json({ draft: initialDraft });
+				if (url === "/api/topic-split/commit") {
+					commitCalls++;
+					return new Promise<Response>((resolve) => { releaseCommit = resolve; });
+				}
+				if (url.startsWith("/api/topic-split/drafts/") && init?.method === "DELETE") { deleteCalls++; return Response.json({ ok: true }); }
+				return Response.json({ ok: true });
+			},
+		});
+		const host = mounted.document.body as unknown as HTMLElement;
+		try {
+			await tick();
+			const confirmBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-confirm"]')!;
+			const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!;
+			await act(async () => {
+				confirmBtn.click();
+				confirmBtn.click();
+				closeBtn.click();
+			});
+			assert.equal(commitCalls, 1, "double-click confirm must only send one commit");
+			assert.equal(deleteCalls, 0, "same-tick close must not DELETE draft while commit is in flight");
+			assert.deepEqual(closeDone, [], "same-tick close must not dismiss overlay while commit is in flight");
+			await act(async () => {
+				releaseCommit(Response.json({ groupId: "g1", firstChatId: "c1", chatIds: ["c1"] }));
+			});
+			await tick();
+			assert.deepEqual(closeDone, [true], "accepted commit completes cleanly");
+			assert.equal(deleteCalls, 0, "accepted commit must never send draft DELETE");
+		} finally {
+			await mounted.close();
+			if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
+			else Reflect.deleteProperty(globalThis, "matchMedia");
+			for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
 });

@@ -5,13 +5,15 @@ import { ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
 import { emit } from "../../core/events.ts";
 import { assertPluginQuestionInputAllowed, failedResponseAtEnd, inputAppends, retryDrops } from "../../core/input-events.ts";
 import { buildProbeHandoffSteer, steerDelivered } from "../../core/contracts.ts";
-import { hasUnresolvedQuestion, type LhMessage } from "../../core/native-messages.ts";
+import { hasUnresolvedQuestion, topicSeedMarker, type LhMessage } from "../../core/native-messages.ts";
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
+import { FROM_ZERO_ASSESSMENT, pendingSeedTurn } from "../../core/topic-split.ts";
 import { compactionInFlight } from "../compaction.ts";
 import { noteSteersDurable } from "../jobs.ts";
 import { preparePluginProblemSubmission, type PreparedPluginProblemSubmission } from "../plugin-problems.ts";
 import { preparePluginQuestionSubmission, type PreparedPluginQuestionSubmission } from "../plugin-questions.ts";
+import { rememberLastTeachingStyle, teachingStyleRefFor } from "../teaching-styles.ts";
 import { topicSeedMessages } from "../topic-split.ts";
 import { sideBudgetRetryDrops } from "../side-context-budget.ts";
 import { effectiveSettings, stores } from "../stores.ts";
@@ -99,21 +101,56 @@ function planPluginSubmission(ctx: TurnCtx, input: PluginSubmissionInput): Input
 	return { submission, work, preparation };
 }
 
-/** THE START OF A TOPIC CHAT: seed the dormant transcript (topic marker plus a synthetic
- * probe_done pair, one atomic write), then run the teacher's first turn off the usual
- * handoff steer. A second start finds the chat no longer dormant. If the turn fails after
- * the seed, the chat ends in probe_done and the existing handoff recovery owns the retry. */
+function alreadyStarted(error = "The lesson has already been started."): Response {
+	return Response.json({ code: "already-started", error }, { status: 409 });
+}
+
+/** THE START OF A TOPIC CHAT: validate mode/styleId before modifying the record,
+ *  atomically seed the dormant transcript together with teachingStyle and pendingStart
+ *  removal, then launch either the Prober (1-message topic-seed) or the Teacher
+ *  (3-message synthetic probe_done + handoff steer). If the process was interrupted
+ *  after seeding and before the first turn completed, a subsequent start-lesson
+ *  resumes the exact accepted mode without duplicating the seed or overwriting style. */
 function planStartLesson(ctx: TurnCtx): InputPlan {
-	const { chatId, record } = ctx;
-	if (!record.pendingStart) return Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
-	if (isTurnRunning(chatId)) return alreadyRunning();
-	if (stores.chatStore.seedPendingChat(chatId, topicSeedMessages(chatId, record.pendingStart)) !== "seeded") {
-		return Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
+	const { chatId, record, input } = ctx;
+	if (input.type !== "start-lesson") return alreadyStarted();
+	if (isTurnRunning(chatId)) return alreadyStarted();
+	const selectedStyle = input.styleId !== undefined ? teachingStyleRefFor(input.styleId) : undefined;
+	if (input.styleId !== undefined && !selectedStyle) {
+		return Response.json({ error: "Unknown teaching style." }, { status: 400 });
+	}
+	if (!record.pendingStart) {
+		const seededMode = pendingSeedTurn(chatId, record.messages);
+		if (seededMode === null) return alreadyStarted();
+		if ((input.mode === "probe" && seededMode !== "probe") || (input.mode === "from-zero" && seededMode !== "teacher")) {
+			return alreadyStarted("The lesson has already been started in a different mode.");
+		}
+		if (seededMode === "teacher") {
+			const steer = buildProbeHandoffSteer(chatId);
+			return { appends: steerDelivered(record.messages, steer.id) ? [] : [steer] };
+		}
+		return { appends: [] };
+	}
+	const assessment = input.mode === "from-zero"
+		? FROM_ZERO_ASSESSMENT
+		: input.mode === "probe"
+			? undefined
+			: record.pendingStart.assessment;
+	const useTeacher = assessment !== undefined;
+	const seed = useTeacher
+		? topicSeedMessages(chatId, { ...record.pendingStart, assessment })
+		: [topicSeedMarker(chatId, record.pendingStart)];
+	const seedStatus = stores.chatStore.seedPendingChat(chatId, seed, selectedStyle ? { teachingStyle: selectedStyle } : undefined);
+	if (seedStatus === "missing") return unknownChat();
+	if (seedStatus !== "seeded") return alreadyStarted();
+	if (selectedStyle) {
+		try { rememberLastTeachingStyle(selectedStyle.id); }
+		catch (error) { console.error(`[chat ${chatId}] remembering the last teaching style failed:`, error); }
 	}
 	const seeded = stores.chatStore.getChat(chatId);
 	if (!seeded) return unknownChat();
 	ctx.record = seeded;
-	return { appends: [buildProbeHandoffSteer(chatId)] };
+	return { appends: useTeacher ? [buildProbeHandoffSteer(chatId)] : [] };
 }
 
 /** The input's native appends (pure; the honest 400 for an answer with no

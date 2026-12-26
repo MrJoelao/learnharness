@@ -21,6 +21,10 @@ import { MenuShell } from "@/components/menu-shell";
 import type { useSidebarMenus } from "@/components/use-sidebar-menus";
 import type { SidebarItem } from "@/components/use-sidebar-archive";
 
+export function isEligibleSubjectFolder(folderId: string, chats: readonly SidebarItem[] | null): boolean {
+	return Boolean(chats?.some((c) => c.kind !== "workspace" && c.kind !== "plugin-page" && c.studyGroupId === folderId));
+}
+
 interface SidebarContextMenusProps {
 	menus: ReturnType<typeof useSidebarMenus>["contextMenus"];
 	chats: SidebarItem[] | null;
@@ -34,6 +38,7 @@ interface SidebarContextMenusProps {
 	) => Promise<boolean>;
 	createFolder: (name: string, parentId: string) => Promise<void>;
 	onOpenWorkspace: (id: string, target: WorkspaceDirectoryEntry | PluginPageDirectoryEntry | undefined) => void;
+	onAddDocumentsToSubject?: (folder: ChatFolder, anchor: HTMLElement | null) => void;
 	setRenamingId: (id: string) => void;
 	setRenamingFolderId: (id: string) => void;
 	setMovingTarget: (target: MoveTargetItem) => void;
@@ -53,6 +58,7 @@ export function SidebarContextMenus({
 	executeAction,
 	createFolder,
 	onOpenWorkspace,
+	onAddDocumentsToSubject,
 	setRenamingId,
 	setRenamingFolderId,
 	setMovingTarget,
@@ -363,6 +369,20 @@ export function SidebarContextMenus({
 
 						return (
 							<>
+								{onAddDocumentsToSubject && targetFolder && isEligibleSubjectFolder(ctxFolderId, chats) && (
+									<button
+										type="button"
+										data-testid="ctx-folder-add-documents"
+										onClick={() => {
+											const anchor = ctxFolderAnchorRef.current;
+											onAddDocumentsToSubject(targetFolder, anchor);
+											closeContextMenus();
+										}}
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									>
+										Add documents to subject
+									</button>
+								)}
 								<button
 									type="button"
 									data-testid="ctx-folder-new-subfolder"

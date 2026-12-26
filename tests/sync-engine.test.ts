@@ -650,6 +650,168 @@ describe("SyncEngine file watcher lifecycle", () => {
 	});
 });
 
+describe("SyncEngine local v3 topic-split transactional retirement", () => {
+	it("retires topic-split-drafts and topic-split-commits on pull restore, resets in-flight state, and still invokes v2 recovery", async () => {
+		const dir = fs.mkdtempSync(path.join(scratch, "v3-pull-"));
+		const provider = new MockSyncProvider();
+		let resetCalls = 0;
+		let recoverCalls = 0;
+		const engine = new SyncEngine({
+			dataDir: dir,
+			authFile: path.join(dir, "auth.json"),
+			appVersion: "0.7.1",
+			getProvider: () => provider,
+			readSettings: () => ({ version: 1, sync: { enabled: true, provider: "google-drive", autoSync: false } }),
+			hasActiveWork,
+			refreshAdmission: () => {},
+			resetWakePipeline: () => {},
+			resetTopicSplitState: () => { resetCalls++; },
+			reloadPlugins: async () => ({ restartRequired: false }),
+			recoverTopicSplits: async () => {
+				recoverCalls++;
+				// Neither unsynced local v3 root may exist when post-restore recovery runs.
+				assert.equal(fs.existsSync(path.join(dir, "topic-split-drafts")), false);
+				assert.equal(fs.existsSync(path.join(dir, "topic-split-commits")), false);
+			},
+		});
+
+		const draftDir = path.join(dir, "topic-split-drafts", "draft-1");
+		const commitsDir = path.join(dir, "topic-split-commits");
+		fs.mkdirSync(draftDir, { recursive: true });
+		fs.mkdirSync(commitsDir, { recursive: true });
+		fs.writeFileSync(path.join(draftDir, "draft.json"), '{"draftId":"draft-1"}');
+		fs.writeFileSync(path.join(commitsDir, "draft-1.json"), '{"draftId":"draft-1"}');
+		fs.mkdirSync(path.join(dir, "chats"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "chats", "old.json"), '{"id":"old"}');
+
+		// Remote snapshot is from before v3 existed (no v3 files).
+		const remoteSettings = provider.seedRemoteFile("settings.json", '{"version":1}\n');
+		provider.manifest = {
+			version: 1,
+			deviceId: "other-device",
+			revision: 1,
+			updatedAt: new Date().toISOString(),
+			files: { "settings.json": remoteSettings },
+		};
+
+		const res = await engine.syncNow({ direction: "pull" });
+		assert.equal(res.ok, true);
+		assert.equal(resetCalls, 1);
+		assert.equal(recoverCalls, 1);
+		assert.equal(fs.existsSync(path.join(dir, "topic-split-drafts")), false);
+		assert.equal(fs.existsSync(path.join(dir, "topic-split-commits")), false);
+		assert.equal(fs.existsSync(path.join(dir, "chats", "old.json")), false);
+		assert.equal(fs.existsSync(path.join(dir, "settings.json")), true);
+
+		// Verify the retired roots were preserved in backupDir during the transaction.
+		const syncEntries = fs.readdirSync(path.join(dir, "sync"));
+		const backupName = syncEntries.find((name) => name.startsWith("backup-"));
+		assert.ok(backupName);
+		assert.equal(fs.existsSync(path.join(dir, "sync", backupName!, "topic-split-drafts", "draft-1", "draft.json")), true);
+		assert.equal(fs.existsSync(path.join(dir, "sync", backupName!, "topic-split-commits", "draft-1.json")), true);
+
+		// Verify scanLocalDataFiles never syncs v3 roots even if created later.
+		fs.mkdirSync(path.join(dir, "topic-split-drafts"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "topic-split-drafts", "x.json"), "{}");
+		const scanned = await engine.scanLocalDataFiles();
+		assert.deepEqual(Object.keys(scanned), ["settings.json"]);
+		await engine.stop();
+	});
+
+	it("restores both local v3 roots on crash rollback and keeps them retired on committed journal recovery", async () => {
+		for (const stage of ["backing_up", "applying", "rolling_back_restore"] as const) {
+			const dir = fs.mkdtempSync(path.join(scratch, `v3-rb-${stage}-`));
+			const syncDir = path.join(dir, "sync");
+			const backupDir = path.join(syncDir, "backup-1");
+			const stagingDir = path.join(syncDir, "staging-1");
+			fs.mkdirSync(path.join(backupDir, "topic-split-drafts", "d1"), { recursive: true });
+			fs.mkdirSync(path.join(backupDir, "topic-split-commits"), { recursive: true });
+			fs.mkdirSync(path.join(backupDir, "chats"), { recursive: true });
+			fs.mkdirSync(stagingDir, { recursive: true });
+			fs.writeFileSync(path.join(backupDir, "topic-split-drafts", "d1", "draft.json"), "draft");
+			fs.writeFileSync(path.join(backupDir, "topic-split-commits", "d1.json"), "receipt");
+			fs.writeFileSync(path.join(backupDir, "chats", "orig.json"), "orig");
+
+			if (stage === "applying") {
+				fs.mkdirSync(path.join(dir, "chats"), { recursive: true });
+				fs.writeFileSync(path.join(dir, "chats", "new.json"), "new");
+			}
+
+			fs.writeFileSync(
+				path.join(syncDir, "restore-journal.json"),
+				JSON.stringify({
+					version: 1,
+					stage,
+					backupDir,
+					stagingDir,
+					originalFiles: ["chats/orig.json"],
+					stagedFiles: stage === "applying" ? ["chats/new.json"] : [],
+					retiredV3Dirs: ["topic-split-drafts", "topic-split-commits"],
+					nextState: { version: 1, deviceId: "d1", files: {} },
+				}),
+			);
+
+			assert.equal(await recoverPendingSyncRestore(dir), true);
+			assert.equal(fs.readFileSync(path.join(dir, "topic-split-drafts", "d1", "draft.json"), "utf8"), "draft");
+			assert.equal(fs.readFileSync(path.join(dir, "topic-split-commits", "d1.json"), "utf8"), "receipt");
+			assert.equal(fs.readFileSync(path.join(dir, "chats", "orig.json"), "utf8"), "orig");
+			if (stage === "applying") {
+				assert.equal(fs.existsSync(path.join(dir, "chats", "new.json")), false);
+			}
+		}
+
+		// Committed crash recovery must ensure retiredV3Dirs stay absent from dataDir.
+		const committedDir = fs.mkdtempSync(path.join(scratch, "v3-committed-"));
+		const cSyncDir = path.join(committedDir, "sync");
+		const cBackupDir = path.join(cSyncDir, "backup-1");
+		const cStagingDir = path.join(cSyncDir, "staging-1");
+		fs.mkdirSync(cBackupDir, { recursive: true });
+		fs.mkdirSync(cStagingDir, { recursive: true });
+		fs.mkdirSync(path.join(committedDir, "topic-split-drafts", "stale"), { recursive: true });
+		fs.mkdirSync(path.join(committedDir, "topic-split-commits"), { recursive: true });
+		fs.writeFileSync(path.join(committedDir, "topic-split-drafts", "stale", "draft.json"), "stale");
+		fs.writeFileSync(path.join(committedDir, "topic-split-commits", "stale.json"), "stale");
+		fs.writeFileSync(
+			path.join(cSyncDir, "restore-journal.json"),
+			JSON.stringify({
+				version: 1,
+				stage: "committed",
+				backupDir: cBackupDir,
+				stagingDir: cStagingDir,
+				originalFiles: [],
+				stagedFiles: [],
+				retiredV3Dirs: ["topic-split-drafts", "topic-split-commits"],
+				nextState: { version: 1, deviceId: "d1", files: {} },
+			}),
+		);
+		assert.equal(await recoverPendingSyncRestore(committedDir), true);
+		assert.equal(fs.existsSync(path.join(committedDir, "topic-split-drafts")), false);
+		assert.equal(fs.existsSync(path.join(committedDir, "topic-split-commits")), false);
+		assert.equal(fs.existsSync(path.join(cSyncDir, "state.json")), true);
+
+		// Invalid retiredV3Dirs entry in journal must fail closed.
+		const badDir = fs.mkdtempSync(path.join(scratch, "v3-bad-journal-"));
+		const bSyncDir = path.join(badDir, "sync");
+		fs.mkdirSync(bSyncDir, { recursive: true });
+		fs.writeFileSync(
+			path.join(bSyncDir, "restore-journal.json"),
+			JSON.stringify({
+				version: 1,
+				stage: "committed",
+				backupDir: path.join(bSyncDir, "backup-1"),
+				stagingDir: path.join(bSyncDir, "staging-1"),
+				originalFiles: [],
+				stagedFiles: [],
+				retiredV3Dirs: ["chats"],
+				nextState: { version: 1, deviceId: "d1", files: {} },
+			}),
+		);
+		await assert.rejects(() => recoverPendingSyncRestore(badDir), /Invalid or unreadable restore-journal\.json/);
+		setRestoreBlocked(false);
+		setRestoreSwapping(false);
+	});
+});
+
 after(() => {
 	fs.rmSync(scratch, { recursive: true, force: true });
 });

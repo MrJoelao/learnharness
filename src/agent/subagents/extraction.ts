@@ -26,6 +26,7 @@ import type {
 	SessionFindings,
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
+import { purgeUncommittedNotesChunks } from "../../core/graph-deletion.ts";
 import type {
 	GraphStore,
 	ChatOrganizationStore,
@@ -34,7 +35,7 @@ import type {
 } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
-import { hasActiveTopicAssigns, isRestoreBlocked, registerActiveWorkProbe } from "../../core/restore-gate.ts";
+import { datasetGeneration, hasActiveTopicAssigns, isRestoreBlocked, registerActiveWorkProbe } from "../../core/restore-gate.ts";
 import { resolveSettings } from "../../core/settings-resolution.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
@@ -875,11 +876,19 @@ export type StartChatExtractionResult =
 	| { status: "not_found" };
 
 export interface NotesImportInput {
-	/** The source's file path — its identity (deterministic src id) AND its
+	/** Optional explicit source identity. Defaults to `src_` + sha256(filePath) hash. */
+	sourceId?: string;
+	/** The source's file path — its identity (when `sourceId` is omitted) AND its
 	 *  provenance label in the detail card. */
 	filePath: string;
 	/** The file's raw content, VERBATIM — any format. */
 	text: string;
+	/** Opt-in durable, resumable chunk-checkpoint mode used by approved topic-split
+	 *  extractions. Normal notes imports omit this and always reprocess the file. */
+	durable?: {
+		contentSha256: string;
+		chunkTokens?: number;
+	};
 }
 
 /** A notes import did not finish. Earlier graph writes and billed usage are
@@ -939,7 +948,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
 		override ?? deps.engineFor?.(role);
 	/** Background topic-assign pass after a merge; `label` only tags the logs. */
-	function startTopicAssign(label: string): void {
+	function startTopicAssign(label: string, generation: number = datasetGeneration()): void {
+		if (datasetGeneration() !== generation || isRestoreBlocked()) return;
 		const topicStore = deps.topicOrganizationStore;
 		if (!topicStore) return;
 		const engine = stageEngine("extractor", deps.extractor);
@@ -960,7 +970,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			mode: "delta",
 		})
 			.then((count) => {
-				if (isRestoreBlocked()) return;
+				if (datasetGeneration() !== generation || isRestoreBlocked()) return;
 				if (count !== null && topicStore.read().lastAutoRunAt !== prevRunAt) {
 					settleGraphLayout(deps.graphStore, {
 						topicStore,
@@ -1234,7 +1244,19 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  or failure: a failed run still spent money, and its partial usage is
 	 *  exactly what the record should show (stats absent = never merged).
 	 *  Idempotent per startedAt (the store dedupes). */
-	function persistRunUsage(jobKey: string, durationMs: number, stats: EmissionStats | undefined): void {
+	function isRunStale(generation?: number): boolean {
+		return generation !== undefined && (datasetGeneration() !== generation || isRestoreBlocked());
+	}
+
+	function throwIfStale(generation: number | undefined, reason: string): void {
+		if (!isRunStale(generation)) return;
+		const err = new Error(reason);
+		err.name = "AbortError";
+		throw err;
+	}
+
+	function persistRunUsage(jobKey: string, durationMs: number, stats: EmissionStats | undefined, generation?: number): void {
+		if (isRunStale(generation)) return;
 		const run = runningExtractions.get(jobKey);
 		if (!run) return; // not running (tests driving stages directly)
 		// PER-CHUNK JOBS (owner, 2026-09-28): the registry KEY may carry a
@@ -1266,17 +1288,17 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  failure isolation lives at the fan-out site (one bad chunk never
 	 *  kills its siblings). */
 	async function runJob(
-		source: { id: string; kind: "chat" | "notes"; label?: string; part?: { i: number; n: number } },
+		source: { id: string; kind: "chat" | "notes"; label?: string; part?: { i: number; n: number }; generation?: number },
 		body: (jobKey: string) => Promise<EmissionStats>,
 	): Promise<EmissionStats> {
 		const jobKey = source.part ? `${source.id}#${source.part.i}` : source.id;
 		const t0 = performance.now();
 		try {
 			const stats = await body(jobKey);
-			persistRunUsage(jobKey, Math.round(performance.now() - t0), stats);
+			persistRunUsage(jobKey, Math.round(performance.now() - t0), stats, source.generation);
 			return stats;
 		} catch (err) {
-			persistRunUsage(jobKey, Math.round(performance.now() - t0), undefined);
+			persistRunUsage(jobKey, Math.round(performance.now() - t0), undefined, source.generation);
 			throw err;
 		} finally {
 			finishExtraction(jobKey);
@@ -1571,18 +1593,40 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// The notes auditor is the SAME identity-linker as the chat one (one
 	// schema now that attribution is gone) — audit() above, verbatim.
 
-	async function runNotesExtraction(input: { id: string; filePath: string; text: string; importedAt: string }): Promise<EmissionStats> {
-		const { id } = input;
+	async function runNotesExtraction(input: {
+		id: string;
+		filePath: string;
+		text: string;
+		importedAt: string;
+		durable?: { contentSha256: string; chunkTokens?: number };
+		generation: number;
+	}): Promise<EmissionStats> {
+		const { id, durable, generation } = input;
 		// importNotes owns the source exclusion, including metadata and cleanup.
 		const t0 = performance.now();
 		const mergedStats: EmissionStats = { nodes: 0, chains: 0 };
 		try {
+			throwIfStale(generation, "Notes import cancelled by restore");
 			// CHUNKED like the chat path (owner, 2026-09-28): each chunk is a
 			// standalone extract → audit → merge, so no single call carries a
 			// whole large file. Abort mid-run keeps earlier chunks merged
 			// (same doctrine as chat batches).
-			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
+			const chunkTokens = durable?.chunkTokens ?? deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
 			const chunks = chunkNotes(input.text, chunkTokens);
+			const chunkFps = durable
+				? chunks.map((chunk, chunkIndex) =>
+					crypto
+						.createHash("sha256")
+						.update(`notes-chunk:v1:${id}:${durable.contentSha256}:${chunkIndex}:${chunks.length}:${chunk}`)
+						.digest("hex"),
+				)
+				: undefined;
+			const coveredFps = durable
+				? new Set(graphStore.readCoverage().filter((entry) => entry.chatId === id).map((entry) => entry.fp))
+				: undefined;
+			const coveredTags = coveredFps
+				? new Set([...coveredFps].map((fp) => `chunk:${fp.slice(0, 12)}`))
+				: undefined;
 			console.info(
 				`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s) of ≤${chunkTokens} tok`,
 			);
@@ -1595,15 +1639,26 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// part rides the registry entry (feed suffix "· i/N") only when
 			// the file actually chunked.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
+			let movedPreparing = false;
 			for (const [chunkIndex, chunk] of chunks.entries()) {
+				throwIfStale(generation, "Notes import cancelled by restore");
+				const chunkFp = chunkFps?.[chunkIndex];
+				if (chunkFp && coveredFps?.has(chunkFp)) {
+					// Already committed in coverage.jsonl: skip cleanly without re-running
+					// LLM calls or appending duplicate evidence/usage.
+					settled.push({ status: "fulfilled", value: { nodes: 0, chains: 0 } });
+					continue;
+				}
+				const chunkTag = chunkFp ? `chunk:${chunkFp.slice(0, 12)}` : undefined;
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
 				// The preparation row becomes the first real chunk, retaining
 				// its controller/start time without a separate usage record.
-				if (chunkIndex === 0 && part) {
+				if (!movedPreparing && part) {
+					movedPreparing = true;
 					const preparing = runningExtractions.get(id);
 					if (preparing) {
 						runningExtractions.delete(id);
-						runningExtractions.set(`${id}#1`, preparing);
+						runningExtractions.set(`${id}#${part.i}`, preparing);
 					}
 				}
 				// Keep the actual signal after runJob tears down its registry row:
@@ -1612,25 +1667,54 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				try {
 					settled.push({
 						status: "fulfilled",
-						value: await runJob({ id, kind: "notes", label: input.filePath, part }, async (jobKey) => {
+						value: await runJob({ id, kind: "notes", label: input.filePath, part, generation }, async (jobKey) => {
 							setPhase(jobKey, "extracting", "notes", input.filePath, part);
 							chunkSignal = runningExtractions.get(jobKey)?.controller.signal;
+							throwIfStale(generation, "Notes import cancelled by restore");
+							if (durable && coveredTags) {
+								purgeUncommittedNotesChunks(graphStore, id, coveredTags);
+							}
 							const findings = await notesExtract(jobKey, { ...input, text: chunk, part });
+							chunkSignal?.throwIfAborted();
+							throwIfStale(generation, "Notes import cancelled by restore");
 							// SERIALIZED AUDIT (owner, 2026-09-28): audit + merge one
 							// at a time, process-wide — the auditor explores the graph
 							// as it stands AFTER every earlier job's merge. Reacquired
 							// per chunk so cross-source runs interleave fairly.
 							return withAuditLock(jobKey, "notes", input.filePath, async () => {
+								chunkSignal?.throwIfAborted();
+								throwIfStale(generation, "Notes import cancelled by restore");
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
 								const auditResult = await audit(jobKey, input.id, findings);
+								chunkSignal?.throwIfAborted();
+								throwIfStale(generation, "Notes import cancelled by restore");
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
+								if (durable && coveredTags) {
+									purgeUncommittedNotesChunks(graphStore, id, coveredTags);
+								}
+								const mergeSource = chunkFp
+									? {
+										foldedAt: input.importedAt,
+										coverage: [{
+											chatId: id,
+											fp: chunkFp,
+											tokens: Math.max(1, Math.ceil(chunk.length / 4)),
+											foldedAt: input.importedAt,
+										}],
+										provenanceMessageId: chunkTag,
+									}
+									: { foldedAt: input.importedAt };
 								const merged = mergeFindings(
 									id,
 									findings,
 									auditResult,
 									{ chatStore, graphStore },
-									{ foldedAt: input.importedAt },
+									mergeSource,
 								);
+								if (chunkFp && coveredFps && coveredTags && chunkTag) {
+									coveredFps.add(chunkFp);
+									coveredTags.add(chunkTag);
+								}
 								// Capture the committed merge BEFORE layout/usage can fail.
 								mergedStats.nodes += merged.nodes;
 								mergedStats.chains! += merged.chains ?? 0;
@@ -1638,7 +1722,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
 								// The layout ledger evolves with each merge — the next
 								// snapshot fetch reflects every finished chunk.
-								settleGraphLayout(graphStore);
+								if (!isRunStale(generation)) settleGraphLayout(graphStore);
 								console.info(`[extraction ${jobKey}] merged: ${merged.nodes} nodes, ${merged.chains ?? 0} chains`);
 								return merged;
 							});
@@ -1670,11 +1754,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
 			}
+			throwIfStale(generation, "Notes import cancelled by restore");
+			if (durable && !graphStore.readCheckpoints().some((c) => c.chatId === id)) {
+				graphStore.appendCheckpoint({ chatId: id, foldedAt: input.importedAt });
+			}
 			console.info(
 				`[extraction ${id}] merged: ${stats.nodes} nodes, ${stats.chains ?? 0} chains ` +
 					`(${Math.round(performance.now() - t0)}ms total, ${chunks.length} chunk job(s))`,
 			);
-			if (stats.nodes > 0) startTopicAssign(id);
+			if (stats.nodes > 0 && !isRunStale(generation)) startTopicAssign(id, generation);
 			return stats;
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
@@ -1685,10 +1773,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	}
 
 	/** Every explicit import processes the whole file. Identity, source digest,
-	 * auditor and usage history remain source-scoped; this is not exactly-once. */
+	 * auditor and usage history remain source-scoped; this is not exactly-once
+	 * unless callers opt into `input.durable` for snapshot-backed recovery. */
 	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
 		if (isRestoreBlocked()) throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, "Restore in progress");
-		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
+		const generation = datasetGeneration();
+		const id = input.sourceId ?? `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
@@ -1710,18 +1800,30 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					throw new NotesImportError("failed", { nodes: 0, chains: 0 }, formatExtractionError(err), { cause: err });
 				}
 			}
-			if (preparing?.controller.signal.aborted) {
+			if (preparing?.controller.signal.aborted || isRunStale(generation)) {
 				throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, "Notes import cancelled before admission.");
 			}
 			// Both readiness refusals and busy refusals precede persistent writes.
 			refuseIfStagesUnready();
-			onAdmitted?.();
-			const importedAt = new Date().toISOString();
-			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
-			return await runNotesExtraction({ id, ...input, importedAt });
+			throwIfStale(generation, "Notes import cancelled by restore");
+			const existingSource = input.durable
+				? graphStore.readSources().find((source) => source.id === id)
+				: undefined;
+			const importedAt = existingSource?.importedAt ?? new Date().toISOString();
+			if (!existingSource) {
+				onAdmitted?.();
+				throwIfStale(generation, "Notes import cancelled by restore");
+				graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
+			}
+			return await runNotesExtraction({ id, ...input, importedAt, generation });
 		} catch (err) {
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
-			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
+			throw new NotesImportError(
+				err instanceof Error && err.name === "AbortError" ? "aborted" : "failed",
+				{ nodes: 0, chains: 0 },
+				err instanceof Error ? err.message : String(err),
+				{ cause: err },
+			);
 		} finally {
 			inFlight.delete(id);
 			finishExtraction(id); // includes unadmitted preparation and empty files

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import { Clock3Icon, DumbbellIcon } from "lucide-react";
+import { DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -18,7 +18,8 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { ChosenDocumentsList } from "@/components/session-documents";
+import { ChosenDocumentsSummary, useDocumentMeasurements } from "@/components/session-documents";
+import { measureComposerOrigin, TopicSplitOverlay, type ComposerOriginRect } from "@/components/topic-split-overlay";
 import { cn } from "@/lib/utils";
 import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
@@ -35,6 +36,8 @@ const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center 
  * under the header and the new-session dock, both of which float over it
  * with no gradient scrims. Sessions live in the toggleable sidebar.
  */
+const NO_DOCUMENTS: readonly File[] = [];
+
 export function Home({
 	initialConfigured,
 	rendering = true,
@@ -136,6 +139,28 @@ export function Home({
 	const [documents, setDocuments] = useState<File[]>([]);
 	const documentsRef = useRef<File[]>([]);
 	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
+	const docMeasurements = useDocumentMeasurements(mode === "teach" ? documents : NO_DOCUMENTS);
+	const composerShellRef = useRef<HTMLDivElement>(null);
+	const splitButtonRef = useRef<HTMLButtonElement>(null);
+	const summaryButtonRef = useRef<HTMLButtonElement>(null);
+	const splitOpenerRef = useRef<"inline" | "menu">("inline");
+	const [splitOpen, setSplitOpen] = useState(false);
+	const [splitOrigin, setSplitOrigin] = useState<ComposerOriginRect | null>(null);
+	const openTopicSplit = useCallback((source: "inline" | "menu") => {
+		if (documentsRef.current.length === 0 || splitOpen) return;
+		splitOpenerRef.current = source;
+		setSplitOrigin(measureComposerOrigin(composerShellRef.current));
+		setSplitOpen(true);
+	}, [splitOpen]);
+	const handleTopicSplitClosed = useCallback((committed: boolean) => {
+		setSplitOpen(false);
+		if (committed) return;
+		queueMicrotask(() => {
+			const preferred = splitOpenerRef.current === "inline" ? splitButtonRef.current : summaryButtonRef.current;
+			const target = preferred?.isConnected ? preferred : summaryButtonRef.current ?? topicInputRef.current;
+			target?.focus({ preventScroll: true });
+		});
+	}, []);
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -225,6 +250,7 @@ export function Home({
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
 						onChainSelectClose={() => setChainSelectOpen(false)}
+						onOpenStudyTime={() => setStudyTimeOpen(true)}
 					/>
 				) : (
 					<MinimalHome
@@ -232,6 +258,7 @@ export function Home({
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
 						onChainSelectClose={() => setChainSelectOpen(false)}
+						onOpenStudyTime={() => setStudyTimeOpen(true)}
 					/>
 				)}
 			</main>
@@ -257,15 +284,9 @@ export function Home({
 					)}
 					<ComposerActions
 						picker={
-							<div className="flex flex-wrap items-center gap-2">
-								{(practiceProps.length > 0 || mode === "practice") && (
-									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
-								)}
-								{mode === "teach" && <ChosenDocumentsList documents={documents} onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))} />}
-								<button type="button" data-testid="study-time-button" data-icon="start" data-glass="control" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
-									<Clock3Icon aria-hidden="true" className="text-muted-foreground" />Study time
-								</button>
-							</div>
+							practiceProps.length > 0 || mode === "practice" ? (
+								<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
+							) : undefined
 						}
 						setup={!configured && !providerNeeded ? (
 							<button
@@ -281,7 +302,15 @@ export function Home({
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
 					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
-					<div data-attachment-composer="" data-glass="panel" className="rounded-2xl border bg-card shadow-lg">
+					<div
+						ref={composerShellRef}
+						data-attachment-composer=""
+						data-glass="panel"
+						aria-hidden={splitOpen || undefined}
+						inert={splitOpen || undefined}
+						style={splitOpen ? { opacity: 0 } : undefined}
+						className="rounded-2xl border bg-card shadow-lg"
+					>
 						<Composer
 							inputRef={topicInputRef}
 							value={topic}
@@ -296,6 +325,38 @@ export function Home({
 							canSend={!!topic.trim() || dictation.active}
 							submitLabel="Start session"
 							sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+							documentSummarySlot={mode === "teach" && documents.length > 0 ? (
+								<ChosenDocumentsSummary
+									documents={documents}
+									onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))}
+									buttonRef={summaryButtonRef}
+									fallbackFocusRef={topicInputRef}
+									disabled={busy || splitOpen}
+									belowThresholdAction={!docMeasurements.suggested ? {
+										label: "Split into topics",
+										onClick: () => openTopicSplit("menu"),
+									} : undefined}
+								/>
+							) : undefined}
+							documentActionSlot={mode === "teach" && docMeasurements.suggested ? (
+								<>
+									<span data-testid="topic-split-volume" className="hidden font-ui text-xs tabular-nums text-muted-foreground sm:inline">
+										{docMeasurements.volumeLabel}
+									</span>
+									<button
+										ref={splitButtonRef}
+										type="button"
+										data-testid="split-into-topics"
+										aria-expanded={splitOpen}
+										aria-haspopup="dialog"
+										disabled={busy}
+										onClick={() => openTopicSplit("inline")}
+										className="h-9 shrink-0 cursor-pointer rounded-md px-2 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
+									>
+										Split into topics
+									</button>
+								</>
+							) : undefined}
 							onEscape={dictation.active ? dictation.cancel : undefined}
 							placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 							autoFocus
@@ -349,6 +410,16 @@ export function Home({
 			    interception's landing surface — stage 1 is the self-contained
 			    first-key screen (zero-keys wave); Save never sends — the
 			    draft stays for the learner to send (owner 2026-10-09). */}
+			<TopicSplitOverlay
+				open={splitOpen}
+				files={documents}
+				instructions={topic}
+				styleId={teachingStyles.startStyleId}
+				origin={splitOrigin}
+				getOriginRect={() => measureComposerOrigin(composerShellRef.current)}
+				onModelsNeeded={openSetup}
+				onCloseComplete={handleTopicSplitClosed}
+			/>
 			<SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}

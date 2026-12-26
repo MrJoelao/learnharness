@@ -19,7 +19,7 @@
  * lifts the pick set; the chip opens the overlay in select mode).
  */
 import { useCallback, useEffect, useState } from "react";
-import { ListTreeIcon } from "lucide-react";
+import { Clock3Icon, ListTreeIcon } from "lucide-react";
 import { SnapshotChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
@@ -86,6 +86,7 @@ export function MinimalHome({
 	practiceSelection,
 	onPracticeSelectionChange,
 	onChainSelectClose,
+	onOpenStudyTime,
 }: {
 	/** The lifted pick set drives the overlay's select mode (Done instead
 	 * of the delete fence); the chip in home's composer reflects it. */
@@ -93,6 +94,7 @@ export function MinimalHome({
 	practiceSelection?: ReadonlySet<string>;
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
+	onOpenStudyTime?: () => void;
 }) {
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
@@ -169,6 +171,21 @@ export function MinimalHome({
 							</button>
 						</Hint>
 					</div>
+					{onOpenStudyTime && (
+						<div className="graph-chrome-fade-in shrink-0 rounded-xl border lh-surface-floating px-1 py-1">
+							<Hint label="Study time" side="bottom">
+								<button
+									type="button"
+									onClick={onOpenStudyTime}
+									data-testid="study-time-button"
+									className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 max-sm:px-2 text-xs text-muted-foreground transition-colors hover:bg-accent"
+								>
+									<Clock3Icon className="size-3" aria-hidden="true" />
+									<span className="max-sm:sr-only">Study time</span>
+								</button>
+							</Hint>
+						</div>
+					)}
 					<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
 				</div>
 				<NotesImportErrors errors={notesImport.errors} />

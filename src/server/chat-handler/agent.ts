@@ -211,8 +211,7 @@ function teacherAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent
 
 function proberAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent {
 	const { chatId, effective, deps } = ctx;
-	const documents = agentOpts.sourceDocuments ?? [];
-	const agent: TeachingAgent = createProberAgent(
+	return createProberAgent(
 		{
 			chatId,
 			chatStore: stores.chatStore,
@@ -227,21 +226,9 @@ function proberAgent(ctx: TurnCtx, agentOpts: AgentBuildOptions): TeachingAgent 
 			// knowledge graph through tools when the gate opens —
 			// graph master switch AND the agent.graphTools toggle.
 			...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
-			// Topic split: only a session with documents has material to divide.
-			...(documents.length ? {
-				topicSplit: {
-					chatId,
-					chatStore: stores.chatStore,
-					sourceDocuments: documents,
-					maxTopics: agentOpts.maxTopics!,
-					// The live transcript: results of this turn are not saved yet.
-					liveMessages: () => agent.state.messages as LhMessage[],
-				},
-			} : {}),
 		},
 		agentOpts,
 	);
-	return agent;
 }
 
 /** Tests inject a factory: the agent is stateless per turn, so each

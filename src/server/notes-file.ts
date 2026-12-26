@@ -14,7 +14,9 @@ import { joinPages } from "../agent/subagents/pdf-markdown.ts";
 export const MAX_PDF_PAGES = 1000;
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
 
-export type NotesFile = { kind: "notes"; text: string; notice?: string } | { kind: "refused"; error: string };
+export type NotesFile =
+	| { kind: "notes"; text: string; pageCount?: number; notice?: string }
+	| { kind: "refused"; error: string };
 
 /** A PDF becomes page-marked Markdown; any other file is read as text. */
 export async function readNotesFile(file: File): Promise<NotesFile> {
@@ -31,7 +33,7 @@ export async function readNotesFile(file: File): Promise<NotesFile> {
 			if (!text) return { kind: "refused", error: "OCR not supported yet." };
 			const skipped = pdf.pages.filter((page) => page.kind === "image-only").length;
 			const omission = skipped > 0 ? ` Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"}; OCR is not supported.` : "";
-			return { kind: "notes", text, notice: `Scanned pages may have errors.${omission}` };
+			return { kind: "notes", text, pageCount: pdf.pages.length, notice: `Scanned pages may have errors.${omission}` };
 		}
 	}
 }

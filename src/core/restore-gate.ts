@@ -7,6 +7,7 @@
 export interface RestoreGateState {
 	blocked: boolean;
 	swapping: boolean;
+	datasetGeneration: number;
 	admittedWrites: number;
 	topicAssignInFlight: number;
 	activeWorkProbes: Map<string, () => boolean>;
@@ -21,10 +22,22 @@ function getRestoreGate(): RestoreGateState {
 	return (g.__lhRestoreGate ??= {
 		blocked: false,
 		swapping: false,
+		datasetGeneration: 0,
 		admittedWrites: 0,
 		topicAssignInFlight: 0,
 		activeWorkProbes: new Map(),
 	});
+}
+
+export function datasetGeneration(): number {
+	const gate = getRestoreGate();
+	return (gate.datasetGeneration ??= 0);
+}
+
+export function bumpDatasetGeneration(): number {
+	const gate = getRestoreGate();
+	gate.datasetGeneration = (gate.datasetGeneration ?? 0) + 1;
+	return gate.datasetGeneration;
 }
 
 export function isRestoreBlocked(): boolean {

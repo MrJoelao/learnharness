@@ -1,0 +1,11 @@
+# Orchestration State
+
+Goal: Fix issues #26, #75, and #80 in separate worktrees, audit with 1 Gemini Neon (Medium), and open PRs.
+
+| Task ID | Issue | Description | Status | Worktree / Branch | Evidence |
+|---------|-------|-------------|--------|-------------------|----------|
+| T-1 | #26 | Dictation: split Codex/Antigravity recordings longer than 2 minutes | DONE | `t3/fix-26-split-codex-antigravity-dictation` (`251153c9`) | `npm run verify` PASSED (6/6, 136/136 tests) |
+| T-2 | #75 | KUI-1: message actions escape the clipped box of very long user messages | DONE | `t3/fix-75-kui-1-long-user-message-actions` (`05d2218f`) | `npm run verify` 6/6 + `layout.e2e.ts` 17/17 PASSED |
+| T-3 | #80 | KUI-6: study tracker sends first 'active' before the chat is persisted (HTTP 400 /api/study) | DONE | `t3/fix-80-kui-6-study-tracker-active-race` (`fb410b57`) | `npm run verify` PASSED (6/6, 287/287 tests) |
+| AUDIT-1 | #26, #75, #80 | Single-auditor review (Gemini Neon Medium) across all 3 diffs | DONE | shared | PASS (0 BLOCKER, 0 MAJOR, 3 MINOR) |
+| PR-1..3 | #26, #75, #80 | Create and link PRs against `dev` | DONE | - | Created via `pull_request_create` |

@@ -1,7 +1,7 @@
 "use client";
 
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIconSwap } from "@/components/use-icon-swap";
@@ -136,6 +136,8 @@ export function Composer({
 	clipboard,
 	disabled = false,
 	sourceDocuments,
+	documentSummarySlot,
+	documentActionSlot,
 }: {
 	busy: boolean;
 	/** A session start is in flight: the form locks and the submit button reads
@@ -178,6 +180,10 @@ export function Composer({
 	disabled?: boolean;
 	/** New Teach session: the paperclip also offers lesson documents. */
 	sourceDocuments?: SourceDocumentsConfig;
+	/** Compact attachment summary rendered in the bottom row when documents are attached. */
+	documentSummarySlot?: ReactNode;
+	/** Optional volume label + Split into topics action rendered before Send when documents are attached. */
+	documentActionSlot?: ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting && !disabled);
@@ -193,6 +199,83 @@ export function Composer({
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
+	const hasAttachedDocs = Boolean(sourceDocuments && sourceDocuments.documents.length > 0 && (documentSummarySlot || documentActionSlot));
+	const pathInput = (
+		<PathInput
+			ref={editorRef}
+			value={value}
+			onValueChange={onChange}
+			onPasteImages={images?.onPasteImages}
+			disabled={disabled}
+			defaultDropTarget={defaultDropTarget && !disabled}
+			fileInsertion={fileInsertion && !disabled}
+			onKeyDown={(e) => {
+				if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+				// Esc ends dictation before anything else Esc might someday mean
+				// here (the dictate decisions: click-again or Esc to stop).
+				// stopPropagation claims the Esc (keyboard wave A): the
+				// window-level chain must not also abort a turn under us.
+				if (e.key === "Escape" && onEscape) {
+					controller?.claimEscape(e);
+					e.preventDefault();
+					e.stopPropagation();
+					onEscape();
+					return;
+				}
+				// Chat convention: Enter sends, Shift+Enter is a newline.
+				// ⌘/Ctrl+Enter also sends — the universal submit shortcut
+				// across every input in the app (thinking field, answers).
+				if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+					e.preventDefault();
+					act();
+				}
+			}}
+			placeholder={placeholder}
+			autoFocus={autoFocus}
+			className={cn(
+				"field-sizing-content lh-input max-h-48 min-h-10 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground",
+				hasAttachedDocs ? "w-full" : "flex-1",
+			)}
+		/>
+	);
+	const submitControl = starting ? (
+		<button
+			type="submit"
+			aria-label="Starting…"
+			aria-busy="true"
+			data-glass="primary"
+			disabled
+			className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-(--lh-radius-2xl-in6) bg-primary px-4 font-ui text-xs font-medium uppercase tracking-wide text-primary-foreground opacity-60"
+		>
+			<BrailleSpinner />
+			Starting…
+		</button>
+	) : nextProblem && !busy && !canSend ? (
+		<button
+			type="submit"
+			data-testid="next-problem-button"
+			aria-label="Next problem"
+			className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-(--lh-radius-2xl-in6) bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+		>
+			Next problem
+			<ArrowRightIcon className="size-4" />
+		</button>
+	) : (
+		<button
+			type="submit"
+			aria-label={busy && !canSend ? "Stop" : submitLabel}
+			data-glass={busy && !canSend ? undefined : "primary"}
+			disabled={!busy && !canSend}
+			className={cn(
+				"flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) transition-colors",
+				busy && !canSend
+					? "bg-secondary text-foreground hover:bg-accent"
+					: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
+			)}
+		>
+			{busy && !canSend ? <SquareIcon key="stop" className={cn("size-4", swap && "lh-icon-swap")} /> : <CornerDownLeftIcon key="send" className={cn("size-5", swap && "lh-icon-swap")} />}
+		</button>
+	);
 	return (
 		<form
 			data-testid="composer"
@@ -205,94 +288,25 @@ export function Composer({
 			}}
 		>
 			{images && <LearnerImageStrip clipboard={images} />}
-			<div className="lh-composer-row flex items-end gap-1.5">
-			<PathInput
-				ref={editorRef}
-				value={value}
-				onValueChange={onChange}
-				onPasteImages={images?.onPasteImages}
-				disabled={disabled}
-				defaultDropTarget={defaultDropTarget && !disabled}
-				fileInsertion={fileInsertion && !disabled}
-				onKeyDown={(e) => {
-					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-					// Esc ends dictation before anything else Esc might someday mean
-					// here (the dictate decisions: click-again or Esc to stop).
-					// stopPropagation claims the Esc (keyboard wave A): the
-					// window-level chain must not also abort a turn under us.
-					if (e.key === "Escape" && onEscape) {
-						controller?.claimEscape(e);
-						e.preventDefault();
-						e.stopPropagation();
-						onEscape();
-						return;
-					}
-					// Chat convention: Enter sends, Shift+Enter is a newline.
-					// ⌘/Ctrl+Enter also sends — the universal submit shortcut
-					// across every input in the app (thinking field, answers).
-					if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
-						e.preventDefault();
-						act();
-					}
-				}}
-				placeholder={placeholder}
-				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
-			/>
-			{!disabled && <AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />}
-			{/* The button follows the text (owner report 2026-10-03): while
-				 a turn runs WITH text typed it stays the SEND affordance
-				 (click = steer — steering must be clickable, not Enter-only);
-				 only an empty composer morphs it to Stop. ESC keeps its
-				 confirm-popup abort in every state, so stop is never
-				 unreachable. No tooltip — the ↵ glyph is the affordance
-				 (owner, subtlety round 2026-09-25).
-
-				 THE NEXT MORPH (owner round 16 refinement, 2026-10-06): an
-				 empty composer in the practice pause morphs the button into
-				 a wide green NEXT PROBLEM — the affordance IS the button
-				 (click and Enter share one lane), and typing anything
-				 returns the regular send. The green is the app's correct-
-				 answer register (answered-card's success token). */}
-				{starting ? (
-					<button
-						type="submit"
-						aria-label="Starting…"
-						aria-busy="true"
-						data-glass="primary"
-						disabled
-						className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-(--lh-radius-2xl-in6) bg-primary px-4 font-ui text-xs font-medium uppercase tracking-wide text-primary-foreground opacity-60"
-					>
-						<BrailleSpinner />
-						Starting…
-					</button>
-				) : nextProblem && !busy && !canSend ? (
-					<button
-						type="submit"
-						data-testid="next-problem-button"
-						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-(--lh-radius-2xl-in6) bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
-					>
-						Next problem
-						<ArrowRightIcon className="size-4" />
-					</button>
-				) : (
-					<button
-						type="submit"
-						aria-label={busy && !canSend ? "Stop" : submitLabel}
-						data-glass={busy && !canSend ? undefined : "primary"}
-						disabled={!busy && !canSend}
-						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) transition-colors",
-							busy && !canSend
-								? "bg-secondary text-foreground hover:bg-accent"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
-						)}
-					>
-						{busy && !canSend ? <SquareIcon key="stop" className={cn("size-4", swap && "lh-icon-swap")} /> : <CornerDownLeftIcon key="send" className={cn("size-5", swap && "lh-icon-swap")} />}
-					</button>
-				)}
-			</div>
+			{hasAttachedDocs ? (
+				<>
+					{pathInput}
+					<div className="lh-composer-row flex items-center gap-1.5">
+						{!disabled && <AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />}
+						<div className="flex min-w-0 flex-1 items-center gap-1.5">
+							{documentSummarySlot}
+						</div>
+						{documentActionSlot && <div className="flex shrink-0 items-center gap-2">{documentActionSlot}</div>}
+						{submitControl}
+					</div>
+				</>
+			) : (
+				<div className="lh-composer-row flex items-end gap-1.5">
+					{pathInput}
+					{!disabled && <AttachFilesButton editorRef={editorRef} sourceDocuments={sourceDocuments} />}
+					{submitControl}
+				</div>
+			)}
 		</form>
 	);
 }
