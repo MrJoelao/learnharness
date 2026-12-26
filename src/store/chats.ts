@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
+import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TeachingStyleRef, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { ChatCut } from "../core/chat-cut.ts";
@@ -374,26 +374,33 @@ function branchChat(sourceId: string, title: string, cut: ChatCut): ChatRecord {
 
 /** Create a record under an explicit id (deterministic topic chats), only when no
  *  file exists yet: a retry never overwrites, and never recreates over a live chat.
- *  Announces the new list row only when it really created one. */
-function createChatRecord(input: ChatRecord): { created: boolean; record: ChatRecord } {
+ *  Announces the new list row only when it really created one (unless `silent` is
+ *  true, for callers that emit after a paired organization write). */
+function createChatRecord(input: ChatRecord, options?: { silent?: boolean }): { created: boolean; record: ChatRecord } {
 	const existing = getChat(input.id);
 	if (existing || fs.existsSync(chatFile(input.id))) return { created: false, record: existing ?? input };
 	const { record, dropped } = sanitizeTopicFields(input);
 	if (dropped.length) console.error(`[chat ${input.id}] dropped invalid topic fields: ${dropped.join(", ")}`);
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record, true);
-	emit("chats-changed", {});
+	if (!options?.silent) emit("chats-changed", {});
 	return { created: true, record: { ...record, version: CURRENT_CHAT_VERSION } };
 }
 
-/** Start a dormant chat: its transcript becomes the seed and pendingStart goes,
- *  in one atomic write. Silent: the turn that follows announces itself. */
-function seedPendingChat(id: string, seed: LhMessage[]): "seeded" | "not-dormant" | "missing" {
+/** Start a dormant chat: its transcript becomes the seed, optional teachingStyle
+ *  is persisted, and pendingStart goes, in one atomic write. Silent: the turn
+ *  that follows announces itself. */
+function seedPendingChat(id: string, seed: LhMessage[], options?: { teachingStyle?: TeachingStyleRef }): "seeded" | "not-dormant" | "missing" {
 	const record = getStoredChat(id);
 	if (!record) return "missing";
 	if (record.pendingStart === undefined) return "not-dormant";
 	const { pendingStart: _pending, ...rest } = record;
-	writeChat({ ...rest, messages: seed, updatedAt: new Date().toISOString() }, true);
+	writeChat({
+		...rest,
+		...(options?.teachingStyle ? { teachingStyle: options.teachingStyle } : {}),
+		messages: seed,
+		updatedAt: new Date().toISOString(),
+	}, true);
 	return "seeded";
 }
 

@@ -70,11 +70,13 @@ export interface ChatStore {
 	 *  (absent = teach, the default). */
 	createChat(title: string, kind?: "practice", sourceDocuments?: import("./contracts.ts").SourceDocumentRef[], teachingStyle?: import("./contracts.ts").TeachingStyleRef): ChatRecord;
 	/** Create a record under an explicit id, only when no file exists (topic chats
-	 *  have deterministic ids). Announces the list change only when it created. */
-	createChatRecord(record: ChatRecord): { created: boolean; record: ChatRecord };
-	/** Start a dormant chat: messages become the seed and pendingStart is removed, in
-	 *  one atomic write. "not-dormant" when it has no pendingStart. Silent. */
-	seedPendingChat(id: string, seed: LhMessage[]): "seeded" | "not-dormant" | "missing";
+	 *  have deterministic ids). Announces the list change only when it created
+	 *  unless `silent` is set (caller announces after paired organization writes). */
+	createChatRecord(record: ChatRecord, options?: { silent?: boolean }): { created: boolean; record: ChatRecord };
+	/** Start a dormant chat: messages become the seed, optional teachingStyle is
+	 *  persisted, and pendingStart is removed, in one atomic write. "not-dormant"
+	 *  when it has no pendingStart. Silent. */
+	seedPendingChat(id: string, seed: LhMessage[], options?: { teachingStyle?: import("./contracts.ts").TeachingStyleRef }): "seeded" | "not-dormant" | "missing";
 	/** Stamp a preparation chat as materialized into topic chats. Silent. */
 	markSplitMaterialized(id: string, at: string): void;
 	/** The full record, or null if unknown id / corrupt file. */

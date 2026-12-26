@@ -26,18 +26,72 @@ import { parseAskInput, parsePrepareTopicInput } from "./tool-parts.ts";
 
 export type MaterialRange =
 	| { kind: "pages"; sourceId: string; fromPage: number; toPage: number }
+	| { kind: "lines"; sourceId: string; fromLine: number; toLine: number }
 	| { kind: "whole"; sourceId: string };
+export interface SplitDraftDocument {
+	sourceId: string;
+	name: string;
+	/** Physical PDF page count (or marker count for marker-bearing non-PDF files). */
+	pages?: number;
+	/** Count of extracted `--- Page N ---` text markers when distinct or known. */
+	textPages?: number;
+	lines?: number;
+	nonblankLines?: number;
+}
+export interface TopicDraft { id: string; title: string; goal: string; material: MaterialRange[] }
+export interface SplitDraft { draftId: string; subject: string; topics: TopicDraft[]; documents: SplitDraftDocument[] }
 export interface PreparedTopic { topicId: string; title: string; goal: string; material: MaterialRange[]; assessment: ProbeAssessment }
-export interface PendingStart { topicTitle: string; goal: string; assessment: ProbeAssessment }
+export interface PendingStart { topicTitle: string; goal: string; assessment?: ProbeAssessment }
 export interface StudyGroupLink { groupId: string }
 /** order = the order of the topic question's options */
 export interface SplitCommit { subject: string; topics: PreparedTopic[] }
 
 export const TOPIC_OPTION_VALUE = /^t\d{1,2}$/;
 export const MAX_TOPICS_HARD = 20;
+export const NONBLANK_LINES_PER_EQUIVALENT_PAGE = 40;
+export const SPLIT_SUGGEST_EQUIVALENT_PAGES = 60;
 
 /** Model id stamped on the synthetic assistant message (probe_done) that seeds a started topic chat. */
 export const SEED_PROBE_DONE_MODEL = "synthetic-probe-done";
+
+/** Fixed assessment for "Start from zero": skips probing and hands straight to the Teacher. */
+export const FROM_ZERO_ASSESSMENT: ProbeAssessment = {
+	strands: [{ strand: "Foundations", assessment: "No prior knowledge, start from the basics" }],
+};
+
+export type PendingSeedTurn = "probe" | "teacher";
+
+/** Whether a chat's transcript sits right after its durable topic-start seed
+ *  with no first turn completed yet:
+ *  - `[topic-seed]` → `"probe"` (neutral marker: requires explicit resume)
+ *  - `[topic-seed, synthetic probe_done, toolResult]` → `"teacher"` (handoff owed)
+ *  - `[topic-seed, synthetic probe_done, toolResult, probe-handoff]` → `"teacher"` (handoff saved, turn never finished) */
+export function pendingSeedTurn(chatId: string, messages: readonly LhMessage[]): PendingSeedTurn | null {
+	const core = tailIgnoringNeutralMarkers(messages);
+	if (core.length === 0) return null;
+	const first = core[0]!;
+	if (first.role !== "custom" || first.customType !== "topic-seed") return null;
+	if (first.id !== `topic_seed_${chatId}`) return null;
+	if (core.length === 1) return "probe";
+	const second = core[1];
+	const third = core[2];
+	if (
+		second?.role !== "assistant" ||
+		second.model !== SEED_PROBE_DONE_MODEL ||
+		third?.role !== "toolResult" ||
+		third.toolName !== "probe_done" ||
+		third.isError
+	) return null;
+	if (core.length === 3) return "teacher";
+	const fourth = core[3];
+	if (
+		core.length === 4 &&
+		fourth?.role === "custom" &&
+		fourth.customType === "probe-handoff" &&
+		fourth.id === `steer_probe_${chatId}`
+	) return "teacher";
+	return null;
+}
 
 /** The topic-seed marker as markdown (session export, side-chat lesson): title and goal. */
 export function topicSeedMarkdown(details: unknown): string | null {
@@ -150,9 +204,85 @@ export function isSealed(record: Pick<ChatRecord, "pendingStart" | "messages">):
 
 // ─── pages ───────────────────────────────────────────────────────────────────
 
-/** A document the topic material is cut from. */
-export interface TopicDocument { name: string; markdown: string }
+/** A document the topic material is cut from. `pages` is the physical page
+ *  count (v3 PDFs only); omitting it preserves v2 marker-bound semantics. */
+export interface TopicDocument { name: string; markdown: string; pages?: number }
 export type TopicDocuments = ReadonlyMap<string, TopicDocument>;
+
+/** Count distinct pages per source; line ranges or unknown whole-document counts make the total unavailable. */
+export function materialPageCount(material: readonly MaterialRange[], docs: readonly SplitDraftDocument[]): number | undefined {
+	const bySource = new Map<string, MaterialRange[]>();
+	for (const range of material) {
+		if (range.kind === "lines") return undefined;
+		bySource.set(range.sourceId, [...(bySource.get(range.sourceId) ?? []), range]);
+	}
+	let total = 0;
+	for (const [sourceId, ranges] of bySource) {
+		const doc = docs.find((entry) => entry.sourceId === sourceId);
+		if (!doc) return undefined;
+		if (ranges.some((range) => range.kind === "whole")) {
+			if (doc.pages === undefined) return undefined;
+			total += doc.pages;
+			continue;
+		}
+		const intervals = ranges.flatMap((range) => range.kind === "pages" ? [[range.fromPage, range.toPage] as const] : []).sort((a, b) => a[0] - b[0]);
+		let end = 0;
+		for (const [from, to] of intervals) {
+			total += Math.max(0, to - Math.max(from, end + 1) + 1);
+			end = Math.max(end, to);
+		}
+	}
+	return total;
+}
+
+/** Count total and non-blank lines in converted text (1-based line indexing matches `read`). */
+export function countLines(text: string): { lines: number; nonblankLines: number } {
+	if (text.length === 0) return { lines: 0, nonblankLines: 0 };
+	const split = text.split("\n");
+	let nonblankLines = 0;
+	for (const line of split) if (line.trim().length > 0) nonblankLines++;
+	return { lines: split.length, nonblankLines };
+}
+
+/** Equivalent pages for split-suggestion threshold: PDF pages directly, or 1 per 40 nonblank MD/TXT lines. */
+export function equivalentPages(doc: Pick<SplitDraftDocument, "pages" | "nonblankLines">): number | undefined {
+	if (doc.pages !== undefined) return doc.pages;
+	if (doc.nonblankLines !== undefined) return doc.nonblankLines / NONBLANK_LINES_PER_EQUIVALENT_PAGE;
+	return undefined;
+}
+
+/** Whether attached documents meet the 60 equivalent-page suggestion threshold. */
+export function shouldSuggestTopicSplit(docs: readonly Pick<SplitDraftDocument, "pages" | "nonblankLines">[]): boolean {
+	let total = 0;
+	for (const doc of docs) total += equivalentPages(doc) ?? 0;
+	return total >= SPLIT_SUGGEST_EQUIVALENT_PAGES;
+}
+
+/** Count distinct lines per source for unpaginated line/whole ranges; page ranges or unknown line counts return undefined. */
+export function materialLineCount(material: readonly MaterialRange[], docs: readonly SplitDraftDocument[]): number | undefined {
+	const bySource = new Map<string, MaterialRange[]>();
+	for (const range of material) {
+		if (range.kind === "pages") return undefined;
+		bySource.set(range.sourceId, [...(bySource.get(range.sourceId) ?? []), range]);
+	}
+	let total = 0;
+	for (const [sourceId, ranges] of bySource) {
+		const doc = docs.find((entry) => entry.sourceId === sourceId);
+		if (!doc) return undefined;
+		if (ranges.some((range) => range.kind === "whole")) {
+			if (doc.lines === undefined) return undefined;
+			total += doc.lines;
+			continue;
+		}
+		const intervals = ranges.flatMap((range) => range.kind === "lines" ? [[range.fromLine, range.toLine] as const] : []).sort((a, b) => a[0] - b[0]);
+		let end = 0;
+		for (const [from, to] of intervals) {
+			total += Math.max(0, to - Math.max(from, end + 1) + 1);
+			end = Math.max(end, to);
+		}
+	}
+	return total;
+}
 
 export interface PageSlice { page: number; text: string }
 
@@ -166,19 +296,68 @@ export function pageIndex(markdown: string): PageSlice[] {
 
 export type PageSliceResult = { ok: true; text: string } | { ok: false; error: string };
 
-/** Pages from..to inclusive, validated against the first and last marker present. */
-export function slicePages(markdown: string, fromPage: number, toPage: number): PageSliceResult {
+/** Resolve authoritative physical PDF page bounds for `slicePages`, or `undefined`
+ *  when marker bounds should govern (e.g. marker-bearing MD/TXT uploads or legacy
+ *  manifests whose `pages` field was only a marker count or incompatible with the
+ *  actual `--- Page N ---` markers present). */
+export function resolvePhysicalPageCount(
+	markdown: string,
+	doc: { pages?: number; textPages?: number; physicalPages?: number },
+): number | undefined {
+	const index = pageIndex(markdown);
+	if (index.length === 0) return undefined;
+	const maxMarker = index.reduce((max, entry) => Math.max(max, entry.page), 0);
+	const isCompatible = (value: number | undefined): value is number =>
+		typeof value === "number" && Number.isInteger(value) && value > 0 && value >= maxMarker;
+
+	if (doc.physicalPages !== undefined) {
+		return isCompatible(doc.physicalPages) ? doc.physicalPages : undefined;
+	}
+	if (
+		isCompatible(doc.pages)
+		&& doc.pages > index.length
+		&& (doc.textPages === undefined || doc.pages > doc.textPages)
+	) {
+		return doc.pages;
+	}
+	return undefined;
+}
+
+/** Pages from..to inclusive. When `pageCount` (physical PDF page count) is
+ *  provided (v3), physically in-bounds ranges with blank endpoints are allowed
+ *  as long as the range contains extractable text; without it (or when the
+ *  count is smaller than the highest marker present), bounds check against the
+ *  first and last text marker present. */
+export function slicePages(markdown: string, fromPage: number, toPage: number, pageCount?: number): PageSliceResult {
 	const index = pageIndex(markdown);
 	if (index.length === 0) return { ok: false, error: "the document has no page markers; use the whole document" };
 	if (!Number.isInteger(fromPage) || !Number.isInteger(toPage) || fromPage > toPage) return { ok: false, error: `invalid page range ${fromPage}-${toPage}` };
-	const first = index[0]!.page, last = index[index.length - 1]!.page;
+	const maxMarker = index.reduce((max, entry) => Math.max(max, entry.page), 0);
+	const hasPhysicalBounds = typeof pageCount === "number" && Number.isInteger(pageCount) && pageCount > 0 && pageCount >= maxMarker;
+	const first = hasPhysicalBounds ? 1 : index[0]!.page;
+	const last = hasPhysicalBounds ? pageCount : index[index.length - 1]!.page;
 	if (fromPage < first || toPage > last) return { ok: false, error: `pages ${fromPage}-${toPage} are outside the document's pages ${first}-${last}` };
 	const text = index.filter((p) => p.page >= fromPage && p.page <= toPage).map((p) => p.text).join("\n\n");
 	return text ? { ok: true, text } : { ok: false, error: `pages ${fromPage}-${toPage} have no text` };
 }
 
+/** Lines from..to inclusive (1-based), allowed only on unpaginated MD/TXT documents. */
+export function sliceLines(markdown: string, fromLine: number, toLine: number): PageSliceResult {
+	if (pageIndex(markdown).length > 0) return { ok: false, error: "the document has page markers; use page ranges or the whole document" };
+	if (!Number.isInteger(fromLine) || !Number.isInteger(toLine) || fromLine < 1 || fromLine > toLine) {
+		return { ok: false, error: `invalid line range ${fromLine}-${toLine}` };
+	}
+	const lines = markdown.split("\n");
+	if (lines.length === 0 || markdown.length === 0) return { ok: false, error: "the document is empty" };
+	if (toLine > lines.length) return { ok: false, error: `lines ${fromLine}-${toLine} are outside the document's lines 1-${lines.length}` };
+	const text = lines.slice(fromLine - 1, toLine).join("\n").trimEnd();
+	return text.trim() ? { ok: true, text } : { ok: false, error: `lines ${fromLine}-${toLine} have no text` };
+}
+
 function rangeLabel(range: MaterialRange): string {
-	return range.kind === "pages" ? `pp. ${range.fromPage}\u2013${range.toPage}` : "";
+	if (range.kind === "pages") return `pp. ${range.fromPage}\u2013${range.toPage}`;
+	if (range.kind === "lines") return `Lines ${range.fromLine}\u2013${range.toLine}`;
+	return "";
 }
 
 /** Problems of one range against the available documents (empty = fine). */
@@ -186,21 +365,27 @@ function rangeProblems(range: MaterialRange, docs: TopicDocuments): string[] {
 	const doc = docs.get(range.sourceId);
 	if (!doc) return [`unknown sourceId "${range.sourceId}"`];
 	if (range.kind === "whole") return [];
-	const sliced = slicePages(doc.markdown, range.fromPage, range.toPage);
+	const sliced = range.kind === "pages"
+		? slicePages(doc.markdown, range.fromPage, range.toPage, doc.pages)
+		: sliceLines(doc.markdown, range.fromLine, range.toLine);
 	return sliced.ok ? [] : [`${doc.name}: ${sliced.error}`];
 }
 
-export function preparedTopicProblems(topic: PreparedTopic, docs: TopicDocuments): string[] {
+export function preparedTopicProblems(topic: Pick<PreparedTopic, "material">, docs: TopicDocuments): string[] {
 	return topic.material.flatMap((range) => rangeProblems(range, docs));
 }
 
-/** The topic's own material file: each range under a heading with its document name and pages. */
-export function topicMaterial(topic: PreparedTopic, docs: TopicDocuments): { ok: true; text: string } | { ok: false; error: string } {
+/** The topic's own material file: each range under a heading with its document name and pages/lines. */
+export function topicMaterial(topic: Pick<PreparedTopic, "material">, docs: TopicDocuments): { ok: true; text: string } | { ok: false; error: string } {
 	const problems = preparedTopicProblems(topic, docs);
 	if (problems.length) return { ok: false, error: problems.join("; ") };
 	const pieces = topic.material.map((range) => {
 		const doc = docs.get(range.sourceId)!;
-		const body = range.kind === "whole" ? doc.markdown.trim() : (slicePages(doc.markdown, range.fromPage, range.toPage) as { text: string }).text;
+		const body = range.kind === "whole"
+			? doc.markdown.trim()
+			: range.kind === "pages"
+				? (slicePages(doc.markdown, range.fromPage, range.toPage, doc.pages) as { text: string }).text
+				: (sliceLines(doc.markdown, range.fromLine, range.toLine) as { text: string }).text;
 		return `# ${[doc.name, rangeLabel(range)].filter(Boolean).join(", ")}\n\n${body}`;
 	});
 	return { ok: true, text: pieces.join("\n\n") };

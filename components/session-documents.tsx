@@ -10,9 +10,255 @@
  * The files ride the CREATE request (start-session.ts builds the multipart
  * body); nothing is read in the browser.
  */
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { FileTextIcon, XIcon } from "lucide-react";
-import type { SourceDocumentRef } from "@/src/core";
+import { AnchoredPopover } from "@/components/anchored-popover";
+import { countLines, equivalentPages, shouldSuggestTopicSplit, type SourceDocumentRef } from "@/src/core";
+
+export interface DocumentMeasurement {
+	name: string;
+	pages?: number;
+	lines?: number;
+	nonblankLines?: number;
+}
+
+const PDF_EXT_RE = /\.pdf$/i;
+const measurementCache = new WeakMap<File, DocumentMeasurement>();
+
+function hasOnlyPdfDocs(docs: readonly DocumentMeasurement[]): boolean {
+	return docs.length > 0 && docs.every((doc) => doc.pages !== undefined);
+}
+
+/** Human-readable volume label next to Split into topics. */
+export function formatMeasuredVolumeLabel(docs: readonly DocumentMeasurement[]): string {
+	let totalEq = 0;
+	let totalPages = 0;
+	for (const doc of docs) {
+		totalEq += equivalentPages(doc) ?? 0;
+		totalPages += doc.pages ?? 0;
+	}
+	if (hasOnlyPdfDocs(docs)) {
+		return `${totalPages} ${totalPages === 1 ? "page" : "pages"}`;
+	}
+	const rounded = Math.max(1, Math.round(totalEq));
+	return `${rounded} ${rounded === 1 ? "eq. p." : "eq. pp."}`;
+}
+
+/** Measure attached lesson documents: counts lines client-side for text/MD files
+ *  and asks the lightweight stateless `/api/topic-split/measure` endpoint only for
+ *  uncached PDFs. Cached per `File` object so removals never re-upload. */
+export function useDocumentMeasurements(documents: readonly File[]) {
+	const [measurements, setMeasurements] = useState<DocumentMeasurement[]>([]);
+	const [measuring, setMeasuring] = useState(false);
+
+	useEffect(() => {
+		if (documents.length === 0) {
+			setMeasurements((prev) => (prev.length === 0 ? prev : []));
+			setMeasuring(false);
+			return;
+		}
+		let cancelled = false;
+		const controller = new AbortController();
+		const missingText: File[] = [];
+		const missingPdf: File[] = [];
+		for (const file of documents) {
+			if (measurementCache.has(file)) continue;
+			if (PDF_EXT_RE.test(file.name)) missingPdf.push(file);
+			else missingText.push(file);
+		}
+		const publish = () => {
+			if (cancelled) return;
+			setMeasurements(documents.map((file) => measurementCache.get(file) ?? { name: file.name }));
+		};
+		publish();
+		if (missingText.length === 0 && missingPdf.length === 0) {
+			setMeasuring(false);
+			return;
+		}
+		setMeasuring(true);
+		void (async () => {
+			await Promise.all(
+				missingText.map(async (file) => {
+					try {
+						const counts = countLines(await file.text());
+						measurementCache.set(file, { name: file.name, ...counts });
+					} catch {
+						measurementCache.set(file, { name: file.name });
+					}
+				}),
+			);
+			publish();
+			if (missingPdf.length > 0 && !cancelled) {
+				try {
+					const form = new FormData();
+					for (const file of missingPdf) form.append("files", file);
+					const res = await fetch("/api/topic-split/measure", {
+						method: "POST",
+						body: form,
+						signal: controller.signal,
+					});
+					if (res.ok) {
+						const data = await res.json() as { documents?: DocumentMeasurement[] };
+						const list = Array.isArray(data.documents) ? data.documents : [];
+						missingPdf.forEach((file, index) => {
+							const measured = list[index];
+							measurementCache.set(file, measured && measured.name === file.name ? measured : { name: file.name });
+						});
+					}
+				} catch {
+					// Keep ordinary Teach flow working if measurement fails or is aborted.
+				}
+			}
+			if (!cancelled) {
+				publish();
+				setMeasuring(false);
+			}
+		})();
+		return () => {
+			cancelled = true;
+			controller.abort();
+		};
+	}, [documents]);
+
+	const suggested = shouldSuggestTopicSplit(measurements);
+	const volumeLabel = suggested ? formatMeasuredVolumeLabel(measurements) : "";
+	return { measurements, measuring, suggested, volumeLabel };
+}
+
+/** Compact flat attachment summary inside the composer bar: shows the latest
+ *  file name + "+N" counter. Clicking opens an anchored list starting directly
+ *  with the files and per-row remove buttons. */
+export function ChosenDocumentsSummary({
+	documents,
+	onRemove,
+	buttonRef,
+	fallbackFocusRef,
+	belowThresholdAction,
+	disabled = false,
+}: {
+	documents: readonly File[];
+	onRemove: (file: File) => void;
+	buttonRef?: RefObject<HTMLButtonElement | null>;
+	fallbackFocusRef?: RefObject<HTMLElement | null>;
+	belowThresholdAction?: { label: string; onClick: () => void };
+	disabled?: boolean;
+}) {
+	const ownButtonRef = useRef<HTMLButtonElement>(null);
+	const triggerRef = buttonRef ?? ownButtonRef;
+	const listRef = useRef<HTMLUListElement>(null);
+	const [open, setOpen] = useState(false);
+
+	useEffect(() => {
+		if (documents.length === 0) setOpen(false);
+	}, [documents.length]);
+
+	if (documents.length === 0) return null;
+	const latest = documents[documents.length - 1]!;
+	const extra = documents.length - 1;
+	const countNoun = documents.length === 1 ? "document" : "documents";
+
+	const handleRemove = (index: number, file: File) => {
+		const remaining = documents.length - 1;
+		onRemove(file);
+		if (remaining === 0) {
+			setOpen(false);
+			queueMicrotask(() => {
+				fallbackFocusRef?.current?.focus({ preventScroll: true });
+			});
+			return;
+		}
+		const targetIndex = Math.min(index, remaining - 1);
+		queueMicrotask(() => {
+			const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("button");
+			buttons?.[targetIndex]?.focus({ preventScroll: true });
+		});
+	};
+
+	return (
+		<>
+			<button
+				ref={triggerRef}
+				type="button"
+				data-testid="chosen-documents-summary"
+				aria-expanded={open}
+				aria-haspopup="dialog"
+				aria-label={`${latest.name} · Show ${documents.length} lesson ${countNoun}`}
+				disabled={disabled}
+				onClick={() => setOpen((prev) => !prev)}
+				className={cn(
+					"flex h-9 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 font-ui text-xs text-foreground transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50",
+					open ? "border-border bg-accent" : "border-border bg-transparent",
+				)}
+			>
+				<FileTextIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<span className="min-w-0 truncate">{latest.name}</span>
+				{extra > 0 && (
+					<span data-testid="chosen-documents-counter" className="shrink-0 tabular-nums text-muted-foreground">
+						+{extra}
+					</span>
+				)}
+			</button>
+			{open && (
+				<AnchoredPopover
+					anchorRef={triggerRef}
+					getAnchorRect={() => {
+						const anchor = triggerRef.current;
+						if (!anchor) return null;
+						const triggerRect = anchor.getBoundingClientRect();
+						const composer = anchor.closest<HTMLElement>("[data-attachment-composer]");
+						const top = composer ? composer.getBoundingClientRect().top : triggerRect.top;
+						return { left: triggerRect.left, right: triggerRect.right, top, bottom: triggerRect.bottom, width: triggerRect.width, height: Math.max(0, triggerRect.bottom - top) };
+					}}
+					preferredSide="up"
+					align="left"
+					gap={8}
+					returnFocus
+					title="Lesson documents"
+					testid="chosen-documents-popover"
+					className="w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border lh-surface-raised p-2"
+					onClose={() => {
+						setOpen(false);
+						return "closed";
+					}}
+				>
+					<ul ref={listRef} data-testid="chosen-documents-popover-list" className="max-h-[min(15.5rem,42dvh)] divide-y divide-border overflow-y-auto overscroll-contain">
+						{documents.map((file, index) => (
+							<li key={file.name} className="grid min-h-9 grid-cols-[1rem_minmax(0,1fr)_2rem] items-center gap-2 py-1 text-sm text-foreground">
+								<FileTextIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+								<span className="min-w-0 wrap-anywhere">{file.name}</span>
+								<button
+									type="button"
+									aria-label={`Remove ${file.name}`}
+									title={`Remove ${file.name}`}
+									onClick={() => handleRemove(index, file)}
+									className="flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+								>
+									<XIcon aria-hidden="true" className="size-3.5" />
+								</button>
+							</li>
+						))}
+					</ul>
+					{belowThresholdAction && (
+						<div className="mt-1 border-t border-border pt-1">
+							<button
+								type="button"
+								data-testid="split-into-topics-menu-action"
+								onClick={() => {
+									setOpen(false);
+									belowThresholdAction.onClick();
+								}}
+								className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs text-foreground hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+							>
+								{belowThresholdAction.label}
+							</button>
+						</div>
+					)}
+				</AnchoredPopover>
+			)}
+		</>
+	);
+}
 
 /** The creation-stage chip: a chosen file, removable until the session exists. */
 export function ChosenDocumentChip({ name, onRemove }: { name: string; onRemove?: () => void }) {

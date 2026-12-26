@@ -60,6 +60,12 @@ export default async function ChatPage({
 			sourceDocuments={chat.sourceDocuments}
 			pendingStart={chat.pendingStart}
 			studyGroupId={chat.studyGroup?.groupId}
+			initialTeachingStyleId={chat.teachingStyle?.id}
+			initialTeachingStyle={chat.teachingStyle ? {
+				id: chat.teachingStyle.id,
+				name: chat.teachingStyle.name,
+				...(chat.teachingStyle.requireQuestion !== undefined ? { requireQuestion: chat.teachingStyle.requireQuestion } : {}),
+			} : undefined}
 			initialReferences={chat.references}
 			seedJson={seedJson}
 			initialWidgets={chat.widgets}

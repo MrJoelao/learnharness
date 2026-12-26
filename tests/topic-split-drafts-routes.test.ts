@@ -1,0 +1,764 @@
+/**
+ * Topic-split v3 draft staging & HTTP route handler tests.
+ * Uses an isolated scratch data dir and faux engines (no real providers).
+ */
+
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, beforeEach, describe, it } from "node:test";
+import { createFauxCore, fauxAssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
+import type { PiEngine } from "../src/agent/models.ts";
+
+assert.equal(process.env.NODE_ENV, "test", "Run with NODE_ENV=test; these tests must not invoke real providers.");
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-topic-split-drafts-"));
+process.env.LH_DATA_DIR = path.join(scratch, "data");
+process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
+fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
+
+const { PATHS } = await import("../config.ts");
+const { stores } = await import("../src/server/stores.ts");
+const { sourceIdForFile, materialPathFor } = await import("../src/server/session-documents.ts");
+const {
+	cancelTopicSplitDraft,
+	createTopicSplitDraft,
+	markTopicSplitDraftCommitted,
+	readTopicSplitDraft,
+	sweepExpiredTopicSplitDrafts,
+	topicSplitDraftsRoot,
+	withDraftLease,
+} = await import("../src/server/topic-split-drafts.ts");
+const {
+	handleTopicSplitCancel,
+	handleTopicSplitCommit,
+	handleTopicSplitMeasure,
+	handleTopicSplitPlan,
+	handleTopicSplitRefine,
+} = await import("../src/server/topic-split-http.ts");
+const { materialPageCount, slicePages } = await import("../src/core/topic-split.ts");
+const { SUBMIT_TOPIC_PLAN_TOOL } = await import("../src/agent/subagents/topic-planner.ts");
+const { tinyPdf } = await import("./helpers/tiny-pdf.ts");
+
+after(() => {
+	fs.rmSync(scratch, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+	fs.rmSync(PATHS.data, { recursive: true, force: true });
+	fs.mkdirSync(PATHS.data, { recursive: true });
+});
+
+function makeFauxEngine(steps: FauxResponseStep[], onPrompt?: (text: string) => void): PiEngine {
+	const faux = createFauxCore({ provider: "faux-routes", models: [{ id: "route-model" }] });
+	const model = faux.getModel("route-model")!;
+	faux.setResponses(steps);
+	return {
+		model,
+		streamFn: (m, context, options) => {
+			onPrompt?.(JSON.stringify(context));
+			return faux.stream(m, context, options);
+		},
+	};
+}
+
+function planRequest(files: File[], meta?: Record<string, unknown>, signal?: AbortSignal): Request {
+	const form = new FormData();
+	for (const file of files) form.append("files", file);
+	if (meta) form.set("request", JSON.stringify(meta));
+	return new Request("http://localhost/api/topic-split/plan", {
+		method: "POST",
+		body: form,
+		signal,
+	});
+}
+
+describe("isolated draft staging", () => {
+	it("isolates duplicate filenames without touching shared materials and records line metadata", async () => {
+		const sharedId = sourceIdForFile("notes.md");
+		const sharedFile = materialPathFor(sharedId);
+		fs.mkdirSync(PATHS.materials, { recursive: true });
+		fs.writeFileSync(sharedFile, "EXISTING CHAT MATERIAL", "utf-8");
+
+		const staged = await createTopicSplitDraft([
+			new File(["# First\n\nOne"], "notes.md", { type: "text/markdown" }),
+			new File(["# Second\n\nTwo\nThree"], "notes.md", { type: "text/markdown" }),
+		]);
+		assert.equal(staged.ok, true);
+		if (!staged.ok) return;
+
+		assert.equal(staged.draft.documents.length, 2);
+		assert.notEqual(staged.draft.documents[0]!.sourceId, staged.draft.documents[1]!.sourceId);
+		assert.doesNotMatch(staged.draft.documents[0]!.sourceId, /^dsrc_\d+$/);
+		assert.equal(staged.draft.documents[0]!.lines, 3);
+		assert.equal(staged.draft.documents[0]!.nonblankLines, 2);
+		assert.equal(staged.draft.documents[1]!.lines, 4);
+		assert.equal(staged.draft.documents[1]!.nonblankLines, 3);
+		assert.equal(fs.readFileSync(sharedFile, "utf-8"), "EXISTING CHAT MATERIAL");
+	});
+
+	it("assigns globally draft-scoped sourceIds so a real ID from another draft fails both /refine and /commit", async () => {
+		const draftA = await createTopicSplitDraft([new File(["Alpha"], "a.md", { type: "text/markdown" })]);
+		const draftB = await createTopicSplitDraft([new File(["Beta"], "b.md", { type: "text/markdown" })]);
+		assert.ok(draftA.ok && draftB.ok);
+		if (!draftA.ok || !draftB.ok) return;
+		const srcA = draftA.draft.documents[0]!.sourceId;
+		const srcB = draftB.draft.documents[0]!.sourceId;
+		assert.notEqual(srcA, srcB);
+
+		const refineForeign = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: draftB.draft.draftId,
+					subject: "S",
+					instruction: "split",
+					topics: [{ id: "t1", title: "T", goal: "G", material: [{ kind: "whole", sourceId: srcA }] }],
+				}),
+			}),
+			{ engine: makeFauxEngine([]) },
+		);
+		assert.equal(refineForeign.status, 400);
+
+		const commitForeign = await handleTopicSplitCommit(
+			new Request("http://localhost/api/topic-split/commit", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: draftB.draft.draftId,
+					subject: "S",
+					topics: [{ id: "t1", title: "T", goal: "G", material: [{ kind: "whole", sourceId: srcA }] }],
+				}),
+			}),
+		);
+		assert.equal(commitForeign.status, 400);
+
+		// Legacy sequential id `dsrc_1` is also rejected on new drafts.
+		const commitLegacy = await handleTopicSplitCommit(
+			new Request("http://localhost/api/topic-split/commit", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: draftB.draft.draftId,
+					subject: "S",
+					topics: [{ id: "t1", title: "T", goal: "G", material: [{ kind: "whole", sourceId: "dsrc_1" }] }],
+				}),
+			}),
+		);
+		assert.equal(commitLegacy.status, 400);
+	});
+
+	it("keeps legacy v3 active drafts readable in their isolated directory", async () => {
+		const legacyDraftId = "11111111-1111-4111-8111-111111111111";
+		const matDir = path.join(topicSplitDraftsRoot(), legacyDraftId, "materials");
+		fs.mkdirSync(matDir, { recursive: true });
+		const docPath = path.join(matDir, "dsrc_1.md");
+		fs.writeFileSync(docPath, "Legacy line 1\nLegacy line 2", "utf-8");
+		fs.writeFileSync(
+			path.join(topicSplitDraftsRoot(), legacyDraftId, "draft.json"),
+			JSON.stringify({
+				draftId: legacyDraftId,
+				status: "active",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				expiresAt: "2099-01-01T00:00:00.000Z",
+				documents: [{ sourceId: "dsrc_1", name: "legacy.md", path: docPath, lines: 2, nonblankLines: 2 }],
+			}),
+		);
+
+		const loaded = readTopicSplitDraft(legacyDraftId);
+		assert.equal(loaded?.documents[0]?.sourceId, "dsrc_1");
+	});
+
+	it("reports physical PDF page count consistently across measure, draft, and whole range while keeping sparse marker slicing accurate", async () => {
+		const sparsePdfBytes = tinyPdf([
+			{ runs: [] },
+			{ runs: [{ text: "Page two content", x: 72, y: 700 }] },
+			{ runs: [] },
+			{ runs: [{ text: "Page four content", x: 72, y: 700 }] },
+			{ runs: [] },
+		]);
+		const pdfFile = new File([sparsePdfBytes], "sparse.pdf", { type: "application/pdf" });
+
+		const form = new FormData();
+		form.append("files", pdfFile);
+		const measureRes = await handleTopicSplitMeasure(
+			new Request("http://localhost/api/topic-split/measure", { method: "POST", body: form }),
+		);
+		assert.equal(measureRes.status, 200);
+		const measured = await measureRes.json() as { documents: Array<{ name: string; pages?: number }> };
+		assert.equal(measured.documents[0]?.pages, 5);
+
+		const staged = await createTopicSplitDraft([new File([sparsePdfBytes], "sparse.pdf", { type: "application/pdf" })]);
+		assert.ok(staged.ok);
+		if (!staged.ok) return;
+		const doc = staged.draft.documents[0]!;
+		assert.equal(doc.pages, 5);
+		assert.equal(doc.textPages, 2);
+		assert.equal(doc.physicalPages, 5);
+		assert.equal(materialPageCount([{ kind: "whole", sourceId: doc.sourceId }], [doc]), 5);
+
+		const markdown = fs.readFileSync(doc.path, "utf-8");
+		// v2 marker-bound semantics stay intact when pageCount is omitted.
+		assert.equal(slicePages(markdown, 2, 4).ok, true);
+		assert.equal(slicePages(markdown, 3, 3).ok, false);
+		assert.equal(slicePages(markdown, 1, 2).ok, false);
+		// v3 physical-bound semantics accept blank endpoints when the range has text.
+		assert.equal(slicePages(markdown, 1, 2, doc.pages).ok, true);
+		assert.equal(slicePages(markdown, 4, 5, doc.pages).ok, true);
+		assert.equal(slicePages(markdown, 1, 5, doc.pages).ok, true);
+		assert.equal(slicePages(markdown, 1, 1, doc.pages).ok, false);
+		assert.equal(slicePages(markdown, 3, 3, doc.pages).ok, false);
+		assert.equal(slicePages(markdown, 5, 5, doc.pages).ok, false);
+		assert.equal(slicePages(markdown, 0, 2, doc.pages).ok, false);
+		assert.equal(slicePages(markdown, 4, 6, doc.pages).ok, false);
+		assert.equal(materialPageCount([{ kind: "pages", sourceId: doc.sourceId, fromPage: 1, toPage: 5 }], [doc]), 5);
+
+		// Planner, refine, and commit all validate consistently with physical bounds.
+		const sparseFaux = createFauxCore({ provider: "faux-sparse", models: [{ id: "route-model" }] });
+		const sparseModel = sparseFaux.getModel("route-model")!;
+		const engine: PiEngine = {
+			model: sparseModel,
+			streamFn: (m, context, options) => {
+				const match = /sparse\.pdf \(`([^`]+)`\)/.exec(JSON.stringify(context));
+				const srcId = match?.[1] ?? "";
+				sparseFaux.setResponses([
+					fauxAssistantMessage([{
+						type: "toolCall",
+						id: "s1",
+						name: SUBMIT_TOPIC_PLAN_TOOL,
+						arguments: {
+							subject: "Sparse Study",
+							topics: [
+								{ id: "t1", title: "Part 1", goal: "Read p1-2", material: [{ kind: "pages", sourceId: srcId, fromPage: 1, toPage: 2 }] },
+								{ id: "t2", title: "Part 2", goal: "Read p4-5", material: [{ kind: "pages", sourceId: srcId, fromPage: 4, toPage: 5 }] },
+							],
+						},
+					}]),
+				]);
+				return sparseFaux.stream(m, context, options);
+			},
+		};
+		const planRes = await handleTopicSplitPlan(
+			planRequest([new File([sparsePdfBytes], "sparse.pdf", { type: "application/pdf" })]),
+			{ engine },
+		);
+		assert.equal(planRes.status, 200);
+		const planBody = await planRes.json() as { draft: { draftId: string; documents: Array<{ sourceId: string; pages?: number; physicalPages?: number }>; topics: Array<{ id: string; title: string; goal: string; material: Array<{ kind: "pages"; sourceId: string; fromPage: number; toPage: number }> }> } };
+		assert.equal(planBody.draft.documents[0]?.pages, 5);
+		assert.equal(planBody.draft.documents[0]?.physicalPages, undefined);
+		const sparseSrc = planBody.draft.documents[0]!.sourceId;
+		// Refine accepts 1-5 and rejects 4-6 / 3-3.
+		const badRefine = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: planBody.draft.draftId,
+					subject: "Sparse Study",
+					topics: [{ id: "t1", title: "Bad", goal: "G", material: [{ kind: "pages", sourceId: sparseSrc, fromPage: 4, toPage: 6 }] }],
+					instruction: "refine",
+				}),
+			}),
+			{ engine },
+		);
+		assert.equal(badRefine.status, 400);
+		const emptyRefine = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: planBody.draft.draftId,
+					subject: "Sparse Study",
+					topics: [{ id: "t1", title: "Empty", goal: "G", material: [{ kind: "pages", sourceId: sparseSrc, fromPage: 3, toPage: 3 }] }],
+					instruction: "refine",
+				}),
+			}),
+			{ engine },
+		);
+		assert.equal(emptyRefine.status, 400);
+		// Commit accepts blank-endpoint range 1-5.
+		const commitOk = await handleTopicSplitCommit(
+			new Request("http://localhost/api/topic-split/commit", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: planBody.draft.draftId,
+					subject: "Sparse Study",
+					topics: [{ id: "t1", title: "All Sparse", goal: "Read all", material: [{ kind: "pages", sourceId: sparseSrc, fromPage: 1, toPage: 5 }] }],
+				}),
+			}),
+			{ enqueueExtraction: () => Promise.resolve() },
+		);
+		assert.equal(commitOk.status, 200);
+		const committed = await commitOk.json() as { firstChatId: string };
+		const chat = stores.chatStore.getChat(committed.firstChatId)!;
+		const matText = fs.readFileSync(chat.sourceDocuments![0]!.path, "utf-8");
+		assert.match(matText, /# sparse\.pdf, pp\. 1\u20135/);
+		assert.match(matText, /Page two content/);
+		assert.match(matText, /Page four content/);
+	});
+
+	it("allows valid offset marker-bearing MD/TXT uploads and legacy manifests to plan, refine, and commit", async () => {
+		const offsetText = "--- Page 3 ---\nChapter One\n\n--- Page 5 ---\nChapter Two";
+		const faux = createFauxCore({ provider: "faux-offset", models: [{ id: "route-model" }] });
+		const model = faux.getModel("route-model")!;
+		let seenPrompt = "";
+		const engine: PiEngine = {
+			model,
+			streamFn: (m, context, options) => {
+				const ctxText = JSON.stringify(context);
+				seenPrompt = ctxText;
+				const match = /offset\.md \(`([^`]+)`\)/.exec(ctxText);
+				const srcId = match?.[1] ?? "";
+				faux.setResponses([
+					fauxAssistantMessage([{
+						type: "toolCall",
+						id: "s1",
+						name: SUBMIT_TOPIC_PLAN_TOOL,
+						arguments: {
+							subject: "Offset Study",
+							topics: [
+								{ id: "t1", title: "Page Three", goal: "Read p3", material: [{ kind: "pages", sourceId: srcId, fromPage: 3, toPage: 3 }] },
+								{ id: "t2", title: "Page Five", goal: "Read p5", material: [{ kind: "pages", sourceId: srcId, fromPage: 5, toPage: 5 }] },
+							],
+						},
+					}]),
+				]);
+				return faux.stream(m, context, options);
+			},
+		};
+
+		const planRes = await handleTopicSplitPlan(
+			planRequest([new File([offsetText], "offset.md", { type: "text/markdown" })]),
+			{ engine },
+		);
+		assert.equal(planRes.status, 200);
+		const planBody = await planRes.json() as {
+			draft: {
+				draftId: string;
+				documents: Array<{ sourceId: string; pages?: number; textPages?: number; physicalPages?: number }>;
+				topics: Array<{ id: string; title: string; goal: string; material: Array<{ kind: "pages"; sourceId: string; fromPage: number; toPage: number }> }>;
+			};
+		};
+		const pubDoc = planBody.draft.documents[0]!;
+		assert.equal(pubDoc.pages, 2);
+		assert.equal(pubDoc.textPages, 2);
+		assert.equal(pubDoc.physicalPages, undefined, "public draft must not leak physicalPages");
+		assert.match(seenPrompt, /page markers 3\u20135/);
+
+		const stored = readTopicSplitDraft(planBody.draft.draftId)!;
+		assert.equal(stored.documents[0]!.physicalPages, undefined, "marker-bearing MD/TXT must not set physicalPages");
+
+		// Reject out-of-marker-bounds 1..2 and empty gap 4..4.
+		for (const [fromPage, toPage] of [[1, 2], [4, 4]] as const) {
+			const bad = await handleTopicSplitRefine(
+				new Request("http://localhost/api/topic-split/refine", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						draftId: planBody.draft.draftId,
+						subject: "Offset Study",
+						topics: [{ id: "t1", title: "Bad", goal: "G", material: [{ kind: "pages", sourceId: pubDoc.sourceId, fromPage, toPage }] }],
+						instruction: "refine",
+					}),
+				}),
+				{ engine },
+			);
+			assert.equal(bad.status, 400);
+		}
+
+		// Refine succeeds with Page 3 and Page 5.
+		const refineRes = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: planBody.draft.draftId,
+					subject: "Offset Study",
+					topics: planBody.draft.topics,
+					instruction: "keep both",
+				}),
+			}),
+			{ engine },
+		);
+		assert.equal(refineRes.status, 200);
+
+		// Commit succeeds with Page 3 and Page 5.
+		const commitRes = await handleTopicSplitCommit(
+			new Request("http://localhost/api/topic-split/commit", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: planBody.draft.draftId,
+					subject: "Offset Study",
+					topics: planBody.draft.topics,
+				}),
+			}),
+			{ enqueueExtraction: () => Promise.resolve() },
+		);
+		assert.equal(commitRes.status, 200);
+		const committed = await commitRes.json() as { chatIds: string[] };
+		assert.match(fs.readFileSync(stores.chatStore.getChat(committed.chatIds[0]!)!.sourceDocuments![0]!.path, "utf-8"), /Chapter One/);
+		assert.match(fs.readFileSync(stores.chatStore.getChat(committed.chatIds[1]!)!.sourceDocuments![0]!.path, "utf-8"), /Chapter Two/);
+
+		// Legacy manifest without physicalPages (pages: 2, textPages: 2, markers 3 & 5) also refines & commits.
+		const legacyDraftId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+		const legacyDir = path.join(topicSplitDraftsRoot(), legacyDraftId, "materials");
+		fs.mkdirSync(legacyDir, { recursive: true });
+		const legacyDocPath = path.join(legacyDir, "dsrc_1.md");
+		fs.writeFileSync(legacyDocPath, offsetText, "utf-8");
+		fs.writeFileSync(
+			path.join(topicSplitDraftsRoot(), legacyDraftId, "draft.json"),
+			JSON.stringify({
+				draftId: legacyDraftId,
+				status: "active",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				expiresAt: "2099-01-01T00:00:00.000Z",
+				documents: [{ sourceId: "dsrc_1", name: "offset.md", path: legacyDocPath, pages: 2, textPages: 2 }],
+			}),
+		);
+		const legacyCommitRes = await handleTopicSplitCommit(
+			new Request("http://localhost/api/topic-split/commit", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId: legacyDraftId,
+					subject: "Legacy Offset",
+					topics: [{ id: "t1", title: "Page Three to Five", goal: "G", material: [{ kind: "pages", sourceId: "dsrc_1", fromPage: 3, toPage: 5 }] }],
+				}),
+			}),
+			{ enqueueExtraction: () => Promise.resolve() },
+		);
+		assert.equal(legacyCommitRes.status, 200);
+	});
+
+	it("sweeps expired active drafts while preserving unexpired and committed drafts", async () => {
+		const expired = await createTopicSplitDraft([new File(["old"], "old.txt", { type: "text/plain" })], { ttlMs: 1000, now: 1000 });
+		const committed = await createTopicSplitDraft([new File(["keep"], "keep.txt", { type: "text/plain" })], { ttlMs: 1000, now: 1000 });
+		const fresh = await createTopicSplitDraft([new File(["fresh"], "fresh.txt", { type: "text/plain" })], { ttlMs: 60_000, now: 1000 });
+		assert.ok(expired.ok && committed.ok && fresh.ok);
+		if (!expired.ok || !committed.ok || !fresh.ok) return;
+
+		markTopicSplitDraftCommitted(committed.draft.draftId);
+		const removed = sweepExpiredTopicSplitDrafts(5000);
+		assert.equal(removed, 1);
+		assert.equal(readTopicSplitDraft(expired.draft.draftId), null);
+		assert.equal(readTopicSplitDraft(committed.draft.draftId)?.status, "committed");
+		assert.equal(readTopicSplitDraft(fresh.draft.draftId)?.status, "active");
+	});
+});
+
+describe("topic-split route handlers", () => {
+	it("returns 503 models_not_configured when strong slot is missing", async () => {
+		const res = await handleTopicSplitPlan(planRequest([new File(["hello"], "notes.md", { type: "text/markdown" })]));
+		assert.equal(res.status, 503);
+		const body = await res.json() as { code?: string };
+		assert.equal(body.code, "models_not_configured");
+	});
+
+	it("validates targetGroupId, returns draft without server paths, and forwards existing titles", async () => {
+		const engineMissing = makeFauxEngine([]);
+		const badGroup = await handleTopicSplitPlan(
+			planRequest([new File(["hello"], "notes.md", { type: "text/markdown" })], { targetGroupId: "grp_missing" }),
+			{ engine: engineMissing },
+		);
+		assert.equal(badGroup.status, 400);
+
+		stores.chatOrganizationStore.write({
+			version: 1,
+			folders: [{ id: "grp_1", name: "Physics", parentId: null, createdAt: "2026-01-01T00:00:00.000Z" }],
+			placements: { c1: { folderId: "grp_1", order: 0 }, c2: { folderId: "grp_1", order: 1, archivedAt: "2026-01-02T00:00:00.000Z" } },
+		});
+		stores.chatStore.createChatRecord({ id: "c1", title: "Kinematics", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", messages: [] });
+		stores.chatStore.createChatRecord({ id: "c2", title: "Archived Topic", createdAt: "2026-01-01T00:00:01.000Z", updatedAt: "2026-01-01T00:00:01.000Z", messages: [] });
+
+		let promptSeen = "";
+		let capturedSourceId = "";
+		const faux = createFauxCore({ provider: "faux-routes", models: [{ id: "route-model" }] });
+		const model = faux.getModel("route-model")!;
+		const engine: PiEngine = {
+			model,
+			streamFn: (m, context, options) => {
+				const ctxText = JSON.stringify(context);
+				promptSeen = ctxText;
+				const match = /dynamics\.md \(`([^`]+)`\)/.exec(ctxText);
+				if (match) capturedSourceId = match[1]!;
+				faux.setResponses([
+					fauxAssistantMessage([
+						{
+							type: "toolCall",
+							id: "s1",
+							name: SUBMIT_TOPIC_PLAN_TOOL,
+							arguments: {
+								subject: "Physics",
+								topics: [
+									{ id: "t1", title: "Dynamics", goal: "Forces and Newton laws", material: [{ kind: "lines", sourceId: capturedSourceId, fromLine: 1, toLine: 3 }] },
+								],
+							},
+						},
+					]),
+				]);
+				return faux.stream(m, context, options);
+			},
+		};
+
+		const res = await handleTopicSplitPlan(
+			planRequest([new File(["# Dynamics\n\nF = ma"], "dynamics.md", { type: "text/markdown" })], { targetGroupId: "grp_1" }),
+			{ engine },
+		);
+		assert.equal(res.status, 200);
+		const body = await res.json() as { draft: { draftId: string; documents: Array<Record<string, unknown>>; topics: unknown[] } };
+		assert.equal(body.draft.topics.length, 1);
+		assert.equal(body.draft.documents[0]!.path, undefined);
+		assert.equal(body.draft.documents[0]!.notice, undefined);
+		assert.equal(body.draft.documents[0]!.lines, 3);
+		assert.equal(body.draft.documents[0]!.nonblankLines, 2);
+		assert.match(promptSeen, /Kinematics/);
+		assert.doesNotMatch(promptSeen, /Archived Topic/);
+	});
+
+	it("cleans up draft directory when planning fails", async () => {
+		const engine = makeFauxEngine([fauxAssistantMessage("Not calling tool")]);
+		const res = await handleTopicSplitPlan(
+			planRequest([new File(["content"], "notes.md", { type: "text/markdown" })]),
+			{ engine },
+		);
+		assert.equal(res.status, 500);
+		const entries = fs.existsSync(topicSplitDraftsRoot()) ? fs.readdirSync(topicSplitDraftsRoot()) : [];
+		assert.equal(entries.length, 0);
+	});
+
+	it("refines an active draft, rejects foreign sourceIds and out-of-bounds ranges, and blocks committed drafts", async () => {
+		const staged = await createTopicSplitDraft([new File(["# A\n\nB\nC"], "a.md", { type: "text/markdown" })]);
+		assert.ok(staged.ok);
+		if (!staged.ok) return;
+		const draftId = staged.draft.draftId;
+		const srcId = staged.draft.documents[0]!.sourceId;
+
+		const badSource = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId,
+					subject: "S",
+					instruction: "split",
+					topics: [{ id: "t1", title: "T", goal: "G", material: [{ kind: "whole", sourceId: "other_draft_src" }] }],
+				}),
+			}),
+			{ engine: makeFauxEngine([]) },
+		);
+		assert.equal(badSource.status, 400);
+
+		const badRange = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId,
+					subject: "S",
+					instruction: "split",
+					topics: [{ id: "t1", title: "T", goal: "G", material: [{ kind: "lines", sourceId: srcId, fromLine: 1, toLine: 99 }] }],
+				}),
+			}),
+			{ engine: makeFauxEngine([]) },
+		);
+		assert.equal(badRange.status, 400);
+
+		const refineOk = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId,
+					subject: "S",
+					instruction: "rename topic",
+					topics: [{ id: "t1", title: "T", goal: "G", material: [{ kind: "lines", sourceId: srcId, fromLine: 1, toLine: 4 }] }],
+				}),
+			}),
+			{
+				engine: makeFauxEngine([
+					fauxAssistantMessage([
+						{
+							type: "toolCall",
+							id: "s1",
+							name: SUBMIT_TOPIC_PLAN_TOOL,
+							arguments: {
+								subject: "S",
+								topics: [{ id: "t1", title: "Renamed", goal: "G", material: [{ kind: "lines", sourceId: srcId, fromLine: 1, toLine: 4 }] }],
+							},
+						},
+					]),
+				]),
+			},
+		);
+		assert.equal(refineOk.status, 200);
+		const refinedBody = await refineOk.json() as { draft: { draftId: string; topics: Array<{ title: string }> } };
+		assert.equal(refinedBody.draft.draftId, draftId);
+		assert.equal(refinedBody.draft.topics[0]!.title, "Renamed");
+
+		markTopicSplitDraftCommitted(draftId);
+		const refineCommitted = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId,
+					subject: "S",
+					instruction: "again",
+					topics: [{ id: "t1", title: "Renamed", goal: "G", material: [{ kind: "whole", sourceId: srcId }] }],
+				}),
+			}),
+			{ engine: makeFauxEngine([]) },
+		);
+		assert.equal(refineCommitted.status, 409);
+
+		const cancelCommitted = await handleTopicSplitCancel(draftId);
+		assert.equal(cancelCommitted.status, 409);
+	});
+
+	it("returns 499 from measure when aborted", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const form = new FormData();
+		form.append("files", new File(["hello"], "a.md", { type: "text/markdown" }));
+		const res = await handleTopicSplitMeasure(
+			new Request("http://localhost/api/topic-split/measure", {
+				method: "POST",
+				body: form,
+				signal: controller.signal,
+			}),
+		);
+		assert.equal(res.status, 499);
+	});
+
+	it("re-checks commit (409) and abort (499) in refine even when the planner resolves cleanly", async () => {
+		const staged = await createTopicSplitDraft([new File(["Line 1\nLine 2"], "race.md", { type: "text/markdown" })]);
+		assert.ok(staged.ok);
+		if (!staged.ok) return;
+		const draftId = staged.draft.draftId;
+		const srcId = staged.draft.documents[0]!.sourceId;
+
+		// Case 1: cancelled right as planner resolves -> must return 499, not 200.
+		const abortController = new AbortController();
+		const fauxAbort = createFauxCore({ provider: "faux-abort", models: [{ id: "m" }] });
+		fauxAbort.setResponses([
+			fauxAssistantMessage([
+				{
+					type: "toolCall",
+					id: "s1",
+					name: SUBMIT_TOPIC_PLAN_TOOL,
+					arguments: {
+						subject: "S",
+						topics: [{ id: "t1", title: "After Abort", goal: "G", material: [{ kind: "whole", sourceId: srcId }] }],
+					},
+				},
+			]),
+		]);
+		const refineAbortRes = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				signal: abortController.signal,
+				body: JSON.stringify({
+					draftId,
+					subject: "S",
+					instruction: "rename",
+					topics: [{ id: "t1", title: "Before", goal: "G", material: [{ kind: "whole", sourceId: srcId }] }],
+				}),
+			}),
+			{
+				engine: {
+					model: fauxAbort.getModel("m")!,
+					streamFn: (m, ctx, opts) => {
+						const stream = fauxAbort.stream(m, ctx, opts);
+						queueMicrotask(() => abortController.abort());
+						return stream;
+					},
+				},
+			},
+		);
+		assert.equal(refineAbortRes.status, 499);
+
+		// Case 2: committed right as planner resolves -> must return 409 commit_conflict, not 200.
+		const { topicSplitCommitPath } = await import("../src/server/topic-split-drafts.ts");
+		const fauxCommit = createFauxCore({ provider: "faux-commit", models: [{ id: "m" }] });
+		fauxCommit.setResponses([
+			fauxAssistantMessage([
+				{
+					type: "toolCall",
+					id: "s1",
+					name: SUBMIT_TOPIC_PLAN_TOOL,
+					arguments: {
+						subject: "S",
+						topics: [{ id: "t1", title: "After Commit", goal: "G", material: [{ kind: "whole", sourceId: srcId }] }],
+					},
+				},
+			]),
+		]);
+		const refineCommitRes = await handleTopicSplitRefine(
+			new Request("http://localhost/api/topic-split/refine", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					draftId,
+					subject: "S",
+					instruction: "rename",
+					topics: [{ id: "t1", title: "Before", goal: "G", material: [{ kind: "whole", sourceId: srcId }] }],
+				}),
+			}),
+			{
+				engine: {
+					model: fauxCommit.getModel("m")!,
+					streamFn: (m, ctx, opts) => {
+						const stream = fauxCommit.stream(m, ctx, opts);
+						fs.mkdirSync(path.dirname(topicSplitCommitPath(draftId)), { recursive: true });
+						fs.writeFileSync(topicSplitCommitPath(draftId), JSON.stringify({ version: 1, draftId, chatIds: [] }));
+						return stream;
+					},
+				},
+			},
+		);
+		assert.equal(refineCommitRes.status, 409);
+		assert.equal(((await refineCommitRes.json()) as { code?: string }).code, "commit_conflict");
+	});
+
+	it("aborts in-flight leases and defers directory removal until lease release", async () => {
+		const staged = await createTopicSplitDraft([new File(["body"], "doc.md", { type: "text/markdown" })]);
+		assert.ok(staged.ok);
+		if (!staged.ok) return;
+		const draftId = staged.draft.draftId;
+
+		let leaseAborted = false;
+		let releaseLease!: () => void;
+		const started = new Promise<void>((resolve) => {
+			void withDraftLease(draftId, undefined, async (_draft, signal) => {
+				resolve();
+				await new Promise<void>((done) => {
+					releaseLease = done;
+					signal.addEventListener("abort", () => {
+						leaseAborted = true;
+					}, { once: true });
+				});
+			});
+		});
+
+		await started;
+		const cancelRes = await handleTopicSplitCancel(draftId);
+		assert.equal(cancelRes.status, 200);
+		const cancelBody = await cancelRes.json() as { ok: boolean; cancelled: boolean; deferred: boolean };
+		assert.deepEqual(cancelBody, { ok: true, cancelled: true, deferred: true });
+		assert.equal(leaseAborted, true);
+		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), draftId)), true);
+
+		releaseLease();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), draftId)), false);
+
+		const cancelAgain = cancelTopicSplitDraft(draftId);
+		assert.deepEqual(cancelAgain, { ok: true, cancelled: false, deferred: false });
+	});
+});

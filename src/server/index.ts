@@ -25,6 +25,60 @@ export { joinPages } from "../agent/subagents/pdf-markdown.ts";
 export * from "./commit-positions.ts";
 export * from "./jobs.ts";
 export { replacementFor, retireSetupChat, recoverTopicSplits } from "./topic-split.ts";
+export {
+	TOPIC_SPLIT_DRAFT_TTL_MS,
+	abortActiveDraftLeases,
+	abortAllActiveDraftLeases,
+	cancelTopicSplitDraft,
+	createTopicSplitDraft,
+	deleteTopicSplitDraft,
+	draftSourceIdFor,
+	hasTopicSplitCommit,
+	isTopicSplitExtractionTerminal,
+	isTopicSplitReceiptSettled,
+	isValidDraftId,
+	loadDraftTopicDocuments,
+	markTopicSplitDraftCommitted,
+	readTopicSplitDraft,
+	sweepExpiredTopicSplitDrafts,
+	toPublicDraftDocuments,
+	topicSplitCommitPath,
+	topicSplitCommitsRoot,
+	topicSplitDraftDir,
+	validateDraftTopics,
+	withDraftLease,
+	type CancelDraftResult,
+	type DraftLeaseResult,
+	type StoredTopicSplitDraft,
+	type StoredTopicSplitDraftDocument,
+	type TopicSplitDraftStatus,
+} from "./topic-split-drafts.ts";
+export {
+	cancelTopicSplitExtractionBySourceId,
+	cancelTopicSplitExtractionsBySourceIds,
+	commitTopicSplit,
+	extractionSourceIdFor,
+	readTopicSplitCommit,
+	recoverTopicSplitCommits,
+	resetTopicSplitStateOnRestore,
+	type TopicSplitCommitDeps,
+	type TopicSplitCommitErrorCode,
+	type TopicSplitCommitExtraction,
+	type TopicSplitCommitIntent,
+	type TopicSplitCommitReceipt,
+	type TopicSplitCommitResult,
+	type TopicSplitExtractionRequest,
+	type TopicSplitExtractionStatus,
+} from "./topic-split-commit.ts";
+export { planTopics, refineTopics, SUBMIT_TOPIC_PLAN_TOOL, type TopicPlannerDocument, type TopicPlannerOptions, type TopicPlannerResult, type TopicRefineOptions } from "../agent/subagents/topic-planner.ts";
+export {
+	handleTopicSplitCancel,
+	handleTopicSplitCommit,
+	handleTopicSplitMeasure,
+	handleTopicSplitPlan,
+	handleTopicSplitRefine,
+	type TopicSplitRouteDeps,
+} from "./topic-split-http.ts";
 export { prepareSubmissionImages, prepareSubmissionImageChannels } from "./submission-images.ts";
 export * from "./stores.ts";
 export { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";

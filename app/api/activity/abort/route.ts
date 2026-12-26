@@ -17,7 +17,7 @@
  * Extraction abort is idempotent by design (aborting with nothing in
  * flight is success — the blob is gone either way) -> 200.
  */
-import { abortExtraction, abortJob, abortPluginWorkerActivity, abortTurn } from "@/src/server";
+import { abortExtraction, abortJob, abortPluginWorkerActivity, abortTurn, cancelTopicSplitExtractionBySourceId } from "@/src/server";
 
 export async function POST(req: Request) {
 	let body: unknown;
@@ -52,7 +52,10 @@ export async function POST(req: Request) {
 		return Response.json({ ok: true });
 	}
 	// kind === "extraction": true cancellation; idempotent (nothing in
-	// flight is success — same dock outcome)
+	// flight is success — same dock outcome). Persist durable terminal
+	// cancellation for topic-split extractions before aborting so late
+	// settlement or recovery never replays a user-stopped extraction.
+	cancelTopicSplitExtractionBySourceId(id, "Cancelled by user");
 	abortExtraction(id);
 	return Response.json({ ok: true });
 }

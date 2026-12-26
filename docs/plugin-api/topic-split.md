@@ -19,6 +19,11 @@ export type MaterialRange = {
     fromPage: number;
     toPage: number;
 } | {
+    kind: "lines";
+    sourceId: string;
+    fromLine: number;
+    toLine: number;
+} | {
     kind: "whole";
     sourceId: string;
 };
@@ -26,10 +31,12 @@ export type MaterialRange = {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [kind](#materialrange-kind) — 2 signatures/variants
-- [sourceId](#materialrange-sourceid) — 2 signatures/variants
+- [kind](#materialrange-kind) — 3 signatures/variants
+- [sourceId](#materialrange-sourceid) — 3 signatures/variants
 - [fromPage](#materialrange-frompage)
 - [toPage](#materialrange-topage)
+- [fromLine](#materialrange-fromline)
+- [toLine](#materialrange-toline)
 
 ### MaterialRange kind
 
@@ -38,10 +45,18 @@ kind: "pages";
 ```
 
 ```ts
+kind: "lines";
+```
+
+```ts
 kind: "whole";
 ```
 
 ### MaterialRange sourceId
+
+```ts
+sourceId: string;
+```
 
 ```ts
 sourceId: string;
@@ -63,6 +78,18 @@ fromPage: number;
 toPage: number;
 ```
 
+### MaterialRange fromLine
+
+```ts
+fromLine: number;
+```
+
+### MaterialRange toLine
+
+```ts
+toLine: number;
+```
+
 ## PendingStart
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
@@ -71,7 +98,7 @@ Supporting declaration used by a public type. This is not an additional runtime 
 export interface PendingStart {
     topicTitle: string;
     goal: string;
-    assessment: ProbeAssessment;
+    assessment?: ProbeAssessment;
 }
 ```
 
@@ -98,7 +125,7 @@ goal: string;
 ### PendingStart assessment
 
 ```ts
-assessment: ProbeAssessment;
+assessment?: ProbeAssessment;
 ```
 
 ## StudyGroupLink

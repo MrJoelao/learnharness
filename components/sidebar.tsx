@@ -58,6 +58,9 @@ import { ChatFolderTree } from "@/components/chat-folder-tree";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
+import { SetupDialog } from "@/components/setup-dialog";
+import { TopicSplitOverlay } from "@/components/topic-split-overlay";
+import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayer } from "@/components/interaction-layers";
 
@@ -69,6 +72,8 @@ import { InteractionLayersProvider, useInteractionLayer } from "@/components/int
  */
 
 const STORAGE_KEY = "lh:sidebar-open";
+const NO_ORIGIN_RECT = () => null;
+const EMPTY_FILES: readonly File[] = [];
 
 /*
  * Narrow-window behavior: below SIDEBAR_AUTOCLOSE (640px content floor +
@@ -334,6 +339,44 @@ export function SessionsSidebar({
 	const [chats, setChats] = useState<SidebarItem[] | null>(initialChats ?? null);
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialArchivedFolders ?? []);
 	const [archivedChats, setArchivedChats] = useState<SidebarItem[]>(initialArchivedChats ?? []);
+	const addDocsInputRef = useRef<HTMLInputElement>(null);
+	const pendingAddFolderRef = useRef<{ id: string; name: string; anchor: HTMLElement | null } | null>(null);
+	const [addDocsState, setAddDocsState] = useState<{
+		targetGroupId: string;
+		targetGroupName: string;
+		files: File[];
+		returnFocusEl: HTMLElement | null;
+	} | null>(null);
+	const [addDocsSetupOpen, setAddDocsSetupOpen] = useState(false);
+	const handleAddDocsModelsNeeded = useCallback(() => setAddDocsSetupOpen(true), []);
+	const handleAddDocumentsToSubject = useCallback((folder: ChatFolder, anchor: HTMLElement | null) => {
+		pendingAddFolderRef.current = { id: folder.id, name: folder.name, anchor };
+		addDocsInputRef.current?.click();
+	}, []);
+	const handleAddDocumentsPicked = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+		const picked = Array.from(event.currentTarget.files ?? []);
+		event.currentTarget.value = "";
+		const pending = pendingAddFolderRef.current;
+		pendingAddFolderRef.current = null;
+		if (!pending || picked.length === 0) return;
+		setAddDocsState({
+			targetGroupId: pending.id,
+			targetGroupName: pending.name,
+			files: picked,
+			returnFocusEl: pending.anchor,
+		});
+	}, []);
+	const handleAddDocsClosed = useCallback((committed: boolean) => {
+		setAddDocsState((current) => {
+			if (!committed && current?.returnFocusEl?.isConnected) {
+				const target = current.returnFocusEl;
+				queueMicrotask(() => {
+					if (target.isConnected) target.focus({ preventScroll: true });
+				});
+			}
+			return null;
+		});
+	}, []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 	const keepAliveActions = useChatKeepAliveActions();
@@ -642,6 +685,7 @@ export function SessionsSidebar({
 				onOpenWorkspace={(id, target) => {
 					router.push(target?.kind === "plugin-page" ? pluginPagePath(target) : `/workspaces/${id}`);
 				}}
+				onAddDocumentsToSubject={handleAddDocumentsToSubject}
 				setRenamingId={setRenamingId}
 				setRenamingFolderId={setRenamingFolderId}
 				setMovingTarget={setMovingTarget}
@@ -673,6 +717,35 @@ export function SessionsSidebar({
 				setDeletingPluginPage={setDeletingPluginPage}
 				deletingWorkspace={deletingWorkspace}
 				setDeletingWorkspace={setDeletingWorkspace}
+			/>
+
+			<input
+				ref={addDocsInputRef}
+				type="file"
+				multiple
+				accept={IMPORT_ACCEPT}
+				className="hidden"
+				data-testid="add-subject-documents-input"
+				onChange={handleAddDocumentsPicked}
+			/>
+
+			<TopicSplitOverlay
+				open={addDocsState !== null}
+				mode="add"
+				targetGroupId={addDocsState?.targetGroupId}
+				targetGroupName={addDocsState?.targetGroupName}
+				files={addDocsState?.files ?? EMPTY_FILES}
+				instructions=""
+				origin={null}
+				getOriginRect={NO_ORIGIN_RECT}
+				onModelsNeeded={handleAddDocsModelsNeeded}
+				onCloseComplete={handleAddDocsClosed}
+			/>
+
+			<SetupDialog
+				open={addDocsSetupOpen}
+				onClose={() => setAddDocsSetupOpen(false)}
+				onDone={() => setAddDocsSetupOpen(false)}
 			/>
 		</aside>
 		</>

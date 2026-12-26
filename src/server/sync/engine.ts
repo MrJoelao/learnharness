@@ -23,6 +23,7 @@ import type {
 } from "../../core/contracts/sync.ts";
 import { emit } from "../../core/events.ts";
 import {
+	bumpDatasetGeneration,
 	isRestoreBlocked,
 	setRestoreBlocked,
 	setRestoreSwapping,
@@ -87,6 +88,10 @@ const TrustedPluginsSchema = z.object({
 	),
 });
 
+const RETIRED_LOCAL_V3_DIRS = ["topic-split-drafts", "topic-split-commits"] as const;
+const RetiredLocalV3DirSchema = z.enum(RETIRED_LOCAL_V3_DIRS);
+type RetiredLocalV3Dir = z.infer<typeof RetiredLocalV3DirSchema>;
+
 const RestoreJournalSchema = z.object({
 	version: z.literal(1),
 	stage: z.enum(["backing_up", "applying", "rolling_back_restore", "committed"]),
@@ -94,6 +99,7 @@ const RestoreJournalSchema = z.object({
 	stagingDir: z.string().min(1),
 	originalFiles: z.array(z.string()),
 	stagedFiles: z.array(z.string()),
+	retiredV3Dirs: z.array(RetiredLocalV3DirSchema).optional(),
 	nextState: LocalSyncStateSchema,
 });
 
@@ -115,7 +121,9 @@ export interface SyncEngineDeps {
 	hasActiveWork?: () => boolean;
 	refreshAdmission?: () => void;
 	resetWakePipeline?: () => void;
+	resetTopicSplitState?: () => void;
 	reloadPlugins?: () => Promise<{ restartRequired: boolean }>;
+	recoverTopicSplits?: () => Promise<void>;
 }
 
 function isSymlinkPath(targetPath: string): boolean {
@@ -275,6 +283,57 @@ function validateSafeRelPath(relPath: string, baseDir: string): string {
 	return resolvedTarget;
 }
 
+function validateLocalV3DirPath(dirName: RetiredLocalV3Dir, baseDir: string): string {
+	const resolvedBase = path.resolve(/* turbopackIgnore: true */ baseDir);
+	const resolvedTarget = path.resolve(/* turbopackIgnore: true */ resolvedBase, dirName);
+	const prefix = resolvedBase.endsWith(path.sep) ? resolvedBase : `${resolvedBase}${path.sep}`;
+	if (!resolvedTarget.startsWith(prefix)) {
+		throw new Error(`Local v3 directory escapes boundary: ${dirName}`);
+	}
+	return resolvedTarget;
+}
+
+function listExistingLocalV3Dirs(dataDir: string): RetiredLocalV3Dir[] {
+	const found: RetiredLocalV3Dir[] = [];
+	for (const dirName of RETIRED_LOCAL_V3_DIRS) {
+		const target = validateLocalV3DirPath(dirName, dataDir);
+		let lst: fs.Stats;
+		try {
+			lst = fs.lstatSync(/* turbopackIgnore: true */ target);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw err;
+		}
+		if (lst.isSymbolicLink() || !lst.isDirectory()) {
+			throw new Error(`Refusing to retire non-directory or symlinked local v3 root: ${dirName}`);
+		}
+		found.push(dirName);
+	}
+	return found;
+}
+
+function moveLocalV3Dir(src: string, dst: string, dirName: RetiredLocalV3Dir): void {
+	let srcStat: fs.Stats;
+	try {
+		srcStat = fs.lstatSync(/* turbopackIgnore: true */ src);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw err;
+	}
+	if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) {
+		throw new Error(`Refusing to move non-directory or symlinked local v3 root: ${dirName}`);
+	}
+	if (fs.existsSync(/* turbopackIgnore: true */ dst)) return;
+	fs.mkdirSync(path.dirname(dst), { recursive: true });
+	try {
+		fs.renameSync(/* turbopackIgnore: true */ src, dst);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+		fs.cpSync(/* turbopackIgnore: true */ src, dst, { recursive: true, verbatimSymlinks: true });
+		fs.rmSync(/* turbopackIgnore: true */ src, { recursive: true, force: true });
+	}
+}
+
 /**
  * Crash-idempotent recovery of an incomplete `PATHS.data/sync/restore-journal.json`.
  * Must complete BEFORE `initializePlugins()` during startup (`instrumentation.ts`).
@@ -314,7 +373,27 @@ export async function recoverPendingSyncRestore(dataDir = PATHS.data): Promise<b
 			}
 		};
 
+		const restoreV3DirsFromBackup = () => {
+			for (const dirName of journal.retiredV3Dirs ?? []) {
+				const dst = validateLocalV3DirPath(dirName, dataDir);
+				if (fs.existsSync(/* turbopackIgnore: true */ dst)) continue;
+				const src = validateLocalV3DirPath(dirName, journal.backupDir);
+				moveLocalV3Dir(src, dst, dirName);
+			}
+		};
+
 		if (journal.stage === "committed") {
+			for (const dirName of journal.retiredV3Dirs ?? []) {
+				const src = validateLocalV3DirPath(dirName, dataDir);
+				const dst = validateLocalV3DirPath(dirName, journal.backupDir);
+				if (fs.existsSync(/* turbopackIgnore: true */ src)) {
+					if (fs.existsSync(/* turbopackIgnore: true */ dst)) {
+						removeDirSafe(src);
+					} else {
+						moveLocalV3Dir(src, dst, dirName);
+					}
+				}
+			}
 			fs.mkdirSync(syncDir, { recursive: true });
 			writeFileAtomicSync(statePath, `${JSON.stringify(journal.nextState, null, 2)}\n`);
 			safeUnlink(journalPath);
@@ -331,6 +410,7 @@ export async function recoverPendingSyncRestore(dataDir = PATHS.data): Promise<b
 			for (const relPath of journal.originalFiles) {
 				restoreFromBackupIfAbsent(relPath);
 			}
+			restoreV3DirsFromBackup();
 			pruneAllowedDataDirs(dataDir);
 			cleanTmpMoveFilesInDir(journal.backupDir);
 			safeUnlink(journalPath);
@@ -350,6 +430,7 @@ export async function recoverPendingSyncRestore(dataDir = PATHS.data): Promise<b
 			for (const relPath of journal.originalFiles) {
 				restoreFromBackupIfAbsent(relPath);
 			}
+			restoreV3DirsFromBackup();
 			pruneAllowedDataDirs(dataDir);
 			cleanTmpMoveFilesInDir(journal.backupDir);
 			safeUnlink(journalPath);
@@ -363,6 +444,7 @@ export async function recoverPendingSyncRestore(dataDir = PATHS.data): Promise<b
 			for (const relPath of journal.originalFiles) {
 				restoreFromBackupIfAbsent(relPath);
 			}
+			restoreV3DirsFromBackup();
 			pruneAllowedDataDirs(dataDir);
 			cleanTmpMoveFilesInDir(journal.backupDir);
 			safeUnlink(journalPath);
@@ -390,7 +472,9 @@ export class SyncEngine {
 	private readonly hasActiveWorkFn: () => boolean;
 	private readonly refreshAdmissionFn: () => void;
 	private readonly resetWakePipelineFn: () => void;
+	private readonly resetTopicSplitStateFn: () => Promise<void>;
 	private readonly reloadPluginsFn: () => Promise<{ restartRequired: boolean }>;
+	private readonly recoverTopicSplitsFn: () => Promise<void>;
 
 	private watcher: FSWatcher | null = null;
 	private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -411,7 +495,23 @@ export class SyncEngine {
 		this.hasActiveWorkFn = deps.hasActiveWork ?? hasActiveWork;
 		this.refreshAdmissionFn = deps.refreshAdmission ?? refreshWorkerRequestAdmission;
 		this.resetWakePipelineFn = deps.resetWakePipeline ?? resetWakePipelineOnRestore;
+		this.resetTopicSplitStateFn = deps.resetTopicSplitState
+			? async () => deps.resetTopicSplitState!()
+			: async () => {
+				const { resetTopicSplitStateOnRestore } = await import("../topic-split-commit.ts");
+				resetTopicSplitStateOnRestore();
+			};
 		this.reloadPluginsFn = deps.reloadPlugins ?? (async () => (await import("../plugins.ts")).reloadPluginsAfterRestore());
+		this.recoverTopicSplitsFn = deps.recoverTopicSplits ?? (async () => {
+			const [{ recoverTopicSplitCommits }, { recoverTopicSplits }] = await Promise.all([
+				import("../topic-split-commit.ts"),
+				import("../topic-split.ts"),
+			]);
+			try { await recoverTopicSplitCommits(); }
+			catch (error) { console.error("[topic-split] Post-restore v3 commit recovery failed:", error); }
+			try { await recoverTopicSplits(); }
+			catch (error) { console.error("[topic-split] Post-restore v2 recovery failed:", error); }
+		});
 	}
 
 	private get syncDir(): string {
@@ -1108,12 +1208,15 @@ export class SyncEngine {
 			let refreshSucceeded = false;
 			let keepGatesClosed = false;
 			try {
+				bumpDatasetGeneration();
+				await this.resetTopicSplitStateFn();
 				const localFiles = await this.scanLocalDataFiles();
 				const originalFiles = Object.keys(localFiles);
+				const retiredV3Dirs = listExistingLocalV3Dirs(this.dataDir);
 				const backupDir = path.join(/* turbopackIgnore: true */ this.syncDir, `backup-${Date.now()}`);
 				const journalPath = path.join(/* turbopackIgnore: true */ this.syncDir, "restore-journal.json");
 
-				// Step 4: Write-ahead journal BEFORE moving any file
+				// Step 4: Write-ahead journal BEFORE moving any file or retiring local v3 roots
 				const journal: RestoreJournal = {
 					version: 1,
 					stage: "backing_up",
@@ -1121,19 +1224,27 @@ export class SyncEngine {
 					stagingDir,
 					originalFiles,
 					stagedFiles,
+					...(retiredV3Dirs.length > 0 ? { retiredV3Dirs } : {}),
 					nextState,
 				};
 				fs.mkdirSync(this.syncDir, { recursive: true });
 				writeFileAtomicSync(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
 
 				try {
-					// Step 5: Move current local synced files into backupDir & prune empty subdirs
+					// Step 5: Move current local synced files and unsynced local v3 topic-split
+					// roots into backupDir & prune empty subdirs so stale local receipts cannot
+					// resurrect chats or run against the restored dataset.
 					for (const relPath of originalFiles) {
 						const src = validateSafeRelPath(relPath, this.dataDir);
 						if (fs.existsSync(/* turbopackIgnore: true */ src)) {
 							const dst = validateSafeRelPath(relPath, backupDir);
 							moveFileRetryingSync(src, dst);
 						}
+					}
+					for (const dirName of retiredV3Dirs) {
+						const src = validateLocalV3DirPath(dirName, this.dataDir);
+						const dst = validateLocalV3DirPath(dirName, backupDir);
+						moveLocalV3Dir(src, dst, dirName);
 					}
 					pruneAllowedDataDirs(this.dataDir);
 
@@ -1201,6 +1312,11 @@ export class SyncEngine {
 				emit("plugins-changed", {});
 				emit("settings-changed", {});
 				emit("sync-changed", {});
+				try {
+					await this.recoverTopicSplitsFn();
+				} catch (error) {
+					console.error("[topic-split] Post-restore recovery failed:", error);
+				}
 			}
 
 			return { ok: true, status: 200, snapshot: await this.getStatus() };

@@ -21,6 +21,15 @@ export interface TeachingStyleCard {
 	description: string;
 	icon: TeachingStyleIcon;
 	builtin: boolean;
+	requireQuestion?: boolean;
+	/** Read-only snapshot retained on a dormant topic after its style was deleted or changed. */
+	snapshotOnly?: boolean;
+	/** Distinct UI identity when a snapshot card shares its style `id` with a live catalog entry. */
+	selectionKey?: string;
+}
+
+export function styleCardKey(style: Pick<TeachingStyleCard, "id" | "selectionKey">): string {
+	return style.selectionKey ?? style.id;
 }
 
 interface TeachingStyleDetail extends TeachingStyleCard {
@@ -46,7 +55,8 @@ async function readError(res: Response, fallback: string): Promise<string> {
 }
 
 function fallbackStyleId(list: TeachingStyleCard[]): string | undefined {
-	return list.some((s) => s.id === DEFAULT_STYLE_ID) ? DEFAULT_STYLE_ID : list[0]?.id;
+	const live = list.filter((s) => !s.snapshotOnly);
+	return live.some((s) => s.id === DEFAULT_STYLE_ID) ? DEFAULT_STYLE_ID : live[0]?.id;
 }
 
 /** The teaching-style list + the learner's selection. `styleId` stays
@@ -56,11 +66,11 @@ function fallbackStyleId(list: TeachingStyleCard[]): string | undefined {
  *  sends: no fallback while the last used style is unread, or the server would
  *  save the fallback over it. `whenRead` settles once both the
  *  list and the last used style have been read, or have failed. */
-export function useTeachingStyles(enabled: boolean) {
+export function useTeachingStyles(enabled: boolean, initialStyleId?: string) {
 	const [styles, setStyles] = useState<TeachingStyleCard[]>([]);
 	const [hiddenBuiltins, setHiddenBuiltins] = useState<TeachingStyleCard[]>([]);
 	const [loaded, setLoaded] = useState(false);
-	const [selected, setSelected] = useState<string | null>(null);
+	const [selected, setSelected] = useState<string | null>(initialStyleId ?? null);
 	const loadedRef = useRef(false);
 	const [read, setRead] = useState(false);
 	const whenRead = useSettled(read);
@@ -124,11 +134,11 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 		const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"];
 		if (!keys.includes(event.key) || !(event.target instanceof HTMLElement) || event.target.getAttribute("role") !== "radio") return;
 		event.preventDefault();
-		const index = styles.findIndex((s) => s.id === selectedId);
+		const index = styles.findIndex((s) => styleCardKey(s) === selectedId);
 		const last = styles.length - 1;
 		const next = event.key === "Home" ? 0 : event.key === "End" ? last
 			: event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % styles.length : (index - 1 + styles.length) % styles.length;
-		onSelect(styles[next]!.id);
+		onSelect(styleCardKey(styles[next]!));
 		groupRef.current?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
 	};
 
@@ -136,17 +146,20 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 		<div ref={overflowXRef} data-testid="teaching-style-picker" className="lh-fade-x -mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
 			{styles.length > 0 && (
 				<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
-					{styles.map((style) => (
-						<StyleCard
-							key={style.id}
-							style={style}
-							selected={style.id === selectedId}
-							onSelect={() => onSelect(style.id)}
-							onEdit={() => setEditor({ mode: "edit", sourceId: style.id })}
-							onDuplicate={() => setEditor({ mode: "duplicate", sourceId: style.id })}
-							onDelete={() => setDeleting(style)}
-						/>
-					))}
+					{styles.map((style) => {
+						const key = styleCardKey(style);
+						return (
+							<StyleCard
+								key={key}
+								style={style}
+								selected={key === selectedId}
+								onSelect={() => onSelect(key)}
+								onEdit={() => setEditor({ mode: "edit", sourceId: style.id })}
+								onDuplicate={() => setEditor({ mode: "duplicate", sourceId: style.id })}
+								onDelete={() => setDeleting(style)}
+							/>
+						);
+					})}
 				</div>
 			)}
 			<button
@@ -162,7 +175,7 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 				<StyleEditorDialog
 					key={`${editor.mode}:${editor.sourceId ?? ""}`}
 					editor={editor}
-					styles={[...styles, ...hiddenBuiltins]}
+					styles={[...styles.filter((s) => !s.snapshotOnly), ...hiddenBuiltins]}
 					onClose={() => setEditor(null)}
 					onSaved={async (saved) => {
 						await reload();
@@ -227,12 +240,13 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				role="radio"
 				aria-checked={selected}
 				tabIndex={selected ? 0 : -1}
-				data-testid={`teaching-style-${style.id}`}
+				data-testid={`teaching-style-${styleCardKey(style)}`}
 				data-glass="control"
 				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					style.snapshotOnly ? "pr-3" : "pr-8",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
@@ -241,6 +255,8 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					<span className="truncate">{style.name}</span>
 				</span>
 			</button>
+			{!style.snapshotOnly && (
+			<>
 			<button
 				ref={triggerRef}
 				type="button"
@@ -266,6 +282,8 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					<button type="button" role="menuitem" data-testid="teaching-style-duplicate" className={item} onClick={act(onDuplicate)}>Duplicate</button>
 					<button type="button" role="menuitem" data-testid="teaching-style-delete" className={cn(item, "text-destructive")} onClick={act(onDelete)}>Delete</button>
 				</MenuShell>
+			)}
+			</>
 			)}
 		</div>
 	);
@@ -530,7 +548,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 					<label className="flex items-center gap-2 font-ui text-xs text-muted-foreground">
 						Start from
 						<ThinSelect value={startFrom} ariaLabel="Start from" testid="teaching-style-start-from" disabled={disabled} onChange={requestStartFrom}
-							options={[{ value: "", label: "Empty" }, ...styles.map((s) => ({ value: s.id, label: s.name }))]} />
+							options={[{ value: "", label: "Empty" }, ...styles.filter((s) => !s.snapshotOnly).map((s) => ({ value: s.id, label: s.name }))]} />
 					</label>
 					<label className="flex cursor-pointer items-center gap-2 font-ui text-xs text-foreground">
 						<input type="checkbox" data-testid="teaching-style-base" checked={base} disabled={disabled} onChange={(e) => setBase(e.target.checked)} className="size-4 accent-primary" />

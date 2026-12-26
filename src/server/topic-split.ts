@@ -16,6 +16,7 @@ import type { ProbeAssessment } from "../core/contracts/probe.ts";
 import type { JsonValue } from "../core/plugin-questions.ts";
 import { emit } from "../core/events.ts";
 import { chatKey, applyOrganizationAction, type ItemKey, type OrganizationV2 } from "../core/organization.ts";
+import { isRestoreBlocked } from "../core/restore-gate.ts";
 import { topicSeedMarker, type LhMessage } from "../core/native-messages.ts";
 import {
 	SEED_PROBE_DONE_MODEL,
@@ -54,7 +55,7 @@ function jsonAssessment({ strands, summary }: ProbeAssessment): JsonValue {
 /** The transcript a started topic chat begins with: the topic marker, then a
  *  synthetic probe_done call and its result, so the teacher is built from the
  *  first turn on. Ids are deterministic from the chat. */
-export function topicSeedMessages(chatId: string, pending: PendingStart): LhMessage[] {
+export function topicSeedMessages(chatId: string, pending: PendingStart & { assessment: ProbeAssessment }): LhMessage[] {
 	const callId = `call_probe_done_${chatId}`;
 	const now = Date.now();
 	return [
@@ -277,7 +278,9 @@ export function retireSetupChat(setupId: string): Promise<RetireOutcome> {
 
 /** Startup: every chat whose transcript ends in a committed split still owes its retirement. */
 export async function recoverTopicSplits(): Promise<void> {
+	if (isRestoreBlocked()) return;
 	for (const summary of stores.chatStore.listChats()) {
+		if (isRestoreBlocked()) return;
 		const record = stores.chatStore.getChat(summary.id);
 		if (record && endsInCommittedSplit(record.messages)) await retireSetupChat(record.id);
 	}

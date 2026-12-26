@@ -5,22 +5,32 @@ import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-wo
 import {
 	DEFAULT_MAX_TOPICS,
 	MAX_TOPICS_HARD,
+	NONBLANK_LINES_PER_EQUIVALENT_PAGE,
 	SEED_PROBE_DONE_MODEL,
+	SPLIT_SUGGEST_EQUIVALENT_PAGES,
 	branchCut,
 	committedSplit,
+	countLines,
 	effectiveMaxTopics,
 	endsInCommittedSplit,
+	equivalentPages,
 	isSealed,
+	materialLineCount,
+	materialPageCount,
+	parseChatInput,
 	needsContinuation,
 	pageIndex,
 	preparedTopicProblems,
 	preparedTopics,
 	probeDoneInputSchema,
 	projectView,
+	resolvePhysicalPageCount,
 	sanitizeTopicFields,
 	sanitizeUserSettings,
 	sessionMarkdown,
+	shouldSuggestTopicSplit,
 	sideChatLessonDocument,
+	sliceLines,
 	slicePages,
 	splitProblems,
 	topicMaterial,
@@ -165,6 +175,41 @@ describe("pages", () => {
 		assert.equal(slicePages(md, 5, 3).ok, false);
 		assert.equal(slicePages("plain text", 1, 1).ok, false);
 	});
+	it("accepts blank endpoints within physical PDF pageCount while rejecting empty-only or out-of-bounds ranges", () => {
+		// Physical 8-page PDF whose text markers appear only on pages 2, 3, and 6.
+		assert.equal(slicePages(md, 1, 2, 8).ok, true);
+		assert.equal(slicePages(md, 6, 8, 8).ok, true);
+		assert.equal(slicePages(md, 1, 8, 8).ok, true);
+		assert.equal(slicePages(md, 1, 1, 8).ok, false);
+		assert.equal(slicePages(md, 4, 5, 8).ok, false);
+		assert.equal(slicePages(md, 7, 8, 8).ok, false);
+		assert.equal(slicePages(md, 0, 2, 8).ok, false);
+		assert.equal(slicePages(md, 6, 9, 8).ok, false);
+		const sparseDocs: TopicDocuments = new Map([["pdf", { name: "Sparse.pdf", markdown: md, pages: 8 }]]);
+		const ok = topicMaterial(topicArgs("t1", { material: [{ kind: "pages", sourceId: "pdf", fromPage: 1, toPage: 8 }] }), sparseDocs);
+		assert.equal(ok.ok, true);
+		if (ok.ok) assert.match(ok.text, /# Sparse\.pdf, pp\. 1\u20138/);
+		assert.equal(preparedTopicProblems(topicArgs("t1", { material: [{ kind: "pages", sourceId: "pdf", fromPage: 7, toPage: 8 }] }), sparseDocs).length, 1);
+		assert.equal(preparedTopicProblems(topicArgs("t1", { material: [{ kind: "pages", sourceId: "pdf", fromPage: 1, toPage: 9 }] }), sparseDocs).length, 1);
+	});
+	it("distinguishes physical PDF bounds from marker counts for offset/sparse MD/TXT and legacy manifests", () => {
+		const offsetMd = ["--- Page 3 ---\n\nChapter 1", "--- Page 5 ---\n\nChapter 2"].join("\n\n");
+		// Marker-bearing MD/TXT: pages=textPages=2, no physicalPages -> marker bounds 3..5.
+		assert.equal(resolvePhysicalPageCount(offsetMd, { pages: 2, textPages: 2 }), undefined);
+		assert.equal(slicePages(offsetMd, 3, 3, 2).ok, true);
+		assert.equal(slicePages(offsetMd, 5, 5, 2).ok, true);
+		assert.equal(slicePages(offsetMd, 3, 5, 2).ok, true);
+		assert.equal(slicePages(offsetMd, 1, 2, 2).ok, false);
+		assert.equal(slicePages(offsetMd, 4, 4, 2).ok, false);
+		assert.equal(slicePages(offsetMd, 6, 6, 2).ok, false);
+		// Incompatible explicit physicalPages falls back to marker bounds 3..5.
+		assert.equal(resolvePhysicalPageCount(offsetMd, { pages: 2, textPages: 2, physicalPages: 2 }), undefined);
+		// Legacy sparse PDF manifest (no physicalPages, pages strictly exceeds marker count and max marker).
+		assert.equal(resolvePhysicalPageCount(md, { pages: 8, textPages: 3 }), 8);
+		assert.equal(resolvePhysicalPageCount(md, { pages: 8 }), 8);
+		// Explicit physicalPages for real sparse PDF stays authoritative.
+		assert.equal(resolvePhysicalPageCount(md, { pages: 8, textPages: 3, physicalPages: 8 }), 8);
+	});
 	const docs: TopicDocuments = new Map([["pdf", { name: "Analysis.pdf", markdown: md }], ["txt", { name: "Notes.md", markdown: "# Notes\n\nbody" }]]);
 	it("whole works on markdown; several documents join under headings", () => {
 		const topic = topicArgs("t1", { material: [{ kind: "pages", sourceId: "pdf", fromPage: 2, toPage: 3 }, { kind: "whole", sourceId: "txt" }] });
@@ -189,6 +234,12 @@ describe("sanitizeTopicFields", () => {
 	it("keeps a valid dormant record untouched", () => {
 		const record = base({ pendingStart: pending, studyGroup: { groupId: "g" }, replacesChatId: "setup" });
 		assert.equal(sanitizeTopicFields(record).record, record);
+	});
+	it("keeps a dormant record without an assessment and rejects malformed assessments", () => {
+		const record = base({ pendingStart: { topicTitle: "T", goal: "G" } });
+		assert.equal(sanitizeTopicFields(record).record, record);
+		const invalid = base({ pendingStart: { topicTitle: "T", goal: "G", assessment: null } as unknown as ChatRecord["pendingStart"] });
+		assert.deepEqual(sanitizeTopicFields(invalid).dropped, ["pendingStart"]);
 	});
 	it("drops pendingStart on practice, with messages, or malformed", () => {
 		assert.deepEqual(sanitizeTopicFields(base({ kind: "practice", pendingStart: pending })).dropped, ["pendingStart"]);
@@ -220,6 +271,74 @@ describe("sanitizeTopicFields", () => {
 		assert.equal(out.record.sourceDocuments?.[0]?.origin, undefined);
 		assert.deepEqual(out.record.sourceDocuments?.[1]?.origin, [{ kind: "whole", sourceId: "s2" }]);
 		assert.equal(record.studyGroup !== undefined, true); // input not mutated
+	});
+});
+
+describe("v3 core contracts", () => {
+	it("counts the union of ranges per document and propagates unavailable counts", () => {
+		const docs = [{ sourceId: "a", name: "a.pdf", pages: 12 }, { sourceId: "b", name: "b.pdf", pages: 4 }, { sourceId: "text", name: "text.txt", lines: 10, nonblankLines: 8 }];
+		const ranges = [{ kind: "pages" as const, sourceId: "a", fromPage: 1, toPage: 5 }, { kind: "pages" as const, sourceId: "a", fromPage: 3, toPage: 8 }, { kind: "pages" as const, sourceId: "b", fromPage: 1, toPage: 2 }];
+		assert.equal(materialPageCount(ranges, docs), 10);
+		assert.equal(materialPageCount([...ranges, { kind: "whole", sourceId: "a" }], docs), 14);
+		assert.equal(materialPageCount([...ranges, { kind: "whole", sourceId: "text" }], docs), undefined);
+		assert.equal(materialPageCount([...ranges, { kind: "lines", sourceId: "text", fromLine: 1, toLine: 4 }], docs), undefined);
+		assert.equal(materialPageCount([{ kind: "whole", sourceId: "missing" }], docs), undefined);
+	});
+	it("validates, slices, labels, and counts inclusive 1-based line ranges on unpaginated documents", () => {
+		const md = ["# Intro", "", "Line three", "Line four", "", "Line six"].join("\n");
+		assert.deepEqual(countLines(md), { lines: 6, nonblankLines: 4 });
+		assert.deepEqual(countLines(""), { lines: 0, nonblankLines: 0 });
+		assert.deepEqual(sliceLines(md, 1, 3), { ok: true, text: "# Intro\n\nLine three" });
+		assert.equal(sliceLines(md, 2, 2).ok, false); // blank line only
+		assert.equal(sliceLines(md, 0, 2).ok, false);
+		assert.equal(sliceLines(md, 4, 2).ok, false);
+		assert.equal(sliceLines(md, 1, 7).ok, false);
+		assert.equal(sliceLines("--- Page 1 ---\nHello", 1, 2).ok, false);
+
+		const docs: TopicDocuments = new Map([["notes", { name: "notes.md", markdown: md }]]);
+		const lineTopic = {
+			id: "t1",
+			title: "Intro",
+			goal: "Learn the intro",
+			material: [{ kind: "lines" as const, sourceId: "notes", fromLine: 1, toLine: 4 }],
+		};
+		assert.deepEqual(preparedTopicProblems(lineTopic, docs), []);
+		const mat = topicMaterial(lineTopic, docs);
+		assert.equal(mat.ok, true);
+		if (mat.ok) assert.match(mat.text, /^# notes\.md, Lines 1\u20134\n\n# Intro\n\nLine three\nLine four$/);
+
+		const metaDocs = [{ sourceId: "notes", name: "notes.md", lines: 6, nonblankLines: 4 }, { sourceId: "pdf", name: "a.pdf", pages: 2 }];
+		assert.equal(
+			materialLineCount(
+				[
+					{ kind: "lines", sourceId: "notes", fromLine: 1, toLine: 4 },
+					{ kind: "lines", sourceId: "notes", fromLine: 3, toLine: 6 },
+				],
+				metaDocs,
+			),
+			6,
+		);
+		assert.equal(materialLineCount([{ kind: "whole", sourceId: "notes" }], metaDocs), 6);
+		assert.equal(materialLineCount([{ kind: "pages", sourceId: "pdf", fromPage: 1, toPage: 1 }], metaDocs), undefined);
+	});
+	it("computes equivalent pages and the 60-page split suggestion threshold", () => {
+		assert.equal(NONBLANK_LINES_PER_EQUIVALENT_PAGE, 40);
+		assert.equal(SPLIT_SUGGEST_EQUIVALENT_PAGES, 60);
+		assert.equal(equivalentPages({ pages: 12 }), 12);
+		assert.equal(equivalentPages({ nonblankLines: 80 }), 2);
+		assert.equal(equivalentPages({}), undefined);
+		assert.equal(shouldSuggestTopicSplit([{ pages: 60 }]), true);
+		assert.equal(shouldSuggestTopicSplit([{ pages: 59 }]), false);
+		assert.equal(shouldSuggestTopicSplit([{ nonblankLines: 2400 }]), true);
+		assert.equal(shouldSuggestTopicSplit([{ nonblankLines: 2399 }]), false);
+		assert.equal(shouldSuggestTopicSplit([{ pages: 30 }, { nonblankLines: 1200 }]), true);
+		assert.equal(shouldSuggestTopicSplit([{ pages: 30 }, { nonblankLines: 1199 }]), false);
+	});
+	it("parses legacy and extended start events and rejects malformed options", () => {
+		assert.deepEqual(parseChatInput({ type: "start-lesson" }), { type: "start-lesson" });
+		assert.deepEqual(parseChatInput({ type: "start-lesson", mode: "from-zero", styleId: "style" }), { type: "start-lesson", mode: "from-zero", styleId: "style" });
+		assert.deepEqual(parseChatInput({ type: "start-lesson", mode: "probe" }), { type: "start-lesson", mode: "probe" });
+		for (const options of [{ mode: "bad" }, { mode: null }, { styleId: "" }, { styleId: null }]) assert.throws(() => parseChatInput({ type: "start-lesson", ...options }));
 	});
 });
 

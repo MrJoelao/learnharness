@@ -87,7 +87,9 @@ import { SessionTools } from "./session-tools";
 import { SidebarToggle } from "./sidebar";
 import { useChatKeepAliveActions } from "./chat-keep-alive";
 import type { ReferencesSync } from "./sources-panel";
-import { TopicStart, TopicStartDock } from "./topic-start";
+import { pendingSeedTurn } from "@/src/core";
+import { useTeachingStyles, type TeachingStyleCard } from "./teaching-style-picker";
+import { TopicStart, TopicStartDock, TopicStartResumeDock } from "./topic-start";
 import { useStudyGroup } from "./study-group";
 import { ChatMessages, StepActionButtons, imagesOfParts, useTranscriptPluginActions } from "./chat-messages";
 import { chatTranscriptTail } from "./chat-transcript-tail";
@@ -236,10 +238,14 @@ export function Chat({
 	initialWidgets,
 	pendingStart,
 	studyGroupId,
+	initialTeachingStyleId,
+	initialTeachingStyle,
 }: {
 	/** Set while a topic chat is dormant: no turn runs until the learner starts it. */
 	pendingStart?: PendingStart;
 	studyGroupId?: string;
+	initialTeachingStyleId?: string;
+	initialTeachingStyle?: { id: string; name: string; requireQuestion?: boolean };
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
@@ -285,6 +291,53 @@ export function Chat({
 	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, lessonAlreadyStarted, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, onMissing: () => { keepAlive?.evictChat(chatId); router.refresh(); }, selectedModel });
 	const dormant = pendingStart !== undefined && nativeMessages.length === 0;
+	const pinnedStyleId = initialTeachingStyle?.id ?? initialTeachingStyleId;
+	const pinnedStyleName = initialTeachingStyle?.name ?? pinnedStyleId;
+	const teachingStyles = useTeachingStyles(dormant, pinnedStyleId);
+	const [pickedStyleId, setPickedStyleId] = useState<string | null>(null);
+	const selectDormantStyle = useCallback((id: string) => {
+		setPickedStyleId(id);
+		teachingStyles.select(id);
+	}, [teachingStyles]);
+	const livePinnedStyle = pinnedStyleId
+		? teachingStyles.styles.find((s) => s.id === pinnedStyleId)
+		: undefined;
+	const pinnedStyleChanged = Boolean(
+		livePinnedStyle && initialTeachingStyle && (
+			livePinnedStyle.name !== initialTeachingStyle.name
+			|| (
+				initialTeachingStyle.requireQuestion !== undefined
+				&& livePinnedStyle.requireQuestion !== undefined
+				&& livePinnedStyle.requireQuestion !== initialTeachingStyle.requireQuestion
+			)
+		),
+	);
+	const showPinnedSnapshot = Boolean(
+		dormant && teachingStyles.loaded && pinnedStyleId
+		&& (!livePinnedStyle || pinnedStyleChanged),
+	);
+	const snapshotSelectionKey = pinnedStyleId
+		? (livePinnedStyle ? `snapshot:${pinnedStyleId}` : pinnedStyleId)
+		: undefined;
+	const dormantPickerStyles = useMemo<TeachingStyleCard[]>(() => {
+		if (!showPinnedSnapshot || !pinnedStyleId || !snapshotSelectionKey) return teachingStyles.styles;
+		return [{
+			id: pinnedStyleId,
+			name: pinnedStyleName!,
+			description: livePinnedStyle
+				? "Saved with this topic (different from your current style list)."
+				: "Saved with this topic (no longer in your style list).",
+			icon: "BookOpen",
+			builtin: false,
+			snapshotOnly: true,
+			...(livePinnedStyle ? { selectionKey: snapshotSelectionKey } : {}),
+		}, ...teachingStyles.styles];
+	}, [showPinnedSnapshot, pinnedStyleId, pinnedStyleName, snapshotSelectionKey, livePinnedStyle, teachingStyles.styles]);
+	const dormantSelectedStyleId = showPinnedSnapshot && snapshotSelectionKey
+		? (pickedStyleId === null || pickedStyleId === snapshotSelectionKey || !teachingStyles.styles.some((s) => s.id === pickedStyleId)
+			? snapshotSelectionKey
+			: pickedStyleId)
+		: teachingStyles.styleId;
 	const studyGroup = useStudyGroup(chatId, studyGroupId);
 	useStudyTracker(chatId, !isArchived && chatHasStarted(canonicalMessages));
 
@@ -358,6 +411,7 @@ export function Chat({
 	activeProblemRef.current = activeProblem;
 
 	const localStream = status === "submitted" || status === "streaming";
+	const interruptedSeed = pendingSeedTurn(chatId, nativeMessages);
 	const practiceSubmissions = useMemo(() => nativeMessages.filter((m) => m.role === "custom" && (m.customType === "practice-thinking" || m.customType === "plugin-problem-submission")).length, [nativeMessages]);
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
 	const busyRef = useRef(busy);
@@ -395,6 +449,7 @@ export function Chat({
 		chatId, setCompacting, seed: initialMessages, initiallyInFlight: initiallyInFlight ?? false, attached: localStream || turnInFlight,
 		readRecord, continueIfOwed, attachToRunningTurn, beginTitleRead, beginArchivedRead,
 	});
+	const showInterruptedSeedResume = !dormant && interruptedSeed !== null && !localStream && !turnInFlight && !compacting && !isArchived && mountRead.status === "ready";
 
 	// The practice dock's send (ONE lane, owner 2026-10-05): POSTs the
 	// thinking against the ACTIVE problem — whether it claims an answer is
@@ -847,7 +902,15 @@ export function Chat({
 	}, [send]);
 	const transcriptTail = chatTranscriptTail({
 		start: dormant ? (
-			<TopicStart pendingStart={pendingStart} />
+			<TopicStart
+				pendingStart={pendingStart}
+				styles={dormantPickerStyles}
+				hiddenBuiltins={teachingStyles.hiddenBuiltins}
+				stylesLoaded={teachingStyles.loaded}
+				selectedStyleId={dormantSelectedStyleId}
+				onSelectStyle={selectDormantStyle}
+				onReloadStyles={teachingStyles.reload}
+			/>
 		) : messages.length === 0 && !busy && mountRead.status !== "reading" ? (
 			<ConversationEmptyState
 				title="New session"
@@ -1007,7 +1070,37 @@ export function Chat({
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={<SetupCta zeroKeys={zeroKeys} configured={configured} onOpen={() => setSetupOpen(true)} />}
-					composer={dormant ? <TopicStartDock sourceDocuments={sourceDocuments ?? []} starting={busy} disabled={busy || compacting || isArchived} onStart={() => { draftRef.current = null; void send({ type: "start-lesson" }); }} /> :
+					composer={dormant ? (
+						<TopicStartDock
+							sourceDocuments={sourceDocuments ?? []}
+							starting={busy}
+							disabled={busy || compacting || isArchived}
+							onStart={(mode) => {
+								draftRef.current = null;
+								const hasLegacyAssessment = pendingStart?.assessment !== undefined;
+								const startMode = mode === "from-zero" ? "from-zero" : hasLegacyAssessment ? undefined : "probe";
+								const chosenStyleId = pinnedStyleId
+									? (dormantSelectedStyleId === snapshotSelectionKey || (!showPinnedSnapshot && dormantSelectedStyleId === pinnedStyleId)
+										? undefined
+										: dormantSelectedStyleId)
+									: teachingStyles.styleId;
+								void send({
+									type: "start-lesson",
+									...(startMode ? { mode: startMode } : {}),
+									...(chosenStyleId ? { styleId: chosenStyleId } : {}),
+								});
+							}}
+						/>
+					) : showInterruptedSeedResume ? (
+						<TopicStartResumeDock
+							starting={busy}
+							disabled={busy || compacting || isArchived}
+							onResume={() => {
+								draftRef.current = null;
+								void send({ type: "start-lesson" });
+							}}
+						/>
+					) :
 						<ChatSessionComposer
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the

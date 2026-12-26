@@ -75,7 +75,7 @@ import {
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { Clock3Icon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { incrementalLayout } from "@/src/core/layout";
 import { planCostLabel } from "@/components/usage-format";
@@ -821,6 +821,7 @@ export function GraphChromeRow({
 	settings,
 	changeSettings,
 	onOpenChains,
+	onOpenStudyTime,
 	onTopicsChanged,
 	filterControls,
 }: {
@@ -838,6 +839,7 @@ export function GraphChromeRow({
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
 	onOpenChains: () => void;
+	onOpenStudyTime?: () => void;
 	onTopicsChanged?: () => void;
 	/** The knowledge-filter section of the settings popover (optional). */
 	filterControls?: GraphFilterControls;
@@ -885,6 +887,21 @@ export function GraphChromeRow({
 						</button>
 					</Hint>
 				</div>
+			{onOpenStudyTime && (
+				<div className="graph-chrome-fade-in shrink-0 rounded-xl border lh-surface-floating px-1 py-1">
+					<Hint label="Study time" side="bottom">
+						<button
+							type="button"
+							onClick={onOpenStudyTime}
+							data-testid="study-time-button"
+							className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 max-sm:px-2 text-xs text-muted-foreground transition-colors hover:bg-accent"
+						>
+							<Clock3Icon className="size-3" aria-hidden="true" />
+							<span className="max-sm:sr-only">Study time</span>
+						</button>
+					</Hint>
+				</div>
+			)}
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
 			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
@@ -977,6 +994,7 @@ export function GraphView({
 	practiceSelection,
 	onPracticeSelectionChange,
 	onChainSelectClose,
+	onOpenStudyTime,
 }: {
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
@@ -987,6 +1005,7 @@ export function GraphView({
 	practiceSelection?: ReadonlySet<string>;
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
+	onOpenStudyTime?: () => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
@@ -1658,6 +1677,7 @@ export function GraphView({
 					settings={settings}
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
+					onOpenStudyTime={onOpenStudyTime}
 					onTopicsChanged={() => setRefreshTick((t) => t + 1)}
 					filterControls={filterControls}
 				/>

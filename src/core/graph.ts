@@ -111,6 +111,10 @@ export interface MergeSource {
 	 *  extracted batch — undefined (notes path / coverage-less callers) →
 	 *  the legacy whole-chat checkpoint is written instead. */
 	coverage?: CoverageEntry[];
+	/** Optional provenance messageId tag applied to nodes (when the node itself
+	 *  has no messageId) and chains — used by durable notes imports so an
+	 *  uncommitted partial chunk can be cleaned up before replay. */
+	provenanceMessageId?: string;
 }
 
 /** The run's provenance point. Chat-level by default (submit-schema slim,
@@ -177,7 +181,7 @@ export function mergeFindings(
 		// passage's messageId — it rides BOTH the create and the link-append
 		// line (each re-encounter anchors to ITS passage); absent (notes,
 		// legacy/core callers) → "", chat-level as before.
-		const points = pointOf(chatId, p.messageId);
+		const points = pointOf(chatId, p.messageId ?? source.provenanceMessageId);
 		const linkTo = linkOf.get(p.id);
 		let graphNodeId: string;
 		if (linkTo !== undefined && existingIds.has(linkTo)) {
@@ -249,7 +253,7 @@ export function mergeFindings(
 		const key = chainKey(premises, conclusion);
 		if (assertedByChat.has(key)) return; // this chat already asserted this argument
 		const id = idOfKey.get(key) ?? newGraphChainId();
-		ledgers.appendChain({ id, premises, conclusion, createdAt: now, provenance: pointOf(chatId) });
+		ledgers.appendChain({ id, premises, conclusion, createdAt: now, provenance: pointOf(chatId, source.provenanceMessageId) });
 		idOfKey.set(key, id);
 		assertedByChat.add(key);
 		stats.chains!++;
