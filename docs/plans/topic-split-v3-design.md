@@ -1,14 +1,14 @@
-# Piano v3: divisione di una materia in argomenti (dialog dedicato + probing all'avvio)
+# Piano v3 per dividere una materia in argomenti
 
 Sostituisce il flusso v2 ([`topic-split-design.md`](topic-split-design.md)), in cui la divisione viveva nascosta dentro il prober e sondava tutti gli argomenti insieme in una chat di preparazione usa-e-getta.
 
-Stato: **bozza per review**. La scelta del mockup UI è aperta e altre proposte sono in preparazione in un thread separato (§6).
+Il [mockup interattivo](assets/topic-split-v3/mockup-interattivo.html) è la base approvata per la UI. Le scelte aperte si affinano durante l'implementazione (§6).
 
 ## Obiettivo e decisioni dell'utente
 
-1. **Ingresso esplicito, niente split nel prober.** Dalla Home (modalità Teach), quando lo studente allega uno o più documenti (PDF/MD/TXT), compare un pulsante esplicito **Split into topics**. Il vecchio split dentro il prober viene rimosso del tutto.
-2. **Solo divisione nel dialog, zero probing globale.** Un planner dedicato legge gli outline dei documenti e propone una scaletta ordinata di argomenti (titolo, obiettivo, file e numero di pagine). Lo studente può spuntare, riordinare, modificare inline titolo e obiettivo, e usare un campo di rifinitura AI per cambiare struttura o pagine (es. "spezza il 3 in due", "accorpa 4 e 5", "togli la bibliografia").
-3. **Aggiunta di dispense durante il semestre.** Dal menu contestuale di una cartella materia esistente (**Add documents to subject**), lo studente apre lo stesso dialog per aggiungere nuovi argomenti in coda allo stesso `studyGroup`.
+1. **Ingresso esplicito dalla Home in Teach.** Il composer suggerisce **Split into topics** prima dell'invio quando il materiale allegato è lungo. La proposta considera il volume del materiale (§6). Invio avvia direttamente la lezione anche quando compare il suggerimento. Il vecchio split nel Prober viene rimosso.
+2. **Scaletta nel composer a tutto schermo.** Un planner dedicato legge gli outline dei documenti e propone argomenti ordinati con titolo, obiettivo e riferimenti al materiale. Lo studente può spuntare, riordinare, modificare inline titolo e obiettivo, e usare un campo di rifinitura AI per cambiare struttura o pagine (es. "spezza il 3 in due", "accorpa 4 e 5", "togli la bibliografia"). Il probing si svolge all'avvio di ciascuna lezione.
+3. **Aggiunta di dispense durante il semestre.** Dal menu contestuale di una cartella materia esistente (**Add documents to subject**), lo studente usa lo stesso editor della scaletta per aggiungere nuovi argomenti in coda allo stesso `studyGroup`. La presentazione dal menu cartella è una scelta aperta (§6).
 4. **Chat dormienti con scelta di stile e avvio flessibile.** Aprire una chat dormiente non avvia chiamate del Prober o del Teacher. La proposta e la rifinitura usano il modello prima della conferma. La conferma può avviare l'estrazione in background. Sulla schermata dormiente lo studente può scegliere il `teachingStyle` per quel singolo argomento e avviarlo in due modi:
    - **Start lesson**: avvia il normale **Prober** sulla fetta di materiale, leggendo il knowledge graph aggiornato dalle lezioni già svolte.
    - **Start from zero**: salta il probing (strand fissa `"Foundations": "No prior knowledge, start from the basics"`) e passa direttamente al **Teacher**.
@@ -34,7 +34,7 @@ type MaterialRange =
   | { kind: "pages"; sourceId: string; fromPage: number; toPage: number }
   | { kind: "whole"; sourceId: string };
 
-/** Un argomento nella bozza del dialog (senza assessment). */
+/** Un argomento nella bozza della scaletta (senza assessment). */
 interface TopicDraft {
   id: string;                // stabile nella bozza, es. "t1", "t2"
   title: string;             // 1..80 char
@@ -65,7 +65,7 @@ Estensione dell'input event (`src/core/input-events.ts`):
 ```
 
 Utility pura in `src/core/topic-split.ts`:
-- `materialPageCount(material, docs)` per calcolare il numero reale di pagine di ogni `TopicDraft` (usato nelle card del dialog e per segnalare blocchi molto densi).
+- `materialPageCount(material, docs)` per calcolare il numero reale di pagine di ogni `TopicDraft` (usato nella scaletta e per segnalare blocchi molto densi).
 - I PDF possono essere divisi per pagine. Con il contratto attuale, un MD/TXT privo di marcatori di pagina può essere assegnato solo per intero e il conteggio pagine non è disponibile. La possibilità di dividere un singolo MD/TXT è una decisione aperta (§6).
 
 ### 2. Outline e subagent planner (`src/agent/subagents/topic-planner.ts`)
@@ -73,7 +73,7 @@ Utility pura in `src/core/topic-split.ts`:
 - **Outline a budget equo:** `buildDocumentOutline(filePath, maxChars)` ripartisce un budget totale (es. `24_000` caratteri) tra tutti i documenti caricati, garantendo a ogni file una quota minima così il primo PDF non oscura i successivi.
 - **`planTopics` / `refineTopics`:**
   - Usa `runSubagent` sullo slot `strong` (stessa risoluzione modello/chiave dei turni interattivi; escluso dal pool background `workerRequestConcurrency`).
-  - Rispetta `AbortSignal` (`req.signal`), così chiudere o annullare il dialog interrompe la chiamata al modello.
+  - Rispetta `AbortSignal` (`req.signal`), così chiudere o annullare la scaletta interrompe la chiamata al modello.
   - Strumenti concessi: `read` (limitato ai soli file staged della richiesta) + `submit_topic_plan` (tool terminale validato da `preparedTopicProblems`: se il modello propone una pagina fuori range o un `sourceId` inesistente, riceve l'errore e si corregge nello stesso run, con cap massimo di iterazioni).
   - Rispetta `settings.teaching.maxTopics` (default 8, clamp 2-20).
   - Con `targetGroupId` ("Add documents to subject"): il prompt include i titoli degli argomenti già presenti nella cartella così il planner non duplica argomenti esistenti e propone solo quelli per le nuove dispense.
@@ -136,15 +136,24 @@ L'aggiornamento deve completare gli split v2 già confermati. Gli strumenti che 
 
 ### 6. UI e decisioni aperte
 
-Le tre proposte semplificate della Home e del dialog riusano la UI esistente e ne rispettano l'ordine. Altri mockup sono in preparazione in un thread separato. La scelta per la fase UI resta aperta.
+Aprire il [mockup interattivo](assets/topic-split-v3/mockup-interattivo.html) in un browser. Si apre con il caso **1 PDF · 300 pagine**. Premere **Split into topics**, modificare un argomento e chiudere con **×** o **Esc**. Il caso **6 PDF · 20 pagine** mostra il riepilogo degli allegati e l'elenco a richiesta.
 
-| Proposta | Home | Dialog |
-| --- | --- | --- |
-| **A** | Azione a destra sulla riga di file e `Study time` | Lista a colonna singola con righe separate |
-| **B** | Azione nella parte inferiore del composer | Righe compatte espandibili per modificare l'obiettivo |
-| **C** | Azione subito dopo i chip dei file | Scaletta verticale con azione `Split` sui blocchi lunghi |
+#### Comportamento approvato
 
-Restano tre decisioni da confermare durante la revisione del piano.
+- **Allegati nel composer.** Nella barra sotto il testo si vede il nome dell'ultimo PDF con il numero degli altri file (es. `+5`). Il riepilogo è piatto, senza ombra. Premendolo si apre un elenco compatto, ancorato al riepilogo, con i nomi completi e una rimozione per riga. L'elenco inizia direttamente dai file. La bozza e Invio restano visibili e fermi. La rimozione aggiorna il nome e il conteggio.
+- **Suggerimento proporzionato al materiale.** Il mockup mostra due casi di confronto. Un PDF da 300 pagine può meritare l'invito anche da solo. Più PDF per 20 pagine complessive possono seguire il flusso ordinario. La domanda di studio può essere scritta prima o dopo aver allegato i file. Il suggerimento resta una scelta esplicita nella barra sotto il testo e Invio continua a iniziare la lezione in entrambi i casi.
+- **Apertura a tutto schermo.** Premendo **Split into topics**, l'intera superficie in cui si scrive si espande dalle dimensioni e dalla posizione del composer fino ai bordi della finestra dell'app, coprendo anche grafo e sidebar. È la stessa superficie che si trasforma, come il [terminale a tutto schermo di Shell Desk](https://github.com/MrJoelao/learnharness-plugins/blob/031158f1d482af2d953f4f37ae84ab604b9891d5/shelldesk/src/styles.css#L292-L329). Misurare il rettangolo del composer prima di cambiare stato. Mostrare l'attesa della proposta nella superficie espansa. **×** o **Esc** richiudono la superficie sul composer, ripristinano bozza e allegati e restituiscono il focus. Con movimento ridotto l'apertura e la chiusura sono immediate. Applicare il contratto di focus e di gestione di **Esc** dell'app.
+- **Scaletta.** I numeri collegati riprendono la proposta di Neon. In lettura ogni riga mostra titolo e pagine, con la selezione dell'argomento. Premendo il titolo si modifica anche l'obiettivo nella stessa riga. L'altezza della riga e la posizione delle altre restano stabili. La conferma è **Create N topics** o **Add N topics**.
+
+Il mockup usa dati simulati ed è un riferimento per l'interazione. Riordinamento, rifinitura AI, integrazione con il server e avvio delle chat fanno parte del piano di implementazione. Riferimenti visivi della demo per il [composer](assets/topic-split-v3/composer.png), l'[elenco degli allegati](assets/topic-split-v3/elenco-senza-titolo.png) e la [scaletta a tutto schermo](assets/topic-split-v3/scaletta-schermo-intero.png).
+
+La demo isolata di LearnHarness ha verificato l'origine della transizione, l'espansione ai bordi, il ritorno alla stessa geometria e alla bozza, il focus, il movimento ridotto e la stabilità delle righe in modifica. Il file HTML è stato provato a 728 e 390 px. [Report di accessibilità della scaletta](assets/topic-split-v3/accessibilita.json).
+
+#### Da definire durante l'implementazione
+
+- Stabilire la soglia per l'invito in base al volume e come stimare il volume dei documenti senza pagine. Il mockup mostra due casi di confronto.
+- Ricollocare **Study time** fuori dalla zona di scrittura. La destinazione resta da scegliere.
+- Definire come si apre l'editor condiviso dal menu **Add documents to subject**, dove manca il composer da espandere.
 
 - Per la **rifinitura AI**, stabilire cosa succede a spunte, ordine, titoli e obiettivi modificati, anche quando la rifinitura divide o accorpa argomenti. La decisione guida l'identità delle righe, il contenuto della richiesta e la gestione delle risposte arrivate dopo ulteriori modifiche.
 - Per una **materia con un solo argomento**, stabilire da dove si aggiungono nuove dispense se la prima conferma produce una sola chat. La decisione determina se creare subito una cartella o come raggruppare la chat in seguito.
@@ -154,11 +163,13 @@ Restano tre decisioni da confermare durante la revisione del piano.
 
 1. **Core:** aggiungere i contratti v3 e lo schema di lettura compatibile di `PendingStart`, estendere il parser di `start-lesson` e aggiungere `materialPageCount`. Verificare che gli input e i record v2 restino leggibili.
 2. **Agent + Server:** introdurre staging isolato, planner, route, conferma riprendibile e avvio dormiente. Conservare il recupero v2, quindi rimuovere i punti di ingresso del vecchio split. Verificare con provider finto e, per la ripresa, con store persistente e interruzioni simulate.
-3. **UI (dopo la scelta del mockup):** `TopicSplitDialog`, ingresso in `home.tsx`, **Add documents to subject** e avvio dormiente. Verificare in browser reale su istanza isolata (`ui-review`).
+3. **UI:** seguire il mockup approvato per il composer a tutto schermo, l'ingresso in `home.tsx`, **Add documents to subject** e l'avvio dormiente. Verificare in browser reale su istanza isolata (`ui-review`).
 4. **Verifica finale:** `npm run verify -- --full` e `npm run test:e2e`.
 
 ### Casi di accettazione
 
+- Con sei PDF brevi il riepilogo mostra l'ultimo nome e `+5`. L'elenco apre dai nomi dei file e la rimozione aggiorna il riepilogo senza spostare la bozza. Con un PDF lungo il suggerimento è disponibile e Invio avvia direttamente una lezione.
+- **Split into topics** trasforma lo stesso composer fino ai bordi della finestra. **×** e **Esc** lo riportano al rettangolo iniziale con bozza, allegati e focus ripristinati. Verificare il movimento ridotto e che la modifica di un obiettivo non sposti le altre righe.
 - Aprire e annullare una bozza con un PDF omonimo a quello di una chat esistente lascia invariati i materiali della chat. Rifinitura e conferma rifiutano un ID che appartiene a un'altra bozza o un intervallo fuori dai limiti.
 - Due conferme identiche producono gli stessi ID. Dopo un'interruzione tra scrittura delle fette, delle chat, dell'ordine o avvio dell'estrazione, la conferma riprende dagli effetti già registrati. Una conferma diversa sulla stessa bozza riceve `409` senza cambiare materiali e chat già accettati.
 - Due bozze confermate in parallelo nella stessa cartella conservano l'ordine interno di ciascuna e ricevono posizioni distinte. Una destinazione archiviata o eliminata prima della conferma viene rifiutata.

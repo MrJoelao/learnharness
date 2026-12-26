@@ -1,0 +1,10 @@
+{
+  "checks": [
+    "The original composer becomes the fullscreen surface",
+    "The first frame exactly matches the original composer bounds",
+    "All four viewport edges are covered before editing",
+    "Editing a goal preserves topic row positions",
+    "The reverse animation restores the same composer geometry, draft, and focus",
+    "Reduced motion opens and closes without animation"
+  ]
+}
