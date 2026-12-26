@@ -2,14 +2,14 @@
 
 Sostituisce il flusso v2 ([`topic-split-design.md`](topic-split-design.md)), in cui la divisione viveva nascosta dentro il prober e sondava tutti gli argomenti insieme in una chat di preparazione usa-e-getta.
 
-Stato: **bozza per review** (scelta del mockup UI ancora aperta tra le proposte A, B e C in §6).
+Stato: **bozza per review**. La scelta del mockup UI è aperta e altre proposte sono in preparazione in un thread separato (§6).
 
 ## Obiettivo e decisioni dell'utente
 
 1. **Ingresso esplicito, niente split nel prober.** Dalla Home (modalità Teach), quando lo studente allega uno o più documenti (PDF/MD/TXT), compare un pulsante esplicito **Split into topics**. Il vecchio split dentro il prober viene rimosso del tutto.
 2. **Solo divisione nel dialog, zero probing globale.** Un planner dedicato legge gli outline dei documenti e propone una scaletta ordinata di argomenti (titolo, obiettivo, file e numero di pagine). Lo studente può spuntare, riordinare, modificare inline titolo e obiettivo, e usare un campo di rifinitura AI per cambiare struttura o pagine (es. "spezza il 3 in due", "accorpa 4 e 5", "togli la bibliografia").
 3. **Aggiunta di dispense durante il semestre.** Dal menu contestuale di una cartella materia esistente (**Add documents to subject**), lo studente apre lo stesso dialog per aggiungere nuovi argomenti in coda allo stesso `studyGroup`.
-4. **Chat dormienti a costo zero con scelta di stile e avvio flessibile.** Nessuna chiamata al modello finché lo studente non avvia la lezione. Sulla schermata dormiente lo studente può scegliere il `teachingStyle` per quel singolo argomento e avviarlo in due modi:
+4. **Chat dormienti con scelta di stile e avvio flessibile.** Aprire una chat dormiente non avvia chiamate del Prober o del Teacher. La proposta e la rifinitura usano il modello prima della conferma. La conferma può avviare l'estrazione in background. Sulla schermata dormiente lo studente può scegliere il `teachingStyle` per quel singolo argomento e avviarlo in due modi:
    - **Start lesson**: avvia il normale **Prober** sulla fetta di materiale, leggendo il knowledge graph aggiornato dalle lezioni già svolte.
    - **Start from zero**: salta il probing (strand fissa `"Foundations": "No prior knowledge, start from the basics"`) e passa direttamente al **Teacher**.
 5. **Atterraggio.** Alla conferma (**Create N topics** / **Add N topics**), lo studente atterra sulla prima chat dormiente appena creata con un toast riepilogativo.
@@ -17,9 +17,9 @@ Stato: **bozza per review** (scelta del mockup UI ancora aperta tra le proposte 
 
 ## Fatti verificati nel codice
 
-- **Avvio di una chat dormiente:** passa già da `POST /api/chat` con `input: { type: "start-lesson" }` (`src/core/input-events.ts:84`, `src/server/chat-handler/gates.ts:69`, `src/server/chat-handler/admission.ts:105`, `components/session-core.ts:750`). Estendere questo evento eredita streaming, recovery 409, controllo readiness e consenso subscription senza nuove route di avvio.
+- **Avvio di una chat dormiente:** passa già da `POST /api/chat` con `input: { type: "start-lesson" }`. Il client si riallinea allo stream se un'altra vista ha già avviato la lezione (`components/session-core.ts:1153`). La ripresa dopo un'interruzione tra salvataggio del seme e avvio del Prober richiede un contratto dedicato (§4).
 - **Seme del transcript (`topicSeedMarker`):** `src/core/native-messages.ts:279` definisce già `topicSeedMarker` con `content: "Lesson topic: <title>. Goal: <goal>"`, `display: true` e causa `"neutral"` (`src/core/native-messages/input-cause.ts:33`). Seminato da solo (senza `probe_done`), lascia il turno al **Prober** con `sourceDocuments` impostato sulla fetta del topic.
-- **Staging documenti:** `stageSessionDocuments` (`src/server/session-documents.ts:56`) è sincrono, valida i limiti (25 MiB, 1000 pagine PDF) e scrive `data/graph/materials/<sourceId>.md` con ID deterministico `src_<hash12>`. `startDocumentExtraction` è separato e asincrono.
+- **Staging documenti:** `stageSessionDocuments` (`src/server/session-documents.ts:56`) valida e converte i file durante la richiesta (25 MiB complessivi, 1000 pagine per PDF). Lo staging attuale scrive in `data/graph/materials/<sourceId>.md` con un ID derivato dal nome del file, quindi un nuovo file omonimo può sovrascrivere quello di una chat esistente. `startDocumentExtraction` avvia un lavoro separato in background.
 - **Subagent monoscopo:** `runSubagent` (`src/agent/subagents/pi-run.ts`) è il runner condiviso usato da `topic-assign.ts` e `extraction.ts`.
 - **Menu contestuale cartelle:** vive in `components/sidebar-context-menus.tsx`.
 - **Outline documenti:** `buildDocumentOutline` (`src/agent/source-documents.ts:20`) tronca oggi a `OUTLINE_MAX_CHARS = 8_000` per file, senza ripartizione del budget quando si allegano molti PDF.
@@ -66,6 +66,7 @@ Estensione dell'input event (`src/core/input-events.ts`):
 
 Utility pura in `src/core/topic-split.ts`:
 - `materialPageCount(material, docs)` per calcolare il numero reale di pagine di ogni `TopicDraft` (usato nelle card del dialog e per segnalare blocchi molto densi).
+- I PDF possono essere divisi per pagine. Con il contratto attuale, un MD/TXT privo di marcatori di pagina può essere assegnato solo per intero e il conteggio pagine non è disponibile. La possibilità di dividere un singolo MD/TXT è una decisione aperta (§6).
 
 ### 2. Outline e subagent planner (`src/agent/subagents/topic-planner.ts`)
 
@@ -86,39 +87,44 @@ Tre route dedicate:
    - Campi: `files` (limiti 25 MiB / `MAX_IMPORT_BODY_BYTES`, identici a `POST /api/chats`), campo opzionale JSON `request` con `{ targetGroupId?, instructions? }`.
    - Verifica readiness del modello `strong` (se assente: `503` con `code: "models_not_configured"`, così la UI apre il setup dialog esistente).
    - Se `targetGroupId` è presente, verifica che la cartella esista e non sia archiviata.
-   - Chiama `stageSessionDocuments(files)`. **Non** avvia `startDocumentExtraction` qui (se lo studente annulla il dialog, il grafo non viene toccato).
+   - Riusa la conversione e i limiti di importazione esistenti. Salva il materiale convertito in uno spazio isolato per `draftId`, con un elenco dei documenti gestito dal server e identificativi univoci nella bozza anche per file omonimi. Le copie restano immutabili durante proposta, rifinitura e conferma.
+   - Annullamento, errore e scadenza della bozza rilasciano il materiale temporaneo quando nessuna operazione lo usa. L'anteprima non scrive nei materiali condivisi e non avvia l'estrazione. Una conferma accettata conserva le copie necessarie fino al completamento o alla ripresa.
    - Chiama `planTopics` e restituisce `{ draft }` con conteggi pagina e nomi file.
 
 2. **`POST /api/topic-split/refine`** (`application/json`)
-   - Body: `{ draftId, subject, topics, documentIds, instruction, targetGroupId? }`.
-   - Sicurezza: accetta solo `sourceId` validati contro `^src_[a-f0-9]{12}$` e li risolve sempre tramite `materialPathFor(sourceId)` (nessun path arbitrario dal client).
+   - Body: `{ draftId, subject, topics, instruction }`. Il server recupera documenti e destinazione dalla bozza.
+   - Valida tutti i riferimenti ai documenti contro l'elenco della bozza e gli intervalli contro le copie convertite. Il planner può leggere soltanto quelle copie. Il client non fornisce percorsi.
    - Richiama `refineTopics` sulla bozza corrente e restituisce la nuova `{ draft }` mantenendo lo stesso `draftId`.
 
 3. **`POST /api/topic-split/commit`** (`application/json`)
-   - Body: `{ draftId, subject, topics, documentIds, styleId?, targetGroupId? }`.
-   - Valida `topics` (1..20), `styleId` (`teachingStyleRefFor`), `documentIds` (stessa regola `^src_[a-f0-9]{12}$`), `targetGroupId`.
+   - Body: `{ draftId, subject, topics, styleId? }`. `topics` contiene solo gli argomenti selezionati, nell'ordine confermato. Il server recupera documenti e destinazione dalla bozza.
+   - Valida `topics` (1..20, ID univoci, limiti di titolo, obiettivo e intervalli), appartenenza dei materiali alla bozza, `styleId` (`teachingStyleRefFor`) e disponibilità della cartella di destinazione al momento della scrittura.
    - Chiama `commitTopicSplit` in `src/server/topic-split.ts`:
-     - ID deterministici da `draftId` (`groupId` se nuovo, `chatId` per ogni `topic.id`, `materialId` per ogni fetta): un doppio click o una retry è idempotente e non duplica cartelle né chat.
+     - Prima degli effetti, registra in modo durevole il contenuto della prima conferma valida, inclusi ordine, materiali e destinazione. Gli ID di nuova cartella, chat e fette derivano da `draftId` e, dove serve, da `topic.id`.
+     - Una richiesta identica riprende il lavoro incompleto o restituisce lo stesso risultato se completato. Una richiesta diversa con lo stesso `draftId` riceve `409` senza modificare gli artefatti. La ripresa completa solo gli effetti mancanti e non ricrea chat che lo studente ha eliminato dopo il completamento.
      - Scrive atomicamente i file fetta `mat_<hash>.md` con `topicMaterial`.
      - Crea le chat dormienti con `pendingStart: { topicTitle, goal }`, `sourceDocuments` sulla fetta, `teachingStyle`, e `settings` copiati dallo slot `strong`.
      - **Posizionamento:**
-       - Con `targetGroupId`: appende le nuove chat nella cartella esistente con `order` a partire da `max(order esistenti) + 1`, tutte con `studyGroup: { groupId: targetGroupId }`.
+       - Con `targetGroupId`: appende le nuove chat nella cartella esistente con `order` a partire da `max(order esistenti) + 1`, tutte con `studyGroup: { groupId: targetGroupId }`. Il calcolo e la scrittura dell'ordine avvengono insieme rispetto agli altri aggiornamenti dell'organizzazione, anche quando due bozze vengono confermate nella stessa cartella.
        - Senza `targetGroupId` e `topics.length > 1`: crea la cartella `subject` e inserisce le chat in ordine con `studyGroup`.
-       - Senza `targetGroupId` e `topics.length === 1`: crea una singola chat dormiente senza cartella superflua.
-     - Avvia `startDocumentExtraction` sui documenti originali (come `POST /api/chats`).
-     - Emette `chats-changed` e `chat-organization-changed`.
+       - Senza `targetGroupId` e con un solo argomento: il posizionamento dipende dalla decisione su come aggiungere dispense in seguito (§6).
+     - Dopo aver salvato chat e posizionamento, registra l'avvio di `startDocumentExtraction` sui documenti originali della bozza. La ripresa deve poter completare l'avvio senza accodare due volte lo stesso lavoro, usando il testo approvato anche in presenza di file omonimi.
+     - Emette `chats-changed` e `chat-organization-changed` quando chat e posizionamento sono coerenti.
      - Restituisce `{ groupId, firstChatId, chatIds }`.
 
 ### 4. Avvio della chat dormiente (`admission.ts`, `gates.ts`, `topic-start.tsx`)
 
 In `planStartLesson` (`src/server/chat-handler/admission.ts:105`):
-- Se `input.styleId` è passato e valido, aggiorna `teachingStyle` sul record (e `rememberLastTeachingStyle`) prima di seminare.
-- Sceglie il percorso in base a `input.mode`:
-  - **`mode === "from-zero"`** oppure **chat legacy v2 con `pendingStart.assessment` presente**: semina `[topicSeedMarker, synthetic probe_done, toolResult]` (usando l'assessment salvato se presente, altrimenti la strand fissa `"Foundations": "No prior knowledge, start from the basics"`) e accoda `buildProbeHandoffSteer(chatId)` per avviare subito il **Teacher**.
-  - **`mode === "probe"`** (default per le nuove chat v3): rimuove `pendingStart` e semina il solo `[topicSeedMarker(chatId, pendingStart)]`, poi lascia eseguire il turno al **Prober** sulla fetta `sourceDocuments` e sul knowledge graph aggiornato.
-- I tagli/rewind proteggono il seme iniziale (1 messaggio in modalità `probe`, 3 messaggi in modalità `from-zero`).
 
-### 5. Rimozioni e pulizia (codice v2 rimosso)
+- Valida `mode` e `styleId` prima di modificare il record. Salva l'eventuale nuovo `teachingStyle` con il seme quando l'avvio viene accettato, poi aggiorna `rememberLastTeachingStyle`.
+- **`mode === "from-zero"`** usa la strand fissa `"Foundations": "No prior knowledge, start from the basics"`, anche sulle chat v2. Semina `[topicSeedMarker, synthetic probe_done, toolResult]` e accoda `buildProbeHandoffSteer(chatId)` per avviare il **Teacher**.
+- **`mode === "probe"`** semina il solo `topicSeedMarker` e avvia il **Prober** sulla fetta `sourceDocuments`, con il knowledge graph disponibile al momento del turno. In assenza di `mode`, un assessment v2 salvato conserva il percorso storico verso il Teacher. Una chat nuova senza assessment avvia il Prober.
+- Rende durevole l'avvio accettato insieme al seme e alla rimozione di `pendingStart`. Se il processo si interrompe prima del primo turno, una nuova apertura deve poter riprendere la stessa modalità senza duplicare il seme o avviare un secondo turno concorrente. Il percorso `probe` con il solo marker richiede una ripresa esplicita, perché il marker ha causa neutra.
+- I tagli del transcript preservano il seme iniziale, composto da un messaggio per il Prober o tre per il Teacher.
+
+### 5. Rimozioni e aggiornamento da v2
+
+L'aggiornamento deve completare gli split v2 già confermati. Gli strumenti che producono nuovi split v2 possono essere rimossi nella stessa versione in cui entra il flusso v3. La lettura del commit v2, il blocco della chat di preparazione, la materializzazione, il trasferimento delle note e il ritiro restano disponibili tramite il recupero esistente o una migrazione equivalente. Il recupero deve funzionare al riavvio e sui dati v2 ripristinati, anche dopo una materializzazione parziale. Le rimozioni delle dipendenze di recupero elencate sotto dipendono da questa garanzia.
 
 - `src/agent/tools/topic-split.ts` (intero file: `prepare_topic`, `split_into_topics`, `limitTopicOptions`).
 - Wiring in `src/agent/tools.ts`, `src/agent/teacher-agent.ts` (lista tool e `makeQuestionStopper` per `SPLIT_INTO_TOPICS_TOOL`), `src/server/chat-handler/agent.ts` (contesto `topicSplit` del prober).
@@ -126,21 +132,36 @@ In `planStartLesson` (`src/server/chat-handler/admission.ts:105`):
 - Logica di ritiro chat di preparazione: `retireSetupChat`, `recoverTopicSplits`, `replacementFor`, `carrySessionNotes`, `materializeSplit` da transcript in `src/server/topic-split.ts`, `replacementForBoot` in `src/server/boot.ts`, chiamate in `settlement.ts`, `jobs.ts`, `app/chat/[id]/page.tsx`.
 - Evento `chat-replaced` (`src/core/events.ts`), `components/chat-replaced.tsx` (e mount in `app/layout.tsx`), `PrepareTopicCard` / `SplitTopicsCard` in `components/topic-cards.tsx` (si mantengono `TopicSeedCard`, `pagesLabel`, `sourceLabel`).
 - Fold `endsInCommittedSplit` in `src/core/native-messages/continuation.ts`; `isSealed` torna a verificare solo `record.pendingStart !== undefined`.
-- Campi `replacesChatId` e `topicSplitMaterializedAt` non più scritti sui nuovi record (ignorati/ripuliti al confine di lettura per vecchi file su disco).
+- I nuovi record v3 non scrivono `replacesChatId` e `topicSplitMaterializedAt`. Il percorso di recupero continua a leggere questi campi sui record v2 finché servono per riprendere uno split o individuare la chat di destinazione.
 
-### 6. Proposte UI / Mockup (da scegliere prima della Fase 3)
+### 6. UI e decisioni aperte
 
-Sono state preparate tre direzioni di mockup complete (Home entry, Split dialog, Dormant topic) da valutare visivamente prima di congelare la UI:
+Le tre proposte semplificate della Home e del dialog riusano la UI esistente e ne rispettano l'ordine. Altri mockup sono in preparazione in un thread separato. La scelta per la fase UI resta aperta.
 
-| Proposta | Carattere | Punto di forza |
+| Proposta | Home | Dialog |
 | --- | --- | --- |
-| **A. Editorial Syllabus** | Indice pulito tipo libro, colonna singola con numeri `01`, `02`, `03` | Massima calma visiva, coerente al 100% con lo stile Hallmark di LearnHarness |
-| **B. Course Studio** | Dialog a due colonne: lista con barra proporzionale del peso in pagine + editor laterale | Fa notare a colpo d'occhio se un argomento è troppo denso (es. 48 pp. vs 14 pp.) |
-| **C. Guided Roadmap** | Percorso verticale a tappe collegate (`1 → 2 → 3`) con chip rapido "Dense · Split this topic" | Incentiva di più l'uso e rende subito concreto l'ordine di studio |
+| **A** | Azione a destra sulla riga di file e `Study time` | Lista a colonna singola con righe separate |
+| **B** | Azione nella parte inferiore del composer | Righe compatte espandibili per modificare l'obiettivo |
+| **C** | Azione subito dopo i chip dei file | Scaletta verticale con azione `Split` sui blocchi lunghi |
+
+Restano tre decisioni da confermare durante la revisione del piano.
+
+- Per la **rifinitura AI**, stabilire cosa succede a spunte, ordine, titoli e obiettivi modificati, anche quando la rifinitura divide o accorpa argomenti. La decisione guida l'identità delle righe, il contenuto della richiesta e la gestione delle risposte arrivate dopo ulteriori modifiche.
+- Per una **materia con un solo argomento**, stabilire da dove si aggiungono nuove dispense se la prima conferma produce una sola chat. La decisione determina se creare subito una cartella o come raggruppare la chat in seguito.
+- Per i **file MD/TXT senza marcatori**, stabilire se l'unità minima è il file intero o se il piano deve introdurre intervalli testuali. Nel secondo caso vanno aggiornati contratto, validazione, slicing e anteprima.
 
 ## Fasi (ognuna verificabile)
 
-1. **Core:** nuovi contratti (`TopicDraft`, `SplitDraft`, `PendingStart.assessment?`, `start-lesson` esteso), `materialPageCount`, rimozione `endsInCommittedSplit` / `committedSplit` / `preparedTopics`. Test unitari.
-2. **Agent + Server:** outline a budget equo, `topic-planner.ts`, route `plan` / `refine` / `commit`, `commitTopicSplit` (nuova cartella + `targetGroupId` + idempotenza su `draftId`), `planStartLesson` (`probe` vs `from-zero` + `styleId`), pulizia del codice v2. Test con store in memoria e provider finto (doppio commit idempotente, path traversal rifiutato, `targetGroupId`, `probe` vs `from-zero`, retrocompatibilità chat v2).
-3. **UI (secondo il mockup scelto):** `TopicSplitDialog`, ingresso in `home.tsx`, voce **Add documents to subject** in `sidebar-context-menus.tsx`, `TopicStart` / `TopicStartDock`, rimozione `ChatReplaced`. Verifica in browser reale su istanza isolata (`ui-review`).
+1. **Core:** aggiungere i contratti v3 e lo schema di lettura compatibile di `PendingStart`, estendere il parser di `start-lesson` e aggiungere `materialPageCount`. Verificare che gli input e i record v2 restino leggibili.
+2. **Agent + Server:** introdurre staging isolato, planner, route, conferma riprendibile e avvio dormiente. Conservare il recupero v2, quindi rimuovere i punti di ingresso del vecchio split. Verificare con provider finto e, per la ripresa, con store persistente e interruzioni simulate.
+3. **UI (dopo la scelta del mockup):** `TopicSplitDialog`, ingresso in `home.tsx`, **Add documents to subject** e avvio dormiente. Verificare in browser reale su istanza isolata (`ui-review`).
 4. **Verifica finale:** `npm run verify -- --full` e `npm run test:e2e`.
+
+### Casi di accettazione
+
+- Aprire e annullare una bozza con un PDF omonimo a quello di una chat esistente lascia invariati i materiali della chat. Rifinitura e conferma rifiutano un ID che appartiene a un'altra bozza o un intervallo fuori dai limiti.
+- Due conferme identiche producono gli stessi ID. Dopo un'interruzione tra scrittura delle fette, delle chat, dell'ordine o avvio dell'estrazione, la conferma riprende dagli effetti già registrati. Una conferma diversa sulla stessa bozza riceve `409` senza cambiare materiali e chat già accettati.
+- Due bozze confermate in parallelo nella stessa cartella conservano l'ordine interno di ciascuna e ricevono posizioni distinte. Una destinazione archiviata o eliminata prima della conferma viene rifiutata.
+- Un'interruzione dopo il salvataggio del seme riprende il turno corretto. Due avvii concorrenti producono un solo seme e un solo primo turno. Verificare anche la chat v2 con richiesta senza `mode` e la stessa chat con **Start from zero** esplicito.
+- Dopo aggiornamento o ripristino, un transcript v2 con split confermato e materializzazione assente o parziale produce tutte le chat previste una sola volta e conserva le note della preparazione.
+- In UI, verificare la prima chat appena creata come destinazione dopo creazione e aggiunta, il toast riepilogativo e i comportamenti concordati per la rifinitura e la materia con un solo argomento.
