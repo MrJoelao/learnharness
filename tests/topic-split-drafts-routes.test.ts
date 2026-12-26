@@ -761,4 +761,93 @@ describe("topic-split route handlers", () => {
 		const cancelAgain = cancelTopicSplitDraft(draftId);
 		assert.deepEqual(cancelAgain, { ok: true, cancelled: false, deferred: false });
 	});
+
+	it("maps nested Gemini 429 RESOURCE_EXHAUSTED and malformed provider errors to concise English without leaking raw bodies", async () => {
+		const nestedGeminiError = JSON.stringify({
+			error: {
+				code: 429,
+				message: JSON.stringify({
+					error: {
+						code: 429,
+						message: "You exceeded your current quota, please check your plan and billing details.",
+						status: "RESOURCE_EXHAUSTED",
+						details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure" }],
+					},
+				}),
+				status: "RESOURCE_EXHAUSTED",
+			},
+		});
+
+		const failingEngine = (message: string): PiEngine => {
+			const faux = createFauxCore({ provider: "faux-routes", models: [{ id: "route-model" }] });
+			const model = faux.getModel("route-model")!;
+			return {
+				model,
+				streamFn: () => {
+					throw new Error(message);
+				},
+			};
+		};
+
+		const origConsoleError = console.error;
+		const logged: unknown[][] = [];
+		console.error = (...args: unknown[]) => { logged.push(args); };
+		try {
+			// /plan with nested Gemini 429
+			const planRes = await handleTopicSplitPlan(
+				planRequest([new File(["# Topic\n\nBody"], "doc.md", { type: "text/markdown" })]),
+				{ engine: failingEngine(nestedGeminiError) },
+			);
+			assert.equal(planRes.status, 429);
+			const planBody = await planRes.json() as { error: string; code?: string };
+			assert.equal(planBody.code, "quota_exceeded");
+			assert.match(planBody.error, /quota|rate limit/i);
+			assert.match(planBody.error, /retry/i);
+			assert.match(planBody.error, /switch/i);
+			assert.doesNotMatch(planBody.error, /[{}[\]]|RESOURCE_EXHAUSTED|googleapis/i);
+
+			// /plan with malformed HTML/non-JSON provider error
+			const htmlRes = await handleTopicSplitPlan(
+				planRequest([new File(["# Topic\n\nBody"], "doc.md", { type: "text/markdown" })]),
+				{ engine: failingEngine("<html><body>502 Bad Gateway</body></html>") },
+			);
+			assert.equal(htmlRes.status, 503);
+			const htmlBody = await htmlRes.json() as { error: string };
+			assert.doesNotMatch(htmlBody.error, /<html>|<body>/i);
+			assert.match(htmlBody.error, /reach|retry/i);
+
+			// /refine with nested Gemini 429
+			const staged = await createTopicSplitDraft([new File(["# Topic\n\nBody"], "doc.md", { type: "text/markdown" })]);
+			assert.ok(staged.ok);
+			if (!staged.ok) return;
+			const sourceId = staged.draft.documents[0]!.sourceId;
+			const refineRes = await handleTopicSplitRefine(
+				new Request("http://localhost/api/topic-split/refine", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						draftId: staged.draft.draftId,
+						subject: "Math",
+						instruction: "Split into two",
+						topics: [{ id: "t1", title: "One", goal: "Learn", material: [{ kind: "whole", sourceId }] }],
+					}),
+				}),
+				{ engine: failingEngine(nestedGeminiError) },
+			);
+			assert.equal(refineRes.status, 429);
+			const refineBody = await refineRes.json() as { error: string; code?: string };
+			assert.equal(refineBody.code, "quota_exceeded");
+			assert.doesNotMatch(refineBody.error, /[{}[\]]|RESOURCE_EXHAUSTED|googleapis/i);
+
+			// Server-side technical logs captured
+			assert.ok(logged.length >= 3, "technical error details must be logged server-side");
+
+			// Normal user input validation preserved unchanged
+			const noFileRes = await handleTopicSplitPlan(planRequest([]), { engine: makeFauxEngine([]) });
+			assert.equal(noFileRes.status, 400);
+			assert.deepEqual(await noFileRes.json(), { error: "Attach at least one document." });
+		} finally {
+			console.error = origConsoleError;
+		}
+	});
 });

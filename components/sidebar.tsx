@@ -59,6 +59,7 @@ import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
 import { SetupDialog } from "@/components/setup-dialog";
+import { HomeDocumentsProvider } from "@/components/session-documents";
 import { TopicSplitOverlay } from "@/components/topic-split-overlay";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
@@ -551,6 +552,7 @@ export function SessionsSidebar({
 		{narrow && open && <SidebarOverlayLayer rootRef={asideRef} close={close} />}
 		<aside
 			ref={asideRef}
+			data-sidebar=""
 			className={cn("sidebar-motion overflow-hidden duration-(--lh-duration-200)", narrow ? "fixed inset-y-0 left-0 z-40 max-w-full" : "shrink-0", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 			inert={narrow && !open}
@@ -800,6 +802,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
 		<InteractionLayersProvider><SettingsDialogProvider>
+		<HomeDocumentsProvider>
 		<ChatKeepAliveProvider pathname={pathname}>
 			<SessionsSidebar />
 			<AppShellContent onContentRoot={setContentRoot}>{children}</AppShellContent>
@@ -809,6 +812,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			<KeyboardShortcuts />
 			<PluginWidgets />
 		</ChatKeepAliveProvider>
+		</HomeDocumentsProvider>
 		</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>
