@@ -1,0 +1,26 @@
+{
+  "results": [
+    {
+      "width": 728,
+      "file": "inline.html",
+      "full": true,
+      "startsAtComposer": true,
+      "closed": true,
+      "restored": true,
+      "sameGeometry": true,
+      "draftPreserved": true
+    },
+    {
+      "width": 390,
+      "file": "mockup-interattivo.html",
+      "full": true,
+      "startsAtComposer": true,
+      "closed": true,
+      "restored": true,
+      "sameGeometry": true,
+      "draftPreserved": true
+    }
+  ],
+  "errors": [],
+  "network": []
+}
