@@ -45,6 +45,7 @@ interface PlannerHttpError {
 	status: number;
 	code: string;
 	error: string;
+	upstreamStatus?: number;
 }
 
 const MAX_JSON_UNWRAP_DEPTH = 4;
@@ -150,12 +151,14 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 
 	const combined = signals.join(" ");
 	const hasStatus = (code: number) => statuses.includes(code);
+	const upstreamStatus = statuses[0];
 
 	if (hasStatus(413) || OVERSIZED_SIGNAL_RE.test(combined)) {
 		return {
 			status: 413,
 			code: "payload_too_large",
 			error: "The attached documents exceed the model's limit. Try fewer or smaller files.",
+			upstreamStatus,
 		};
 	}
 	if (hasStatus(429) || hasStatus(529) || QUOTA_SIGNAL_RE.test(combined) || RATE_LIMIT_SIGNAL_RE.test(combined)) {
@@ -164,12 +167,14 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 				status: 429,
 				code: "quota_exceeded",
 				error: "Model quota or rate limit reached. Retry later or switch to another model in Settings.",
+				upstreamStatus,
 			};
 		}
 		return {
 			status: 429,
 			code: "rate_limited",
 			error: "Model rate limit reached. Wait a moment and retry, or switch to another model in Settings.",
+			upstreamStatus,
 		};
 	}
 	if (hasStatus(401) || hasStatus(403) || AUTH_SIGNAL_RE.test(combined)) {
@@ -177,6 +182,7 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 			status: 502,
 			code: "provider_auth",
 			error: "The AI provider rejected your credentials. Check your provider settings and retry.",
+			upstreamStatus,
 		};
 	}
 	if (hasStatus(404) || MODEL_UNAVAILABLE_RE.test(combined)) {
@@ -184,6 +190,7 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 			status: 503,
 			code: "model_unavailable",
 			error: "The selected model is unavailable. Switch to another model in Settings and retry.",
+			upstreamStatus,
 		};
 	}
 	if (hasStatus(502) || hasStatus(503) || hasStatus(504) || NETWORK_SIGNAL_RE.test(combined)) {
@@ -191,6 +198,7 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 			status: 503,
 			code: "provider_unreachable",
 			error: "Could not reach the AI model. Check your connection and retry.",
+			upstreamStatus,
 		};
 	}
 	return {
@@ -199,6 +207,7 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 		error: operation === "plan"
 			? "Could not plan topics. Please retry or switch to another model in Settings."
 			: "Could not refine topics. Please retry or switch to another model in Settings.",
+		upstreamStatus,
 	};
 }
 
@@ -208,14 +217,16 @@ function formatAndLogPlannerError(
 	meta: { provider?: string; model?: string; draftId?: string },
 ): Response {
 	const classified = classifyPlannerError(error, operation);
-	const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : String(error ?? "");
+	const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	const detail = sanitizeDiagnostic(rawMessage);
 	console.error(`[topic-split] ${operation} failed`, {
 		draftId: meta.draftId,
 		provider: meta.provider,
 		model: meta.model,
 		status: classified.status,
 		code: classified.code,
-		detail: sanitizeDiagnostic(rawMessage) ?? rawMessage.slice(0, 500),
+		...(classified.upstreamStatus !== undefined ? { upstreamStatus: classified.upstreamStatus } : {}),
+		...(detail !== undefined ? { detail } : {}),
 	});
 	return Response.json({ error: classified.error, code: classified.code }, { status: classified.status });
 }
@@ -239,7 +250,7 @@ function resolvePlannerEngine(deps?: TopicSplitRouteDeps): { ok: true; engine: P
 	} catch {
 		return {
 			ok: false,
-			response: Response.json({ error: "The configured model is unavailable. Choose another model and try again." }, { status: 503 }),
+			response: Response.json({ error: "The configured model is unavailable. Choose another model and try again.", code: "model_unavailable" }, { status: 503 }),
 		};
 	}
 }

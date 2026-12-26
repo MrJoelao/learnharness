@@ -1929,6 +1929,369 @@ test("measureMainPaneBounds respects sidebar width, collapsed sidebar, real scro
 	}
 });
 
+test("measureMainPaneBounds ignores fixed and absolute mobile drawers while keeping docked desktop sidebar offset", async () => {
+	const mounted = await mountPluginChrome({ activate() {} }, (
+		<div>
+			<aside data-sidebar="" aria-hidden="false" />
+			<main data-testid="file-path-drop-zone" />
+		</div>
+	), {
+		pathname: "/",
+		prepareDom(dom) {
+			const proto = dom.window.HTMLElement.prototype;
+			const prevGetRect = proto.getBoundingClientRect;
+			const prevGetComputedStyle = dom.window.getComputedStyle;
+			let vw = 390;
+			let mainLeft = 0;
+			let asidePos: "fixed" | "absolute" | "relative" | "static" = "fixed";
+			(dom.window as unknown as {
+				__setViewport: (w: number, l: number) => void;
+				__setAsidePos: (p: typeof asidePos) => void;
+			}).__setViewport = (w, l) => { vw = w; mainLeft = l; };
+			(dom.window as unknown as {
+				__setAsidePos: (p: typeof asidePos) => void;
+			}).__setAsidePos = (p) => { asidePos = p; };
+			Object.defineProperty(dom.window, "innerWidth", { configurable: true, get: () => vw });
+			Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 844 });
+			Object.defineProperty(dom.window.document.documentElement, "clientWidth", { configurable: true, get: () => vw });
+			Object.defineProperty(dom.window.document.documentElement, "clientHeight", { configurable: true, value: 844 });
+			Object.defineProperty(dom.window.document.documentElement, "scrollHeight", { configurable: true, value: 844 });
+			Object.defineProperty(dom.window.document.body, "clientWidth", { configurable: true, get: () => vw });
+			const wrappedGetComputedStyle = (el: Element, pseudo?: string | null) => {
+				const base = prevGetComputedStyle.call(dom.window, el, pseudo);
+				if (el.hasAttribute("data-sidebar")) {
+					return new Proxy(base, {
+						get(target, prop) {
+							if (prop === "position") return asidePos;
+							if (prop === "visibility") return "visible";
+							if (prop === "display") return "block";
+							const val = Reflect.get(target, prop, target);
+							return typeof val === "function" ? val.bind(target) : val;
+						},
+					});
+				}
+				return base;
+			};
+			Object.defineProperty(dom.window, "getComputedStyle", { configurable: true, value: wrappedGetComputedStyle });
+			Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: wrappedGetComputedStyle });
+			proto.getBoundingClientRect = function (this: HTMLElement) {
+				if (this.hasAttribute("data-sidebar")) {
+					return { top: 0, left: 0, right: 288, bottom: 844, width: 288, height: 844, x: 0, y: 0, toJSON() {} } as DOMRect;
+				}
+				if (this.getAttribute("data-testid") === "file-path-drop-zone") {
+					return { top: 0, left: mainLeft, right: vw, bottom: 844, width: vw - mainLeft, height: 844, x: mainLeft, y: 0, toJSON() {} } as DOMRect;
+				}
+				return prevGetRect.call(this);
+			};
+			return () => {
+				proto.getBoundingClientRect = prevGetRect;
+				Object.defineProperty(dom.window, "getComputedStyle", { configurable: true, value: prevGetComputedStyle });
+				Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: prevGetComputedStyle });
+			};
+		},
+	});
+	try {
+		const win = mounted.document.defaultView as unknown as {
+			__setViewport: (w: number, l: number) => void;
+			__setAsidePos: (p: "fixed" | "absolute" | "relative" | "static") => void;
+		};
+		const main = mounted.document.querySelector<HTMLElement>('[data-testid="file-path-drop-zone"]')!;
+
+		// Narrow viewport with open fixed mobile drawer -> full viewport width (no 288px subtraction).
+		win.__setAsidePos("fixed");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 0, right: 390, bottom: 844, width: 390, height: 844 });
+
+		// Narrow viewport with open absolute mobile drawer -> full viewport width.
+		win.__setAsidePos("absolute");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 0, right: 390, bottom: 844, width: 390, height: 844 });
+
+		// Desktop docked in-flow sidebar (relative / static) -> preserves 288px left offset.
+		win.__setViewport(1280, 288);
+		win.__setAsidePos("relative");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 288, right: 1280, bottom: 844, width: 992, height: 844 });
+
+		win.__setAsidePos("static");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 288, right: 1280, bottom: 844, width: 992, height: 844 });
+	} finally {
+		await mounted.close();
+	}
+});
+
+test("TopicSplitOverlay retargets mid-flight opening and closing morphs on resize/sidebar change without restarting on unrelated notifications", async () => {
+	interface AnimCall {
+		testId: string | null;
+		keyframes: Keyframe[];
+		options: KeyframeAnimationOptions;
+	}
+	const animateCalls: AnimCall[] = [];
+	const anims: Array<{ cancelCount: number; addEventListener: (t: string, cb: () => void) => void; cancel: () => void; finish: () => void }> = [];
+	const roCallbacks: Array<() => void> = [];
+	const closeDone: boolean[] = [];
+
+	let vw = 1280;
+	let vh = 800;
+	let sidebarWidth = 288;
+	let sidebarPosition: "static" | "fixed" = "static";
+	let mainLeft = 288;
+	let liveFrameRect = { top: 260, left: 300, width: 640, height: 420 };
+	let liveFrameRadius = "8px";
+	let liveMotionOpacity = "0.52";
+	let liveMotionTransform = "matrix(0.97, 0, 0, 0.97, 0, -14)";
+	let currentComposerRect: { top: number; left: number; right: number; bottom: number; width: number; height: number; radius: string } | null = {
+		top: 560, left: 360, right: 860, bottom: 680, width: 500, height: 120, radius: "16px",
+	};
+
+	const files = [new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })];
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+	class FakeResizeObserver {
+		private cb: () => void;
+		constructor(cb: () => void) {
+			this.cb = cb;
+			roCallbacks.push(cb);
+		}
+		observe() {}
+		unobserve() {}
+		disconnect() {
+			const idx = roCallbacks.indexOf(this.cb);
+			if (idx >= 0) roCallbacks.splice(idx, 1);
+		}
+	}
+	Object.assign(globalThis, { React, ResizeObserver: FakeResizeObserver });
+
+	const mounted = await mountPluginChrome({ activate() {} }, (
+		<div>
+			<aside data-sidebar="" aria-hidden="false" />
+			<main data-testid="file-path-drop-zone" />
+			<TopicSplitOverlay
+				open
+				mode="create"
+				files={files}
+				instructions=""
+				origin={{ top: 560, left: 360, right: 860, bottom: 680, width: 500, height: 120, radius: "16px" }}
+				getOriginRect={() => currentComposerRect}
+				onModelsNeeded={() => {}}
+				onCloseComplete={(committed) => { closeDone.push(committed); }}
+			/>
+		</div>
+	), {
+		strictMode: true,
+		pathname: "/",
+		prepareDom(dom) {
+			const proto = dom.window.HTMLElement.prototype;
+			const prevGetRect = proto.getBoundingClientRect;
+			const prevAnimate = (proto as unknown as { animate?: unknown }).animate;
+			const prevGetComputedStyle = dom.window.getComputedStyle;
+			Object.defineProperty(dom.window, "innerWidth", { configurable: true, get: () => vw });
+			Object.defineProperty(dom.window, "innerHeight", { configurable: true, get: () => vh });
+			Object.defineProperty(dom.window.document.documentElement, "clientWidth", { configurable: true, get: () => vw });
+			Object.defineProperty(dom.window.document.documentElement, "clientHeight", { configurable: true, get: () => vh });
+			Object.defineProperty(dom.window.document.documentElement, "scrollHeight", { configurable: true, get: () => vh });
+			Object.defineProperty(dom.window.document.body, "clientWidth", { configurable: true, get: () => vw });
+			Object.defineProperty(dom.window, "matchMedia", {
+				configurable: true,
+				value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+			});
+			Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: dom.window.matchMedia });
+			Object.defineProperty(dom.window, "getComputedStyle", {
+				configurable: true,
+				value(el: Element, pseudo?: string | null) {
+					const base = prevGetComputedStyle.call(dom.window, el, pseudo);
+					const tid = el.getAttribute("data-testid");
+					if (el.hasAttribute("data-sidebar")) {
+						return new Proxy(base, {
+							get(target, prop) {
+								if (prop === "position") return sidebarPosition;
+								if (prop === "visibility") return "visible";
+								if (prop === "display") return "block";
+								const val = Reflect.get(target, prop, target);
+								return typeof val === "function" ? val.bind(target) : val;
+							},
+						});
+					}
+					if (tid === "topic-split-overlay") {
+						return new Proxy(base, {
+							get(target, prop) {
+								if (prop === "borderTopLeftRadius") return liveFrameRadius;
+								if (prop === "borderTopWidth") return "1px";
+								if (prop === "borderTopColor") return "rgb(100, 100, 100)";
+								if (prop === "boxShadow") return "none";
+								const val = Reflect.get(target, prop, target);
+								return typeof val === "function" ? val.bind(target) : val;
+							},
+						});
+					}
+					if (tid === "topic-split-motion") {
+						return new Proxy(base, {
+							get(target, prop) {
+								if (prop === "opacity") return liveMotionOpacity;
+								if (prop === "transform") return liveMotionTransform;
+								const val = Reflect.get(target, prop, target);
+								return typeof val === "function" ? val.bind(target) : val;
+							},
+						});
+					}
+					return base;
+				},
+			});
+			proto.getBoundingClientRect = function (this: HTMLElement) {
+				const tid = this.getAttribute("data-testid");
+				if (this.hasAttribute("data-sidebar")) {
+					return { top: 0, left: 0, right: sidebarWidth, bottom: vh, width: sidebarWidth, height: vh, x: 0, y: 0, toJSON() {} } as DOMRect;
+				}
+				if (tid === "file-path-drop-zone") {
+					return { top: 0, left: mainLeft, right: vw, bottom: vh, width: Math.max(0, vw - mainLeft), height: vh, x: mainLeft, y: 0, toJSON() {} } as DOMRect;
+				}
+				if (tid === "topic-split-overlay") {
+					return {
+						top: liveFrameRect.top,
+						left: liveFrameRect.left,
+						right: liveFrameRect.left + liveFrameRect.width,
+						bottom: liveFrameRect.top + liveFrameRect.height,
+						width: liveFrameRect.width,
+						height: liveFrameRect.height,
+						x: liveFrameRect.left,
+						y: liveFrameRect.top,
+						toJSON() {},
+					} as DOMRect;
+				}
+				return prevGetRect.call(this);
+			};
+			Object.defineProperty(proto, "animate", {
+				configurable: true,
+				value(this: HTMLElement, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+					animateCalls.push({ testId: this.getAttribute("data-testid"), keyframes, options });
+					const listeners = new Map<string, Array<() => void>>();
+					const anim = {
+						cancelCount: 0,
+						addEventListener(type: string, cb: () => void) {
+							listeners.set(type, [...(listeners.get(type) ?? []), cb]);
+						},
+						cancel() {
+							anim.cancelCount++;
+						},
+						finish() {
+							for (const cb of listeners.get("finish") ?? []) cb();
+						},
+					};
+					anims.push(anim);
+					return anim;
+				},
+			});
+			return () => {
+				proto.getBoundingClientRect = prevGetRect;
+				Object.defineProperty(dom.window, "getComputedStyle", { configurable: true, value: prevGetComputedStyle });
+				if (prevAnimate !== undefined) Object.defineProperty(proto, "animate", { configurable: true, value: prevAnimate });
+				else Reflect.deleteProperty(proto, "animate");
+			};
+		},
+		fetch: async () => Response.json({ ok: true }),
+	});
+	const win = mounted.document.defaultView!;
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		const fireRO = async () => {
+			await act(async () => { for (const cb of roCallbacks.slice()) cb(); });
+		};
+
+		// 1) Unrelated RO / subpixel resize while opening must NOT restart morph.
+		const openBeforeNoise = animateCalls.filter((c) => c.testId === "topic-split-overlay").length;
+		await fireRO();
+		vw = 1280.3;
+		await act(async () => { win.dispatchEvent(new win.Event("resize")); });
+		assert.equal(animateCalls.filter((c) => c.testId === "topic-split-overlay").length, openBeforeNoise, "unchanged/subpixel destination must not restart open morph");
+
+		// 2) Degenerate zero-size viewport must NOT retarget open morph.
+		vw = 0;
+		vh = 0;
+		await act(async () => { win.dispatchEvent(new win.Event("resize")); });
+		assert.equal(animateCalls.filter((c) => c.testId === "topic-split-overlay").length, openBeforeNoise, "degenerate rect must not restart open morph");
+
+		// 3) Real resize + sidebar collapse to fixed drawer mid-flight during OPENING -> retargets from live visual bounds & compositor styles.
+		vw = 800;
+		vh = 900;
+		sidebarWidth = 288;
+		sidebarPosition = "fixed";
+		mainLeft = 0;
+		liveFrameRect = { top: 210, left: 295, width: 520, height: 460 };
+		liveFrameRadius = "6px";
+		liveMotionOpacity = "0.55";
+		liveMotionTransform = "matrix(0.98, 0, 0, 0.98, 0, -10)";
+		await act(async () => { win.dispatchEvent(new win.Event("resize")); });
+		const openFrameCalls = animateCalls.filter((c) => c.testId === "topic-split-overlay");
+		assert.equal(openFrameCalls.length, openBeforeNoise + 1, "mid-flight resize must retarget open morph once");
+		const retargetedOpen = openFrameCalls.at(-1)!;
+		assert.equal(retargetedOpen.keyframes[0]!.top, "210px", "retarget open must start from live top");
+		assert.equal(retargetedOpen.keyframes[0]!.left, "295px", "retarget open must start from live left");
+		assert.equal(retargetedOpen.keyframes[0]!.borderRadius, "6px", "retarget open must preserve live borderRadius");
+		assert.equal(retargetedOpen.keyframes[1]!.left, "0px", "retarget open must ignore fixed drawer and target left 0");
+		assert.equal(retargetedOpen.keyframes[1]!.width, "800px", "retarget open must target full new viewport width");
+		assert.equal(retargetedOpen.keyframes[1]!.height, "900px", "retarget open must target new viewport height");
+		const retargetedOpenMotion = animateCalls.filter((c) => c.testId === "topic-split-motion").at(-1)!;
+		assert.equal(retargetedOpenMotion.keyframes[0]!.opacity, 0.55, "retarget open motion must continue from live opacity");
+		assert.equal(retargetedOpenMotion.keyframes[0]!.transform, liveMotionTransform, "retarget open motion must continue from live transform");
+
+		// Duplicate notification at settled new bounds must NOT restart again.
+		await fireRO();
+		assert.equal(animateCalls.filter((c) => c.testId === "topic-split-overlay").length, openBeforeNoise + 1, "repeated notification for same retargeted bounds must not restart");
+
+		// 4) Start closing mid-flight, then resize/move composer mid-flight during CLOSING -> retargets closing morph!
+		liveFrameRect = { top: 100, left: 100, width: 650, height: 680 };
+		liveFrameRadius = "4px";
+		liveMotionOpacity = "0.72";
+		liveMotionTransform = "matrix(0.99, 0, 0, 0.99, 0, -4)";
+		currentComposerRect = { top: 640, left: 120, right: 620, bottom: 760, width: 500, height: 120, radius: "16px" };
+		animateCalls.length = 0;
+		const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!;
+		await act(async () => { closeBtn.click(); });
+		assert.equal(animateCalls.filter((c) => c.testId === "topic-split-overlay").length, 1);
+
+		// Null or unchanged composer rect must NOT restart close morph.
+		const savedComposer = currentComposerRect;
+		currentComposerRect = null;
+		await fireRO();
+		currentComposerRect = savedComposer;
+		await fireRO();
+		assert.equal(animateCalls.filter((c) => c.testId === "topic-split-overlay").length, 1, "null or unchanged origin must not restart close morph");
+
+		// Composer moves during close (e.g. sidebar opened on wider desktop).
+		liveFrameRect = { top: 340, left: 110, width: 580, height: 420 };
+		liveFrameRadius = "10px";
+		liveMotionOpacity = "0.28";
+		liveMotionTransform = "matrix(0.96, 0, 0, 0.96, 0, -18)";
+		currentComposerRect = { top: 610, left: 420, right: 980, bottom: 740, width: 560, height: 130, radius: "22px" };
+		await act(async () => { win.dispatchEvent(new win.Event("resize")); });
+		const closeFrameCalls = animateCalls.filter((c) => c.testId === "topic-split-overlay");
+		assert.equal(closeFrameCalls.length, 2, "mid-flight close resize must retarget close morph once");
+		const retargetedClose = closeFrameCalls[1]!;
+		assert.equal(retargetedClose.keyframes[0]!.top, "340px", "retarget close must start from live top");
+		assert.equal(retargetedClose.keyframes[0]!.left, "110px", "retarget close must start from live left");
+		assert.equal(retargetedClose.keyframes[0]!.borderRadius, "10px", "retarget close must preserve live radius");
+		assert.equal(retargetedClose.keyframes[1]!.top, "610px", "retarget close must target fresh composer top");
+		assert.equal(retargetedClose.keyframes[1]!.left, "420px", "retarget close must target fresh composer left");
+		assert.equal(retargetedClose.keyframes[1]!.width, "560px", "retarget close must target fresh composer width");
+		assert.equal(retargetedClose.keyframes[1]!.borderRadius, "22px", "retarget close must target fresh composer radius");
+		const retargetedCloseMotion = animateCalls.filter((c) => c.testId === "topic-split-motion").at(-1)!;
+		assert.equal(retargetedCloseMotion.keyframes[0]!.opacity, "0.28", "retarget close motion must continue from live opacity");
+		assert.equal(retargetedCloseMotion.keyframes[0]!.transform, liveMotionTransform, "retarget close motion must continue from live transform");
+
+		// Finish retargeted close animation -> final inline style matches fresh composer (no snap/flash) and onCloseComplete fires once.
+		const overlay = host.querySelector<HTMLElement>('[data-testid="topic-split-overlay"]')!;
+		await act(async () => { for (const a of anims.slice()) a.finish(); });
+		assert.equal(overlay.style.top, "610px");
+		assert.equal(overlay.style.left, "420px");
+		assert.equal(overlay.style.width, "560px");
+		assert.equal(overlay.style.borderRadius, "22px");
+		assert.deepEqual(closeDone, [false]);
+	} finally {
+		await mounted.close();
+		if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
+		else Reflect.deleteProperty(globalThis, "matchMedia");
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
 test("HomeDocumentsProvider preserves actual File objects across unmount/remount and clears only sent files", async () => {
 	const fileA = new File(["alpha"], "alpha.md", { type: "text/markdown" });
 	const fileB = new File(["beta"], "beta.md", { type: "text/markdown" });
