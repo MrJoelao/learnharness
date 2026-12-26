@@ -18,16 +18,17 @@ For **reversible internal implementation choices** (helper structure, local refa
 
 # Scoped guides
 
-Read only the guide for the area you touch:
+Nested `AGENTS.md` files are not loaded uniformly across harnesses (Codex, Antigravity, Claude Code) or delegated subagents. **Read the scoped guide explicitly** before implementing or reviewing changes in that area:
 
-- **UI, styling, layout, routing (`components/`, `app/`, `app/globals.css`)**: follow [`components/AGENTS.md`](components/AGENTS.md) (auto-loaded in `components/`), [`DESIGN.md`](DESIGN.md), and the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)).
-- **Electron (`electron/`, `electron-builder.yml`)**: follow [`electron/AGENTS.md`](electron/AGENTS.md) (auto-loaded in `electron/`) and [`docs/electron-security.md`](docs/electron-security.md).
+- **UI, styling, tokens, layout, routing (`components/`, `app/`, `app/globals.css`, UI plugins)**: read [`components/AGENTS.md`](components/AGENTS.md) and [`DESIGN.md`](DESIGN.md), and use the `ui-review` skill ([`docs/agent-ui-testing.md`](docs/agent-ui-testing.md)).
+- **Electron (`electron/`, `electron-builder.yml`)**: read [`electron/AGENTS.md`](electron/AGENTS.md) and [`docs/electron-security.md`](docs/electron-security.md).
 - **Verify internals, hooks, test runner guards, ratchet**: [`docs/agent-tooling.md`](docs/agent-tooling.md).
 
 # Subagent delegation
 
 - Use a **strong model** for UI, visual polish, motion/animation, and architectural decisions. Reserve fast/cheap models for mechanical refactors, boilerplate, and focused test writing.
-- During active UI iteration with the user, keep verification proportionate (targeted tests + browser inspection). Run full-suite tests, E2E, and multi-agent audits once the UI is approved.
+- Delegated subagents may start without project instruction files: include exact guide paths (`DESIGN.md`, `components/AGENTS.md`, etc.), source reference files, and required evidence in the brief.
+- During active UI iteration with the user, keep checks proportionate (targeted area tests + browser check); reserve `verify --full`, `test:e2e`, `a11y`/`visual` suites, and multi-agent audits for final sign-off. Note that the Stop hook still runs `npm run verify -- --failures-only` automatically whenever code files changed ([`docs/agent-tooling.md`](docs/agent-tooling.md#automatic-checks)).
 
 # Verify your work
 

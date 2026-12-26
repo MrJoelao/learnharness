@@ -106,7 +106,7 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 const curatedEntries = fs.readdirSync(STANDALONE).sort();
 console.log(`[build-server] curated payload roots (${curatedEntries.length}): ${curatedEntries.join(", ")}`);
 for (const extra of curatedEntries) {
-	if (["AGENTS.md", "app", "components", "docs", "electron", "tests"].includes(extra)) {
+	if (["AGENTS.md", "DESIGN.md", "app", "components", "docs", "electron", "tests"].includes(extra)) {
 		console.error(`[build-server] REFUSING: standalone contains unexpected repository entry: ${extra}`);
 		process.exit(1);
 	}
