@@ -18,7 +18,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { ChosenDocumentsSummary, useDocumentMeasurements } from "@/components/session-documents";
+import { ChosenDocumentsSummary, useDocumentMeasurements, useHomeDocuments } from "@/components/session-documents";
 import { measureComposerOrigin, TopicSplitOverlay, type ComposerOriginRect } from "@/components/topic-split-overlay";
 import { cn } from "@/lib/utils";
 import { Composer } from "@/components/composer";
@@ -136,31 +136,42 @@ export function Home({
 	const teachingStyles = useTeachingStyles(mode === "teach");
 	const styleId = teachingStyles.styleId;
 	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
-	const [documents, setDocuments] = useState<File[]>([]);
-	const documentsRef = useRef<File[]>([]);
-	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
+	const { documents, documentsRef, setDocuments: applyDocuments, removeDocuments } = useHomeDocuments();
 	const docMeasurements = useDocumentMeasurements(mode === "teach" ? documents : NO_DOCUMENTS);
 	const composerShellRef = useRef<HTMLDivElement>(null);
 	const splitButtonRef = useRef<HTMLButtonElement>(null);
 	const summaryButtonRef = useRef<HTMLButtonElement>(null);
 	const splitOpenerRef = useRef<"inline" | "menu">("inline");
+	const splitFilesRef = useRef<File[]>([]);
+	const restoreSplitFocusRef = useRef(false);
 	const [splitOpen, setSplitOpen] = useState(false);
 	const [splitOrigin, setSplitOrigin] = useState<ComposerOriginRect | null>(null);
 	const openTopicSplit = useCallback((source: "inline" | "menu") => {
 		if (documentsRef.current.length === 0 || splitOpen) return;
 		splitOpenerRef.current = source;
+		splitFilesRef.current = documentsRef.current.slice();
 		setSplitOrigin(measureComposerOrigin(composerShellRef.current));
 		setSplitOpen(true);
-	}, [splitOpen]);
+	}, [documentsRef, splitOpen]);
 	const handleTopicSplitClosed = useCallback((committed: boolean) => {
+		const committedFiles = splitFilesRef.current;
+		splitFilesRef.current = [];
+		if (committed) {
+			restoreSplitFocusRef.current = false;
+			setSplitOpen(false);
+			removeDocuments(committedFiles);
+			return;
+		}
+		restoreSplitFocusRef.current = true;
 		setSplitOpen(false);
-		if (committed) return;
-		queueMicrotask(() => {
-			const preferred = splitOpenerRef.current === "inline" ? splitButtonRef.current : summaryButtonRef.current;
-			const target = preferred?.isConnected ? preferred : summaryButtonRef.current ?? topicInputRef.current;
-			target?.focus({ preventScroll: true });
-		});
-	}, []);
+	}, [removeDocuments]);
+	useEffect(() => {
+		if (splitOpen || !restoreSplitFocusRef.current) return;
+		restoreSplitFocusRef.current = false;
+		const preferred = splitOpenerRef.current === "inline" ? splitButtonRef.current : summaryButtonRef.current;
+		const target = preferred?.isConnected ? preferred : summaryButtonRef.current ?? topicInputRef.current;
+		target?.focus({ preventScroll: true });
+	}, [splitOpen]);
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -201,12 +212,14 @@ export function Home({
 			// graph-context marker as message[0] (a separate custom message
 			// before the learner's first user message, propositions + the
 			// chains among them); the prompt stays the learner's own words.
+			const sentDocuments = mode === "teach" ? documentsRef.current.slice() : [];
 			const target = await starterRef.current.start({
 				title: t,
 				...(mode === "practice" ? { kind: "practice" } : ready.styleId ? { styleId: ready.styleId } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(ready.strong), files, start.signal, mode === "teach" ? documentsRef.current : []);
+			}, fetch, JSON.stringify(ready.strong), files, start.signal, sentDocuments);
 			start.signal.throwIfAborted();
+			if (sentDocuments.length > 0) removeDocuments(sentDocuments);
 			router.push(target);
 		} catch {
 			startingRef.current = null;

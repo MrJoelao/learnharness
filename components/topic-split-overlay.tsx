@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { HostCloseButton } from "@/components/host-close-button";
+import { HostContentRootContext } from "@/components/host-content-root";
 import { HostDialog } from "@/components/host-dialog";
 import { TopicSplitOutline, type OutlineTopicItem } from "@/components/topic-split-outline";
 import { announceTopicSplitToast, formatTopicSplitToast } from "@/components/topic-split-toast";
@@ -19,12 +20,30 @@ export interface ComposerOriginRect {
 	width: number;
 	height: number;
 	radius: string;
+	borderColor?: string;
+	borderWidth?: string;
+	boxShadow?: string;
 }
+
+export interface MainPaneBounds {
+	top: number;
+	left: number;
+	right: number;
+	bottom: number;
+	width: number;
+	height: number;
+}
+
+const MORPH_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
+const MORPH_DURATION_DEFAULT_MS = 340;
+const BASE_DURATION_TOKEN_MS = 150;
+const ANIMATION_FALLBACK_PAD_MS = 120;
+const PINNED_CLOSE_INSET_REM = 0.75;
 
 export function measureComposerOrigin(element: HTMLElement | null): ComposerOriginRect | null {
 	if (!element) return null;
 	const rect = element.getBoundingClientRect();
-	const radius = getComputedStyle(element).borderTopLeftRadius || "16px";
+	const style = getComputedStyle(element);
 	return {
 		top: rect.top,
 		left: rect.left,
@@ -32,7 +51,67 @@ export function measureComposerOrigin(element: HTMLElement | null): ComposerOrig
 		bottom: rect.bottom,
 		width: rect.width,
 		height: rect.height,
-		radius,
+		radius: style.borderTopLeftRadius || "16px",
+		borderColor: style.borderTopColor || undefined,
+		borderWidth: style.borderTopWidth || undefined,
+		boxShadow: style.boxShadow || "none",
+	};
+}
+
+/** Measure the visible main content pane excluding any visible left sidebar
+ *  and root scroll gutter. Falls back to viewport dimensions when rendered standalone. */
+export function measureMainPaneBounds(contentRoot?: HTMLElement | null): MainPaneBounds {
+	if (typeof window === "undefined") {
+		return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+	}
+	const vw = document.documentElement.clientWidth || window.innerWidth;
+	const vh = document.documentElement.clientHeight || window.innerHeight;
+	const root = (contentRoot?.isConnected ? contentRoot : null)
+		?? document.querySelector<HTMLElement>('[data-testid="file-path-drop-zone"]');
+	let top = 0;
+	let left = 0;
+	let right = vw;
+	let bottom = vh;
+	if (root) {
+		const rect = root.getBoundingClientRect();
+		if (rect.width > 0 && rect.height > 0) {
+			top = Math.max(0, rect.top);
+			left = Math.max(0, rect.left);
+			right = Math.min(vw, rect.right);
+			bottom = Math.min(vh, rect.bottom);
+			// `html { scrollbar-gutter: stable }` reserves an empty right strip on
+			// `body` even when the document itself does not scroll. Extend to the
+			// real viewport edge in that case so no empty seam sits beside the X.
+			const hasRootScrollbar = document.documentElement.scrollHeight > document.documentElement.clientHeight + 1;
+			const bodyClientWidth = document.body?.clientWidth || vw;
+			if (!hasRootScrollbar && Math.abs(rect.right - bodyClientWidth) <= 1) {
+				right = vw;
+			}
+		}
+	}
+	const aside = document.querySelector<HTMLElement>("aside[data-sidebar]");
+	if (aside && aside.getAttribute("aria-hidden") !== "true") {
+		const asideRect = aside.getBoundingClientRect();
+		const asideStyle = getComputedStyle(aside);
+		if (
+			asideRect.width > 0.5
+			&& asideRect.height > 0
+			&& asideStyle.visibility !== "hidden"
+			&& asideStyle.display !== "none"
+			&& asideRect.left <= left + 1
+			&& asideRect.right > left
+			&& asideRect.right < right
+		) {
+			left = Math.max(left, asideRect.right);
+		}
+	}
+	return {
+		top,
+		left,
+		right,
+		bottom,
+		width: Math.max(0, right - left),
+		height: Math.max(0, bottom - top),
 	};
 }
 
@@ -42,29 +121,70 @@ function prefersReducedMotion(): boolean {
 		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function transitionDurationMs(): number {
+function morphDurationMs(): number {
 	if (typeof window === "undefined") return 0;
-	const raw = getComputedStyle(document.documentElement).getPropertyValue("--lh-duration-300").trim();
+	const raw = getComputedStyle(document.documentElement).getPropertyValue("--lh-duration").trim();
 	const parsed = Number.parseFloat(raw);
-	return Number.isFinite(parsed) && parsed >= 0 ? (raw.endsWith("s") && !raw.endsWith("ms") ? parsed * 1000 : parsed) : 300;
+	if (!Number.isFinite(parsed) || parsed < 0) return MORPH_DURATION_DEFAULT_MS;
+	const baseMs = raw.endsWith("s") && !raw.endsWith("ms") ? parsed * 1000 : parsed;
+	if (baseMs === 0) return 0;
+	return Math.round(baseMs * (MORPH_DURATION_DEFAULT_MS / BASE_DURATION_TOKEN_MS));
 }
 
-function insetClipForRect(origin: ComposerOriginRect | null, frame?: HTMLElement | null): string {
-	if (!origin || typeof window === "undefined") return "inset(0px 0px 0px 0px round 0px)";
-	const frameRect = frame?.getBoundingClientRect();
-	const hasFrameRect = frameRect !== undefined && frameRect.width > 0 && frameRect.height > 0;
-	const boundsTop = hasFrameRect ? frameRect.top : 0;
-	const boundsLeft = hasFrameRect ? frameRect.left : 0;
-	const boundsRight = hasFrameRect ? frameRect.right : window.innerWidth;
-	const boundsBottom = hasFrameRect ? frameRect.bottom : window.innerHeight;
-	const top = Math.max(0, origin.top - boundsTop);
-	const left = Math.max(0, origin.left - boundsLeft);
-	const right = Math.max(0, boundsRight - origin.right);
-	const bottom = Math.max(0, boundsBottom - origin.bottom);
-	return `inset(${top}px ${right}px ${bottom}px ${left}px round ${origin.radius})`;
+function applyFrameBounds(frame: HTMLElement, bounds: MainPaneBounds): void {
+	frame.style.top = `${bounds.top}px`;
+	frame.style.left = `${bounds.left}px`;
+	frame.style.width = `${bounds.width}px`;
+	frame.style.height = `${bounds.height}px`;
+	frame.style.borderRadius = "0px";
+	frame.style.borderWidth = "0px";
+	frame.style.borderColor = "transparent";
+	frame.style.boxShadow = "none";
 }
 
-type OverlayPhase = "loading" | "ready" | "models-needed" | "error" | "committing";
+function bubbleStartShiftY(origin: ComposerOriginRect, motionEl: HTMLElement | null): number {
+	const header = motionEl?.querySelector<HTMLElement>("header");
+	const headerRect = header?.getBoundingClientRect();
+	const motionRect = motionEl?.getBoundingClientRect();
+	if (headerRect && motionRect && headerRect.height > 0 && motionRect.height > 0) {
+		const headerOffset = headerRect.top - motionRect.top;
+		const desiredTop = Math.max(8, Math.min(20, (origin.height - headerRect.height) * 0.35));
+		return Math.round(Math.max(-64, Math.min(0, desiredTop - headerOffset)));
+	}
+	return -36;
+}
+
+function originSurfaceKeyframe(origin: ComposerOriginRect): Keyframe {
+	return {
+		top: `${origin.top}px`,
+		left: `${origin.left}px`,
+		width: `${origin.width}px`,
+		height: `${origin.height}px`,
+		borderRadius: origin.radius || "16px",
+		borderWidth: origin.borderWidth || "1px",
+		borderColor: origin.borderColor || "var(--border)",
+		boxShadow: origin.boxShadow || "none",
+	};
+}
+
+function settledSurfaceKeyframe(bounds: MainPaneBounds): Keyframe {
+	return {
+		top: `${bounds.top}px`,
+		left: `${bounds.left}px`,
+		width: `${bounds.width}px`,
+		height: `${bounds.height}px`,
+		borderRadius: "0px",
+		borderWidth: "0px",
+		borderColor: "transparent",
+		boxShadow: "none",
+	};
+}
+
+function hasPositiveRect(rect: { width: number; height: number }): boolean {
+	return rect.width > 0.5 && rect.height > 0.5;
+}
+
+type OverlayPhase = "intro" | "loading" | "ready" | "models-needed" | "error" | "committing";
 
 interface CanonicalCommitPayload {
 	draftId: string;
@@ -73,15 +193,46 @@ interface CanonicalCommitPayload {
 	styleId?: string;
 }
 
-async function readErrorEnvelope(res: Response, fallback: string): Promise<{ error: string; code?: string }> {
+const SWITCH_MODEL_CODES = new Set(["quota_exceeded", "rate_limited", "provider_auth", "model_unavailable"]);
+
+function looksLikeRawProviderBody(message: string): boolean {
+	const trimmed = message.trim();
+	if (!trimmed) return true;
+	if (/^[{[<]/.test(trimmed)) return true;
+	if (/<!doctype|<html\b|<head\b|<body\b/i.test(trimmed)) return true;
+	if (/"(?:error|message|status|details|code)"\s*:/i.test(trimmed)) return true;
+	if (/\{[\s\S]*"[\w-]+"[\s\S]*:/.test(trimmed)) return true;
+	return false;
+}
+
+function sanitizeClientErrorMessage(raw: unknown, fallback: string, status?: number): string {
+	const text = typeof raw === "string" ? raw.trim() : raw instanceof Error ? raw.message.trim() : "";
+	if (!text || looksLikeRawProviderBody(text)) {
+		if (status === 429 || /RESOURCE_EXHAUSTED|\b429\b/i.test(text)) {
+			return "Model quota or rate limit reached. Retry later or switch to another model in Settings.";
+		}
+		return fallback;
+	}
+	return text;
+}
+
+async function readErrorEnvelope(res: Response, fallback: string): Promise<{ error: string; code?: string; canSwitchModel: boolean }> {
+	let text = "";
 	try {
-		const data = await res.json() as { error?: unknown; code?: unknown };
+		text = await res.text();
+		const data = JSON.parse(text) as { error?: unknown; code?: unknown };
+		const code = typeof data?.code === "string" ? data.code : undefined;
+		const error = sanitizeClientErrorMessage(data?.error, fallback, res.status);
 		return {
-			error: typeof data?.error === "string" && data.error.trim() ? data.error : fallback,
-			code: typeof data?.code === "string" ? data.code : undefined,
+			error,
+			code,
+			canSwitchModel: res.status === 429 || (code !== undefined && SWITCH_MODEL_CODES.has(code)),
 		};
 	} catch {
-		return { error: fallback };
+		return {
+			error: sanitizeClientErrorMessage(text, fallback, res.status),
+			canSwitchModel: res.status === 429,
+		};
 	}
 }
 
@@ -179,10 +330,14 @@ function TopicSplitOverlayInner({
 	onCloseComplete,
 }: TopicSplitOverlayProps) {
 	const router = useRouter();
+	const contentRoot = useContext(HostContentRootContext);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
+	const motionRef = useRef<HTMLDivElement>(null);
+	const closeButtonRef = useRef<HTMLButtonElement>(null);
 	const [frameNode, setFrameNode] = useState<HTMLDivElement | null>(null);
 	const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
+	const [scrollbarOffset, setScrollbarOffset] = useState(0);
 	const setFrameElement = useCallback((node: HTMLDivElement | null) => {
 		frameRef.current = node;
 		setFrameNode(node);
@@ -203,6 +358,8 @@ function TopicSplitOverlayInner({
 	const openAnimatedRef = useRef(false);
 	const openingOriginRef = useRef(origin);
 	const animationsRef = useRef<Animation[]>([]);
+	const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const contentRootRef = useRef<HTMLElement | null>(contentRoot);
 	const planInputsRef = useRef({ mode, targetGroupId, targetGroupName, files, instructions });
 	const planAttemptRef = useRef(0);
 	const refineAttemptRef = useRef(0);
@@ -221,19 +378,22 @@ function TopicSplitOverlayInner({
 		onModelsNeededRef.current = onModelsNeeded;
 		getOriginRectRef.current = getOriginRect;
 		onCloseCompleteRef.current = onCloseComplete;
-	}, [onModelsNeeded, getOriginRect, onCloseComplete]);
+		contentRootRef.current = contentRoot;
+	}, [onModelsNeeded, getOriginRect, onCloseComplete, contentRoot]);
 
-	const [phase, setPhase] = useState<OverlayPhase>("loading");
+	const [phase, setPhase] = useState<OverlayPhase>("intro");
 	const [draft, setDraft] = useState<SplitDraft | null>(null);
 	const [subject, setSubject] = useState("");
 	const [topics, setTopics] = useState<OutlineTopicItem[]>([]);
 	const [error, setError] = useState<string | null>(null);
+	const [planCanSwitchModel, setPlanCanSwitchModel] = useState(false);
 	const [commitError, setCommitError] = useState<string | null>(null);
 	const [commitConflict, setCommitConflict] = useState(false);
 	const [commitLocked, setCommitLocked] = useState(false);
 	const [refineInstruction, setRefineInstruction] = useState("");
 	const [refining, setRefining] = useState(false);
 	const [refineError, setRefineError] = useState<string | null>(null);
+	const [refineCanSwitchModel, setRefineCanSwitchModel] = useState(false);
 
 	const cancelInFlightRefine = useCallback(() => {
 		refineAttemptRef.current++;
@@ -268,10 +428,12 @@ function TopicSplitOverlayInner({
 		planAbortRef.current = controller;
 		setPhase("loading");
 		setError(null);
+		setPlanCanSwitchModel(false);
 		setCommitError(null);
 		setCommitConflict(false);
 		setCommitLocked(false);
 		setRefineError(null);
+		setRefineCanSwitchModel(false);
 		setRefineInstruction("");
 		draftVersionRef.current = 0;
 		manualEditsRef.current = { subject: false, rows: new Map() };
@@ -309,6 +471,7 @@ function TopicSplitOverlayInner({
 					return;
 				}
 				setError(parsed.error);
+				setPlanCanSwitchModel(parsed.canSwitchModel);
 				setPhase("error");
 				return;
 			}
@@ -319,6 +482,7 @@ function TopicSplitOverlayInner({
 			}
 			if (!body?.draft?.draftId || !Array.isArray(body.draft.topics) || body.draft.topics.length === 0) {
 				setError("The planner returned an empty topic outline.");
+				setPlanCanSwitchModel(false);
 				setPhase("error");
 				return;
 			}
@@ -333,21 +497,27 @@ function TopicSplitOverlayInner({
 			setPhase("ready");
 		} catch (err) {
 			if (controller.signal.aborted || attempt !== planAttemptRef.current) return;
-			setError(err instanceof Error && err.message ? err.message : "Could not plan topics.");
+			setError(sanitizeClientErrorMessage(err, "Could not plan topics. Please retry or switch to another model in Settings."));
+			setPlanCanSwitchModel(false);
 			setPhase("error");
 		}
 	}, [deleteDraftBestEffort, cancelInFlightRefine]);
 
 	const cancelActiveAnimations = useCallback(() => {
+		if (animTimerRef.current !== null) {
+			clearTimeout(animTimerRef.current);
+			animTimerRef.current = null;
+		}
 		for (const animation of animationsRef.current) animation.cancel();
 		animationsRef.current = [];
+		if (frameRef.current) frameRef.current.style.willChange = "";
+		if (motionRef.current) motionRef.current.style.willChange = "";
 	}, []);
 
-	// Reset state and kick off planning once per opening (deferred by a microtask
-	// so React StrictMode's mount-cleanup-remount cycle issues only one /plan).
+	// Reset refs per opening without starting /plan automatically.
+	// Planning only runs after the user clicks "Plan topics" (or "Retry").
 	useEffect(() => {
 		if (!open) return;
-		let cancelled = false;
 		const attempts = planAttemptRef;
 		const aborts = planAbortRef;
 		const refineAttempts = refineAttemptRef;
@@ -360,79 +530,177 @@ function TopicSplitOverlayInner({
 		draftVersionRef.current = 0;
 		manualEditsRef.current = { subject: false, rows: new Map() };
 		topicsRef.current = [];
-		queueMicrotask(() => {
-			if (cancelled || closingRef.current) return;
-			void runPlan();
-		});
 		return () => {
-			cancelled = true;
 			attempts.current++;
 			aborts.current?.abort();
 			refineAttempts.current++;
 			refineAborts.current?.abort();
 			refineAborts.current = null;
+			cancelActiveAnimations();
 		};
-	}, [open, runPlan]);
+	}, [open, cancelActiveAnimations]);
 
-	// Opening transform from measured composer rect to full viewport.
+	// Keep the settled overlay aligned to the real content pane / sidebar and
+	// shift the pinned top-right X clear of any layout-consuming scrollbar.
+	useEffect(() => {
+		if (!open || !frameNode || !contentNode) return;
+		const syncGeometry = () => {
+			if (!closingRef.current && animationsRef.current.length === 0) {
+				applyFrameBounds(frameNode, measureMainPaneBounds(contentRootRef.current));
+			}
+			const nextScrollbar = Math.max(0, contentNode.offsetWidth - contentNode.clientWidth);
+			setScrollbarOffset((prev) => (prev === nextScrollbar ? prev : nextScrollbar));
+		};
+		syncGeometry();
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncGeometry);
+		if (observer) {
+			observer.observe(contentNode);
+			if (contentRootRef.current) observer.observe(contentRootRef.current);
+			const aside = document.querySelector<HTMLElement>("aside[data-sidebar]");
+			if (aside) observer.observe(aside);
+		}
+		window.addEventListener("resize", syncGeometry);
+		return () => {
+			observer?.disconnect();
+			window.removeEventListener("resize", syncGeometry);
+		};
+	}, [open, frameNode, contentNode, contentRoot, phase]);
+
+	// Organic expand from the measured Home composer bubble to the main content
+	// pane (excluding any visible left sidebar). Uses real panel bounds/radius
+	// and smooth content rise+fade from inside the bubble — never clip-path.
 	// Waits for HostDialog's portal frame and content refs to mount, runs once
-	// per opening (not on parent rerenders), and still replays cleanly under
-	// StrictMode because openAnimatedRef is only latched upon completion.
+	// per opening, and replays cleanly under StrictMode.
 	useLayoutEffect(() => {
 		if (!open || !frameNode || !contentNode || openAnimatedRef.current || closingRef.current) return;
 		cancelActiveAnimations();
-		const full = "inset(0px 0px 0px 0px round 0px)";
-		const duration = prefersReducedMotion() ? 0 : transitionDurationMs();
+		const paneBounds = measureMainPaneBounds(contentRootRef.current);
+		const motionEl = motionRef.current;
+		const closeBtn = closeButtonRef.current;
+		applyFrameBounds(frameNode, paneBounds);
+		const duration = prefersReducedMotion() ? 0 : morphDurationMs();
 		if (duration <= 0 || typeof frameNode.animate !== "function") {
-			frameNode.style.clipPath = full;
-			contentNode.style.opacity = "1";
+			if (motionEl) {
+				motionEl.style.opacity = "1";
+				motionEl.style.transform = "none";
+			}
+			if (closeBtn) closeBtn.style.opacity = "1";
 			openAnimatedRef.current = true;
 			return;
 		}
 		const openingOrigin = openingOriginRef.current;
 		if (!openingOrigin) {
-			frameNode.style.clipPath = full;
-			const fade = contentNode.animate(
-				[{ opacity: 0 }, { opacity: 1 }],
-				{ duration, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "both" },
-			);
-			const active = [fade];
+			const active: Animation[] = [];
+			if (motionEl) {
+				motionEl.style.willChange = "opacity, transform";
+				active.push(motionEl.animate(
+					[
+						{ opacity: 0, transform: "translate3d(0px, 8px, 0px)" },
+						{ opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
+					],
+					{ duration, easing: MORPH_EASING, fill: "both" },
+				));
+			}
+			if (closeBtn) {
+				active.push(closeBtn.animate(
+					[{ opacity: 0 }, { opacity: 1 }],
+					{ duration, easing: MORPH_EASING, fill: "both" },
+				));
+			}
 			animationsRef.current = active;
-			fade.addEventListener("finish", () => {
+			const finish = () => {
 				if (animationsRef.current !== active) return;
-				contentNode.style.opacity = "1";
-				fade.cancel();
+				if (animTimerRef.current !== null) {
+					clearTimeout(animTimerRef.current);
+					animTimerRef.current = null;
+				}
+				applyFrameBounds(frameNode, measureMainPaneBounds(contentRootRef.current));
+				if (motionEl) {
+					motionEl.style.opacity = "1";
+					motionEl.style.transform = "none";
+					motionEl.style.willChange = "";
+				}
+				if (closeBtn) closeBtn.style.opacity = "1";
+				for (const anim of active) anim.cancel();
 				animationsRef.current = [];
 				openAnimatedRef.current = true;
-			});
+			};
+			active[0]?.addEventListener("finish", finish);
+			animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
 			return () => {
-				fade.cancel();
+				if (animTimerRef.current !== null) {
+					clearTimeout(animTimerRef.current);
+					animTimerRef.current = null;
+				}
+				if (motionEl) motionEl.style.willChange = "";
+				for (const anim of active) anim.cancel();
 				if (animationsRef.current === active) animationsRef.current = [];
 			};
 		}
-		const compact = insetClipForRect(openingOrigin, frameNode);
+
+		const startShiftY = bubbleStartShiftY(openingOrigin, motionEl);
+		const startTransform = `translate3d(0px, ${startShiftY}px, 0px) scale(0.94)`;
+		const endTransform = "translate3d(0px, 0px, 0px) scale(1)";
+		frameNode.style.willChange = "top, left, width, height, border-radius";
 		const track = frameNode.animate(
-			[{ clipPath: compact }, { clipPath: full }],
-			{ duration, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "both" },
+			[originSurfaceKeyframe(openingOrigin), settledSurfaceKeyframe(paneBounds)],
+			{ duration, easing: MORPH_EASING, fill: "both" },
 		);
-		const fade = contentNode.animate(
-			[{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }],
-			{ duration, fill: "both" },
-		);
-		const active = [track, fade];
+		const active: Animation[] = [track];
+		if (motionEl) {
+			motionEl.style.willChange = "opacity, transform";
+			active.push(motionEl.animate(
+				[
+					{ opacity: 0, transform: startTransform },
+					{ opacity: 0.6, offset: 0.25 },
+					{ opacity: 0.92, offset: 0.6 },
+					{ opacity: 1, transform: endTransform },
+				],
+				{ duration, easing: MORPH_EASING, fill: "both" },
+			));
+		}
+		if (closeBtn) {
+			active.push(closeBtn.animate(
+				[
+					{ opacity: 0, transform: "scale(0.92)" },
+					{ opacity: 0.65, offset: 0.35 },
+					{ opacity: 1, transform: "scale(1)" },
+				],
+				{ duration, easing: MORPH_EASING, fill: "both" },
+			));
+		}
 		animationsRef.current = active;
-		track.addEventListener("finish", () => {
+		const finish = () => {
 			if (animationsRef.current !== active) return;
-			frameNode.style.clipPath = full;
-			contentNode.style.opacity = "1";
-			track.cancel();
-			fade.cancel();
+			if (animTimerRef.current !== null) {
+				clearTimeout(animTimerRef.current);
+				animTimerRef.current = null;
+			}
+			frameNode.style.willChange = "";
+			applyFrameBounds(frameNode, measureMainPaneBounds(contentRootRef.current));
+			if (motionEl) {
+				motionEl.style.opacity = "1";
+				motionEl.style.transform = "none";
+				motionEl.style.willChange = "";
+			}
+			if (closeBtn) {
+				closeBtn.style.opacity = "1";
+				closeBtn.style.transform = "none";
+			}
+			for (const anim of active) anim.cancel();
 			animationsRef.current = [];
 			openAnimatedRef.current = true;
-		});
+		};
+		track.addEventListener("finish", finish);
+		animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
 		return () => {
-			track.cancel();
-			fade.cancel();
+			if (animTimerRef.current !== null) {
+				clearTimeout(animTimerRef.current);
+				animTimerRef.current = null;
+			}
+			frameNode.style.willChange = "";
+			if (motionEl) motionEl.style.willChange = "";
+			for (const anim of active) anim.cancel();
 			if (animationsRef.current === active) animationsRef.current = [];
 		};
 	}, [open, frameNode, contentNode, cancelActiveAnimations]);
@@ -449,48 +717,146 @@ function TopicSplitOverlayInner({
 			deleteDraftBestEffort(draftIdRef.current);
 		}
 		const frame = frameRef.current;
-		const content = contentRef.current;
+		const motionEl = motionRef.current;
+		const closeBtn = closeButtonRef.current;
+		const paneBounds = measureMainPaneBounds(contentRootRef.current);
 		const targetOrigin = getOriginRectRef.current() ?? openingOriginRef.current;
-		const duration = committed || prefersReducedMotion() ? 0 : transitionDurationMs();
-		if (!frame || !content || duration <= 0 || typeof frame.animate !== "function") {
+		const fullDuration = committed || prefersReducedMotion() ? 0 : morphDurationMs();
+		if (!frame || !motionEl || fullDuration <= 0 || typeof frame.animate !== "function") {
+			cancelActiveAnimations();
 			onCloseCompleteRef.current(committed);
 			return;
 		}
+
+		// Capture live mid-animation geometry BEFORE cancelling active animations
+		// so rapid X/Esc reverses smoothly from the exact current visual state.
+		const liveFrameStyle = getComputedStyle(frame);
+		const liveFrameRect = frame.getBoundingClientRect();
+		const hasLiveFrame = hasPositiveRect(liveFrameRect);
+		const currentFrameKeyframe: Keyframe = hasLiveFrame
+			? {
+				top: `${liveFrameRect.top}px`,
+				left: `${liveFrameRect.left}px`,
+				width: `${liveFrameRect.width}px`,
+				height: `${liveFrameRect.height}px`,
+				borderRadius: liveFrameStyle.borderTopLeftRadius || "0px",
+				borderWidth: liveFrameStyle.borderTopWidth || "0px",
+				borderColor: liveFrameStyle.borderTopColor || "transparent",
+				boxShadow: liveFrameStyle.boxShadow || "none",
+			}
+			: settledSurfaceKeyframe(paneBounds);
+		const liveMotionStyle = getComputedStyle(motionEl);
+		const currentMotionOpacity = liveMotionStyle.opacity || "1";
+		const currentMotionTransform = liveMotionStyle.transform && liveMotionStyle.transform !== "none"
+			? liveMotionStyle.transform
+			: "translate3d(0px, 0px, 0px) scale(1)";
+		const currentCloseOpacity = closeBtn ? (getComputedStyle(closeBtn).opacity || "1") : "1";
+		const endShiftY = targetOrigin ? bubbleStartShiftY(targetOrigin, motionEl) : 6;
+
 		cancelActiveAnimations();
 		if (!targetOrigin) {
-			const fade = content.animate(
-				[{ opacity: 1 }, { opacity: 0 }],
-				{ duration, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "both" },
+			const active: Animation[] = [];
+			motionEl.style.willChange = "opacity, transform";
+			const fade = motionEl.animate(
+				[
+					{ opacity: currentMotionOpacity, transform: currentMotionTransform },
+					{ opacity: 0, transform: "translate3d(0px, 6px, 0px)" },
+				],
+				{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
 			);
-			const active = [fade];
+			active.push(fade);
+			if (closeBtn) {
+				active.push(closeBtn.animate(
+					[{ opacity: currentCloseOpacity }, { opacity: 0 }],
+					{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
+				));
+			}
 			animationsRef.current = active;
-			fade.addEventListener("finish", () => {
-				if (animationsRef.current !== active) return;
-				fade.cancel();
+			let done = false;
+			const finish = () => {
+				if (done || animationsRef.current !== active) return;
+				done = true;
+				if (animTimerRef.current !== null) {
+					clearTimeout(animTimerRef.current);
+					animTimerRef.current = null;
+				}
+				motionEl.style.opacity = "0";
+				if (closeBtn) closeBtn.style.opacity = "0";
+				motionEl.style.willChange = "";
+				for (const anim of active) anim.cancel();
 				animationsRef.current = [];
 				onCloseCompleteRef.current(committed);
-			});
+			};
+			fade.addEventListener("finish", finish);
+			animTimerRef.current = setTimeout(finish, fullDuration + ANIMATION_FALLBACK_PAD_MS);
 			return;
 		}
-		const target = insetClipForRect(targetOrigin, frame);
-		const full = "inset(0px 0px 0px 0px round 0px)";
+
+		const fullDist = Math.max(1, Math.hypot(paneBounds.width - targetOrigin.width, paneBounds.height - targetOrigin.height));
+		const curDist = hasLiveFrame
+			? Math.hypot(liveFrameRect.width - targetOrigin.width, liveFrameRect.height - targetOrigin.height)
+			: fullDist;
+		const progress = Math.min(1, Math.max(0, curDist / fullDist));
+		const closeDuration = curDist < 2 ? 0 : Math.round(fullDuration * (0.45 + 0.55 * progress));
+		if (closeDuration <= 0) {
+			onCloseCompleteRef.current(committed);
+			return;
+		}
+
+		frame.style.willChange = "top, left, width, height, border-radius";
+		motionEl.style.willChange = "opacity, transform";
 		const track = frame.animate(
-			[{ clipPath: full }, { clipPath: target }],
-			{ duration, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "both" },
+			[currentFrameKeyframe, originSurfaceKeyframe(targetOrigin)],
+			{ duration: closeDuration, easing: MORPH_EASING, fill: "both" },
 		);
-		const fade = content.animate(
-			[{ opacity: 1 }, { opacity: 0, offset: 0.25 }, { opacity: 0 }],
-			{ duration, fill: "both" },
-		);
-		const active = [track, fade];
+		const active: Animation[] = [track];
+		active.push(motionEl.animate(
+			[
+				{ opacity: currentMotionOpacity, transform: currentMotionTransform },
+				{ opacity: 0, offset: 0.72 },
+				{ opacity: 0, transform: `translate3d(0px, ${endShiftY}px, 0px) scale(0.94)` },
+			],
+			{ duration: closeDuration, easing: MORPH_EASING, fill: "both" },
+		));
+		if (closeBtn) {
+			active.push(closeBtn.animate(
+				[
+					{ opacity: currentCloseOpacity, transform: "scale(1)" },
+					{ opacity: 0, transform: "scale(0.92)" },
+				],
+				{ duration: Math.round(closeDuration * 0.7), easing: MORPH_EASING, fill: "both" },
+			));
+		}
 		animationsRef.current = active;
-		track.addEventListener("finish", () => {
-			if (animationsRef.current !== active) return;
-			track.cancel();
-			fade.cancel();
+		let done = false;
+		const finish = () => {
+			if (done || animationsRef.current !== active) return;
+			done = true;
+			if (animTimerRef.current !== null) {
+				clearTimeout(animTimerRef.current);
+				animTimerRef.current = null;
+			}
+			// Commit the collapsed bubble geometry inline before cancelling WAAPI
+			// animations so the panel cannot flash back to fullscreen for a frame
+			// while React unmounts it.
+			frame.style.top = `${targetOrigin.top}px`;
+			frame.style.left = `${targetOrigin.left}px`;
+			frame.style.width = `${targetOrigin.width}px`;
+			frame.style.height = `${targetOrigin.height}px`;
+			frame.style.borderRadius = targetOrigin.radius || "16px";
+			frame.style.borderWidth = targetOrigin.borderWidth || "1px";
+			frame.style.borderColor = targetOrigin.borderColor || "var(--border)";
+			frame.style.boxShadow = targetOrigin.boxShadow || "none";
+			motionEl.style.opacity = "0";
+			if (closeBtn) closeBtn.style.opacity = "0";
+			frame.style.willChange = "";
+			motionEl.style.willChange = "";
+			for (const anim of active) anim.cancel();
 			animationsRef.current = [];
 			onCloseCompleteRef.current(committed);
-		});
+		};
+		track.addEventListener("finish", finish);
+		animTimerRef.current = setTimeout(finish, closeDuration + ANIMATION_FALLBACK_PAD_MS);
 	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort]);
 
 	const requestClose = useCallback(() => {
@@ -512,6 +878,7 @@ function TopicSplitOverlayInner({
 		refineAbortRef.current = controller;
 		setRefining(true);
 		setRefineError(null);
+		setRefineCanSwitchModel(false);
 
 		try {
 			const payload = buildRefineRequestBody({
@@ -533,16 +900,19 @@ function TopicSplitOverlayInner({
 				if (controller.signal.aborted || attempt !== refineAttemptRef.current || sentVersion !== draftVersionRef.current) return;
 				if (res.status === 503 && (parsed.code === "models_not_configured" || parsed.code === "provider_key_missing")) {
 					setRefineError(parsed.error);
+					setRefineCanSwitchModel(true);
 					onModelsNeededRef.current();
 					return;
 				}
 				setRefineError(parsed.error);
+				setRefineCanSwitchModel(parsed.canSwitchModel);
 				return;
 			}
 			const body = await res.json() as { draft?: SplitDraft };
 			if (controller.signal.aborted || attempt !== refineAttemptRef.current || sentVersion !== draftVersionRef.current) return;
 			if (!body?.draft?.draftId || !Array.isArray(body.draft.topics) || body.draft.topics.length === 0) {
 				setRefineError("The planner returned an empty topic outline.");
+				setRefineCanSwitchModel(false);
 				return;
 			}
 			const merged = applyRefineDraftResult({
@@ -564,9 +934,11 @@ function TopicSplitOverlayInner({
 			setTopics(merged.topics);
 			setRefineInstruction("");
 			setRefineError(null);
+			setRefineCanSwitchModel(false);
 		} catch (err) {
 			if (controller.signal.aborted || attempt !== refineAttemptRef.current || sentVersion !== draftVersionRef.current) return;
-			setRefineError(err instanceof Error && err.message ? err.message : "Could not refine topics.");
+			setRefineError(sanitizeClientErrorMessage(err, "Could not refine topics. Please retry or switch to another model in Settings."));
+			setRefineCanSwitchModel(false);
 		} finally {
 			if (refineAbortRef.current === controller) {
 				refineAbortRef.current = null;
@@ -727,16 +1099,33 @@ function TopicSplitOverlayInner({
 					ref={setFrameElement}
 					data-testid="topic-split-overlay"
 					data-topic-fullscreen=""
-					className="fixed inset-0 h-dvh w-screen overflow-hidden bg-card text-foreground"
+					className="fixed overflow-hidden border border-transparent bg-card text-foreground"
 				/>
 			}
 		>
+			<HostCloseButton
+				ref={closeButtonRef}
+				aria-label="Close topic outline"
+				data-testid="topic-split-close"
+				disabled={phase === "committing" || closing}
+				inert={closing || undefined}
+				onClick={() => void requestClose()}
+				style={{
+					top: `${PINNED_CLOSE_INSET_REM}rem`,
+					right: `calc(${PINNED_CLOSE_INSET_REM}rem + var(--lh-wco-right, 0px) + ${scrollbarOffset}px)`,
+				}}
+				className={cn(
+					"absolute z-10 size-9 rounded-md border border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
+					closing && "pointer-events-none",
+				)}
+			/>
 			<div
 				ref={setContentElement}
 				inert={closing}
 				aria-hidden={closing || undefined}
 				className={cn("h-full overflow-y-auto overscroll-contain", closing && "pointer-events-none")}
 			>
+				<div ref={motionRef} data-testid="topic-split-motion" className="min-h-full origin-top">
 				{(phase === "ready" || phase === "committing") && draft ? (
 					<TopicSplitOutline
 						mode={mode}
@@ -750,6 +1139,7 @@ function TopicSplitOverlayInner({
 						onMove={handleMove}
 						onSubmit={handleSubmit}
 						onClose={() => void requestClose()}
+						hideCloseButton
 						committing={phase === "committing"}
 						locked={commitLocked}
 						conflict={commitConflict}
@@ -800,29 +1190,80 @@ function TopicSplitOverlayInner({
 									)}
 								</div>
 								{refineError && (
-									<p role="alert" data-testid="topic-split-refine-error" className="text-sm text-destructive">
-										{refineError}
-									</p>
+									<div className="flex flex-wrap items-center gap-2">
+										<p role="alert" data-testid="topic-split-refine-error" className="text-sm text-destructive">
+											{refineError}
+										</p>
+										{refineCanSwitchModel && (
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												data-testid="topic-split-refine-switch-model"
+												disabled={closing}
+												onClick={() => { if (!closingRef.current) onModelsNeededRef.current(); }}
+											>
+												Switch model
+											</Button>
+										)}
+									</div>
 								)}
 							</form>
 						}
 					/>
 				) : (
 					<div className="mx-auto flex w-full max-w-[48rem] flex-col px-4 pt-[clamp(1.5rem,7dvh,4rem)] pb-6">
-						<header className="flex items-center justify-between gap-2 pb-4">
+						<header className="flex items-center justify-between gap-2 pr-12 pb-4">
 							<h2 ref={headingRef} tabIndex={-1} className="font-title text-[clamp(1.5rem,5vw,2.25rem)] leading-tight tracking-tight text-foreground outline-none">
-								{phase === "loading" ? "Planning topics…" : phase === "models-needed" ? "Model setup required" : "Could not plan topics"}
+								{phase === "intro"
+									? (mode === "add"
+										? (targetGroupName?.trim() ? `Add topics to ${targetGroupName.trim()}` : "Add topics")
+										: "Split into topics")
+									: phase === "loading"
+										? "Planning topics…"
+										: phase === "models-needed"
+											? "Model setup required"
+											: "Could not plan topics"}
 							</h2>
-							<HostCloseButton
-								aria-label="Close topic outline"
-								data-testid="topic-split-close"
-								onClick={() => void requestClose()}
-								className="size-9 rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
-							/>
 						</header>
 
 						<div className="border-y border-border py-8">
-							{phase === "loading" ? (
+							{phase === "intro" ? (
+								<div data-testid="topic-split-intro" className="flex flex-col gap-5">
+									<p className="font-prose text-sm leading-relaxed text-foreground">
+										{mode === "add"
+											? `This will read your selected ${files.length === 1 ? "document" : "documents"} to propose an editable outline for ${targetGroupName?.trim() ? `“${targetGroupName.trim()}”` : "this folder"} before creating any new topics.`
+											: `This will read your attached ${files.length === 1 ? "document" : "documents"} to propose an editable topic outline before creating any sessions.`}
+									</p>
+									{files.length > 0 && (
+										<ul data-testid="topic-split-intro-files" className="flex flex-col gap-1 text-xs text-muted-foreground">
+											{files.map((file, index) => (
+												<li key={`${file.name}-${file.size}-${index}`} className="truncate font-ui">
+													{file.name}
+												</li>
+											))}
+										</ul>
+									)}
+									<div className="flex flex-wrap items-center gap-2">
+										<Button
+											type="button"
+											data-testid="topic-split-start-plan"
+											disabled={closing}
+											onClick={() => void runPlan()}
+										>
+											Plan topics
+										</Button>
+										<Button
+											type="button"
+											variant="ghost"
+											disabled={closing}
+											onClick={() => void requestClose()}
+										>
+											Cancel
+										</Button>
+									</div>
+								</div>
+							) : phase === "loading" ? (
 								<div role="status" data-testid="topic-split-loading" className="flex items-center gap-3 text-sm text-muted-foreground">
 									<BrailleSpinner />
 									<span>Reading document outlines and proposing topics…</span>
@@ -838,6 +1279,11 @@ function TopicSplitOverlayInner({
 												Set up your models
 											</Button>
 										)}
+										{phase === "error" && planCanSwitchModel && (
+											<Button type="button" variant="outline" data-testid="topic-split-switch-model" disabled={closing} onClick={() => { if (!closingRef.current) onModelsNeededRef.current(); }}>
+												Switch model
+											</Button>
+										)}
 										<Button type="button" variant={phase === "models-needed" ? "outline" : "default"} data-testid="topic-split-retry-plan" disabled={closing} onClick={() => void runPlan()}>
 											Retry
 										</Button>
@@ -850,6 +1296,7 @@ function TopicSplitOverlayInner({
 						</div>
 					</div>
 				)}
+				</div>
 			</div>
 		</HostDialog>
 	);

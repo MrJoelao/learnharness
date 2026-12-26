@@ -10,7 +10,7 @@
  * The files ride the CREATE request (start-session.ts builds the multipart
  * body); nothing is read in the browser.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { FileTextIcon, XIcon } from "lucide-react";
 import { AnchoredPopover } from "@/components/anchored-popover";
@@ -21,6 +21,69 @@ export interface DocumentMeasurement {
 	pages?: number;
 	lines?: number;
 	nonblankLines?: number;
+}
+
+export interface HomeDocumentsContextValue {
+	documents: File[];
+	documentsRef: RefObject<File[]>;
+	setDocuments: (next: File[]) => void;
+	removeDocuments: (sent: readonly File[]) => void;
+}
+
+const HomeDocumentsContext = createContext<HomeDocumentsContextValue | null>(null);
+
+/** Session-scoped in-memory holder for Home's attached `File` objects.
+ *  Preserves actual `File` instances across in-app navigation without
+ *  writing bytes or metadata to persistent storage or sync. */
+export function HomeDocumentsProvider({ children }: { children: ReactNode }) {
+	const [documents, setDocumentsState] = useState<File[]>([]);
+	const documentsRef = useRef<File[]>([]);
+	const setDocuments = useCallback((next: File[]) => {
+		documentsRef.current = next;
+		setDocumentsState(next);
+	}, []);
+	const removeDocuments = useCallback((sent: readonly File[]) => {
+		if (sent.length === 0) return;
+		const sentSet = new Set(sent);
+		const next = documentsRef.current.filter((file) => !sentSet.has(file));
+		if (next.length === documentsRef.current.length) return;
+		documentsRef.current = next;
+		setDocumentsState(next);
+	}, []);
+	const value = useMemo(
+		() => ({ documents, documentsRef, setDocuments, removeDocuments }),
+		[documents, setDocuments, removeDocuments],
+	);
+	return (
+		<HomeDocumentsContext.Provider value={value}>
+			{children}
+		</HomeDocumentsContext.Provider>
+	);
+}
+
+/** Reads Home's session-scoped documents when mounted under `HomeDocumentsProvider`,
+ *  falling back to local state for isolated component renders. */
+export function useHomeDocuments(): HomeDocumentsContextValue {
+	const ctx = useContext(HomeDocumentsContext);
+	const [localDocs, setLocalDocs] = useState<File[]>([]);
+	const localRef = useRef<File[]>([]);
+	const setLocal = useCallback((next: File[]) => {
+		localRef.current = next;
+		setLocalDocs(next);
+	}, []);
+	const removeLocal = useCallback((sent: readonly File[]) => {
+		if (sent.length === 0) return;
+		const sentSet = new Set(sent);
+		const next = localRef.current.filter((file) => !sentSet.has(file));
+		if (next.length === localRef.current.length) return;
+		localRef.current = next;
+		setLocalDocs(next);
+	}, []);
+	const fallback = useMemo(
+		() => ({ documents: localDocs, documentsRef: localRef, setDocuments: setLocal, removeDocuments: removeLocal }),
+		[localDocs, setLocal, removeLocal],
+	);
+	return ctx ?? fallback;
 }
 
 const PDF_EXT_RE = /\.pdf$/i;

@@ -31,6 +31,7 @@ export interface TopicSplitOutlineProps {
 	headerActions?: ReactNode;
 	refineSlot?: ReactNode;
 	footerLeading?: ReactNode;
+	hideCloseButton?: boolean;
 	committing?: boolean;
 	/** True when a retryable commit failure locked the canonical payload for safe replay. */
 	locked?: boolean;
@@ -54,6 +55,7 @@ export function TopicSplitOutline({
 	headerActions,
 	refineSlot,
 	footerLeading,
+	hideCloseButton = false,
 	committing = false,
 	locked = false,
 	error = null,
@@ -83,7 +85,7 @@ export function TopicSplitOutline({
 
 	return (
 		<div data-testid="topic-split-outline" className="mx-auto flex w-full max-w-[48rem] flex-col px-4 pt-[clamp(1.5rem,7dvh,4rem)] pb-6">
-			<header className="flex items-center gap-2 pb-4">
+			<header className={cn("flex items-center gap-2 pb-4", hideCloseButton && "pr-12")}>
 				<input
 					type="text"
 					spellCheck={false}
@@ -96,13 +98,15 @@ export function TopicSplitOutline({
 					className="min-w-0 flex-1 rounded-md bg-transparent px-1 font-title text-[clamp(1.5rem,5vw,2.25rem)] leading-tight tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
 				/>
 				{headerActions}
-				<HostCloseButton
-					aria-label="Close topic outline"
-					data-testid="topic-split-close"
-					disabled={committing}
-					onClick={onClose}
-					className="size-9 rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
-				/>
+				{!hideCloseButton && (
+					<HostCloseButton
+						aria-label="Close topic outline"
+						data-testid="topic-split-close"
+						disabled={committing}
+						onClick={onClose}
+						className="size-9 rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+					/>
+				)}
 			</header>
 
 			<ol data-testid="topic-split-list" className="border-y border-border">

@@ -11,10 +11,10 @@ import { SessionModel } from "../components/session-core.ts";
 import { SessionRow } from "../components/sidebar.tsx";
 import { TopicStartDock } from "../components/topic-start.tsx";
 import { TopicSplitOutline } from "../components/topic-split-outline.tsx";
-import { applyRefineDraftResult, buildRefineRequestBody, TopicSplitOverlay } from "../components/topic-split-overlay.tsx";
+import { applyRefineDraftResult, buildRefineRequestBody, measureMainPaneBounds, TopicSplitOverlay } from "../components/topic-split-overlay.tsx";
 import { isEligibleSubjectFolder } from "../components/sidebar-context-menus.tsx";
 import { formatTopicSplitToast } from "../components/topic-split-toast.tsx";
-import { ChosenDocumentsSummary, formatMeasuredVolumeLabel } from "../components/session-documents.tsx";
+import { ChosenDocumentsSummary, formatMeasuredVolumeLabel, HomeDocumentsProvider, useHomeDocuments } from "../components/session-documents.tsx";
 import { studyGroupLabel, studyGroupView, type StudyDirectory } from "../components/study-group.ts";
 import { countPreparedTopics, materialRangeLabel, pagesLabel, PrepareTopicCard, SplitTopicsCard, TopicSeedCard } from "../components/topic-cards.tsx";
 import { parseTeachingSettingsBody } from "../src/server/settings-body.ts";
@@ -722,6 +722,10 @@ test("TopicSplitOverlay sends visible draft for AI refine, discards stale respon
 	const host = mounted.document.body as unknown as HTMLElement;
 	try {
 		await tick();
+		assert.equal(planRequests.length, 0, "Add mode must show intro without calling /plan automatically");
+		assert.match(host.querySelector('[data-testid="topic-split-intro"]')!.textContent!, /Calculus Folder/);
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
+		await tick();
 		assert.deepEqual(planRequests, [{ targetGroupId: "group-calc" }]);
 		assert.match(host.querySelector('[data-testid="topic-split-confirm"]')!.textContent!, /Add 2 topics/);
 		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-subject"]')!.value, "Calculus Folder");
@@ -835,6 +839,9 @@ test("TopicSplitOverlay keeps draft and single /plan across parent rerenders wit
 	const host = mounted.document.body as unknown as HTMLElement;
 	try {
 		await tick();
+		assert.equal(planCalls, 0, "overlay must not auto-call /plan before clicking Plan topics");
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
+		await tick();
 		assert.equal(planCalls, 1);
 		assert.equal(draftDeletes, 0);
 		await act(async () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.click());
@@ -892,6 +899,8 @@ test("TopicSplitOverlay aborts pending refine synchronously on move and on first
 	const host = mounted.document.body as unknown as HTMLElement;
 	const EventCtor = mounted.document.defaultView!.Event;
 	try {
+		await tick();
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
 		await tick();
 		// 1) Move aborts pending refine synchronously and discards stale response.
 		await act(async () => {
@@ -1082,7 +1091,7 @@ test("closed TopicSplitOverlay renders without AppRouterContext", () => {
 	assert.equal(html, "");
 });
 
-test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade once, respects reduced motion, and sends one /plan", async () => {
+test("TopicSplitOverlay StrictMode waits for portal refs, animates real bounds/radius and intro continuity once, respects reduced motion, and sends one /plan", async () => {
 	interface AnimateCall {
 		testId: string | null;
 		keyframes: Keyframe[] | PropertyIndexedKeyframes | null;
@@ -1101,11 +1110,12 @@ test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade
 		};
 	};
 
-	const runScenario = async (opts: { origin: { top: number; left: number; right: number; bottom: number; width: number; height: number; radius: string } | null; reducedMotion: boolean; mode: "create" | "add" }) => {
+	const runScenario = async (opts: { origin: { top: number; left: number; right: number; bottom: number; width: number; height: number; radius: string } | null; reducedMotion: boolean; mode: "create" | "add"; sidebarWidth?: number }) => {
 		let planCalls = 0;
 		const animateCalls: AnimateCall[] = [];
 		const animations: Array<ReturnType<typeof makeMockAnimation>> = [];
 		let triggerRerender: (() => void) | null = null;
+		const sidebarWidth = opts.sidebarWidth ?? 0;
 		const files = [new File(["%PDF-1.4"], "calc.pdf", { type: "application/pdf" })];
 		const initialDraft = {
 			draftId: "44444444-4444-4444-8444-444444444444",
@@ -1119,6 +1129,8 @@ test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade
 			triggerRerender = () => setN((v) => v + 1);
 			return (
 				<div data-rerender={n}>
+					{sidebarWidth > 0 && <aside data-sidebar="" aria-hidden="false" />}
+					<main data-testid="file-path-drop-zone" />
 					<TopicSplitOverlay
 						open
 						mode={opts.mode}
@@ -1143,14 +1155,25 @@ test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade
 				const proto = dom.window.HTMLElement.prototype;
 				const prevGetRect = proto.getBoundingClientRect;
 				const prevAnimate = (proto as unknown as { animate?: unknown }).animate;
+				Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 900 });
+				Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 700 });
+				Object.defineProperty(dom.window.document.documentElement, "clientWidth", { configurable: true, value: 900 });
+				Object.defineProperty(dom.window.document.documentElement, "clientHeight", { configurable: true, value: 700 });
 				Object.defineProperty(dom.window, "matchMedia", {
 					configurable: true,
 					value: (query: string) => ({ matches: opts.reducedMotion && query.includes("reduce"), addEventListener() {}, removeEventListener() {} }),
 				});
 				Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: dom.window.matchMedia });
 				proto.getBoundingClientRect = function (this: HTMLElement) {
-					if (this.hasAttribute("data-testid") && this.getAttribute("data-testid") === "topic-split-overlay") {
-						return { top: 0, left: 0, right: 900, bottom: 700, width: 900, height: 700, x: 0, y: 0, toJSON() {} } as DOMRect;
+					const tid = this.getAttribute("data-testid");
+					if (tid === "file-path-drop-zone") {
+						return { top: 0, left: sidebarWidth, right: 900, bottom: 700, width: 900 - sidebarWidth, height: 700, x: sidebarWidth, y: 0, toJSON() {} } as DOMRect;
+					}
+					if (this.hasAttribute("data-sidebar") && sidebarWidth > 0) {
+						return { top: 0, left: 0, right: sidebarWidth, bottom: 700, width: sidebarWidth, height: 700, x: 0, y: 0, toJSON() {} } as DOMRect;
+					}
+					if (tid === "topic-split-overlay") {
+						return { top: 0, left: sidebarWidth, right: 900, bottom: 700, width: 900 - sidebarWidth, height: 700, x: sidebarWidth, y: 0, toJSON() {} } as DOMRect;
 					}
 					return prevGetRect.call(this);
 				};
@@ -1178,17 +1201,28 @@ test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade
 			},
 		});
 		try {
+			const host = mounted.document.body as unknown as HTMLElement;
 			await tick();
 			// Complete any pending WAAPI animations (StrictMode's second pass).
 			await act(async () => {
 				for (const anim of animations.slice()) anim.finish();
 			});
+			assert.equal(planCalls, 0, "StrictMode mount must not send /plan before clicking Plan topics");
+			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
+			await tick();
 			const countAfterOpen = animateCalls.length;
 			await act(async () => triggerRerender!());
 			await act(async () => triggerRerender!());
 			await tick();
-			assert.equal(planCalls, 1, "StrictMode + parent rerenders with new props must send exactly one /plan");
+			assert.equal(planCalls, 1, "StrictMode + explicit Plan topics + parent rerenders must send exactly one /plan");
 			assert.equal(animateCalls.length, countAfterOpen, "parent rerenders must not re-run opening animation");
+			const overlay = host.querySelector<HTMLElement>('[data-testid="topic-split-overlay"]')!;
+			const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!;
+			assert.equal(overlay.style.left, `${sidebarWidth}px`, "settled overlay must start at the visible sidebar boundary");
+			assert.equal(overlay.style.width, `${900 - sidebarWidth}px`, "settled overlay width must exclude visible sidebar");
+			assert.equal(closeBtn.parentElement, overlay, "close button must be pinned directly inside overlay frame");
+			assert.ok(closeBtn.style.top.includes("rem"), "close button must carry top inset");
+			assert.ok(closeBtn.style.right.includes("rem"), "close button must carry right inset");
 			return animateCalls;
 		} finally {
 			await mounted.close();
@@ -1198,25 +1232,41 @@ test("TopicSplitOverlay StrictMode waits for portal refs, animates clipPath/fade
 		}
 	};
 
-	// 1. Create mode with composer rect -> clipPath transform + content fade.
+	// 1. Create mode with composer rect and open sidebar -> real bounds/radius morph (no clipPath) + smooth intro rise/fade.
 	const createCalls = await runScenario({
 		mode: "create",
 		reducedMotion: false,
-		origin: { top: 520, left: 120, right: 780, bottom: 680, width: 660, height: 160, radius: "16px" },
+		sidebarWidth: 288,
+		origin: { top: 520, left: 320, right: 860, bottom: 660, width: 540, height: 140, radius: "16px" },
 	});
 	const frameTracks = createCalls.filter((c) => c.testId === "topic-split-overlay");
-	assert.ok(frameTracks.length >= 1, "frame clipPath animation must run once portal mounts");
-	assert.deepEqual(frameTracks.at(-1)!.keyframes, [
-		{ clipPath: "inset(520px 120px 20px 120px round 16px)" },
-		{ clipPath: "inset(0px 0px 0px 0px round 0px)" },
-	]);
-	const contentFades = createCalls.filter((c) => c.testId === null);
-	assert.ok(contentFades.length >= 1, "content fade animation must run in create mode");
+	assert.ok(frameTracks.length >= 1, "frame bounds animation must run once portal mounts");
+	const lastFrame = frameTracks.at(-1)!;
+	const frameKeyframes = lastFrame.keyframes as Keyframe[];
+	assert.equal("clipPath" in frameKeyframes[0]!, false, "must animate real bounds/radius, not clipPath");
+	assert.equal(frameKeyframes[0]!.top, "520px");
+	assert.equal(frameKeyframes[0]!.left, "320px");
+	assert.equal(frameKeyframes[0]!.width, "540px");
+	assert.equal(frameKeyframes[0]!.height, "140px");
+	assert.equal(frameKeyframes[0]!.borderRadius, "16px");
+	assert.equal(frameKeyframes[1]!.top, "0px");
+	assert.equal(frameKeyframes[1]!.left, "288px");
+	assert.equal(frameKeyframes[1]!.width, "612px");
+	assert.equal(frameKeyframes[1]!.height, "700px");
+	assert.equal(frameKeyframes[1]!.borderRadius, "0px");
+	assert.equal((lastFrame.options as KeyframeAnimationOptions).easing, "cubic-bezier(0.16, 1, 0.3, 1)");
+	const contentMotions = createCalls.filter((c) => c.testId === "topic-split-motion");
+	assert.ok(contentMotions.length >= 1, "intro motion wrapper must animate in create mode");
+	const contentKeyframes = contentMotions.at(-1)!.keyframes as Keyframe[];
+	assert.equal(contentKeyframes[0]!.opacity, 0);
+	assert.ok(Number(contentKeyframes[1]!.opacity) > 0, "intro must fade in continuously without a dead opacity:0 hold");
+	assert.match(String(contentKeyframes[0]!.transform), /translate3d\(/, "intro must move from inside the bubble");
+	assert.ok(createCalls.some((c) => c.testId === "topic-split-close"), "pinned close button must animate smoothly");
 
-	// 2. Add mode without composer rect -> fade only.
+	// 2. Add mode without composer rect -> fade only, no frame bounds morph.
 	const addCalls = await runScenario({ mode: "add", reducedMotion: false, origin: null });
-	assert.equal(addCalls.filter((c) => c.testId === "topic-split-overlay").length, 0, "add mode must not run clipPath transform");
-	assert.ok(addCalls.filter((c) => c.testId === null).length >= 1, "add mode must fade content in");
+	assert.equal(addCalls.filter((c) => c.testId === "topic-split-overlay").length, 0, "add mode must not run frame bounds morph");
+	assert.ok(addCalls.filter((c) => c.testId === "topic-split-motion").length >= 1, "add mode must fade content in");
 
 	// 3. Reduced motion -> zero WAAPI animations.
 	const reducedCalls = await runScenario({
@@ -1510,6 +1560,8 @@ test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/
 		try {
 			await tick();
 			await act(async () => { for (const a of anims.splice(0)) a.finish(); });
+			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
+			await tick();
 			await act(async () => {
 				setNativeInputValue(host.querySelector<HTMLInputElement>('[data-testid="topic-split-refine-input"]')!, "Split", EventCtor);
 			});
@@ -1527,10 +1579,11 @@ test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/
 			assert.equal(commitCalls, 0, "commit must be synchronously guarded after close starts");
 			assert.equal(deleteCalls, 1, "draft DELETE must run once on close");
 			assert.equal(closeDone.length, 0, "onCloseComplete waits for exit animation");
-			const inertContainer = host.querySelector('[data-testid="topic-split-outline"]')!.parentElement!;
+			const inertContainer = host.querySelector('[data-testid="topic-split-motion"]')!.parentElement!;
 			assert.equal(inertContainer.hasAttribute("inert"), true, "outline actions must be inert throughout exit animation");
 			assert.equal(inertContainer.getAttribute("aria-hidden"), "true");
 			assert.match(inertContainer.className, /pointer-events-none/);
+			assert.equal(closeBtn.hasAttribute("inert"), true, "pinned close button must be inert during exit animation");
 
 			// Finish exit animation -> onCloseComplete(false) runs.
 			await act(async () => { for (const a of anims.splice(0)) a.finish(); });
@@ -1594,6 +1647,8 @@ test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/
 		const host = mounted.document.body as unknown as HTMLElement;
 		try {
 			await tick();
+			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
+			await tick();
 			const confirmBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-confirm"]')!;
 			const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!;
 			await act(async () => {
@@ -1616,5 +1671,328 @@ test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/
 			else Reflect.deleteProperty(globalThis, "matchMedia");
 			for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 		}
+	}
+});
+
+test("TopicSplitOverlay shows contextual intro without /plan or setup on mount, close, or reopen; handles 429 and malformed errors", async () => {
+	let planCalls = 0;
+	let modelsNeededCalls = 0;
+	let setOpenExternal: ((open: boolean) => void) | null = null;
+	const files = [new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })];
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+
+	function Harness() {
+		const [open, setOpen] = React.useState(true);
+		setOpenExternal = setOpen;
+		return (
+			<TopicSplitOverlay
+				open={open}
+				mode="create"
+				files={files}
+				instructions=""
+				origin={null}
+				getOriginRect={() => null}
+				onModelsNeeded={() => { modelsNeededCalls++; }}
+				onCloseComplete={() => { setOpen(false); }}
+			/>
+		);
+	}
+
+	const nested429 = JSON.stringify({
+		error: {
+			code: 429,
+			message: JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" } }),
+			status: "RESOURCE_EXHAUSTED",
+		},
+	});
+
+	const mounted = await mountPluginChrome({ activate() {} }, <Harness />, {
+		strictMode: true,
+		pathname: "/",
+		fetch: async (input) => {
+			if (String(input) === "/api/topic-split/plan") {
+				planCalls++;
+				if (planCalls === 1) {
+					return new Response(JSON.stringify({ error: nested429 }), {
+						status: 429,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				return new Response("<html>502 Bad Gateway</html>", { status: 502 });
+			}
+			return Response.json({ ok: true });
+		},
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		assert.equal(planCalls, 0, "mount must not call /plan");
+		assert.equal(modelsNeededCalls, 0, "mount must not call onModelsNeeded");
+		assert.match(host.querySelector('[data-testid="topic-split-intro"]')!.textContent!, /editable topic outline/i);
+		assert.match(host.querySelector('[data-testid="topic-split-intro-files"]')!.textContent!, /notes\.pdf/);
+		assert.equal(host.querySelector('[data-testid="topic-split-start-plan"]')!.textContent!.trim(), "Plan topics");
+
+		// Close and reopen -> still no automatic /plan or setup call.
+		await act(async () => setOpenExternal!(false));
+		await tick();
+		await act(async () => setOpenExternal!(true));
+		await tick();
+		assert.equal(planCalls, 0, "reopen must not call /plan");
+		assert.equal(modelsNeededCalls, 0, "reopen must not call onModelsNeeded");
+
+		// Explicit click triggers /plan; nested 429 is sanitized and offers explicit Switch model + Retry.
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-start-plan"]')!.click());
+		await tick();
+		assert.equal(planCalls, 1);
+		assert.equal(modelsNeededCalls, 0, "429 must not auto-open setup");
+		const errText = host.querySelector('[data-testid="topic-split-error"]')!.textContent!;
+		assert.match(errText, /quota|rate limit/i);
+		assert.doesNotMatch(errText, /[{}[\]]|RESOURCE_EXHAUSTED/i);
+		assert.notEqual(host.querySelector('[data-testid="topic-split-switch-model"]'), null);
+		assert.notEqual(host.querySelector('[data-testid="topic-split-retry-plan"]'), null);
+
+		// Clicking Switch model invokes onModelsNeeded explicitly.
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-switch-model"]')!.click());
+		assert.equal(modelsNeededCalls, 1);
+
+		// Clicking Retry sends second /plan; malformed HTML body never leaks.
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-retry-plan"]')!.click());
+		await tick();
+		assert.equal(planCalls, 2);
+		const retryErrText = host.querySelector('[data-testid="topic-split-error"]')!.textContent!;
+		assert.doesNotMatch(retryErrText, /<html>|Bad Gateway/i);
+		assert.match(retryErrText, /Could not plan topics/i);
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("TopicSplitOverlay reverses close from live mid-animation geometry toward current composer rect", async () => {
+	const animateCalls: Array<{ testId: string | null; keyframes: Keyframe[]; options: KeyframeAnimationOptions }> = [];
+	const anims: Array<{ listeners: Map<string, Array<() => void>>; cancel: () => void; finish: () => void }> = [];
+	let closeDone: boolean[] = [];
+	let currentComposerRect = { top: 560, left: 360, right: 860, bottom: 680, width: 500, height: 120, radius: "16px" };
+	const files = [new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })];
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+
+	const mounted = await mountPluginChrome({ activate() {} }, (
+		<div>
+			<aside data-sidebar="" aria-hidden="false" />
+			<main data-testid="file-path-drop-zone" />
+			<TopicSplitOverlay
+				open
+				mode="create"
+				files={files}
+				instructions=""
+				origin={{ top: 540, left: 340, right: 840, bottom: 670, width: 500, height: 130, radius: "16px" }}
+				getOriginRect={() => currentComposerRect}
+				onModelsNeeded={() => {}}
+				onCloseComplete={(committed) => { closeDone.push(committed); }}
+			/>
+		</div>
+	), {
+		pathname: "/",
+		prepareDom(dom) {
+			const proto = dom.window.HTMLElement.prototype;
+			const prevGetRect = proto.getBoundingClientRect;
+			const prevAnimate = (proto as unknown as { animate?: unknown }).animate;
+			Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 1200 });
+			Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 800 });
+			Object.defineProperty(dom.window.document.documentElement, "clientWidth", { configurable: true, value: 1200 });
+			Object.defineProperty(dom.window.document.documentElement, "clientHeight", { configurable: true, value: 800 });
+			Object.defineProperty(dom.window, "matchMedia", {
+				configurable: true,
+				value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+			});
+			Object.defineProperty(globalThis, "matchMedia", { configurable: true, value: dom.window.matchMedia });
+			proto.getBoundingClientRect = function (this: HTMLElement) {
+				const tid = this.getAttribute("data-testid");
+				if (tid === "file-path-drop-zone") {
+					return { top: 0, left: 288, right: 1200, bottom: 800, width: 912, height: 800, x: 288, y: 0, toJSON() {} } as DOMRect;
+				}
+				if (this.hasAttribute("data-sidebar")) {
+					return { top: 0, left: 0, right: 288, bottom: 800, width: 288, height: 800, x: 0, y: 0, toJSON() {} } as DOMRect;
+				}
+				if (tid === "topic-split-overlay") {
+					// Simulate an interrupted mid-open frame (halfway between bubble and pane).
+					return { top: 270, left: 314, right: 1030, bottom: 735, width: 716, height: 465, x: 314, y: 270, toJSON() {} } as DOMRect;
+				}
+				return prevGetRect.call(this);
+			};
+			Object.defineProperty(proto, "animate", {
+				configurable: true,
+				value(this: HTMLElement, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+					animateCalls.push({ testId: this.getAttribute("data-testid"), keyframes, options });
+					const listeners = new Map<string, Array<() => void>>();
+					const anim = {
+						listeners,
+						addEventListener(type: string, cb: () => void) {
+							listeners.set(type, [...(listeners.get(type) ?? []), cb]);
+						},
+						cancel() {},
+						finish() {
+							for (const cb of listeners.get("finish") ?? []) cb();
+						},
+					};
+					anims.push(anim);
+					return anim;
+				},
+			});
+			return () => {
+				proto.getBoundingClientRect = prevGetRect;
+				if (prevAnimate !== undefined) Object.defineProperty(proto, "animate", { configurable: true, value: prevAnimate });
+				else Reflect.deleteProperty(proto, "animate");
+			};
+		},
+		fetch: async () => Response.json({ ok: true }),
+	});
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		// Close rapidly WITHOUT finishing the open animation first.
+		currentComposerRect = { top: 580, left: 380, right: 880, bottom: 700, width: 500, height: 120, radius: "20px" };
+		animateCalls.length = 0;
+		const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!;
+		await act(async () => { closeBtn.click(); });
+		const closeFrame = animateCalls.find((c) => c.testId === "topic-split-overlay")!;
+		assert.ok(closeFrame, "rapid close must animate panel frame");
+		assert.equal(closeFrame.keyframes[0]!.top, "270px", "must reverse from live mid-open top, not snap to 0px");
+		assert.equal(closeFrame.keyframes[0]!.left, "314px", "must reverse from live mid-open left");
+		assert.equal(closeFrame.keyframes[0]!.width, "716px", "must reverse from live mid-open width");
+		assert.equal(closeFrame.keyframes[1]!.top, "580px", "must target current resolved composer top");
+		assert.equal(closeFrame.keyframes[1]!.left, "380px", "must target current resolved composer left");
+		assert.equal(closeFrame.keyframes[1]!.borderRadius, "20px", "must target current composer border radius");
+		assert.ok((closeFrame.options.duration as number) > 0 && (closeFrame.options.duration as number) < 340, "mid-open reverse should use proportional duration");
+		assert.equal(closeDone.length, 0);
+		await act(async () => { for (const a of anims.splice(0)) a.finish(); });
+		assert.deepEqual(closeDone, [false]);
+	} finally {
+		await mounted.close();
+		if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
+		else Reflect.deleteProperty(globalThis, "matchMedia");
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
+});
+
+test("measureMainPaneBounds respects sidebar width, collapsed sidebar, real scrollbar, and empty scrollbar-gutter", async () => {
+	const mounted = await mountPluginChrome({ activate() {} }, (
+		<div>
+			<aside data-sidebar="" aria-hidden="false" />
+			<main data-testid="file-path-drop-zone" />
+		</div>
+	), {
+		pathname: "/",
+		prepareDom(dom) {
+			const proto = dom.window.HTMLElement.prototype;
+			const prevGetRect = proto.getBoundingClientRect;
+			let mode: "open" | "collapsed" | "real-scrollbar" | "empty-gutter" = "open";
+			(dom.window as unknown as { __setMode: (m: typeof mode) => void }).__setMode = (m) => { mode = m; };
+			Object.defineProperty(dom.window, "innerWidth", { configurable: true, get: () => 1280 });
+			Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 720 });
+			Object.defineProperty(dom.window.document.documentElement, "clientWidth", { configurable: true, get: () => 1280 });
+			Object.defineProperty(dom.window.document.documentElement, "clientHeight", { configurable: true, value: 720 });
+			Object.defineProperty(dom.window.document.documentElement, "scrollHeight", { configurable: true, get: () => (mode === "real-scrollbar" ? 1200 : 720) });
+			Object.defineProperty(dom.window.document.body, "clientWidth", { configurable: true, get: () => (mode === "real-scrollbar" || mode === "empty-gutter" ? 1265 : 1280) });
+			proto.getBoundingClientRect = function (this: HTMLElement) {
+				if (this.hasAttribute("data-sidebar")) {
+					const w = mode === "collapsed" ? 0 : 288;
+					return { top: 0, left: 0, right: w, bottom: 720, width: w, height: 720, x: 0, y: 0, toJSON() {} } as DOMRect;
+				}
+				if (this.getAttribute("data-testid") === "file-path-drop-zone") {
+					const left = mode === "collapsed" ? 0 : 288;
+					const right = mode === "real-scrollbar" || mode === "empty-gutter" ? 1265 : 1280;
+					return { top: 0, left, right, bottom: 720, width: right - left, height: 720, x: left, y: 0, toJSON() {} } as DOMRect;
+				}
+				return prevGetRect.call(this);
+			};
+			return () => { proto.getBoundingClientRect = prevGetRect; };
+		},
+	});
+	try {
+		const win = mounted.document.defaultView as unknown as { __setMode: (m: "open" | "collapsed" | "real-scrollbar" | "empty-gutter") => void };
+		const main = mounted.document.querySelector<HTMLElement>('[data-testid="file-path-drop-zone"]')!;
+		const aside = mounted.document.querySelector<HTMLElement>("aside[data-sidebar]")!;
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 288, right: 1280, bottom: 720, width: 992, height: 720 });
+		win.__setMode("real-scrollbar");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 288, right: 1265, bottom: 720, width: 977, height: 720 });
+		win.__setMode("empty-gutter");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 288, right: 1280, bottom: 720, width: 992, height: 720 });
+		win.__setMode("collapsed");
+		aside.setAttribute("aria-hidden", "true");
+		assert.deepEqual(measureMainPaneBounds(main), { top: 0, left: 0, right: 1280, bottom: 720, width: 1280, height: 720 });
+	} finally {
+		await mounted.close();
+	}
+});
+
+test("HomeDocumentsProvider preserves actual File objects across unmount/remount and clears only sent files", async () => {
+	const fileA = new File(["alpha"], "alpha.md", { type: "text/markdown" });
+	const fileB = new File(["beta"], "beta.md", { type: "text/markdown" });
+	const fileC = new File(["gamma"], "gamma.md", { type: "text/markdown" });
+	let homeApi: ReturnType<typeof useHomeDocuments> | null = null;
+	let setRoute: ((route: "home" | "chat") => void) | null = null;
+
+	function MockHome() {
+		const docs = useHomeDocuments();
+		homeApi = docs;
+		return (
+			<div data-testid="mock-home">
+				{docs.documents.map((file) => (
+					<span key={file.name} data-testid="mock-home-file">{file.name}</span>
+				))}
+			</div>
+		);
+	}
+
+	function MockChat() {
+		return <div data-testid="mock-chat">chat</div>;
+	}
+
+	function App() {
+		const [route, updateRoute] = React.useState<"home" | "chat">("home");
+		setRoute = updateRoute;
+		return (
+			<HomeDocumentsProvider>
+				{route === "home" ? <MockHome /> : <MockChat />}
+			</HomeDocumentsProvider>
+		);
+	}
+
+	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	const mounted = await mountPluginChrome({ activate() {} }, <App />, { pathname: "/" });
+	const host = mounted.document.body as unknown as HTMLElement;
+	try {
+		await tick();
+		await act(async () => homeApi!.setDocuments([fileA, fileB]));
+		await tick();
+		assert.deepEqual(
+			[...host.querySelectorAll('[data-testid="mock-home-file"]')].map((el) => el.textContent),
+			["alpha.md", "beta.md"],
+		);
+
+		// Navigate away (unmount Home) and back (remount Home) -> exact File objects retained.
+		await act(async () => setRoute!("chat"));
+		await tick();
+		assert.equal(host.querySelector('[data-testid="mock-home"]'), null);
+		await act(async () => setRoute!("home"));
+		await tick();
+		assert.equal(homeApi!.documents[0], fileA, "actual File A reference must survive navigation");
+		assert.equal(homeApi!.documents[1], fileB, "actual File B reference must survive navigation");
+
+		// Simulate in-flight send that captured [fileA, fileB], while user attaches fileC before completion.
+		const sentSnapshot = homeApi!.documentsRef.current.slice();
+		await act(async () => homeApi!.setDocuments([...homeApi!.documentsRef.current, fileC]));
+		await act(async () => homeApi!.removeDocuments(sentSnapshot));
+		await tick();
+		assert.equal(homeApi!.documents.length, 1);
+		assert.equal(homeApi!.documents[0], fileC, "newly chosen file during in-flight send must be preserved");
+	} finally {
+		await mounted.close();
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 	}
 });

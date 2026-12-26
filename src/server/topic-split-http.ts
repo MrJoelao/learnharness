@@ -10,6 +10,7 @@ import { effectiveMaxTopics, modelsNotConfigured, providerKeyMissing } from "../
 import { resolveConversationSpec, resolveSettings } from "../core/settings-resolution.ts";
 import { countLines, type SplitDraft, type TopicDraft } from "../core/topic-split.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
+import { sanitizeDiagnostic } from "../core/turn-error.ts";
 import { openPdfBytes } from "../agent/subagents/pdf-ops.ts";
 import { planTopics, refineTopics } from "../agent/subagents/topic-planner.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
@@ -40,7 +41,186 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
 	return error instanceof Error && error.name === "AbortError";
 }
 
-function resolvePlannerEngine(deps?: TopicSplitRouteDeps): { ok: true; engine: PiEngine; maxTopics: number } | { ok: false; response: Response } {
+interface PlannerHttpError {
+	status: number;
+	code: string;
+	error: string;
+}
+
+const MAX_JSON_UNWRAP_DEPTH = 4;
+const QUOTA_SIGNAL_RE = /RESOURCE_EXHAUSTED|insufficient_quota|\bquota\b|usage limit|billing|credit balance|exceeded your current/i;
+const RATE_LIMIT_SIGNAL_RE = /\b429\b|\b529\b|rate[ _-]?limit|too many requests|overloaded|throttl/i;
+const AUTH_SIGNAL_RE = /unauthori[sz]ed|forbidden|invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|authenticat|authori[sz]ation|invalid_grant|expired token|permission is missing|api_key_invalid/i;
+const OVERSIZED_SIGNAL_RE = /\b413\b|payload too large|request too large|entity too large|body too large|request_too_large|context[ _-]?length|maximum context|too many tokens|exceeded the size limit/i;
+const NETWORK_SIGNAL_RE = /\beconn|\benotfound|\betimedout|\beai_again|fetch failed|network|socket|timed? ?out|unreachable|disconnect|bad gateway|service unavailable|gateway timeout|connection (?:is )?(?:closed|reset|refused)/i;
+const MODEL_UNAVAILABLE_RE = /model.*not found|unknown model|\bnot_found\b|model.*unavailable/i;
+
+function numericStatus(value: unknown): number | undefined {
+	if (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) return value;
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (/^[1-5]\d\d$/.test(trimmed)) return Number(trimmed);
+	}
+	return undefined;
+}
+
+function collectEmbeddedSignals(value: unknown, signals: string[], statuses: number[], depth: number): void {
+	if (depth > MAX_JSON_UNWRAP_DEPTH || value === null || value === undefined) return;
+	if (typeof value === "number") {
+		const status = numericStatus(value);
+		if (status !== undefined) statuses.push(status);
+		return;
+	}
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		if (!trimmed) return;
+		const parsedStatus = numericStatus(trimmed);
+		if (parsedStatus !== undefined) {
+			statuses.push(parsedStatus);
+			return;
+		}
+		if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+			try {
+				collectEmbeddedSignals(JSON.parse(trimmed), signals, statuses, depth + 1);
+				return;
+			} catch {
+				// Fall through to regex extraction below.
+			}
+		}
+		const jsonStart = trimmed.search(/\{|\[\s*["{]/);
+		if (jsonStart >= 0) {
+			if (jsonStart > 0) signals.push(trimmed.slice(0, jsonStart));
+			const candidate = trimmed.slice(jsonStart);
+			try {
+				collectEmbeddedSignals(JSON.parse(candidate), signals, statuses, depth + 1);
+				return;
+			} catch {
+				const structured = [...candidate.matchAll(/"(?:code|type|status|reason|message)"\s*:\s*("([^"]{0,400})"|(\d{3}))/g)];
+				for (const match of structured) {
+					if (match[3]) {
+						const codeStatus = numericStatus(match[3]);
+						if (codeStatus !== undefined) statuses.push(codeStatus);
+					} else if (match[2]) {
+						signals.push(match[2]);
+					}
+				}
+				return;
+			}
+		}
+		signals.push(trimmed);
+		return;
+	}
+	if (Array.isArray(value)) {
+		for (const item of value) collectEmbeddedSignals(item, signals, statuses, depth + 1);
+		return;
+	}
+	if (typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		for (const key of ["status", "statusCode", "code", "type", "reason", "message", "error"]) {
+			if (key in record) collectEmbeddedSignals(record[key], signals, statuses, depth + 1);
+		}
+	}
+}
+
+function classifyPlannerError(error: unknown, operation: "plan" | "refine"): PlannerHttpError {
+	const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	const signals: string[] = [];
+	const statuses: number[] = [];
+
+	if (error && typeof error === "object") {
+		const rec = error as Record<string, unknown>;
+		for (const key of ["status", "statusCode", "code", "type", "reason"]) {
+			const val = rec[key];
+			if (typeof val === "number") {
+				const s = numericStatus(val);
+				if (s !== undefined) statuses.push(s);
+			} else if (typeof val === "string") {
+				signals.push(val);
+			}
+		}
+		if ("cause" in rec && rec.cause !== undefined) {
+			collectEmbeddedSignals(rec.cause, signals, statuses, 1);
+		}
+	}
+	collectEmbeddedSignals(rawMessage, signals, statuses, 0);
+
+	const statusFromHead = /^\s*(?:\w*error:?\s*)?(?:http\s*)?([1-5]\d\d)\b/i.exec(rawMessage)?.[1]
+		?? /\b(?:status|code|http)\D{0,4}([1-5]\d\d)\b/i.exec(rawMessage)?.[1];
+	if (statusFromHead) statuses.push(Number(statusFromHead));
+
+	const combined = signals.join(" ");
+	const hasStatus = (code: number) => statuses.includes(code);
+
+	if (hasStatus(413) || OVERSIZED_SIGNAL_RE.test(combined)) {
+		return {
+			status: 413,
+			code: "payload_too_large",
+			error: "The attached documents exceed the model's limit. Try fewer or smaller files.",
+		};
+	}
+	if (hasStatus(429) || hasStatus(529) || QUOTA_SIGNAL_RE.test(combined) || RATE_LIMIT_SIGNAL_RE.test(combined)) {
+		if (QUOTA_SIGNAL_RE.test(combined)) {
+			return {
+				status: 429,
+				code: "quota_exceeded",
+				error: "Model quota or rate limit reached. Retry later or switch to another model in Settings.",
+			};
+		}
+		return {
+			status: 429,
+			code: "rate_limited",
+			error: "Model rate limit reached. Wait a moment and retry, or switch to another model in Settings.",
+		};
+	}
+	if (hasStatus(401) || hasStatus(403) || AUTH_SIGNAL_RE.test(combined)) {
+		return {
+			status: 502,
+			code: "provider_auth",
+			error: "The AI provider rejected your credentials. Check your provider settings and retry.",
+		};
+	}
+	if (hasStatus(404) || MODEL_UNAVAILABLE_RE.test(combined)) {
+		return {
+			status: 503,
+			code: "model_unavailable",
+			error: "The selected model is unavailable. Switch to another model in Settings and retry.",
+		};
+	}
+	if (hasStatus(502) || hasStatus(503) || hasStatus(504) || NETWORK_SIGNAL_RE.test(combined)) {
+		return {
+			status: 503,
+			code: "provider_unreachable",
+			error: "Could not reach the AI model. Check your connection and retry.",
+		};
+	}
+	return {
+		status: 500,
+		code: operation === "plan" ? "plan_failed" : "refine_failed",
+		error: operation === "plan"
+			? "Could not plan topics. Please retry or switch to another model in Settings."
+			: "Could not refine topics. Please retry or switch to another model in Settings.",
+	};
+}
+
+function formatAndLogPlannerError(
+	error: unknown,
+	operation: "plan" | "refine",
+	meta: { provider?: string; model?: string; draftId?: string },
+): Response {
+	const classified = classifyPlannerError(error, operation);
+	const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : String(error ?? "");
+	console.error(`[topic-split] ${operation} failed`, {
+		draftId: meta.draftId,
+		provider: meta.provider,
+		model: meta.model,
+		status: classified.status,
+		code: classified.code,
+		detail: sanitizeDiagnostic(rawMessage) ?? rawMessage.slice(0, 500),
+	});
+	return Response.json({ error: classified.error, code: classified.code }, { status: classified.status });
+}
+
+function resolvePlannerEngine(deps?: TopicSplitRouteDeps): { ok: true; engine: PiEngine; maxTopics: number; provider?: string; model?: string } | { ok: false; response: Response } {
 	const rawSettings = readSettingsRecord();
 	const maxTopics = effectiveMaxTopics(rawSettings ?? undefined);
 	if (deps?.engine) return { ok: true, engine: deps.engine, maxTopics };
@@ -55,7 +235,7 @@ function resolvePlannerEngine(deps?: TopicSplitRouteDeps): { ok: true; engine: P
 	}
 	try {
 		const engine = piEngineForSpec(spec, false, undefined, () => readSettingsRecord()?.models?.strong?.cacheRetention);
-		return { ok: true, engine, maxTopics };
+		return { ok: true, engine, maxTopics, provider: spec.provider, model: spec.id };
 	} catch {
 		return {
 			ok: false,
@@ -176,7 +356,11 @@ export async function handleTopicSplitPlan(req: Request, deps?: TopicSplitRouteD
 				if (aborted) {
 					return Response.json({ error: "Planning cancelled." }, { status: 499 });
 				}
-				return Response.json({ error: error instanceof Error ? error.message : "Could not plan topics." }, { status: 500 });
+				return formatAndLogPlannerError(error, "plan", {
+					draftId: draft.draftId,
+					provider: engineCheck.provider,
+					model: engineCheck.model,
+				});
 			}
 		});
 
@@ -259,7 +443,11 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 				if (isAbortError(error, signal) || req.signal.aborted) {
 					return Response.json({ error: "Refinement cancelled." }, { status: 499 });
 				}
-				return Response.json({ error: error instanceof Error ? error.message : "Could not refine topics." }, { status: 500 });
+				return formatAndLogPlannerError(error, "refine", {
+					draftId: draft.draftId,
+					provider: engineCheck.provider,
+					model: engineCheck.model,
+				});
 			}
 		});
 
