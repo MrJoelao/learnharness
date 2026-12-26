@@ -12,6 +12,8 @@
 ## Development and maintenance
 
 - [Development](development.md) — setup, configuration, safe local work, debugging, and checks.
+- [Design guide](../DESIGN.md) — visual identity, tokens, surface parity, reference fidelity, and motion rules.
+- [Agent tooling](agent-tooling.md) — `verify` internals, test runner memory guards, automatic hooks, and ratchet details.
 - [Plugin authoring](plugin-authoring.md) — public API, local installation, and [release packaging and catalog discovery](plugin-authoring.md#get-your-plugin-discovered).
 - [Architecture](architecture.md) — runtime flows, storage, and integration boundaries.
 - [Activities](activities-workspaces.md) — catalog contents, plugin entry points, workspace storage, and recovery rules.

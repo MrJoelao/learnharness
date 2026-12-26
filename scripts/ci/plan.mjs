@@ -18,8 +18,8 @@ export const DEEP_LABEL = "ci:deep";
 const RUNTIME_DOCS = [
 	/^src\//, /^skills\//, /^tests\//, /^scripts\//, /^\.github\//, /^\.claude\//, /^\.agents\//,
 	/^docs\/plugin-/, /^docs\/dialog-overlay-contract\.md$/, /^docs\/pill-buttons\.md$/,
-	/^docs\/compaction-accounting\.md$/, /^docs\/parakeet-model\.md$/, /^docs\/licenses\//,
-	/^(AGENTS|CLAUDE|README|THIRD-PARTY)\.md$/, /^t3\.json$/, /(^|\/)package[^/]*\.json$/,
+	/^docs\/compaction-accounting\.md$/, /^docs\/parakeet-model\.md$/, /^docs\/agent-tooling\.md$/, /^docs\/licenses\//,
+	/(^|\/)AGENTS\.md$/, /^(CLAUDE|DESIGN|README|THIRD-PARTY)\.md$/, /^t3\.json$/, /(^|\/)package[^/]*\.json$/,
 ];
 const DOCS_ONLY = [/^[^/]+\.md$/, /^LICENSE[^/]*$/, /^docs\/.+\.(md|png|jpe?g|gif|svg|webp)$/];
 

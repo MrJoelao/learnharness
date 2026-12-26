@@ -259,12 +259,17 @@ describe("desktop standalone payload", () => {
 	});
 
 	it("refuses a repository-wide trace rather than shipping development files", () => {
-		withPayload(({ write, run }) => {
-			write(path.join(STANDALONE, "tests", "fixture.test.ts"));
-			const result = run();
-			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /REFUSING: standalone contains unexpected repository entry: tests/);
-		});
+		for (const [rel, entry] of [
+			[path.join("tests", "fixture.test.ts"), "tests"],
+			["DESIGN.md", "DESIGN.md"],
+		] as const) {
+			withPayload(({ write, run }) => {
+				write(path.join(STANDALONE, rel));
+				const result = run();
+				assert.equal(result.status, 1, rel);
+				assert.match(String(result.stderr), new RegExp(`REFUSING: standalone contains unexpected repository entry: ${entry.replace(".", "\\.")}`));
+			});
+		}
 	});
 
 	it("accepts a clean payload and is idempotent", () => {
