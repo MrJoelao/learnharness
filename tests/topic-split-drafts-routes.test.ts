@@ -37,6 +37,7 @@ const {
 	handleTopicSplitRefine,
 } = await import("../src/server/topic-split-http.ts");
 const { materialPageCount, slicePages } = await import("../src/core/topic-split.ts");
+const { CURRENT_SETTINGS_VERSION } = await import("../src/core/settings.ts");
 const { SUBMIT_TOPIC_PLAN_TOOL } = await import("../src/agent/subagents/topic-planner.ts");
 const { tinyPdf } = await import("./helpers/tiny-pdf.ts");
 
@@ -848,6 +849,156 @@ describe("topic-split route handlers", () => {
 			assert.deepEqual(await noFileRes.json(), { error: "Attach at least one document." });
 		} finally {
 			console.error = origConsoleError;
+		}
+	});
+
+	it("never logs raw provider JSON/HTML bodies, secrets, or learner text when sanitizeDiagnostic returns undefined", async () => {
+		const secretCanary = "SYNTH_SECRET_CANARY_9f8e7d6c5b4a";
+		const learnerCanary = "LEARNER_ESSAY_CANARY_private_notes_42";
+
+		const nestedJsonSecret = JSON.stringify({
+			error: {
+				code: 429,
+				status: "RESOURCE_EXHAUSTED",
+				message: JSON.stringify({
+					error: {
+						code: 429,
+						status: "RESOURCE_EXHAUSTED",
+						message: `Quota hit while processing ${learnerCanary} key=${secretCanary}`,
+						details: [{ token: secretCanary, echoed: learnerCanary }],
+					},
+				}),
+			},
+		});
+
+		const rawHtmlSecret = `<!doctype html><html><body><h1>502 Bad Gateway</h1><p>${learnerCanary} ${secretCanary}</p></body></html>`;
+		const statusThenJsonSecret = `429 {"error":{"code":"rate_limit_exceeded","message":"${learnerCanary} ${secretCanary}"}}`;
+		const prefixThenHtmlSecret = `502 Bad Gateway <html><body>${learnerCanary} ${secretCanary}</body></html>`;
+
+		const failingEngine = (message: string): PiEngine => {
+			const faux = createFauxCore({ provider: "faux-routes", models: [{ id: "route-model" }] });
+			const model = faux.getModel("route-model")!;
+			return {
+				model,
+				streamFn: () => {
+					throw new Error(message);
+				},
+			};
+		};
+
+		const origConsoleError = console.error;
+		const logged: unknown[][] = [];
+		console.error = (...args: unknown[]) => { logged.push(args); };
+		try {
+			for (const [raw, expectedStatus, expectedCode, expectNoDetail] of [
+				[nestedJsonSecret, 429, "quota_exceeded", true],
+				[rawHtmlSecret, 503, "provider_unreachable", true],
+				[statusThenJsonSecret, 429, "rate_limited", true],
+				[prefixThenHtmlSecret, 503, "provider_unreachable", false],
+			] as const) {
+				logged.length = 0;
+				const res = await handleTopicSplitPlan(
+					planRequest([new File([learnerCanary], "doc.md", { type: "text/markdown" })]),
+					{ engine: failingEngine(raw) },
+				);
+				assert.equal(res.status, expectedStatus);
+				const body = await res.json() as { error: string; code?: string };
+				assert.equal(body.code, expectedCode);
+				const bodyText = JSON.stringify(body);
+				const logText = JSON.stringify(logged);
+				assert.equal(bodyText.includes(secretCanary), false, "UI response must not leak secret");
+				assert.equal(bodyText.includes(learnerCanary), false, "UI response must not leak learner text");
+				assert.equal(logText.includes(secretCanary), false, "server log must not leak secret");
+				assert.equal(logText.includes(learnerCanary), false, "server log must not leak learner text");
+				assert.equal(logged.length, 1);
+				const logMeta = logged[0]![1] as Record<string, unknown>;
+				assert.equal(logMeta.status, expectedStatus);
+				assert.equal(logMeta.code, expectedCode);
+				if (expectNoDetail) {
+					assert.equal("detail" in logMeta, false, "detail must be omitted when sanitizeDiagnostic returns undefined");
+				} else {
+					assert.equal(logMeta.detail, "502 Bad Gateway");
+				}
+			}
+
+			// Also verify /refine with nested JSON secret omits raw detail
+			const staged = await createTopicSplitDraft([new File([learnerCanary], "doc.md", { type: "text/markdown" })]);
+			assert.ok(staged.ok);
+			if (!staged.ok) return;
+			logged.length = 0;
+			const refineRes = await handleTopicSplitRefine(
+				new Request("http://localhost/api/topic-split/refine", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						draftId: staged.draft.draftId,
+						subject: "Math",
+						instruction: "Split",
+						topics: [{ id: "t1", title: "One", goal: "Learn", material: [{ kind: "whole", sourceId: staged.draft.documents[0]!.sourceId }] }],
+					}),
+				}),
+				{ engine: failingEngine(nestedJsonSecret) },
+			);
+			assert.equal(refineRes.status, 429);
+			const refineBody = await refineRes.json() as { error: string; code?: string };
+			assert.equal(refineBody.code, "quota_exceeded");
+			assert.equal(JSON.stringify(refineBody).includes(secretCanary), false);
+			assert.equal(JSON.stringify(refineBody).includes(learnerCanary), false);
+			assert.equal(JSON.stringify(logged).includes(secretCanary), false);
+			assert.equal(JSON.stringify(logged).includes(learnerCanary), false);
+			const refineLogMeta = logged[0]![1] as Record<string, unknown>;
+			assert.equal(refineLogMeta.upstreamStatus, 429);
+			assert.equal("detail" in refineLogMeta, false);
+		} finally {
+			console.error = origConsoleError;
+		}
+	});
+
+	it("returns 503 model_unavailable through the real route seam when configured strong model cannot be built", async () => {
+		const prevKey = process.env.OPENAI_API_KEY;
+		const prevIgnore = process.env.LH_IGNORE_ENV_KEYS;
+		delete process.env.LH_IGNORE_ENV_KEYS;
+		process.env.OPENAI_API_KEY = "sk-synthetic-test-key-000000000000";
+		try {
+			stores.settingsStore.writeSettings({
+				version: CURRENT_SETTINGS_VERSION,
+				models: {
+					strong: { model: { provider: "openai", id: "nonexistent-topic-split-model-xyz" } },
+				},
+			});
+
+			const planRes = await handleTopicSplitPlan(
+				planRequest([new File(["# Notes\n\nBody"], "notes.md", { type: "text/markdown" })]),
+			);
+			assert.equal(planRes.status, 503);
+			const planBody = await planRes.json() as { error: string; code?: string };
+			assert.equal(planBody.code, "model_unavailable");
+			assert.match(planBody.error, /unavailable/i);
+
+			const staged = await createTopicSplitDraft([new File(["# Notes\n\nBody"], "notes.md", { type: "text/markdown" })]);
+			assert.ok(staged.ok);
+			if (!staged.ok) return;
+			const refineRes = await handleTopicSplitRefine(
+				new Request("http://localhost/api/topic-split/refine", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						draftId: staged.draft.draftId,
+						subject: "Notes",
+						instruction: "Split",
+						topics: [{ id: "t1", title: "One", goal: "Learn", material: [{ kind: "whole", sourceId: staged.draft.documents[0]!.sourceId }] }],
+					}),
+				}),
+			);
+			assert.equal(refineRes.status, 503);
+			const refineBody = await refineRes.json() as { error: string; code?: string };
+			assert.equal(refineBody.code, "model_unavailable");
+			assert.match(refineBody.error, /unavailable/i);
+		} finally {
+			if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
+			else process.env.OPENAI_API_KEY = prevKey;
+			if (prevIgnore === undefined) delete process.env.LH_IGNORE_ENV_KEYS;
+			else process.env.LH_IGNORE_ENV_KEYS = prevIgnore;
 		}
 	});
 });

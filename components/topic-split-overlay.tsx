@@ -38,6 +38,8 @@ const MORPH_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
 const MORPH_DURATION_DEFAULT_MS = 340;
 const BASE_DURATION_TOKEN_MS = 150;
 const ANIMATION_FALLBACK_PAD_MS = 120;
+const RETARGET_MIN_DURATION_MS = 120;
+const GEOMETRY_EPSILON_PX = 0.5;
 const PINNED_CLOSE_INSET_REM = 0.75;
 
 export function measureComposerOrigin(element: HTMLElement | null): ComposerOriginRect | null {
@@ -93,8 +95,10 @@ export function measureMainPaneBounds(contentRoot?: HTMLElement | null): MainPan
 	if (aside && aside.getAttribute("aria-hidden") !== "true") {
 		const asideRect = aside.getBoundingClientRect();
 		const asideStyle = getComputedStyle(aside);
+		const isInFlow = asideStyle.position !== "fixed" && asideStyle.position !== "absolute";
 		if (
-			asideRect.width > 0.5
+			isInFlow
+			&& asideRect.width > 0.5
 			&& asideRect.height > 0
 			&& asideStyle.visibility !== "hidden"
 			&& asideStyle.display !== "none"
@@ -183,6 +187,84 @@ function settledSurfaceKeyframe(bounds: MainPaneBounds): Keyframe {
 function hasPositiveRect(rect: { width: number; height: number }): boolean {
 	return rect.width > 0.5 && rect.height > 0.5;
 }
+
+function sameBounds(a: MainPaneBounds, b: MainPaneBounds): boolean {
+	return Math.abs(a.top - b.top) <= GEOMETRY_EPSILON_PX
+		&& Math.abs(a.left - b.left) <= GEOMETRY_EPSILON_PX
+		&& Math.abs(a.width - b.width) <= GEOMETRY_EPSILON_PX
+		&& Math.abs(a.height - b.height) <= GEOMETRY_EPSILON_PX;
+}
+
+function sameOrigin(a: ComposerOriginRect, b: ComposerOriginRect): boolean {
+	return Math.abs(a.top - b.top) <= GEOMETRY_EPSILON_PX
+		&& Math.abs(a.left - b.left) <= GEOMETRY_EPSILON_PX
+		&& Math.abs(a.width - b.width) <= GEOMETRY_EPSILON_PX
+		&& Math.abs(a.height - b.height) <= GEOMETRY_EPSILON_PX
+		&& (a.radius || "16px") === (b.radius || "16px");
+}
+
+function applyFrameKeyframeInline(frame: HTMLElement, kf: Keyframe): void {
+	if (kf.top !== undefined) frame.style.top = String(kf.top);
+	if (kf.left !== undefined) frame.style.left = String(kf.left);
+	if (kf.width !== undefined) frame.style.width = String(kf.width);
+	if (kf.height !== undefined) frame.style.height = String(kf.height);
+	if (kf.borderRadius !== undefined) frame.style.borderRadius = String(kf.borderRadius);
+	if (kf.borderWidth !== undefined) frame.style.borderWidth = String(kf.borderWidth);
+	if (kf.borderColor !== undefined) frame.style.borderColor = String(kf.borderColor);
+	if (kf.boxShadow !== undefined) frame.style.boxShadow = String(kf.boxShadow);
+}
+
+function captureLiveFrameState(frame: HTMLElement, fallback: Keyframe): { keyframe: Keyframe; rect: DOMRect | null } {
+	const liveStyle = getComputedStyle(frame);
+	const liveRect = frame.getBoundingClientRect();
+	if (!hasPositiveRect(liveRect)) return { keyframe: fallback, rect: null };
+	return {
+		rect: liveRect,
+		keyframe: {
+			top: `${liveRect.top}px`,
+			left: `${liveRect.left}px`,
+			width: `${liveRect.width}px`,
+			height: `${liveRect.height}px`,
+			borderRadius: liveStyle.borderTopLeftRadius || "0px",
+			borderWidth: liveStyle.borderTopWidth || "0px",
+			borderColor: liveStyle.borderTopColor || "transparent",
+			boxShadow: liveStyle.boxShadow || "none",
+		},
+	};
+}
+
+function captureLiveOpacityTransform(element: HTMLElement | null, defaultOpacity: string, defaultTransform: string): { opacity: string; transform: string } {
+	if (!element) return { opacity: defaultOpacity, transform: defaultTransform };
+	const style = getComputedStyle(element);
+	return {
+		opacity: style.opacity || defaultOpacity,
+		transform: style.transform && style.transform !== "none" ? style.transform : defaultTransform,
+	};
+}
+
+function nowMs(): number {
+	return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
+type ActiveMorphState =
+	| {
+		kind: "open";
+		hasFrameMorph: boolean;
+		targetPane: MainPaneBounds;
+		startedAt: number;
+		duration: number;
+		fullDuration: number;
+	}
+	| {
+		kind: "close";
+		hasFrameMorph: boolean;
+		targetPane: MainPaneBounds;
+		targetOrigin: ComposerOriginRect | null;
+		committed: boolean;
+		startedAt: number;
+		duration: number;
+		fullDuration: number;
+	};
 
 type OverlayPhase = "intro" | "loading" | "ready" | "models-needed" | "error" | "committing";
 
@@ -354,10 +436,12 @@ function TopicSplitOverlayInner({
 	const committingRef = useRef(false);
 	const lockedCommitRef = useRef<CanonicalCommitPayload | null>(null);
 	const closingRef = useRef(false);
+	const closeCompletedRef = useRef(false);
 	const [closing, setClosing] = useState(false);
 	const openAnimatedRef = useRef(false);
 	const openingOriginRef = useRef(origin);
 	const animationsRef = useRef<Animation[]>([]);
+	const morphStateRef = useRef<ActiveMorphState | null>(null);
 	const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const contentRootRef = useRef<HTMLElement | null>(contentRoot);
 	const planInputsRef = useRef({ mode, targetGroupId, targetGroupName, files, instructions });
@@ -510,8 +594,173 @@ function TopicSplitOverlayInner({
 		}
 		for (const animation of animationsRef.current) animation.cancel();
 		animationsRef.current = [];
+		morphStateRef.current = null;
 		if (frameRef.current) frameRef.current.style.willChange = "";
 		if (motionRef.current) motionRef.current.style.willChange = "";
+	}, []);
+
+	const startOpenFrameMorph = useCallback((
+		frame: HTMLElement,
+		startKeyframe: Keyframe,
+		targetPane: MainPaneBounds,
+		startMotion: { opacity: string; transform: string },
+		startClose: { opacity: string; transform: string },
+		duration: number,
+		fullDuration: number,
+		isRetarget: boolean,
+	) => {
+		const motionEl = motionRef.current;
+		const closeBtn = closeButtonRef.current;
+		const endTransform = "translate3d(0px, 0px, 0px) scale(1)";
+		if (isRetarget) {
+			applyFrameKeyframeInline(frame, startKeyframe);
+		}
+		frame.style.willChange = "top, left, width, height, border-radius";
+		const track = frame.animate(
+			[startKeyframe, settledSurfaceKeyframe(targetPane)],
+			{ duration, easing: MORPH_EASING, fill: "both" },
+		);
+		const active: Animation[] = [track];
+		if (motionEl) {
+			motionEl.style.willChange = "opacity, transform";
+			const motionFrames: Keyframe[] = isRetarget
+				? [
+					{ opacity: Number(startMotion.opacity), transform: startMotion.transform },
+					{ opacity: 1, transform: endTransform },
+				]
+				: [
+					{ opacity: 0, transform: startMotion.transform },
+					{ opacity: 0.6, offset: 0.25 },
+					{ opacity: 0.92, offset: 0.6 },
+					{ opacity: 1, transform: endTransform },
+				];
+			active.push(motionEl.animate(motionFrames, { duration, easing: MORPH_EASING, fill: "both" }));
+		}
+		if (closeBtn) {
+			const closeFrames: Keyframe[] = isRetarget
+				? [
+					{ opacity: Number(startClose.opacity), transform: startClose.transform },
+					{ opacity: 1, transform: "scale(1)" },
+				]
+				: [
+					{ opacity: 0, transform: "scale(0.92)" },
+					{ opacity: 0.65, offset: 0.35 },
+					{ opacity: 1, transform: "scale(1)" },
+				];
+			active.push(closeBtn.animate(closeFrames, { duration, easing: MORPH_EASING, fill: "both" }));
+		}
+		animationsRef.current = active;
+		morphStateRef.current = {
+			kind: "open",
+			hasFrameMorph: true,
+			targetPane,
+			startedAt: nowMs(),
+			duration,
+			fullDuration,
+		};
+		const finish = () => {
+			if (animationsRef.current !== active) return;
+			if (animTimerRef.current !== null) {
+				clearTimeout(animTimerRef.current);
+				animTimerRef.current = null;
+			}
+			frame.style.willChange = "";
+			applyFrameBounds(frame, measureMainPaneBounds(contentRootRef.current));
+			if (motionEl) {
+				motionEl.style.opacity = "1";
+				motionEl.style.transform = "none";
+				motionEl.style.willChange = "";
+			}
+			if (closeBtn) {
+				closeBtn.style.opacity = "1";
+				closeBtn.style.transform = "none";
+			}
+			for (const anim of active) anim.cancel();
+			animationsRef.current = [];
+			morphStateRef.current = null;
+			openAnimatedRef.current = true;
+		};
+		track.addEventListener("finish", finish);
+		animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
+		return active;
+	}, []);
+
+	const startCloseFrameMorph = useCallback((
+		frame: HTMLElement,
+		motionEl: HTMLElement,
+		closeBtn: HTMLButtonElement | null,
+		currentFrameKeyframe: Keyframe,
+		targetPane: MainPaneBounds,
+		targetOrigin: ComposerOriginRect,
+		startMotion: { opacity: string; transform: string },
+		startClose: { opacity: string; transform: string },
+		committed: boolean,
+		duration: number,
+		fullDuration: number,
+	) => {
+		const endShiftY = bubbleStartShiftY(targetOrigin, motionEl);
+		applyFrameKeyframeInline(frame, currentFrameKeyframe);
+		frame.style.willChange = "top, left, width, height, border-radius";
+		motionEl.style.willChange = "opacity, transform";
+		const track = frame.animate(
+			[currentFrameKeyframe, originSurfaceKeyframe(targetOrigin)],
+			{ duration, easing: MORPH_EASING, fill: "both" },
+		);
+		const active: Animation[] = [track];
+		active.push(motionEl.animate(
+			[
+				{ opacity: startMotion.opacity, transform: startMotion.transform },
+				{ opacity: 0, offset: 0.72 },
+				{ opacity: 0, transform: `translate3d(0px, ${endShiftY}px, 0px) scale(0.94)` },
+			],
+			{ duration, easing: MORPH_EASING, fill: "both" },
+		));
+		if (closeBtn) {
+			active.push(closeBtn.animate(
+				[
+					{ opacity: startClose.opacity, transform: startClose.transform },
+					{ opacity: 0, transform: "scale(0.92)" },
+				],
+				{ duration: Math.round(duration * 0.7), easing: MORPH_EASING, fill: "both" },
+			));
+		}
+		animationsRef.current = active;
+		morphStateRef.current = {
+			kind: "close",
+			hasFrameMorph: true,
+			targetPane,
+			targetOrigin,
+			committed,
+			startedAt: nowMs(),
+			duration,
+			fullDuration,
+		};
+		let done = false;
+		const finish = () => {
+			if (done || animationsRef.current !== active) return;
+			done = true;
+			if (animTimerRef.current !== null) {
+				clearTimeout(animTimerRef.current);
+				animTimerRef.current = null;
+			}
+			// Commit the collapsed bubble geometry inline before cancelling WAAPI
+			// animations so the panel cannot flash back to fullscreen for a frame
+			// while React unmounts it.
+			applyFrameKeyframeInline(frame, originSurfaceKeyframe(targetOrigin));
+			motionEl.style.opacity = "0";
+			if (closeBtn) closeBtn.style.opacity = "0";
+			frame.style.willChange = "";
+			motionEl.style.willChange = "";
+			for (const anim of active) anim.cancel();
+			animationsRef.current = [];
+			morphStateRef.current = null;
+			if (!closeCompletedRef.current) {
+				closeCompletedRef.current = true;
+				onCloseCompleteRef.current(committed);
+			}
+		};
+		track.addEventListener("finish", finish);
+		animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
 	}, []);
 
 	// Reset refs per opening without starting /plan automatically.
@@ -523,6 +772,7 @@ function TopicSplitOverlayInner({
 		const refineAttempts = refineAttemptRef;
 		const refineAborts = refineAbortRef;
 		closingRef.current = false;
+		closeCompletedRef.current = false;
 		draftIdRef.current = null;
 		commitAttemptedRef.current = false;
 		committingRef.current = false;
@@ -540,16 +790,97 @@ function TopicSplitOverlayInner({
 		};
 	}, [open, cancelActiveAnimations]);
 
-	// Keep the settled overlay aligned to the real content pane / sidebar and
-	// shift the pinned top-right X clear of any layout-consuming scrollbar.
+	// Keep the overlay aligned to the real content pane / docked sidebar,
+	// retarget active opening/closing morphs smoothly when destination geometry
+	// changes, and shift the pinned top-right X clear of any layout scrollbar.
 	useEffect(() => {
 		if (!open || !frameNode || !contentNode) return;
 		const syncGeometry = () => {
-			if (!closingRef.current && animationsRef.current.length === 0) {
-				applyFrameBounds(frameNode, measureMainPaneBounds(contentRootRef.current));
-			}
 			const nextScrollbar = Math.max(0, contentNode.offsetWidth - contentNode.clientWidth);
 			setScrollbarOffset((prev) => (prev === nextScrollbar ? prev : nextScrollbar));
+
+			const freshPane = measureMainPaneBounds(contentRootRef.current);
+			const activeMorph = morphStateRef.current;
+
+			if (!activeMorph || animationsRef.current.length === 0) {
+				if (!closingRef.current && hasPositiveRect(freshPane)) {
+					applyFrameBounds(frameNode, freshPane);
+				}
+				return;
+			}
+
+			if (prefersReducedMotion()) {
+				cancelActiveAnimations();
+				if (activeMorph.kind === "open") {
+					if (hasPositiveRect(freshPane)) applyFrameBounds(frameNode, freshPane);
+					if (motionRef.current) {
+						motionRef.current.style.opacity = "1";
+						motionRef.current.style.transform = "none";
+					}
+					if (closeButtonRef.current) {
+						closeButtonRef.current.style.opacity = "1";
+						closeButtonRef.current.style.transform = "none";
+					}
+					openAnimatedRef.current = true;
+				} else if (!closeCompletedRef.current) {
+					closeCompletedRef.current = true;
+					onCloseCompleteRef.current(activeMorph.committed);
+				}
+				return;
+			}
+
+			if (activeMorph.kind === "open") {
+				if (!hasPositiveRect(freshPane) || sameBounds(freshPane, activeMorph.targetPane)) return;
+				if (!activeMorph.hasFrameMorph) {
+					applyFrameBounds(frameNode, freshPane);
+					activeMorph.targetPane = freshPane;
+					return;
+				}
+				const liveFrame = captureLiveFrameState(frameNode, settledSurfaceKeyframe(activeMorph.targetPane));
+				const liveMotion = captureLiveOpacityTransform(motionRef.current, "1", "translate3d(0px, 0px, 0px) scale(1)");
+				const liveClose = captureLiveOpacityTransform(closeButtonRef.current, "1", "scale(1)");
+				const remaining = Math.max(
+					RETARGET_MIN_DURATION_MS,
+					Math.min(activeMorph.fullDuration, Math.round(activeMorph.startedAt + activeMorph.duration - nowMs())),
+				);
+				cancelActiveAnimations();
+				startOpenFrameMorph(frameNode, liveFrame.keyframe, freshPane, liveMotion, liveClose, remaining, activeMorph.fullDuration, true);
+				return;
+			}
+
+			// Closing morph retargeting
+			if (!activeMorph.hasFrameMorph || !activeMorph.targetOrigin) {
+				if (hasPositiveRect(freshPane) && !sameBounds(freshPane, activeMorph.targetPane)) {
+					applyFrameBounds(frameNode, freshPane);
+					activeMorph.targetPane = freshPane;
+				}
+				return;
+			}
+			const freshOrigin = getOriginRectRef.current();
+			if (!freshOrigin || !hasPositiveRect(freshOrigin) || sameOrigin(freshOrigin, activeMorph.targetOrigin)) return;
+			const motionEl = motionRef.current;
+			if (!motionEl) return;
+			const liveFrame = captureLiveFrameState(frameNode, settledSurfaceKeyframe(freshPane));
+			const liveMotion = captureLiveOpacityTransform(motionEl, "1", "translate3d(0px, 0px, 0px) scale(1)");
+			const liveClose = captureLiveOpacityTransform(closeButtonRef.current, "1", "scale(1)");
+			const remaining = Math.max(
+				RETARGET_MIN_DURATION_MS,
+				Math.min(activeMorph.fullDuration, Math.round(activeMorph.startedAt + activeMorph.duration - nowMs())),
+			);
+			cancelActiveAnimations();
+			startCloseFrameMorph(
+				frameNode,
+				motionEl,
+				closeButtonRef.current,
+				liveFrame.keyframe,
+				freshPane,
+				freshOrigin,
+				liveMotion,
+				liveClose,
+				activeMorph.committed,
+				remaining,
+				activeMorph.fullDuration,
+			);
 		};
 		syncGeometry();
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncGeometry);
@@ -564,10 +895,10 @@ function TopicSplitOverlayInner({
 			observer?.disconnect();
 			window.removeEventListener("resize", syncGeometry);
 		};
-	}, [open, frameNode, contentNode, contentRoot, phase]);
+	}, [open, frameNode, contentNode, contentRoot, phase, cancelActiveAnimations, startOpenFrameMorph, startCloseFrameMorph]);
 
 	// Organic expand from the measured Home composer bubble to the main content
-	// pane (excluding any visible left sidebar). Uses real panel bounds/radius
+	// pane (excluding any visible docked sidebar). Uses real panel bounds/radius
 	// and smooth content rise+fade from inside the bubble — never clip-path.
 	// Waits for HostDialog's portal frame and content refs to mount, runs once
 	// per opening, and replays cleanly under StrictMode.
@@ -608,6 +939,14 @@ function TopicSplitOverlayInner({
 				));
 			}
 			animationsRef.current = active;
+			morphStateRef.current = {
+				kind: "open",
+				hasFrameMorph: false,
+				targetPane: paneBounds,
+				startedAt: nowMs(),
+				duration,
+				fullDuration: duration,
+			};
 			const finish = () => {
 				if (animationsRef.current !== active) return;
 				if (animTimerRef.current !== null) {
@@ -623,6 +962,7 @@ function TopicSplitOverlayInner({
 				if (closeBtn) closeBtn.style.opacity = "1";
 				for (const anim of active) anim.cancel();
 				animationsRef.current = [];
+				morphStateRef.current = null;
 				openAnimatedRef.current = true;
 			};
 			active[0]?.addEventListener("finish", finish);
@@ -634,65 +974,24 @@ function TopicSplitOverlayInner({
 				}
 				if (motionEl) motionEl.style.willChange = "";
 				for (const anim of active) anim.cancel();
-				if (animationsRef.current === active) animationsRef.current = [];
+				if (animationsRef.current === active) {
+					animationsRef.current = [];
+					morphStateRef.current = null;
+				}
 			};
 		}
 
 		const startShiftY = bubbleStartShiftY(openingOrigin, motionEl);
-		const startTransform = `translate3d(0px, ${startShiftY}px, 0px) scale(0.94)`;
-		const endTransform = "translate3d(0px, 0px, 0px) scale(1)";
-		frameNode.style.willChange = "top, left, width, height, border-radius";
-		const track = frameNode.animate(
-			[originSurfaceKeyframe(openingOrigin), settledSurfaceKeyframe(paneBounds)],
-			{ duration, easing: MORPH_EASING, fill: "both" },
+		const active = startOpenFrameMorph(
+			frameNode,
+			originSurfaceKeyframe(openingOrigin),
+			paneBounds,
+			{ opacity: "0", transform: `translate3d(0px, ${startShiftY}px, 0px) scale(0.94)` },
+			{ opacity: "0", transform: "scale(0.92)" },
+			duration,
+			duration,
+			false,
 		);
-		const active: Animation[] = [track];
-		if (motionEl) {
-			motionEl.style.willChange = "opacity, transform";
-			active.push(motionEl.animate(
-				[
-					{ opacity: 0, transform: startTransform },
-					{ opacity: 0.6, offset: 0.25 },
-					{ opacity: 0.92, offset: 0.6 },
-					{ opacity: 1, transform: endTransform },
-				],
-				{ duration, easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (closeBtn) {
-			active.push(closeBtn.animate(
-				[
-					{ opacity: 0, transform: "scale(0.92)" },
-					{ opacity: 0.65, offset: 0.35 },
-					{ opacity: 1, transform: "scale(1)" },
-				],
-				{ duration, easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		animationsRef.current = active;
-		const finish = () => {
-			if (animationsRef.current !== active) return;
-			if (animTimerRef.current !== null) {
-				clearTimeout(animTimerRef.current);
-				animTimerRef.current = null;
-			}
-			frameNode.style.willChange = "";
-			applyFrameBounds(frameNode, measureMainPaneBounds(contentRootRef.current));
-			if (motionEl) {
-				motionEl.style.opacity = "1";
-				motionEl.style.transform = "none";
-				motionEl.style.willChange = "";
-			}
-			if (closeBtn) {
-				closeBtn.style.opacity = "1";
-				closeBtn.style.transform = "none";
-			}
-			for (const anim of active) anim.cancel();
-			animationsRef.current = [];
-			openAnimatedRef.current = true;
-		};
-		track.addEventListener("finish", finish);
-		animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
 		return () => {
 			if (animTimerRef.current !== null) {
 				clearTimeout(animTimerRef.current);
@@ -701,9 +1000,12 @@ function TopicSplitOverlayInner({
 			frameNode.style.willChange = "";
 			if (motionEl) motionEl.style.willChange = "";
 			for (const anim of active) anim.cancel();
-			if (animationsRef.current === active) animationsRef.current = [];
+			if (animationsRef.current === active) {
+				animationsRef.current = [];
+				morphStateRef.current = null;
+			}
 		};
-	}, [open, frameNode, contentNode, cancelActiveAnimations]);
+	}, [open, frameNode, contentNode, cancelActiveAnimations, startOpenFrameMorph]);
 
 	const finishClose = useCallback((committed: boolean) => {
 		if (closingRef.current) return;
@@ -724,34 +1026,18 @@ function TopicSplitOverlayInner({
 		const fullDuration = committed || prefersReducedMotion() ? 0 : morphDurationMs();
 		if (!frame || !motionEl || fullDuration <= 0 || typeof frame.animate !== "function") {
 			cancelActiveAnimations();
-			onCloseCompleteRef.current(committed);
+			if (!closeCompletedRef.current) {
+				closeCompletedRef.current = true;
+				onCloseCompleteRef.current(committed);
+			}
 			return;
 		}
 
 		// Capture live mid-animation geometry BEFORE cancelling active animations
 		// so rapid X/Esc reverses smoothly from the exact current visual state.
-		const liveFrameStyle = getComputedStyle(frame);
-		const liveFrameRect = frame.getBoundingClientRect();
-		const hasLiveFrame = hasPositiveRect(liveFrameRect);
-		const currentFrameKeyframe: Keyframe = hasLiveFrame
-			? {
-				top: `${liveFrameRect.top}px`,
-				left: `${liveFrameRect.left}px`,
-				width: `${liveFrameRect.width}px`,
-				height: `${liveFrameRect.height}px`,
-				borderRadius: liveFrameStyle.borderTopLeftRadius || "0px",
-				borderWidth: liveFrameStyle.borderTopWidth || "0px",
-				borderColor: liveFrameStyle.borderTopColor || "transparent",
-				boxShadow: liveFrameStyle.boxShadow || "none",
-			}
-			: settledSurfaceKeyframe(paneBounds);
-		const liveMotionStyle = getComputedStyle(motionEl);
-		const currentMotionOpacity = liveMotionStyle.opacity || "1";
-		const currentMotionTransform = liveMotionStyle.transform && liveMotionStyle.transform !== "none"
-			? liveMotionStyle.transform
-			: "translate3d(0px, 0px, 0px) scale(1)";
-		const currentCloseOpacity = closeBtn ? (getComputedStyle(closeBtn).opacity || "1") : "1";
-		const endShiftY = targetOrigin ? bubbleStartShiftY(targetOrigin, motionEl) : 6;
+		const liveFrame = captureLiveFrameState(frame, settledSurfaceKeyframe(paneBounds));
+		const liveMotion = captureLiveOpacityTransform(motionEl, "1", "translate3d(0px, 0px, 0px) scale(1)");
+		const liveClose = captureLiveOpacityTransform(closeBtn, "1", "scale(1)");
 
 		cancelActiveAnimations();
 		if (!targetOrigin) {
@@ -759,7 +1045,7 @@ function TopicSplitOverlayInner({
 			motionEl.style.willChange = "opacity, transform";
 			const fade = motionEl.animate(
 				[
-					{ opacity: currentMotionOpacity, transform: currentMotionTransform },
+					{ opacity: liveMotion.opacity, transform: liveMotion.transform },
 					{ opacity: 0, transform: "translate3d(0px, 6px, 0px)" },
 				],
 				{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
@@ -767,11 +1053,21 @@ function TopicSplitOverlayInner({
 			active.push(fade);
 			if (closeBtn) {
 				active.push(closeBtn.animate(
-					[{ opacity: currentCloseOpacity }, { opacity: 0 }],
+					[{ opacity: liveClose.opacity }, { opacity: 0 }],
 					{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
 				));
 			}
 			animationsRef.current = active;
+			morphStateRef.current = {
+				kind: "close",
+				hasFrameMorph: false,
+				targetPane: paneBounds,
+				targetOrigin: null,
+				committed,
+				startedAt: nowMs(),
+				duration: fullDuration,
+				fullDuration,
+			};
 			let done = false;
 			const finish = () => {
 				if (done || animationsRef.current !== active) return;
@@ -785,7 +1081,11 @@ function TopicSplitOverlayInner({
 				motionEl.style.willChange = "";
 				for (const anim of active) anim.cancel();
 				animationsRef.current = [];
-				onCloseCompleteRef.current(committed);
+				morphStateRef.current = null;
+				if (!closeCompletedRef.current) {
+					closeCompletedRef.current = true;
+					onCloseCompleteRef.current(committed);
+				}
 			};
 			fade.addEventListener("finish", finish);
 			animTimerRef.current = setTimeout(finish, fullDuration + ANIMATION_FALLBACK_PAD_MS);
@@ -793,71 +1093,33 @@ function TopicSplitOverlayInner({
 		}
 
 		const fullDist = Math.max(1, Math.hypot(paneBounds.width - targetOrigin.width, paneBounds.height - targetOrigin.height));
-		const curDist = hasLiveFrame
-			? Math.hypot(liveFrameRect.width - targetOrigin.width, liveFrameRect.height - targetOrigin.height)
+		const curDist = liveFrame.rect
+			? Math.hypot(liveFrame.rect.width - targetOrigin.width, liveFrame.rect.height - targetOrigin.height)
 			: fullDist;
 		const progress = Math.min(1, Math.max(0, curDist / fullDist));
 		const closeDuration = curDist < 2 ? 0 : Math.round(fullDuration * (0.45 + 0.55 * progress));
 		if (closeDuration <= 0) {
-			onCloseCompleteRef.current(committed);
+			if (!closeCompletedRef.current) {
+				closeCompletedRef.current = true;
+				onCloseCompleteRef.current(committed);
+			}
 			return;
 		}
 
-		frame.style.willChange = "top, left, width, height, border-radius";
-		motionEl.style.willChange = "opacity, transform";
-		const track = frame.animate(
-			[currentFrameKeyframe, originSurfaceKeyframe(targetOrigin)],
-			{ duration: closeDuration, easing: MORPH_EASING, fill: "both" },
+		startCloseFrameMorph(
+			frame,
+			motionEl,
+			closeBtn,
+			liveFrame.keyframe,
+			paneBounds,
+			targetOrigin,
+			liveMotion,
+			liveClose,
+			committed,
+			closeDuration,
+			fullDuration,
 		);
-		const active: Animation[] = [track];
-		active.push(motionEl.animate(
-			[
-				{ opacity: currentMotionOpacity, transform: currentMotionTransform },
-				{ opacity: 0, offset: 0.72 },
-				{ opacity: 0, transform: `translate3d(0px, ${endShiftY}px, 0px) scale(0.94)` },
-			],
-			{ duration: closeDuration, easing: MORPH_EASING, fill: "both" },
-		));
-		if (closeBtn) {
-			active.push(closeBtn.animate(
-				[
-					{ opacity: currentCloseOpacity, transform: "scale(1)" },
-					{ opacity: 0, transform: "scale(0.92)" },
-				],
-				{ duration: Math.round(closeDuration * 0.7), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		animationsRef.current = active;
-		let done = false;
-		const finish = () => {
-			if (done || animationsRef.current !== active) return;
-			done = true;
-			if (animTimerRef.current !== null) {
-				clearTimeout(animTimerRef.current);
-				animTimerRef.current = null;
-			}
-			// Commit the collapsed bubble geometry inline before cancelling WAAPI
-			// animations so the panel cannot flash back to fullscreen for a frame
-			// while React unmounts it.
-			frame.style.top = `${targetOrigin.top}px`;
-			frame.style.left = `${targetOrigin.left}px`;
-			frame.style.width = `${targetOrigin.width}px`;
-			frame.style.height = `${targetOrigin.height}px`;
-			frame.style.borderRadius = targetOrigin.radius || "16px";
-			frame.style.borderWidth = targetOrigin.borderWidth || "1px";
-			frame.style.borderColor = targetOrigin.borderColor || "var(--border)";
-			frame.style.boxShadow = targetOrigin.boxShadow || "none";
-			motionEl.style.opacity = "0";
-			if (closeBtn) closeBtn.style.opacity = "0";
-			frame.style.willChange = "";
-			motionEl.style.willChange = "";
-			for (const anim of active) anim.cancel();
-			animationsRef.current = [];
-			onCloseCompleteRef.current(committed);
-		};
-		track.addEventListener("finish", finish);
-		animTimerRef.current = setTimeout(finish, closeDuration + ANIMATION_FALLBACK_PAD_MS);
-	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort]);
+	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort, startCloseFrameMorph]);
 
 	const requestClose = useCallback(() => {
 		if (committingRef.current || phase === "committing" || closingRef.current) return "blocked" as const;
