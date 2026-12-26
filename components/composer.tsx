@@ -274,13 +274,18 @@ export function Composer({
 		const baseMs = Number.isFinite(rawDuration) ? rawDuration : 150;
 		if (baseMs <= 0) return;
 
-		const easeOut = "cubic-bezier(0.23, 1, 0.32, 1)";
-		const duration = reducedMotion ? Math.round(baseMs * 0.8) : Math.round(baseMs * 1.45);
+		const easeSmooth = "cubic-bezier(0.32, 0.72, 0, 1)";
+		const duration = reducedMotion
+			? Math.round(baseMs * 0.8)
+			: Math.round(baseMs * (hasAttachedDocs ? 1.9 : 1.6));
 		const anims: Animation[] = [];
 
 		if (reducedMotion) {
 			if (hasAttachedDocs && summaryWrapRef.current) {
 				anims.push(summaryWrapRef.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" }));
+			}
+			if (hasAttachedDocs && actionWrapRef.current) {
+				anims.push(actionWrapRef.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" }));
 			}
 		} else {
 			const deltaH = nextFormHeight - prevSnapshot.formHeight;
@@ -289,7 +294,7 @@ export function Composer({
 				anims.push(
 					form.animate(
 						[{ height: `${prevSnapshot.formHeight}px` }, { height: `${nextFormHeight}px` }],
-						{ duration, easing: easeOut },
+						{ duration, easing: easeSmooth },
 					),
 				);
 			}
@@ -301,7 +306,7 @@ export function Composer({
 					anims.push(
 						attachEl.animate(
 							[{ transform: `translate(${dx}px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
-							{ duration, easing: easeOut },
+							{ duration, easing: easeSmooth },
 						),
 					);
 				}
@@ -312,20 +317,26 @@ export function Composer({
 				anims.push(
 					submitEl.animate(
 						[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
-						{ duration, easing: easeOut },
+						{ duration, easing: easeSmooth },
 					),
 				);
 			}
 
+			// Fade the new row labels in place once the pill has opened and the
+			// paperclip is settling on the left — no competing horizontal slides.
 			const summaryEl = summaryWrapRef.current;
 			if (hasAttachedDocs && summaryEl) {
+				if (Math.abs(deltaH) > 0.5) {
+					anims.push(
+						summaryEl.animate(
+							[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
+							{ duration, easing: easeSmooth },
+						),
+					);
+				}
 				anims.push(
 					summaryEl.animate(
-						[{ transform: `translate(-8px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
-						{ duration, easing: easeOut },
-					),
-					summaryEl.animate(
-						[{ opacity: 0 }, { opacity: 0, offset: 0.2 }, { opacity: 1 }],
+						[{ opacity: 0 }, { opacity: 0, offset: 0.42 }, { opacity: 1 }],
 						{ duration, easing: "ease-out" },
 					),
 				);
@@ -333,13 +344,17 @@ export function Composer({
 
 			const actionEl = actionWrapRef.current;
 			if (hasAttachedDocs && actionEl) {
+				if (Math.abs(deltaH) > 0.5) {
+					anims.push(
+						actionEl.animate(
+							[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
+							{ duration, easing: easeSmooth },
+						),
+					);
+				}
 				anims.push(
 					actionEl.animate(
-						[{ transform: `translate(8px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
-						{ duration, easing: easeOut },
-					),
-					actionEl.animate(
-						[{ opacity: 0 }, { opacity: 0, offset: 0.2 }, { opacity: 1 }],
+						[{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }],
 						{ duration, easing: "ease-out" },
 					),
 				);
@@ -361,15 +376,16 @@ export function Composer({
 		}
 	}, [hasAttachedDocs]);
 
-	// Gentle entrance when the volume label + Split into topics action arrives
+	// Gentle fade-in when the volume label + Split into topics action arrives
 	// asynchronously after document measurement completes.
 	useLayoutEffect(() => {
 		const prevAction = prevActionSlotRef.current;
 		prevActionSlotRef.current = hasActionSlot;
 		if (prevAction || !hasActionSlot) return;
-		if (activeAnimsRef.current.length > 0) return;
 		const actionEl = actionWrapRef.current;
 		if (!actionEl || typeof actionEl.animate !== "function") return;
+		// Skip if the open-row pass just started an animation on this element.
+		if (activeAnimsRef.current.some((anim) => (anim.effect as KeyframeEffect | null)?.target === actionEl)) return;
 		const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 		const rawDuration = typeof window !== "undefined"
 			? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-duration"))
@@ -377,15 +393,10 @@ export function Composer({
 		const baseMs = Number.isFinite(rawDuration) ? rawDuration : 150;
 		if (baseMs <= 0) return;
 
-		const anim = reducedMotion
-			? actionEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Math.round(baseMs * 0.8), easing: "ease-out" })
-			: actionEl.animate(
-				[
-					{ opacity: 0, transform: "translateX(8px) scale(0.96)" },
-					{ opacity: 1, transform: "translateX(0px) scale(1)" },
-				],
-				{ duration: Math.round(baseMs * 1.33), easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
-			);
+		const anim = actionEl.animate(
+			[{ opacity: 0 }, { opacity: 1 }],
+			{ duration: Math.round(baseMs * (reducedMotion ? 0.8 : 1.45)), easing: "ease-out" },
+		);
 		return () => anim.cancel();
 	}, [hasActionSlot]);
 
