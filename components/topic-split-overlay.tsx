@@ -13,6 +13,8 @@ import { HostContentRootContext } from "@/components/host-content-root";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer } from "@/components/interaction-layers";
 import { PlanModelControl, usePlanModelDefault } from "@/components/plan-model-control";
+import { syncActionButton } from "@/components/topic-split-chat/controls";
+import { PlanChatTurnView } from "@/components/topic-split-chat/turn";
 import { TopicSplitOutline, type OutlineTopicItem } from "@/components/topic-split-outline";
 import { useTeachingStyles } from "@/components/teaching-style-picker";
 import { announceTopicSplitToast, formatTopicSplitToast } from "@/components/topic-split-toast";
@@ -369,6 +371,7 @@ export function applyRefineDraftResult(input: {
 
 export interface TopicSplitOverlayProps {
 	open: boolean;
+	rememberPlan?: boolean;
 	mode?: "create" | "add";
 	targetGroupId?: string;
 	targetGroupName?: string;
@@ -382,9 +385,30 @@ export interface TopicSplitOverlayProps {
 	onCloseComplete: (committed: boolean) => void;
 }
 
+interface SavedTopicPlan {
+	draft: SplitDraft;
+	subject: string;
+	topics: OutlineTopicItem[];
+	conversation: PlanChatTurn[];
+	instruction: string;
+	hasSentMessage: boolean;
+	model: EffectiveModelSpec | undefined;
+	styleId: string | undefined;
+}
+
 export function TopicSplitOverlay(props: TopicSplitOverlayProps) {
+	const [saved, setSaved] = useState<{ files: readonly File[]; plan: SavedTopicPlan } | null>(null);
+	const matchingPlan = saved && saved.files.length === props.files.length
+		&& saved.files.every((file, index) => file === props.files[index]) ? saved.plan : null;
+
 	if (!props.open) return null;
-	return <TopicSplitOverlayInner {...props} />;
+	return (
+		<TopicSplitOverlayInner
+			{...props}
+			initialPlan={matchingPlan}
+			onSavePlan={props.rememberPlan ? (files, plan) => setSaved(plan ? { files, plan } : null) : undefined}
+		/>
+	);
 }
 
 function TopicSplitOverlayInner({
@@ -400,7 +424,13 @@ function TopicSplitOverlayInner({
 	getOriginRect,
 	onModelsNeeded,
 	onCloseComplete,
-}: TopicSplitOverlayProps) {
+	initialPlan: resumePlan,
+	onSavePlan,
+}: TopicSplitOverlayProps & {
+	initialPlan: SavedTopicPlan | null;
+	onSavePlan?: (files: readonly File[], plan: SavedTopicPlan | null) => void;
+}) {
+	const [initialPlan] = useState(resumePlan);
 	const router = useRouter();
 	const contentRoot = useContext(HostContentRootContext);
 	const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -454,7 +484,7 @@ function TopicSplitOverlayInner({
 	const onModelsNeededRef = useRef(onModelsNeeded);
 	const getOriginRectRef = useRef(getOriginRect);
 	const onCloseCompleteRef = useRef(onCloseComplete);
-	const topicsRef = useRef<OutlineTopicItem[]>([]);
+	const topicsRef = useRef<OutlineTopicItem[]>(initialPlan?.topics ?? []);
 
 	useLayoutEffect(() => {
 		onModelsNeededRef.current = onModelsNeeded;
@@ -463,43 +493,50 @@ function TopicSplitOverlayInner({
 		contentRootRef.current = contentRoot;
 	}, [onModelsNeeded, getOriginRect, onCloseComplete, contentRoot]);
 
-	const [phase, setPhase] = useState<OverlayPhase>("intro");
-	const [draft, setDraft] = useState<SplitDraft | null>(null);
-	const [subject, setSubject] = useState("");
-	const [topics, setTopics] = useState<OutlineTopicItem[]>([]);
+	const [phase, setPhase] = useState<OverlayPhase>(initialPlan ? "ready" : "intro");
+	const [draft, setDraft] = useState<SplitDraft | null>(initialPlan?.draft ?? null);
+	const [subject, setSubject] = useState(initialPlan?.subject ?? "");
+	const [topics, setTopics] = useState<OutlineTopicItem[]>(initialPlan?.topics ?? []);
 	const [error, setError] = useState<string | null>(null);
 	const [planCanSwitchModel, setPlanCanSwitchModel] = useState(false);
 	const [commitError, setCommitError] = useState<string | null>(null);
 	const [commitConflict, setCommitConflict] = useState(false);
 	const [commitLocked, setCommitLocked] = useState(false);
-	const [refineInstruction, setRefineInstruction] = useState("");
-	const [chatExpanded, setChatExpanded] = useState(false);
+	const [refineInstruction, setRefineInstruction] = useState(initialPlan?.instruction ?? "");
+	const [hasSentMessage, setHasSentMessage] = useState(initialPlan?.hasSentMessage ?? false);
+	const chatExpanded = hasSentMessage || Boolean(refineInstruction.trim());
 	const strongModel = usePlanModelDefault();
-	const [planModel, setPlanModel] = useState<EffectiveModelSpec>();
+	const [planModel, setPlanModel] = useState<EffectiveModelSpec | undefined>(initialPlan?.model);
 	const planModelTrigger = useRef<HTMLButtonElement>(null);
-	const [conversation, setConversation] = useState<PlanChatTurn[]>([]);
-	const [refining, setRefining] = useState(false);
-	const [selectedPlanStyleId, setSelectedPlanStyleId] = useState<string>();
+	const [conversation, setConversation] = useState<PlanChatTurn[]>(initialPlan?.conversation ?? []);
+	const [pendingTurn, setPendingTurn] = useState<{ instruction: string; editing: boolean } | null>(null);
+	const refining = pendingTurn !== null;
+	const actionButtonRef = useRef<HTMLButtonElement>(null);
+	const [selectedPlanStyleId, setSelectedPlanStyleId] = useState(initialPlan?.styleId);
 	const transcriptRef = useRef<HTMLDivElement>(null);
 	const composerRef = useRef<HTMLTextAreaElement>(null);
 	const [refineError, setRefineError] = useState<string | null>(null);
 	const [refineCanSwitchModel, setRefineCanSwitchModel] = useState(false);
-	const { styles, startStyleId, styleId: displayedStyleId, reload: reloadStyles } = useTeachingStyles(true, styleId);
+	const { startStyleId } = useTeachingStyles(true, styleId);
 	const planStyleId = selectedPlanStyleId ?? startStyleId ?? styleId;
 	const reduceMotion = useReducedMotion();
 	const [layoutDuration] = useState(() => morphDurationMs() / 1000);
 	const ready = phase === "ready" || phase === "committing";
 
 	useLayoutEffect(() => {
+		if (actionButtonRef.current) syncActionButton(actionButtonRef.current, refining);
+	}, [ready, refining]);
+
+	useLayoutEffect(() => {
 		const transcript = transcriptRef.current;
 		if (transcript) transcript.scrollTop = transcript.scrollHeight;
-	}, [conversation, refining]);
+	}, [conversation, pendingTurn]);
 
 	const cancelInFlightRefine = useCallback(() => {
 		refineAttemptRef.current++;
 		refineAbortRef.current?.abort();
 		refineAbortRef.current = null;
-		setRefining(false);
+		setPendingTurn(null);
 	}, []);
 
 	const markLocalDraftChange = useCallback(() => {
@@ -536,7 +573,7 @@ function TopicSplitOverlayInner({
 		setRefineCanSwitchModel(false);
 		setRefineInstruction("");
 		setConversation([]);
-		setChatExpanded(false);
+		setHasSentMessage(false);
 		draftVersionRef.current = 0;
 		lockedCommitRef.current = null;
 		commitAttemptedRef.current = false;
@@ -938,12 +975,12 @@ function TopicSplitOverlayInner({
 		const refineAborts = refineAbortRef;
 		closingRef.current = false;
 		closeCompletedRef.current = false;
-		draftIdRef.current = null;
+		draftIdRef.current = initialPlan?.draft.draftId ?? null;
 		commitAttemptedRef.current = false;
 		committingRef.current = false;
 		lockedCommitRef.current = null;
 		draftVersionRef.current = 0;
-		topicsRef.current = [];
+		topicsRef.current = initialPlan?.topics ?? [];
 		return () => {
 			attempts.current++;
 			aborts.current?.abort();
@@ -952,7 +989,7 @@ function TopicSplitOverlayInner({
 			refineAborts.current = null;
 			cancelActiveAnimations();
 		};
-	}, [open, cancelActiveAnimations]);
+	}, [open, initialPlan, cancelActiveAnimations]);
 
 	// Keep the overlay aligned to the real content pane / docked sidebar,
 	// retarget active opening/closing morphs smoothly when destination geometry
@@ -1179,8 +1216,14 @@ function TopicSplitOverlayInner({
 		planAttemptRef.current++;
 		planAbortRef.current?.abort();
 		cancelInFlightRefine();
-		if (!committed) {
-			deleteDraftBestEffort(draftIdRef.current);
+		if (!committed && onSavePlan && draft && !commitAttemptedRef.current) {
+			onSavePlan(planInputsRef.current.files, {
+				draft, subject, topics: topicsRef.current, conversation,
+				instruction: refineInstruction, hasSentMessage, model: planModel, styleId: selectedPlanStyleId,
+			});
+		} else {
+			onSavePlan?.(planInputsRef.current.files, null);
+			if (!committed) deleteDraftBestEffort(draftIdRef.current);
 		}
 		const frame = frameRef.current;
 		const motionEl = motionRef.current;
@@ -1304,7 +1347,7 @@ function TopicSplitOverlayInner({
 			closeDuration,
 			fullDuration,
 		);
-	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort, startCloseFrameMorph]);
+	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort, startCloseFrameMorph, onSavePlan, draft, subject, conversation, refineInstruction, hasSentMessage, planModel, selectedPlanStyleId]);
 
 	const requestClose = useCallback(() => {
 		if (committingRef.current || phase === "committing" || closingRef.current) return "blocked" as const;
@@ -1312,9 +1355,10 @@ function TopicSplitOverlayInner({
 		return "closed" as const;
 	}, [phase, finishClose]);
 
-	const runRefine = useCallback(async () => {
+	const runRefine = useCallback(async (edit?: { index: number; text: string }) => {
 		if (closingRef.current || committingRef.current || refineAbortRef.current || !draft || phase !== "ready" || commitLocked || commitConflict) return;
-		const instruction = refineInstruction.trim();
+		const instruction = (edit?.text ?? refineInstruction).trim();
+		const history = edit ? conversation.slice(0, edit.index) : conversation;
 		if (!instruction) return;
 		const attempt = ++refineAttemptRef.current;
 		const sentVersion = draftVersionRef.current;
@@ -1328,7 +1372,8 @@ function TopicSplitOverlayInner({
 		});
 		const controller = new AbortController();
 		refineAbortRef.current = controller;
-		setRefining(true);
+		setHasSentMessage(true);
+		setPendingTurn({ instruction, editing: edit !== undefined });
 		setRefineError(null);
 		setRefineCanSwitchModel(false);
 
@@ -1347,7 +1392,7 @@ function TopicSplitOverlayInner({
 					...payload,
 					model: planModel,
 					conversation: {
-						history: conversation.slice(-MAX_PLAN_CHAT_TURNS),
+						history: history.slice(-MAX_PLAN_CHAT_TURNS),
 						styleId: planStyleId,
 						selectedTopicIds: sentTopics.filter((topic) => topic.selected).map((topic) => topic.id),
 					},
@@ -1386,12 +1431,10 @@ function TopicSplitOverlayInner({
 				setSubject(merged.subject);
 				setTopics(merged.topics);
 			}
-			if (body.styleId) {
-				setSelectedPlanStyleId(body.styleId);
-				if (!styles.some((style) => style.id === body.styleId)) void reloadStyles();
-			}
-			setConversation((history) => [...history, { instruction, reply: body.reply }]);
-			setRefineInstruction((current) => current.trim() === instruction ? "" : current);
+			if (body.styleId) setSelectedPlanStyleId(body.styleId);
+			setConversation([...history, { instruction, reply: body.reply }]);
+			if (!edit) setRefineInstruction((current) => current.trim() === instruction ? "" : current);
+			return true;
 		} catch (err) {
 			if (controller.signal.aborted || attempt !== refineAttemptRef.current || sentVersion !== draftVersionRef.current) return;
 			setRefineError(sanitizeClientErrorMessage(err, "Could not send message. Please retry or switch to another model in Settings."));
@@ -1399,10 +1442,10 @@ function TopicSplitOverlayInner({
 		} finally {
 			if (refineAbortRef.current === controller) {
 				refineAbortRef.current = null;
-				setRefining(false);
+				setPendingTurn(null);
 			}
 		}
-	}, [draft, phase, commitLocked, commitConflict, refineInstruction, subject, conversation, planStyleId, planModel, styles, reloadStyles]);
+	}, [draft, phase, commitLocked, commitConflict, refineInstruction, subject, conversation, planStyleId, planModel]);
 
 	const executeCommit = useCallback(async (payload: CanonicalCommitPayload) => {
 		if (closingRef.current || committingRef.current) return;
@@ -1535,7 +1578,6 @@ function TopicSplitOverlayInner({
 	const dictation = useDictation({
 		append: (text) => {
 			setRefineInstruction((current) => joinDictation(current, text));
-			if (text.trim()) setChatExpanded(true);
 		},
 		destination: "explicit",
 		disabled: !ready || refineDisabled || closing,
@@ -1548,6 +1590,11 @@ function TopicSplitOverlayInner({
 		portalRef: popupRef,
 		onClose: (reason) => {
 			if (reason === "backdrop") return "blocked";
+			if (reason === "escape" && refineAbortRef.current) {
+				cancelInFlightRefine();
+				composerRef.current?.focus({ preventScroll: true });
+				return "handled-without-close";
+			}
 			return requestClose();
 		},
 	});
@@ -1557,7 +1604,7 @@ function TopicSplitOverlayInner({
 		if (!portalTarget || initialFocusDoneRef.current) return;
 		initialFocusDoneRef.current = true;
 		if (!frameRef.current?.contains(document.activeElement)) {
-			headingRef.current?.focus({ preventScroll: true });
+			(headingRef.current ?? closeButtonRef.current)?.focus({ preventScroll: true });
 		}
 	}, [portalTarget]);
 
@@ -1603,10 +1650,23 @@ function TopicSplitOverlayInner({
 				<div ref={motionRef} data-testid="topic-split-motion" className="relative min-h-0 flex-1 origin-top @container">
 				{ready && draft ? (
 					<div className="flex h-full min-h-0 flex-col">
-						<header
-							className="mx-auto flex w-full max-w-[44rem] shrink-0 flex-col gap-1 px-4 pt-3 pb-2 sm:px-7"
+						<div
+							data-testid="topic-split-workspace"
+							data-chat-expanded={chatExpanded}
+							className={cn(
+								"flex min-h-0 w-full flex-1 flex-col @min-[52rem]:grid @min-[52rem]:grid-rows-[auto_minmax(0,1fr)_auto] @min-[52rem]:px-5",
+								"@min-[52rem]:transition-[grid-template-columns] @min-[52rem]:duration-(--lh-duration-300) @min-[52rem]:ease-(--lh-ease) motion-reduce:transition-none",
+								chatExpanded
+									? "@min-[52rem]:grid-cols-[minmax(0,1fr)_min(21rem,32cqw)_minmax(0,0fr)]"
+									: "@min-[52rem]:grid-cols-[minmax(0,1fr)_min(44rem,100%)_minmax(0,1fr)]",
+							)}
 						>
-							<div className="pr-12 @min-[52rem]:pr-0">
+							<header className={cn(
+								"mx-auto grid w-full max-w-[44rem] shrink-0 items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2 sm:px-7 @min-[52rem]:row-start-1",
+								chatExpanded
+									? "grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] @min-[52rem]:col-start-1 @min-[52rem]:pr-9 @min-[52rem]:pl-4"
+									: "grid-cols-[minmax(0,1fr)_auto] @min-[52rem]:col-start-2",
+							)}>
 								<input
 									type="text"
 									spellCheck={false}
@@ -1616,49 +1676,27 @@ function TopicSplitOverlayInner({
 									aria-label="Subject name"
 									data-testid="topic-split-subject"
 									onChange={(event) => handleSubjectChange(event.target.value)}
-									className="w-full min-w-0 rounded-md bg-transparent font-title text-[clamp(1.5rem,4vw,2.25rem)] leading-tight tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
+									className={cn(
+										"row-start-1 w-full min-w-0 rounded-md bg-transparent font-title leading-tight tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60",
+										chatExpanded ? "col-start-2 text-center text-2xl" : "col-start-1 text-[clamp(1.5rem,4vw,2.25rem)]",
+									)}
 								/>
-							</div>
-							<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-								<p className="text-xs text-muted-foreground">{draft.documents.length} {draft.documents.length === 1 ? "document" : "documents"}</p>
-								<label className="flex min-w-0 items-center gap-2 font-ui text-xs text-muted-foreground">
-									Teaching style
-									<select
-										value={selectedPlanStyleId ?? displayedStyleId ?? ""}
-										disabled={refineDisabled || styles.length === 0}
-										onChange={(event) => {
-											markLocalDraftChange();
-											setSelectedPlanStyleId(event.target.value);
-										}}
-										className="lh-field min-w-0 max-w-44 rounded-md border border-border px-2 py-1 text-foreground"
-									>
-										{styles.length === 0 && !selectedPlanStyleId && <option value="">Default</option>}
-										{selectedPlanStyleId && !styles.some((style) => style.id === selectedPlanStyleId) && (
-											<option value={selectedPlanStyleId}>{selectedPlanStyleId}</option>
-										)}
-										{styles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
-									</select>
-								</label>
-							</div>
-						</header>
-						<div
-							data-testid="topic-split-workspace"
-							data-chat-expanded={chatExpanded}
-							className={cn(
-								"flex min-h-0 w-full flex-1 flex-col",
-								chatExpanded && "@min-[52rem]:flex-row @min-[52rem]:items-stretch @min-[52rem]:gap-5 @min-[52rem]:px-5",
-							)}
-						>
-							<motion.section
+								<p className={cn(
+									"font-ui text-xs tabular-nums text-muted-foreground",
+									chatExpanded ? "col-start-1 row-start-1 justify-self-end text-right" : "col-start-2 row-start-2 justify-self-end",
+								)}>{draft.documents.length} {draft.documents.length === 1 ? "imported document" : "imported documents"}</p>
+								<p className={cn(
+									"row-start-1 font-ui text-xs tabular-nums text-muted-foreground",
+									chatExpanded ? "col-start-3 pr-8 @min-[52rem]:pr-0" : "col-start-2 justify-self-end pr-12 @min-[52rem]:pr-0",
+								)}>{topics.filter((topic) => topic.selected).length}/{topics.length} selected</p>
+							</header>
+							<section
 								aria-label="Study outline"
-								layout={reduceMotion ? false : true}
-								layoutDependency={chatExpanded}
-								layoutScroll
 								className={cn(
-									"min-w-0 overflow-y-auto overscroll-contain",
+									"min-h-0 min-w-0 overflow-y-auto overscroll-contain @min-[52rem]:col-start-2 @min-[52rem]:w-full @min-[52rem]:max-h-full @min-[52rem]:self-start",
 									chatExpanded
-										? "lh-surface-floating mx-4 mb-3 max-h-[38%] shrink-0 rounded-xl border border-border @min-[52rem]:order-2 @min-[52rem]:mx-0 @min-[52rem]:my-3 @min-[52rem]:max-h-[calc(100%-1.5rem)] @min-[52rem]:w-[min(21rem,32vw)] @min-[52rem]:self-start"
-										: "mx-auto flex-1 w-full max-w-[44rem]",
+										? "lh-surface-floating mx-4 mb-3 max-h-[38%] shrink-0 rounded-xl border border-border @min-[52rem]:mx-0 @min-[52rem]:mb-0 @min-[52rem]:row-span-3 @min-[52rem]:row-start-1"
+										: "mx-auto flex-1 w-full max-w-[44rem] @min-[52rem]:row-start-2",
 								)}
 							>
 								<TopicSplitOutline
@@ -1678,18 +1716,18 @@ function TopicSplitOverlayInner({
 									error={commitError}
 									onRetry={commitLocked && !commitConflict ? handleSubmit : undefined}
 								/>
-							</motion.section>
-							<motion.section
+							</section>
+							<section
 								aria-label="Plan chat"
-								layout={reduceMotion ? false : "position"}
-								layoutDependency={chatExpanded}
 								className={cn(
-									"flex min-h-0 min-w-0 flex-col",
-									chatExpanded ? "flex-1 @min-[52rem]:order-1" : "shrink-0",
+									"topic-split-chat flex min-h-0 min-w-0 flex-col",
+									chatExpanded
+										? "flex-1 @min-[52rem]:col-start-1 @min-[52rem]:row-span-2 @min-[52rem]:row-start-2 @min-[52rem]:pr-5"
+										: "shrink-0 @min-[52rem]:col-span-3 @min-[52rem]:row-start-3",
 								)}
 							>
 								<AnimatePresence initial={false}>
-									{chatExpanded && (
+									{hasSentMessage && (
 										<motion.div
 											key="chat-transcript"
 											ref={transcriptRef}
@@ -1701,22 +1739,45 @@ function TopicSplitOverlayInner({
 											className="mx-auto flex w-full max-w-[44rem] flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4"
 										>
 											{conversation.map(({ instruction, reply }, index) => (
-												<div key={index} className="lh-prose flex flex-col gap-4">
-													<p className="lh-surface-subtle max-w-[85%] self-end rounded-xl px-4 py-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
-														<span className="sr-only">You: </span>{instruction}
-													</p>
-													<p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-														<span className="sr-only">Planner: </span>{reply}
-													</p>
-												</div>
+												<PlanChatTurnView
+													key={index}
+													instruction={instruction}
+													reply={reply}
+													locked={refineDisabled || refining || closing}
+													hasFollowing
+													edit={async (text) => await runRefine({ index, text }) ? null : "Message was not replaced. Try again."}
+													remove={async () => {
+														if (refineAbortRef.current || committingRef.current || closingRef.current) return "Wait for the current action to finish.";
+														setConversation((history) => history.slice(0, index));
+														composerRef.current?.focus({ preventScroll: true });
+														return null;
+													}}
+												/>
 											))}
-											{refining && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><BrailleSpinner /> Planner is replying…</p>}
+											{pendingTurn && !pendingTurn.editing && (
+												<PlanChatTurnView
+													key={conversation.length}
+													instruction={pendingTurn.instruction}
+													locked
+													hasFollowing={false}
+													edit={async () => "Wait for the current reply."}
+													remove={async () => "Wait for the current reply."}
+												/>
+											)}
+											{refining && (
+												<div role="status">
+													<span className="sr-only">Planner is replying…</span>
+													<div className="slp-assistant-typing" aria-hidden="true"><span /><span /><span /></div>
+												</div>
+											)}
 										</motion.div>
 									)}
 								</AnimatePresence>
-								<form
+								<motion.form
+									layout={reduceMotion ? false : "position"}
+									layoutDependency={chatExpanded}
 									data-testid="topic-split-refine-form"
-									className="relative mx-auto flex w-full max-w-[44rem] shrink-0 flex-col gap-1.5 border-t border-border px-4 py-1.5"
+									className="copilot-composer mt-auto"
 									onSubmit={(event) => {
 										event.preventDefault();
 										composerRef.current?.focus({ preventScroll: true });
@@ -1734,7 +1795,7 @@ function TopicSplitOverlayInner({
 											)}
 										</div>
 									)}
-									<div className="flex min-h-10 items-end gap-2">
+									<div className="copilot-composer-surface">
 										{dictation.active ? (
 											<ShellDeskDictationMeter dictation={dictation} />
 										) : (
@@ -1747,53 +1808,51 @@ function TopicSplitOverlayInner({
 												placeholder={conversation.length === 0 ? "What do you want to learn?" : "Ask about the study plan or request a change…"}
 												aria-label="Message the planner"
 												data-testid="topic-split-refine-input"
-												onChange={(event) => {
-													const value = event.target.value;
-													setRefineInstruction(value);
-													if (value.trim()) setChatExpanded(true);
-												}}
+												onChange={(event) => setRefineInstruction(event.target.value)}
 												onKeyDown={(event) => {
 													if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
 													event.preventDefault();
 													event.currentTarget.form?.requestSubmit();
 												}}
-												className="field-sizing-content lh-input max-h-36 min-h-10 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-2 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60"
+												className="copilot-composer-input font-sans lh-no-drag"
 											/>
 										)}
-										<button
-											type="button"
-											onClick={dictation.toggle}
-											disabled={refineDisabled || closing || dictation.phase === "stopping"}
-											aria-label={dictation.active ? "Stop dictation" : "Dictate"}
-											aria-pressed={dictation.active}
-											data-testid="topic-split-mic"
-											className={cn(
-												"inline-flex size-9 shrink-0 items-center justify-center rounded-full border-0 bg-transparent transition-colors disabled:opacity-50",
-												dictation.active ? "text-destructive" : "text-muted-foreground hover:text-foreground",
-											)}
-										>
-											{dictation.active ? <SquareIcon aria-hidden="true" className="size-3.5" fill="currentColor" /> : <MicIcon aria-hidden="true" className="size-[18px]" />}
-										</button>
-										{refining ? (
-											<Button type="button" variant="ghost" size="sm" data-testid="topic-split-refine-cancel" onClick={(event) => {
-												event.preventDefault();
-												cancelInFlightRefine();
-												composerRef.current?.focus({ preventScroll: true });
-											}}>
-												Cancel reply
-											</Button>
-										) : (
-											<Button type="submit" size="icon" aria-label="Send message" data-testid="topic-split-refine-submit" className="size-9 rounded-full"
-												disabled={refineDisabled || !refineInstruction.trim()}>
-												<ArrowUpIcon aria-hidden="true" className="size-[18px]" />
-											</Button>
-										)}
+										<div className="copilot-composer-actions">
+											<button
+												type="button"
+												onClick={dictation.toggle}
+												disabled={refineDisabled || closing || dictation.phase === "stopping"}
+												aria-label={dictation.active ? "Stop dictation" : "Dictate"}
+												aria-pressed={dictation.active}
+												data-testid="topic-split-mic"
+												className={cn(
+													"copilot-btn-pill-mic lh-no-drag",
+													dictation.active && "is-recording",
+												)}
+											>
+												{dictation.active ? <SquareIcon aria-hidden="true" className="size-3.5" fill="currentColor" /> : <MicIcon aria-hidden="true" className="size-[18px]" />}
+											</button>
+											<button
+												ref={actionButtonRef}
+												type={refining ? "button" : "submit"}
+												className="slp-assistant-send lh-no-drag"
+												data-testid={refining ? "topic-split-refine-cancel" : "topic-split-refine-submit"}
+												disabled={!refining && (refineDisabled || !refineInstruction.trim())}
+												aria-disabled={!refining && (refineDisabled || !refineInstruction.trim())}
+												onClick={(event) => {
+													if (!refining) return;
+													event.preventDefault();
+													cancelInFlightRefine();
+													composerRef.current?.focus({ preventScroll: true });
+												}}
+											/>
+										</div>
 									</div>
-									<div className="flex min-h-7 flex-wrap items-center gap-1">
+									<div className="copilot-composer-footer flex min-h-7 flex-wrap items-center gap-1 lh-no-drag">
 										<PlanModelControl selected={planModel ?? strongModel} onChange={setPlanModel} triggerRef={planModelTrigger} disabled={refineDisabled || refining || closing} />
 									</div>
-								</form>
-							</motion.section>
+								</motion.form>
+							</section>
 						</div>
 					</div>
 				) : (
@@ -1806,7 +1865,6 @@ function TopicSplitOverlayInner({
 										<div className="font-title text-3xl tracking-tight text-foreground/80">Study outline</div>
 										<div className="mt-1 text-xs text-muted-foreground">{files.length} {files.length === 1 ? "document" : "documents"}</div>
 									</div>
-									<div className="font-ui text-xs text-muted-foreground">Teaching style · Socratic</div>
 								</div>
 								<div className="divide-y divide-border border-y border-border">
 									{[

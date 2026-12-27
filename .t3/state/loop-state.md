@@ -23,3 +23,9 @@ L'implementazione ha superato 199 test mirati e il flusso Chromium con tre layou
 
 - Implementazione e audit finale completati.
 - Verifica mirata: 193 test e controlli Playwright passati. `verify`: 5/6, tre errori preesistenti confermati su HEAD.
+
+## Ripristino della divisione in argomenti e transizione del piano
+
+- Correzioni implementate e verificate in Chromium. I 49 test mirati passano.
+- `verify` 5/6 (exit 1). I nove errori dei test mirati al baseline si riproducono su HEAD.
+- E2E layout 13/17 (exit 1). Quattro errori di hydration nella chat esistente.

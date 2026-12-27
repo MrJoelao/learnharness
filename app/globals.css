@@ -2,6 +2,7 @@
 @import "./hallmark.css";
 @import "./brutalist.css";
 @import "./glass.css";
+@import "../components/topic-split-chat/styles.css";
 /* The bare .container utility is unused. Its viewport breakpoints still
    trigger document-wide style/layout work on long transcripts. */
 @source not inline("container");

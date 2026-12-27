@@ -160,6 +160,7 @@ export function SessionCreationComposer({
 			{mode === "teach" && sourceDocuments && (
 				<TopicSplitOverlay
 					open={splitOpen}
+					rememberPlan
 					files={sourceDocuments.documents}
 					instructions={value}
 					styleId={styleId}

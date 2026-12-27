@@ -634,11 +634,11 @@ describe("topic-split v3 AI refine helpers and subject eligibility", () => {
 	});
 });
 
-function setNativeInputValue(input: HTMLInputElement, value: string, EventCtor: typeof Event) {
+function setNativeInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string, EventCtor: typeof Event) {
 	const reactKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
 	input.value = value;
 	if (reactKey) {
-		const props = (input as unknown as Record<string, { onChange?: (event: { target: HTMLInputElement; currentTarget: HTMLInputElement }) => void }>)[reactKey];
+		const props = (input as unknown as Record<string, { onChange?: (event: { target: typeof input; currentTarget: typeof input }) => void }>)[reactKey];
 		props?.onChange?.({ target: input, currentTarget: input });
 		return;
 	}
@@ -719,6 +719,14 @@ test("TopicSplitOverlay sends visible draft for AI refine, discards stale respon
 		assert.deepEqual(planRequests, [{ targetGroupId: "group-calc" }]);
 		assert.match(host.querySelector('[data-testid="topic-split-confirm"]')!.textContent!, /Add 2 topics/);
 		assert.equal(host.querySelector<HTMLInputElement>('[data-testid="topic-split-subject"]')!.value, "Calculus Folder");
+
+		const refineInput = host.querySelector<HTMLTextAreaElement>('[data-testid="topic-split-refine-input"]')!;
+		const workspace = host.querySelector<HTMLElement>('[data-testid="topic-split-workspace"]')!;
+		await act(async () => setNativeInputValue(refineInput, "Draft question", mounted.document.defaultView!.Event));
+		assert.equal(workspace.dataset.chatExpanded, "true");
+		await act(async () => setNativeInputValue(refineInput, "", mounted.document.defaultView!.Event));
+		assert.equal(workspace.dataset.chatExpanded, "false");
+		assert.equal(refineBodies.length, 0);
 
 		// Uncheck t1 and reorder t2 above t1 before refining.
 		await act(async () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!.click());
@@ -1684,9 +1692,11 @@ test("TopicSplitOverlay makes actions inert during exit animation, guards Retry/
 	}
 });
 
-test("TopicSplitOverlay shows contextual intro without /plan or setup on mount, close, or reopen; handles 429 and malformed errors", async () => {
+test("TopicSplitOverlay shows contextual intro without /plan or setup on mount, close, or reopen; handles planning errors, and restores the edited draft", async () => {
 	let planCalls = 0;
 	let modelsNeededCalls = 0;
+	let replaceFile: (() => void) | null = null;
+	let draftDeletes = 0;
 	let setOpenExternal: ((open: boolean) => void) | null = null;
 	const files = [new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })];
 	const descriptors = new Map(["React", "ResizeObserver"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -1694,12 +1704,15 @@ test("TopicSplitOverlay shows contextual intro without /plan or setup on mount, 
 
 	function Harness() {
 		const [open, setOpen] = React.useState(true);
+		const [attachedFiles, setAttachedFiles] = React.useState(files);
+		replaceFile = () => setAttachedFiles([new File(["different bytes"], files[0]!.name, { type: "application/pdf" })]);
 		setOpenExternal = setOpen;
 		return (
 			<TopicSplitOverlay
 				open={open}
+				rememberPlan
 				mode="create"
-				files={files}
+				files={attachedFiles}
 				instructions=""
 				origin={null}
 				getOriginRect={() => null}
@@ -1729,8 +1742,15 @@ test("TopicSplitOverlay shows contextual intro without /plan or setup on mount, 
 						headers: { "Content-Type": "application/json" },
 					});
 				}
-				return new Response("<html>502 Bad Gateway</html>", { status: 502 });
+				if (planCalls === 2) return new Response("<html>502 Bad Gateway</html>", { status: 502 });
+				return Response.json({ draft: {
+					draftId: "77777777-7777-4777-8777-777777777777",
+					subject: "Original subject",
+					documents: [{ sourceId: "d1", name: "notes.pdf", pages: 2 }],
+					topics: [{ id: "t1", title: "First topic", goal: "Understand it", material: [] }],
+				} });
 			}
+			if (String(input).startsWith("/api/topic-split/drafts/")) draftDeletes++;
 			return Response.json({ ok: true });
 		},
 	});
@@ -1773,6 +1793,29 @@ test("TopicSplitOverlay shows contextual intro without /plan or setup on mount, 
 		const retryErrText = host.querySelector('[data-testid="topic-split-error"]')!.textContent!;
 		assert.doesNotMatch(retryErrText, /<html>|Bad Gateway/i);
 		assert.match(retryErrText, /Could not plan topics/i);
+
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-retry-plan"]')!.click());
+		await tick();
+		const subjectInput = () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-subject"]')!;
+		const firstTopic = () => host.querySelector<HTMLInputElement>('[data-testid="topic-split-check-t1"]')!;
+		await act(async () => setNativeInputValue(subjectInput(), "Edited subject", mounted.document.defaultView!.Event));
+		await act(async () => firstTopic().click());
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!.click());
+		assert.equal(host.querySelector('[data-testid="topic-split-overlay"]'), null);
+
+		await act(async () => setOpenExternal!(true));
+		assert.equal(subjectInput().value, "Edited subject");
+		assert.equal(firstTopic().checked, false);
+		assert.equal(planCalls, 3);
+		assert.equal(draftDeletes, 0);
+
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="topic-split-close"]')!.click());
+		await act(async () => {
+			replaceFile!();
+			setOpenExternal!(true);
+		});
+		assert.ok(host.querySelector('[data-testid="topic-split-start-plan"]'));
+		assert.equal(planCalls, 3);
 	} finally {
 		await mounted.close();
 		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
