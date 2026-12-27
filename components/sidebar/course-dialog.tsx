@@ -1,12 +1,14 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { XIcon } from "lucide-react";
+import { CourseCreateWizard } from "@/components/sidebar/course-create-wizard";
+import { CourseDetailsFields, saveCourse } from "@/components/sidebar/course-form";
 import { CourseOutlineChat } from "@/components/sidebar/course-outline-chat";
 import { HostDialog } from "@/components/host-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
-import { DEFAULT_COURSE_ICON, type ChatFolder, type Course, type CourseIconId } from "@/src/core";
+import { DEFAULT_COURSE_ICON, type ChatFolder, type CourseIconId } from "@/src/core";
 import { CourseIcon, CourseIconPicker } from "@/components/sidebar/course-icon";
 
 const courseTabs = [
@@ -17,58 +19,38 @@ const courseTabs = [
 
 export type CourseDialogSelection =
 	| { kind: "create"; requestId: string }
-	| { kind: "manage"; courseId: string; setup?: boolean }
+	| { kind: "manage"; courseId: string }
 	| { kind: "move"; chatId: string; title: string };
 
-function CourseDetailsFields({ course }: { course?: Course }) {
-	return (
-		<>
-			<div className="grid gap-3 sm:grid-cols-2">
-				<label className="grid gap-2 text-sm font-medium">
-					Academic year
-					<Input name="academicYear" defaultValue={course?.academicYear} placeholder="e.g. 2026–2027" maxLength={40} />
-				</label>
-				<label className="grid gap-2 text-sm font-medium">
-					Instructor
-					<Input name="instructor" defaultValue={course?.instructor} maxLength={160} />
-				</label>
-			</div>
-			<label className="grid gap-2 text-sm font-medium">
-				Exam format
-				<Input name="examFormat" defaultValue={course?.examFormat} placeholder="e.g. Written and oral" maxLength={160} />
-			</label>
-			<label className="grid gap-2 text-sm font-medium">
-				Description
-				<Textarea name="description" rows={3} defaultValue={course?.description} maxLength={2000}
-					placeholder="What does this course cover?" />
-			</label>
-		</>
-	);
-}
-
-export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, onProposeTopics }: {
+interface CourseDialogProps {
 	selection: CourseDialogSelection;
 	folders: readonly ChatFolder[];
 	onClose: () => void;
 	onChanged: (courseId: string) => Promise<void>;
-	onSetup: (courseId: string) => void;
 	onProposeTopics: (folder: ChatFolder, files: File[]) => void;
-}) {
+}
+
+export function CourseDialog(props: CourseDialogProps) {
+	const { selection, onClose, onChanged } = props;
+	if (selection.kind === "create") {
+		return <CourseCreateWizard requestId={selection.requestId} onClose={onClose} onChanged={onChanged} />;
+	}
+	return <ExistingCourseDialog {...props} selection={selection} />;
+}
+
+function ExistingCourseDialog({ selection, folders, onClose, onChanged, onProposeTopics }:
+	Omit<CourseDialogProps, "selection"> & { selection: Exclude<CourseDialogSelection, { kind: "create" }> }) {
 	const heading = useId();
 	const focus = useRef<HTMLHeadingElement>(null);
-	const nameFocus = useRef<HTMLInputElement>(null);
 	const lessonRequest = useRef<string>(null);
-	const nameId = useId();
 	const topicId = useId();
 	const goalId = useId();
 	const instructionId = useId();
 	const fileId = useId();
 	const sectionId = useId();
-	const setup = selection.kind === "manage" && selection.setup;
-	const [tab, setTab] = useState<typeof courseTabs[number]["id"]>(setup ? "documents" : "outline");
-	const [name, setName] = useState("");
+	const [tab, setTab] = useState<typeof courseTabs[number]["id"]>("outline");
 	const [iconDraft, setIconDraft] = useState<CourseIconId>();
-	const [documentsStep, setDocumentsStep] = useState<"list" | "pick" | "use">(setup ? "pick" : "list");
+	const [documentsStep, setDocumentsStep] = useState<"list" | "pick" | "use">("list");
 	const [addingTopic, setAddingTopic] = useState(false);
 	const [outlineOpen, setOutlineOpen] = useState(false);
 	const [syllabusIndex, setSyllabusIndex] = useState("");
@@ -86,14 +68,9 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 		setBusy(true);
 		setError("");
 		try {
-			const response = await fetch("/api/courses", {
-				method: "POST",
-				...(body instanceof FormData ? { body } : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
-			});
-			const result = await response.json() as { id?: string; error?: string };
-			if (!response.ok || !result.id) throw new Error(result.error ?? "Could not save the course.");
-			await onChanged(result.id);
-			return result.id;
+			const courseId = await saveCourse(body);
+			await onChanged(courseId);
+			return courseId;
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "Could not save the course.");
 			return undefined;
@@ -138,57 +115,23 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 	}
 
 	return (
-		<HostDialog open aria-labelledby={heading} initialFocusRef={selection.kind === "create" ? nameFocus : focus}
+		<HostDialog open aria-labelledby={heading} initialFocusRef={focus}
 			onClose={() => {
 				if (busy) return "blocked";
 				onClose();
 				return "closed";
 			}}
 			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-4" }}
-			frame={<div className={setup
-				? "relative w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden rounded-xl border lh-surface-raised p-5 shadow-lg sm:p-8"
-				: "relative w-full max-w-lg max-h-[85dvh] overflow-y-auto overscroll-contain rounded-xl border lh-surface-raised p-5 shadow-lg"} />}
+			frame={<div className="relative w-full max-w-lg max-h-[85dvh] overflow-y-auto overscroll-contain rounded-xl border lh-surface-raised p-5 shadow-lg" />}
 		>
 			<Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={busy} onClick={onClose} className="absolute right-2 top-2 size-8">
 				<XIcon className="size-4" />
 			</Button>
 			<h2 id={heading} ref={focus} tabIndex={-1} className="mb-4 flex items-center gap-2 pr-8 font-title text-xl font-semibold">
 				{course && <CourseIcon icon={course.icon} className="size-4 shrink-0" />}
-				{selection.kind === "create" ? "New course" : selection.kind === "move" ? "Move to course" : folder?.name ?? "Manage course"}
+				{selection.kind === "move" ? "Move to course" : folder?.name ?? "Manage course"}
 			</h2>
 			{error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
-			{selection.kind === "create" && (
-				<form className="grid gap-5" onSubmit={(event) => {
-					event.preventDefault();
-					if (!name.trim()) return;
-					const fields = Object.fromEntries(new FormData(event.currentTarget));
-					const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null;
-				void save({ ...fields, action: "create", requestId: selection.requestId, name: name.trim(), icon }).then((id) => {
-					if (!id) return;
-					if (submitter?.getAttribute("value") === "materials") onSetup(id);
-					else onClose();
-				});
-				}}>
-					<fieldset disabled={busy} className="grid gap-5">
-						<div className="grid gap-2">
-							<label htmlFor={nameId} className="text-sm font-medium">Course name</label>
-							<div className="flex items-center gap-2">
-								<CourseIconPicker value={icon} onChange={setIconDraft} disabled={busy} />
-								<Input id={nameId} ref={nameFocus} value={name} onChange={(event) => setName(event.currentTarget.value)}
-									required maxLength={200} className="h-10" />
-							</div>
-						</div>
-						<details className="rounded-md border px-3 py-2">
-							<summary className="cursor-pointer text-sm font-medium">Course details <span className="font-normal text-muted-foreground">(optional)</span></summary>
-							<div className="mt-3 grid gap-3"><CourseDetailsFields /></div>
-						</details>
-					</fieldset>
-					<div className="flex flex-wrap justify-end gap-2">
-						<Button type="submit" disabled={!name.trim() || busy}>Create course</Button>
-						<Button type="submit" value="materials" variant="outline" disabled={!name.trim() || busy}>Add materials</Button>
-					</div>
-				</form>
-			)}
 			{selection.kind === "move" && (
 				<div className="grid gap-2">
 					<p className="text-sm text-muted-foreground">{selection.title} will keep its history and use the course’s instructions and sources.</p>
@@ -202,7 +145,7 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 				</div>
 			)}
 			{course && folder && (
-				<div className={setup ? "grid min-h-0 gap-4 overflow-y-auto overscroll-contain" : "grid gap-4"}>
+				<div className="grid gap-4">
 					<div role="tablist" aria-label="Course management" className="grid grid-cols-3 gap-1 rounded-lg border p-1"
 						onKeyDown={(event) => {
 							const index = courseTabs.findIndex((entry) => entry.id === tab);
@@ -271,7 +214,7 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 								<CourseOutlineChat courseId={folder.id} course={course} suggest={course.sources.length > 0 && course.lessons.length === 0} onApply={submit} onClose={() => setOutlineOpen(false)} />
 							) : (
 								<Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={busy}
-									onClick={() => setOutlineOpen(true)}>{setup && course.sources.length > 0 ? "Generate outline" : "Open outline chat"}</Button>
+									onClick={() => setOutlineOpen(true)}>Open outline chat</Button>
 							)}
 						</div>
 					</section>
@@ -300,11 +243,6 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 								)}
 								<Button type="button" size="sm" className="justify-self-start" disabled={busy}
 									onClick={() => setDocumentsStep("pick")}>Add documents</Button>
-								{setup && course.sources.length > 0 && <Button type="button" variant="outline" size="sm"
-									className="justify-self-start" disabled={busy} onClick={() => {
-										setTab("outline");
-										document.getElementById(`${sectionId}-tab-outline`)?.focus();
-									}}>Set up topics</Button>}
 							</>}
 							{documentsStep !== "list" && (
 								<div className="grid gap-3">
@@ -315,7 +253,7 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 									</div>
 									{documentsStep === "use" && (
 										<>
-											<h3 className="text-sm font-medium">{setup ? "Review selected documents" : "How should the course use these documents?"}</h3>
+											<h3 className="text-sm font-medium">How should the course use these documents?</h3>
 											<ul className="grid gap-1 text-sm text-muted-foreground">
 												{files.map((file, index) => <li key={index} className="break-all">{file.name}</li>)}
 											</ul>
@@ -329,9 +267,9 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 											</label>
 											<div className="flex flex-wrap gap-2">
 												<Button type="button" size="sm" disabled={busy} onClick={() => shareDocuments(folder.id)}>
-													{setup ? "Add materials" : "Share with lessons"}
+													Share with lessons
 												</Button>
-												{!setup && !syllabusIndex && <Button type="button" variant="outline" size="sm" disabled={busy}
+												{!syllabusIndex && <Button type="button" variant="outline" size="sm" disabled={busy}
 													onClick={() => { onClose(); onProposeTopics(folder, files); }}>Propose topics</Button>}
 											</div>
 										</>
@@ -350,10 +288,6 @@ export function CourseDialog({ selection, folders, onClose, onChanged, onSetup, 
 					</section>
 				</div>
 			)}
-			{setup && course && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-				<p role="status" className="text-sm text-muted-foreground">{course.sources.length} {course.sources.length === 1 ? "document" : "documents"} · {course.lessons.length} {course.lessons.length === 1 ? "topic" : "topics"}</p>
-				<Button type="button" disabled={busy} onClick={onClose}>Done</Button>
-			</div>}
 		</HostDialog>
 	);
 }

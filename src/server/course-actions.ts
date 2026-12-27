@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { PATHS } from "../../config.ts";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, validNotesPath } from "../../lib/notes-import-limits.ts";
@@ -40,8 +40,12 @@ const applyOutlineShape = Type.Object({
 	topics: outlineTopics,
 	removed: Type.Array(Type.Object({ chatId: key, keepInCourse: Type.Boolean() }), { maxItems: 100 }),
 });
+const createCourseShape = Type.Object({
+	...courseDetailsFields, action: Type.Literal("create"), requestId: token, name: title,
+	instructions: Type.Optional(Type.String({ maxLength: 12000 })), icon: Type.Optional(courseIconSchema),
+});
 const actionShape = Type.Union([
-	Type.Object({ ...courseDetailsFields, action: Type.Literal("create"), requestId: token, name: title, instructions: Type.Optional(Type.String({ maxLength: 12000 })), icon: Type.Optional(courseIconSchema) }),
+	createCourseShape,
 	Type.Object({ action: Type.Literal("add-lesson"), courseId: key, requestId: token, title, goal }),
 	Type.Object({ action: Type.Literal("move-chat"), courseId: key, chatId: key }),
 	Type.Object({ action: Type.Literal("remove-chat"), courseId: key, chatId: key }),
@@ -69,27 +73,37 @@ function courseTopics(course: Course): CourseOutlineTopic[] {
 
 const readOrganization = () => readCourseOrganization(stores.organizationV2Store, stores.chatStore);
 
+type CourseUpload = {
+	documents: { sourceId: string; name: string; text: string }[];
+	syllabusIndex: number;
+};
+
+function createCourse(raw: Static<typeof createCourseShape>, upload?: CourseUpload) {
+	const id = `course_${raw.requestId}`;
+	const organization = readOrganization();
+	if (organization.folders.some((folder) => folder.id === id)) return { id };
+	const next = applyOrganizationAction(organization, { action: "create-folder", name: raw.name.trim(), parentId: null },
+		new Set(), { id, createdAt: new Date().toISOString() });
+	const course: Course = {
+		...emptyCourse(),
+		instructions: raw.instructions?.trim() ?? "",
+		...(raw.icon ? { icon: raw.icon } : {}),
+		...(raw.academicYear?.trim() ? { academicYear: raw.academicYear.trim() } : {}),
+		...(raw.instructor?.trim() ? { instructor: raw.instructor.trim() } : {}),
+		...(raw.examFormat?.trim() ? { examFormat: raw.examFormat.trim() } : {}),
+		...(raw.description?.trim() ? { description: raw.description.trim() } : {}),
+	};
+	if (upload) storeSources(course, upload);
+	next.folders.find((folder) => folder.id === id)!.course = course;
+	stores.organizationV2Store.write(next);
+	return { id };
+}
+
 function changeCourse(raw: unknown) {
 	if (!Value.Check(actionShape, raw)) throw new CourseInputError("Invalid course action.");
+	if (raw.action === "create") return createCourse(raw);
 	const organization = readOrganization();
 	const now = new Date().toISOString();
-	if (raw.action === "create") {
-		const id = `course_${raw.requestId}`;
-		if (!organization.folders.some((folder) => folder.id === id)) {
-			const next = applyOrganizationAction(organization, { action: "create-folder", name: raw.name.trim(), parentId: null }, new Set(), { id, createdAt: now });
-			next.folders.find((folder) => folder.id === id)!.course = {
-				...emptyCourse(),
-				instructions: raw.instructions?.trim() ?? "",
-				...(raw.icon ? { icon: raw.icon } : {}),
-				...(raw.academicYear?.trim() ? { academicYear: raw.academicYear.trim() } : {}),
-				...(raw.instructor?.trim() ? { instructor: raw.instructor.trim() } : {}),
-				...(raw.examFormat?.trim() ? { examFormat: raw.examFormat.trim() } : {}),
-				...(raw.description?.trim() ? { description: raw.description.trim() } : {}),
-			};
-			stores.organizationV2Store.write(next);
-		}
-		return { id };
-	}
 
 	const folder = organization.folders.find((entry) => entry.id === raw.courseId && !entry.archivedAt);
 	const course = folder?.course;
@@ -231,13 +245,9 @@ function applyOutline(raw: unknown) {
 	return { id: folder.id };
 }
 
-async function addSources(request: Request) {
-	const form = await readBoundedForm(request, MAX_IMPORT_BYTES + 512 * 1024).catch(() => {
-		throw new CourseInputError("Could not read the upload. The maximum is 25 MB.");
-	});
-	const courseId = form.get("courseId");
+async function stageSources(form: FormData): Promise<CourseUpload> {
 	const files = form.getAll("files");
-	if (typeof courseId !== "string" || files.length === 0 || !files.every((file) => file instanceof File)) {
+	if (files.length === 0 || !files.every((file) => file instanceof File)) {
 		throw new CourseInputError("Choose course documents to upload.");
 	}
 	if (files.reduce((size, file) => size + file.size, 0) > MAX_IMPORT_BYTES) throw new CourseInputError("The maximum is 25 MB.");
@@ -246,7 +256,7 @@ async function addSources(request: Request) {
 	if (syllabus !== null && (syllabusIndex < 0 || syllabusIndex >= files.length)) {
 		throw new CourseInputError("Choose a syllabus from the uploaded documents.");
 	}
-	const staged = [];
+	const documents = [];
 	for (const file of files) {
 		if (!validNotesPath(file.name, file.name) || !IMPORT_EXTENSIONS.test(file.name)) {
 			throw new CourseInputError(`"${file.name}" is not a supported document.`);
@@ -254,19 +264,44 @@ async function addSources(request: Request) {
 		const result = await readNotesFile(file);
 		if (result.kind === "refused") throw new CourseInputError(`${file.name}: ${result.error}`);
 		const digest = createHash("sha256").update(file.name).update("\0").update(result.text).digest("hex");
-		staged.push({ sourceId: `course_src_${digest}`, name: file.name, text: result.text });
+		documents.push({ sourceId: `course_src_${digest}`, name: file.name, text: result.text });
 	}
-	const organization = readOrganization();
-	const course = organization.folders.find((folder) => folder.id === courseId && !folder.archivedAt)?.course;
-	if (!course) throw new CourseInputError("This course is unavailable.");
+	return { documents, syllabusIndex };
+}
+
+function storeSources(course: Course, { documents, syllabusIndex }: CourseUpload) {
 	fs.mkdirSync(PATHS.materials, { recursive: true });
-	for (const { sourceId, name, text } of staged) {
+	for (const { sourceId, name, text } of documents) {
 		if (course.sources.some((source) => source.sourceId === sourceId)) continue;
 		writeFileAtomicSync(materialPathFor(sourceId), text);
 		course.sources.push({ sourceId, name });
 	}
-	const syllabusSource = staged[syllabusIndex];
+	const syllabusSource = documents[syllabusIndex];
 	if (syllabusSource) course.syllabusSourceId = syllabusSource.sourceId;
+}
+
+async function uploadCourseDocuments(request: Request) {
+	const form = await readBoundedForm(request, MAX_IMPORT_BYTES + 512 * 1024).catch(() => {
+		throw new CourseInputError("Could not read the upload. The maximum is 25 MB.");
+	});
+	const creation = form.get("creation");
+	if (creation !== null) {
+		let raw: unknown;
+		try {
+			raw = typeof creation === "string" ? JSON.parse(creation) : null;
+		} catch {
+			throw new CourseInputError("Invalid course action.");
+		}
+		if (!Value.Check(createCourseShape, raw)) throw new CourseInputError("Invalid course action.");
+		return createCourse(raw, await stageSources(form));
+	}
+	const courseId = form.get("courseId");
+	if (typeof courseId !== "string") throw new CourseInputError("Choose course documents to upload.");
+	const upload = await stageSources(form);
+	const organization = readOrganization();
+	const course = organization.folders.find((folder) => folder.id === courseId && !folder.archivedAt)?.course;
+	if (!course) throw new CourseInputError("This course is unavailable.");
+	storeSources(course, upload);
 	stores.organizationV2Store.write(organization);
 	return { id: courseId };
 }
@@ -276,7 +311,7 @@ export async function handleCourseAction(request: Request, deps?: TopicSplitRout
 	if (!release) return Response.json({ error: "Restore from sync is in progress." }, { status: 409 });
 	try {
 		if (request.headers.get("content-type")?.startsWith("multipart/form-data")) {
-			return Response.json(await addSources(request));
+			return Response.json(await uploadCourseDocuments(request));
 		}
 		const raw = await readBoundedActionJson(request, "Course", CourseInputError);
 		if (raw && typeof raw === "object" && "action" in raw) {

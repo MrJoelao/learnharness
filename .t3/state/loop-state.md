@@ -29,3 +29,10 @@ L'implementazione ha superato 199 test mirati e il flusso Chromium con tre layou
 - Correzioni implementate e verificate in Chromium. I 49 test mirati passano.
 - `verify` 5/6 (exit 1). I nove errori dei test mirati al baseline si riproducono su HEAD.
 - E2E layout 13/17 (exit 1). Quattro errori di hydration nella chat esistente.
+
+## Wizard per la creazione manuale del corso
+
+| Task | Stato | Verifica |
+|---|---|---|
+| Corso, Materiali, Riepilogo in una modale quasi a tutto schermo | Completato | Chromium, 22 test mirati, `npm run verify` 6/6 |
+| Audit integrato | A cura dell’utente | L’utente ha chiesto le schermate per la propria revisione |

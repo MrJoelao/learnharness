@@ -714,8 +714,8 @@ export function SessionsSidebar({
 					onChanged={async (courseId) => {
 						setExpandedFolderIds((previous) => new Set([...previous, courseId]));
 						await refresh();
+						if (courseDialog.kind === "create") setFeedback({ type: "success", message: "Course created." });
 					}}
-					onSetup={(courseId) => setCourseDialog({ kind: "manage", courseId, setup: true })}
 					onProposeTopics={(folder, files) => setAddDocsState({
 						targetGroupId: folder.id, targetGroupName: folder.name, files, returnFocusEl: null,
 					})}

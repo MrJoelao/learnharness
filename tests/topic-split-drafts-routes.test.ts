@@ -1079,6 +1079,39 @@ function courseRequest(body: object | FormData): Request {
 	});
 }
 
+it("creates a course with materials only after validating the upload and keeps retries idempotent", async () => {
+	const creation = { action: "create", requestId: "33333333-3333-4333-8333-333333333333", name: "Study skills", instructor: "Ada" };
+	const id = `course_${creation.requestId}`;
+	const stored = () => stores.organizationV2Store.read().folders.filter((folder) => folder.id === id);
+	function upload(syllabusName: string) {
+		const form = new FormData();
+		form.set("creation", JSON.stringify(creation));
+		form.append("files", new File(["# Taking notes"], "notes.md"));
+		form.append("files", new File(["# Study skills syllabus"], syllabusName));
+		form.set("syllabusIndex", "1");
+		return courseRequest(form);
+	}
+
+	const invalid = await handleCourseAction(upload("syllabus.csv"));
+	assert.equal(invalid.status, 400);
+	assert.deepEqual(stored(), []);
+
+	const [first, duplicate] = await Promise.all([
+		handleCourseAction(upload("syllabus.md")),
+		handleCourseAction(upload("syllabus.md")),
+	]);
+	assert.equal(first.status, 200);
+	assert.equal(duplicate.status, 200);
+	assert.deepEqual(await first.json(), { id });
+	assert.deepEqual(await duplicate.json(), { id });
+	const folders = stored();
+	assert.equal(folders.length, 1);
+	const course = folders[0]?.course;
+	assert.equal(course?.instructor, "Ada");
+	assert.deepEqual(course?.sources.map(({ name }) => name), ["notes.md", "syllabus.md"]);
+	assert.equal(course?.syllabusSourceId, course?.sources[1]?.sourceId);
+});
+
 it("creates empty courses, moves existing chats, and restores course state with its contents", async () => {
 	const create = { action: "create", requestId: "11111111-1111-4111-8111-111111111111", name: "Analysis", icon: "emoji:1f9ed", academicYear: "2026–2027", instructor: "Ada", description: "Limits and derivatives", examFormat: "Written and oral" };
 	const response = await handleCourseAction(courseRequest(create));
