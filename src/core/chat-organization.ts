@@ -1,3 +1,4 @@
+import { isCourse, type Course } from "./courses.ts";
 import type { ChatKind } from "./contracts/chat.ts";
 
 /**
@@ -6,6 +7,7 @@ import type { ChatKind } from "./contracts/chat.ts";
  * conversation transcripts or graph ledgers.
  */
 export interface ChatFolder {
+	course?: Course;
 	id: string;
 	name: string;
 	parentId: string | null;
@@ -153,6 +155,7 @@ export function parseChatOrganization(raw: unknown): ChatOrganization {
 			(f.archivedAt === undefined || f.archivedAt === null || typeof f.archivedAt === "string");
 		if (typeof f.createdAt !== "string" || !timestampsOk) throw fail("invalid folder entry");
 		if (f.order !== undefined && typeof f.order !== "number") throw fail("invalid folder entry");
+		if (f.course !== undefined && !isCourse(f.course)) throw fail("invalid course");
 		ids.add(f.id);
 	}
 

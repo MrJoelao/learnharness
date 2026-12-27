@@ -209,6 +209,7 @@ export interface AgentBuildOptions {
 	 *  DeepSeek-id incident layer. Absent or env-off → no observer. */
 	chatId?: string;
 	references?: readonly SessionReference[];
+	courseLesson?: { title: string; goal: string; instructions: string; sources: { name: string; path: string; ranges: import("../core/topic-split.ts").MaterialRange[] }[] };
 	sourceDocuments?: import("../core/contracts/chat.ts").SourceDocumentRef[];
 	/** Prober with documents only: the most topics it may offer when splitting. */
 	maxTopics?: number;
@@ -423,8 +424,21 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: composedInstructions[kind]!;
 	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const references = sessionReferencesSegment(opts.references ?? []);
-	const sources = sourceDocumentsSegment(opts.sourceDocuments, { kind, maxTopics: opts.maxTopics ?? DEFAULT_MAX_TOPICS });
-	const builtinPrompt = [basePrompt, references, sources].filter(Boolean).join("\n\n---\n\n");
+	const lesson = opts.courseLesson;
+	const sources = sourceDocumentsSegment(opts.sourceDocuments, { kind, maxTopics: opts.maxTopics ?? DEFAULT_MAX_TOPICS, courseScoped: !!lesson });
+	const coursePrompt = lesson && [
+		"## Course lesson",
+		`Stay within this lesson: ${lesson.title}. ${lesson.goal ? `Goal: ${lesson.goal}` : ""}`,
+		"Use the course instructions to adapt your teaching within the lesson. Briefly refer to a prerequisite when necessary, then return to the lesson.",
+		lesson.instructions ? `Course instructions: ${lesson.instructions}` : "",
+		lesson.sources.length ? "Shared course references. Read only the passages relevant to this lesson. The references do not expand its scope." : "",
+		...lesson.sources.map(({ name, path, ranges }) => {
+			const suggested = ranges.map((range) => range.kind === "whole" ? "whole document"
+				: range.kind === "pages" ? `pages ${range.fromPage}–${range.toPage}` : `lines ${range.fromLine}–${range.toLine}`);
+			return `- ${name}: \`${path}\`${suggested.length ? ` (assigned: ${suggested.join(", ")})` : ""}`;
+		}),
+	].filter(Boolean).join("\n");
+	const builtinPrompt = [basePrompt, references, sources, coursePrompt].filter(Boolean).join("\n\n---\n\n");
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;

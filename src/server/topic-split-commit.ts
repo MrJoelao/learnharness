@@ -26,6 +26,7 @@ import { Value } from "typebox/value";
 import type { ChatSettings, SourceDocumentRef, TeachingStyleRef } from "../core/contracts.ts";
 import { topicDraftSchema } from "../core/contracts/topic-split.ts";
 import { abortExtraction, NotesImportError } from "../agent/subagents/extraction.ts";
+import { emptyCourse } from "../core/courses.ts";
 import { emit } from "../core/events.ts";
 import { applyOrganizationAction, chatKey, type ItemKey, type OrganizationV2 } from "../core/organization.ts";
 import { bumpDatasetGeneration, datasetGeneration, isRestoreBlocked } from "../core/restore-gate.ts";
@@ -33,6 +34,7 @@ import { MAX_TOPICS_HARD, resolvePhysicalPageCount, topicMaterial, type Material
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 import { PATHS } from "../../config.ts";
+import { readCourseOrganization } from "./courses.ts";
 import { extraction } from "./chat-handler.ts";
 import { materialPathFor } from "./session-documents.ts";
 import { sourceDirectory } from "./source-organization.ts";
@@ -570,8 +572,11 @@ function placeCommittedTopics(
 	receipt: TopicSplitCommitReceipt,
 ): { ok: true } | { ok: false; status: 409; code: "destination_unavailable"; error: string } {
 	const store = stores.organizationV2Store;
-	const org = store.read();
+	const org = readCourseOrganization(store, stores.chatStore);
 	let next: OrganizationV2 = org;
+	if (org.folders.some((folder) => folder.id === receipt.groupId && folder.course?.appliedSplits?.includes(receipt.draftId))) {
+		return { ok: true };
+	}
 
 	if (receipt.intent.targetGroupId) {
 		const target = org.folders.find((folder) => folder.id === receipt.intent.targetGroupId);
@@ -592,23 +597,54 @@ function placeCommittedTopics(
 		);
 	}
 
+	const folder = next.folders.find((entry) => entry.id === receipt.groupId)!;
+	const course = folder.course ?? (receipt.intent.targetGroupId ? undefined : emptyCourse());
+	if (course) {
+		const docs = loadDocsFromReceipt(receipt);
+		for (const source of receipt.extractions) {
+			const doc = docs.get(source.draftSourceId);
+			if (doc) writeSliceFile(materialPathFor(source.sourceId), doc.markdown);
+		}
+		const knownLessons = new Set(course.lessons.map((lesson) => lesson.chatId));
+		const knownSources = new Set(course.sources.map((source) => source.sourceId));
+		const lessons = receipt.intent.topics.flatMap((topic, index) => {
+			const chatId = receipt.chatIds[index]!;
+			const material = topic.material.flatMap((range) => {
+				const source = receipt.extractions.find((entry) => entry.draftSourceId === range.sourceId);
+				return source ? [{ ...range, sourceId: source.sourceId }] : [];
+			});
+			return knownLessons.has(chatId) ? [] : [{ chatId, title: topic.title, goal: topic.goal, material }];
+		});
+		const sources = receipt.extractions.flatMap((source) => knownSources.has(source.sourceId) ? [] : [{
+			sourceId: source.sourceId, name: source.name,
+		}]);
+		next = {
+			...next,
+			folders: next.folders.map((entry) => entry.id === folder.id ? {
+				...entry,
+				course: {
+					...course,
+					appliedSplits: [...course.appliedSplits ?? [], receipt.draftId],
+					lessons: [...course.lessons, ...lessons],
+					sources: [...course.sources, ...sources],
+				},
+			} : entry),
+		};
+	}
+
 	const placements = { ...next.placements };
 	const siblingMax = Object.values(placements)
 		.filter((placement) => placement.folderId === receipt.groupId)
 		.reduce((max, placement) => Math.max(max, placement.order ?? 0), -1);
 	let nextOrder = siblingMax + 1;
-	let changed = next !== org;
 
 	for (const chatId of receipt.chatIds) {
 		const key = chatKey(chatId);
 		if (Object.hasOwn(placements, key)) continue;
 		placements[key] = { folderId: receipt.groupId, order: nextOrder++ };
-		changed = true;
 	}
 
-	if (changed) {
-		store.write({ ...next, placements });
-	}
+	store.write({ ...next, placements });
 	return { ok: true };
 }
 

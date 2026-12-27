@@ -1,0 +1,124 @@
+import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
+import { emptyCourse } from "../core/courses.ts";
+import { applyOrganizationAction, chatKey, isChatItemKey, type ItemKey, type OrganizationAction, type OrganizationV2 } from "../core/organization.ts";
+import type { ChatStore } from "../core/ports.ts";
+import type { OrganizationV2Store } from "../store/chat-organization.ts";
+
+type CourseChatStore = Pick<ChatStore, "listChats" | "getChat">;
+
+/** Legacy groups qualify only when every immediate entry belongs to the split. */
+export function readCourseOrganization(store: OrganizationV2Store, chats: CourseChatStore): OrganizationV2 {
+	const organization = store.read();
+	const candidates = organization.folders.filter((folder) =>
+		!folder.course && folder.id.startsWith("folder_grp_")
+		&& !organization.folders.some((child) => child.parentId === folder.id));
+	if (candidates.length === 0) return organization;
+
+	const summaries = new Map(chats.listChats().map((chat) => [chatKey(chat.id), chat]));
+	let changed = false;
+	for (const folder of candidates) {
+		const entries = Object.entries(organization.placements).filter(([, placement]) => placement.folderId === folder.id);
+		const members = entries.flatMap(([key, placement]) => {
+			const chat = isChatItemKey(key) ? summaries.get(key) : undefined;
+			return chat?.studyGroupId === folder.id ? [{ chat, order: placement.order ?? Number.MAX_SAFE_INTEGER }] : [];
+		});
+		if (members.length === 0 || members.length !== entries.length) continue;
+		if ([...summaries.values()].some((chat) =>
+			chat.studyGroupId === folder.id && organization.placements[chatKey(chat.id)]?.folderId !== folder.id)) continue;
+
+		members.sort((a, b) => a.order - b.order || a.chat.createdAt.localeCompare(b.chat.createdAt));
+		folder.course = {
+			...emptyCourse(),
+			lessons: members.map(({ chat }) => ({
+				chatId: chat.id,
+				title: chat.title,
+				goal: lessonGoal(chats.getChat(chat.id)),
+			})),
+		};
+		changed = true;
+	}
+	if (changed) {
+		const release = tryEnterAdmittedWrite();
+		if (release) {
+			try { store.write(organization); } finally { release(); }
+		}
+	}
+	return organization;
+}
+
+export function courseLessonOf(organization: OrganizationV2, chatId: string) {
+	for (const { course } of organization.folders) {
+		const lesson = course?.lessons.find((entry) => entry.chatId === chatId);
+		if (course && lesson) return { course, lesson };
+	}
+	return undefined;
+}
+
+export function forgetCourseLesson(organization: OrganizationV2, chatId: string): void {
+	for (const { course } of organization.folders) {
+		if (course) course.lessons = course.lessons.filter((lesson) => lesson.chatId !== chatId);
+	}
+}
+
+export function lessonGoal(chat: ReturnType<ChatStore["getChat"]>): string {
+	if (chat?.pendingStart) return chat.pendingStart.goal;
+	const seed = chat?.messages.find((message) => message.id === `topic_seed_${chat.id}`);
+	return seed && "details" in seed && seed.details && typeof seed.details === "object"
+		&& "goal" in seed.details && typeof seed.details.goal === "string" ? seed.details.goal : "";
+}
+
+export function changeCoursePlacement(
+	organization: OrganizationV2,
+	action: OrganizationAction,
+	itemKeys: ReadonlySet<ItemKey>,
+	fresh: { id: string; createdAt: string },
+	chats: CourseChatStore,
+): OrganizationV2 {
+	const destination = action.action === "restore" ? action.targetParentId
+		: action.action === "move" || action.action === "create-folder" ? action.parentId : undefined;
+	if (destination && organization.folders.some((folder) => folder.id === destination && folder.course)
+		&& (action.action === "create-folder" || ("kind" in action && action.kind !== "chat"))) {
+		throw new Error("A course contains lesson chats.");
+	}
+	if (action.action === "delete-folder" && organization.folders.some((folder) => folder.id === action.id && folder.course)) {
+		throw new Error("Archive the course to keep its lessons and documents.");
+	}
+	const placements = { ...organization.placements };
+	for (const { course } of organization.folders) {
+		course?.lessons.forEach((lesson, order) => {
+			const key = chatKey(lesson.chatId);
+			const placement = placements[key];
+			if (placement) placements[key] = { ...placement, order };
+		});
+	}
+	const next = applyOrganizationAction({ ...organization, placements }, action, itemKeys, fresh);
+	if ((action.action === "move" || action.action === "restore") && action.kind === "chat") {
+		const key = chatKey(action.id);
+		const previous = organization.placements[key]?.folderId;
+		const parent = next.placements[key]?.folderId;
+		if (parent !== previous) {
+			const target = next.folders.find((folder) => folder.id === parent)?.course;
+			const lesson = next.folders.flatMap((folder) => folder.course?.lessons ?? []).find((entry) => entry.chatId === action.id);
+			forgetCourseLesson(next, action.id);
+			if (target) {
+				const chat = chats.getChat(action.id);
+				if (!chat) throw new Error("This chat is unavailable.");
+				target.lessons.push({ chatId: chat.id, title: lesson?.title ?? chat.title, goal: lesson?.goal ?? lessonGoal(chat) });
+				if (action.action !== "move" || action.targetOrder === undefined) {
+					const placement = next.placements[key];
+					if (placement) placement.order = target.lessons.length - 1;
+				}
+			}
+		}
+	}
+	const reorderParent = action.action === "reorder-siblings" || action.action === "reorder-mixed-siblings"
+		? action.parentId
+		: ("kind" in action && action.kind === "chat" && (action.action === "reorder" || action.action === "move"))
+			? next.placements[chatKey(action.id)]?.folderId : undefined;
+	const reordered = next.folders.find((folder) => folder.id === reorderParent)?.course;
+	if (reordered) {
+		const order = (id: string) => next.placements[chatKey(id)]?.order ?? Number.MAX_SAFE_INTEGER;
+		reordered.lessons.sort((first, second) => order(first.chatId) - order(second.chatId));
+	}
+	return next;
+}

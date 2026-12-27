@@ -325,7 +325,7 @@ test("loading a started topic restores the editable composer", async () => {
 test("the topic row follows a reordering, and its arrows lead to the new neighbours", async () => {
 	const events = fakeEvents();
 	let items = directory.items;
-	const view = await mountWithEvents(<Chat chatId="c2" title="Limiti" initialMessages={[]} initialConfigured studyGroupId="g" />, {
+	const view = await mountWithEvents(<Chat chatId="c2" title="Limiti" initialMessages={[]} initialConfigured />, {
 		url: "http://fixture/chat/c2", events, directoryItems: () => items,
 		record: () => Response.json({ id: "c2", messages: [], turnInFlight: false }),
 	});
@@ -442,7 +442,7 @@ describe("topic-split v3 UI helpers and outline", () => {
 		const createHtml = renderToStaticMarkup(
 			<TopicSplitOutline mode="create" subject="Calculus" topics={topics} documents={docs} onToggle={() => {}} onEdit={() => {}} onMove={() => {}} onSubmit={() => {}} />,
 		);
-		assert.match(createHtml, /Create 1 topic/);
+		assert.match(createHtml, /Create course/);
 		assert.match(createHtml, /1 of 2 selected/);
 		assert.match(createHtml, /pp\. 1–20/);
 		assert.match(createHtml, /Lines 1–50/);

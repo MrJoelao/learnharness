@@ -214,7 +214,7 @@ function classifyPlannerError(error: unknown, operation: "plan" | "refine"): Pla
 	};
 }
 
-function formatAndLogPlannerError(
+export function formatAndLogPlannerError(
 	error: unknown,
 	operation: "plan" | "refine",
 	meta: { provider?: string; model?: string; draftId?: string },
@@ -234,7 +234,7 @@ function formatAndLogPlannerError(
 	return Response.json({ error: classified.error, code: classified.code }, { status: classified.status });
 }
 
-function resolvePlannerEngine(deps?: TopicSplitRouteDeps, model?: EffectiveModelSpec): { ok: true; engine: PiEngine; maxTopics: number; provider?: string; model?: string } | { ok: false; response: Response } {
+export function resolvePlannerEngine(deps?: TopicSplitRouteDeps, model?: EffectiveModelSpec): { ok: true; engine: PiEngine; maxTopics: number; provider?: string; model?: string } | { ok: false; response: Response } {
 	const rawSettings = readSettingsRecord();
 	const maxTopics = effectiveMaxTopics(rawSettings ?? undefined);
 	const resolved = resolveSettings(rawSettings);
@@ -263,7 +263,7 @@ function resolvePlannerEngine(deps?: TopicSplitRouteDeps, model?: EffectiveModel
 	}
 }
 
-function validateTargetGroup(targetGroupId: string): { ok: true; groupId: string; existingTopicTitles: string[] } | { ok: false; response: Response } {
+function validateTargetGroup(targetGroupId: string): { ok: true; groupId: string; existingTopicTitles: string[]; courseInstructions?: string } | { ok: false; response: Response } {
 	let organization: ReturnType<typeof stores.chatOrganizationStore.read>;
 	try {
 		organization = stores.chatOrganizationStore.read();
@@ -285,7 +285,12 @@ function validateTargetGroup(targetGroupId: string): { ok: true; groupId: string
 		const orderB = organization.placements[b.id]?.order ?? Number.MAX_SAFE_INTEGER;
 		return orderA - orderB || a.createdAt.localeCompare(b.createdAt);
 	});
-	return { ok: true, groupId: targetGroupId, existingTopicTitles: chats.map((chat) => chat.title) };
+	return {
+		ok: true,
+		groupId: targetGroupId,
+		existingTopicTitles: folder.course?.lessons.map((lesson) => lesson.title) ?? chats.map((chat) => chat.title),
+		courseInstructions: folder.course?.instructions,
+	};
 }
 
 export async function handleTopicSplitPlan(req: Request, deps?: TopicSplitRouteDeps): Promise<Response> {
@@ -343,10 +348,12 @@ export async function handleTopicSplitPlan(req: Request, deps?: TopicSplitRouteD
 		if (!engineCheck.ok) return engineCheck.response;
 
 		let existingTopicTitles: string[] | undefined;
+		let courseInstructions: string | undefined;
 		if (targetGroupId) {
 			const groupCheck = validateTargetGroup(targetGroupId);
 			if (!groupCheck.ok) return groupCheck.response;
 			existingTopicTitles = groupCheck.existingTopicTitles;
+			courseInstructions = groupCheck.courseInstructions;
 		}
 
 		const staged = await createTopicSplitDraft(files, { targetGroupId });
@@ -358,7 +365,7 @@ export async function handleTopicSplitPlan(req: Request, deps?: TopicSplitRouteD
 					engine: engineCheck.engine,
 					documents: draft.documents,
 					maxTopics: engineCheck.maxTopics,
-					instructions,
+					instructions: [courseInstructions, instructions].filter(Boolean).join("\n"),
 					existingTopicTitles,
 					abortSignal: signal,
 				});

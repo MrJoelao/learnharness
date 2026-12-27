@@ -165,6 +165,13 @@ describe("POST /api/topic-split/commit", () => {
 		const folder = org.folders.find((f) => f.id === expectedGroup);
 		assert.equal(folder?.name, "Calculus");
 		assert.equal(folder?.parentId, null);
+		assert.deepEqual(folder?.course?.lessons.map((lesson) => lesson.chatId), expectedIds);
+		assert.deepEqual(folder?.course?.lessons[0]?.material, [{
+			...topics[0]!.material[0], sourceId: extractionSourceIdFor(draftId, src1),
+		}]);
+		assert.deepEqual(folder?.course?.sources.map((source) => source.sourceId), [
+			extractionSourceIdFor(draftId, src1), extractionSourceIdFor(draftId, src2),
+		]);
 
 		// Verify each chat and its slice.
 		for (const [i, id] of expectedIds.entries()) {
@@ -215,6 +222,7 @@ describe("POST /api/topic-split/commit", () => {
 		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), draftId)), false);
 		assert.equal(readTopicSplitCommit(draftId)?.completedAt !== undefined, true);
 		assert.ok(readTopicSplitCommit(draftId)!.extractions.every((e) => e.status === "completed"));
+		assert.match(fs.readFileSync(materialPathFor(extractionSourceIdFor(draftId, src1)), "utf8"), /calc page 6 body/);
 	});
 
 	it("creates a subject folder even when only a single topic is selected", async () => {

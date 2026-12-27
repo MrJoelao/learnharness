@@ -59,7 +59,6 @@ export default async function ChatPage({
 			isArchived={isArchived}
 			sourceDocuments={chat.sourceDocuments}
 			pendingStart={chat.pendingStart}
-			studyGroupId={chat.studyGroup?.groupId}
 			initialTeachingStyleId={chat.teachingStyle?.id}
 			initialTeachingStyle={chat.teachingStyle ? {
 				id: chat.teachingStyle.id,

@@ -1,5 +1,6 @@
 "use client";
 
+import { CourseIcon } from "@/components/sidebar/course-icon";
 import { useMemo, useState, useRef, useEffect, useLayoutEffect, type ReactNode } from "react";
 import {
 	ArchiveIcon,
@@ -320,7 +321,7 @@ export function ChatFolderRow({
 		<div
 			role="button"
 			tabIndex={0}
-			aria-label={`Folder ${folder.name}`}
+			aria-label={`${folder.course ? "Course" : "Folder"} ${folder.name}`}
 			data-testid={`folder-row-${folder.id}`}
 			data-folder-id={folder.id}
 			data-drop-inside={dropIndicator === "inside" ? "true" : undefined}
@@ -386,7 +387,7 @@ export function ChatFolderRow({
 				className="flex size-3 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/sidebar-folder:text-foreground"
 				aria-hidden="true"
 			>
-				{isOpen ? <FolderOpenIcon className="size-3 text-primary/60" /> : <FolderIcon className="size-3" />}
+				{folder.course ? <CourseIcon icon={folder.course.icon} className="size-3 text-primary/60" /> : isOpen ? <FolderOpenIcon className="size-3 text-primary/60" /> : <FolderIcon className="size-3" />}
 			</span>
 
 			<span className={cn("min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground ml-1", compact ? "font-ui" : "font-prose")}>
@@ -427,7 +428,7 @@ export function ChatFolderRow({
 							<button
 								type="button"
 								data-testid={`folder-options-${folder.id}`}
-								aria-label={`Options for folder ${folder.name}`}
+								aria-label={`Options for ${folder.course ? "course" : "folder"} ${folder.name}`}
 								onClick={(e) => {
 									e.stopPropagation();
 									toggledByRowClickRef.current = false;
@@ -1007,7 +1008,7 @@ export function ChatFolderTree({
 						onToggle={() => isSearch ? toggleSearchBranch(folder.id) : onToggleFolder(folder.id)}
 						onSelect={() => onSelectFolder?.(isSelected ? null : folder.id)}
 						onRename={onRenameFolder ? () => onRenameFolder(folder.id) : undefined}
-						onNewSession={onNewSessionInFolder ? () => onNewSessionInFolder(folder.id) : undefined}
+						onNewSession={!folder.course && onNewSessionInFolder ? () => onNewSessionInFolder(folder.id) : undefined}
 						onContextMenu={onFolderContextMenu ? (e) => onFolderContextMenu(e, folder) : undefined}
 						onOpenOptions={onFolderContextMenu ? (e) => onFolderContextMenu(e, folder) : undefined}
 						onDragStart={(e) => handleDragStart(e, "folder", folder.id, folder.parentId, folder.name)}
@@ -1196,7 +1197,7 @@ export function ArchiveView({
 				<div
 					role="button"
 					tabIndex={0}
-					aria-label={`Folder ${folder.name}`}
+					aria-label={`${folder.course ? "Course" : "Folder"} ${folder.name}`}
 					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 					style={{ paddingLeft: `${TREE_BASE_INDENT + depth * 22}px` }}
 					aria-expanded={open}
@@ -1223,7 +1224,7 @@ export function ArchiveView({
 						className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
 						aria-hidden="true"
 					>
-						{open ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
+						{folder.course ? <CourseIcon icon={folder.course.icon} className="size-3.5 text-primary/70" /> : open ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
 					</span>
 
 					<span className="min-w-0 flex-1 truncate font-prose text-sm font-medium leading-snug text-muted-foreground/90 ml-1.5">
@@ -1243,7 +1244,7 @@ export function ArchiveView({
 								<button
 									type="button"
 									data-testid={`restore-folder-${folder.id}`}
-									aria-label={`Restore folder ${folder.name}`}
+									aria-label={`Restore ${folder.course ? "course" : "folder"} ${folder.name}`}
 									onClick={(e) => {
 										e.stopPropagation();
 										onRestoreFolder(folder.id);
@@ -1259,7 +1260,7 @@ export function ArchiveView({
 								<button
 									type="button"
 									data-testid={`archive-folder-options-${folder.id}`}
-									aria-label={`Options for archived folder ${folder.name}`}
+									aria-label={`Options for archived ${folder.course ? "course" : "folder"} ${folder.name}`}
 									onClick={(e) => {
 										e.stopPropagation();
 										onContextMenuFolder(e, folder);

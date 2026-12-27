@@ -18,6 +18,9 @@ process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { PATHS } = await import("../config.ts");
+const { handleCourseAction } = await import("../src/server/course-actions.ts");
+const { directoryService } = await import("../src/server/directory.ts");
+const { chatKey } = await import("../src/core/organization.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { sourceIdForFile, materialPathFor } = await import("../src/server/session-documents.ts");
 const {
@@ -1065,4 +1068,129 @@ describe("topic-split route handlers", () => {
 			else process.env.LH_IGNORE_ENV_KEYS = prevIgnore;
 		}
 	});
+});
+
+function courseRequest(body: object | FormData): Request {
+	return new Request("http://localhost/api/courses", {
+		method: "POST",
+		...(body instanceof FormData ? { body } : {
+			headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+		}),
+	});
+}
+
+it("creates empty courses, moves existing chats, and restores course state with its contents", async () => {
+	const create = { action: "create", requestId: "11111111-1111-4111-8111-111111111111", name: "Analysis", icon: "emoji:1f9ed", academicYear: "2026–2027", instructor: "Ada", description: "Limits and derivatives", examFormat: "Written and oral" };
+	const response = await handleCourseAction(courseRequest(create));
+	assert.equal(response.status, 200);
+	const { id } = await response.json() as { id: string };
+	assert.equal((await handleCourseAction(courseRequest(create))).status, 200);
+	assert.equal(stores.organizationV2Store.read().folders.length, 1);
+	const saved = () => stores.organizationV2Store.read().folders.find((folder) => folder.id === id);
+	assert.deepEqual(saved()?.course?.lessons, []);
+	assert.equal(saved()?.course?.icon, "emoji:1f9ed");
+	assert.equal(saved()?.course?.academicYear, "2026–2027");
+	assert.equal(saved()?.course?.instructor, "Ada");
+	assert.equal(saved()?.course?.description, "Limits and derivatives");
+
+	const manual = await handleCourseAction(courseRequest({
+		action: "add-lesson", courseId: id, requestId: "22222222-2222-4222-8222-222222222222",
+		title: "Product rule", goal: "Differentiate a product",
+	}));
+	assert.equal(manual.status, 200);
+	const { chatId } = await manual.json() as { chatId: string };
+	const chat = stores.chatStore.createChat("Review derivatives");
+	const messages = [{ id: "course-history-message", role: "user" as const, content: "Review derivatives", timestamp: 10 }];
+	stores.chatStore.saveMessages(chat.id, messages);
+	assert.equal((await handleCourseAction(courseRequest({ action: "move-chat", courseId: id, chatId: chat.id }))).status, 200);
+	assert.equal((await handleCourseAction(courseRequest({ action: "instructions", courseId: id, instructions: "Use short examples.", icon: "lucide:Microscope", instructor: "" }))).status, 200);
+	const upload = new FormData();
+	upload.set("courseId", id);
+	upload.append("files", new File(["# Derivatives"], "notes.md"));
+	upload.set("syllabusIndex", "0");
+	assert.equal((await handleCourseAction(courseRequest(upload))).status, 200);
+	assert.equal(saved()?.course?.sources.length, 1);
+
+	directoryService.change({ action: "archive", kind: "folder", id });
+	assert.deepEqual(directoryService.readArchived().items.map((item) => item.id).sort(), [chatId, chat.id].sort());
+	directoryService.change({ action: "restore", kind: "folder", id });
+	assert.deepEqual(saved()?.course?.lessons.map((lesson) => lesson.chatId), [chatId, chat.id]);
+	assert.equal(saved()?.course?.instructions, "Use short examples.");
+	assert.equal(saved()?.course?.icon, "lucide:Microscope");
+	assert.equal(saved()?.course?.instructor, undefined);
+	assert.equal(saved()?.course?.academicYear, "2026–2027");
+	assert.equal(saved()?.course?.sources.length, 1);
+	assert.equal(saved()?.course?.examFormat, "Written and oral");
+	const syllabus = saved()?.course?.sources[0];
+	assert.ok(syllabus);
+	assert.equal(saved()?.course?.syllabusSourceId, syllabus.sourceId);
+	assert.equal((await handleCourseAction(courseRequest({
+		action: "remove-source", courseId: id, sourceId: syllabus.sourceId, affectedChatIds: [],
+	}))).status, 200);
+	assert.equal(saved()?.course?.syllabusSourceId, undefined);
+
+	assert.equal((await handleCourseAction(courseRequest({ action: "remove-chat", courseId: id, chatId: chat.id }))).status, 200);
+	assert.deepEqual(stores.chatStore.getChat(chat.id)?.messages, messages);
+	assert.equal(stores.organizationV2Store.read().placements[chatKey(chat.id)]?.folderId, null);
+	assert.deepEqual(saved()?.course?.lessons.map((lesson) => lesson.chatId), [chatId]);
+});
+
+it("converts only unambiguous linked study groups in place", () => {
+	const stamp = "2026-01-01T00:00:00.000Z";
+	const group = { id: "folder_grp_existing", name: "Analysis", parentId: "folder_parent", createdAt: stamp, order: 4 };
+	const mixed = { ...group, id: "folder_grp_mixed" };
+	for (const [id, groupId] of [["chat_a", group.id], ["chat_b", group.id], ["chat_c", mixed.id]]) {
+		stores.chatStore.createChatRecord({ id: id!, title: id!, createdAt: stamp, updatedAt: stamp, messages: [], studyGroup: { groupId: groupId! } });
+	}
+	const ordinary = stores.chatStore.createChat("An ordinary chat");
+	const placements = {
+		[chatKey("chat_a")]: { folderId: group.id, order: 2 },
+		[chatKey("chat_b")]: { folderId: group.id, order: 1 },
+		[chatKey("chat_c")]: { folderId: mixed.id },
+		[chatKey(ordinary.id)]: { folderId: mixed.id },
+	};
+	stores.organizationV2Store.write({
+		version: 2, folders: [{ ...group, id: "folder_parent", parentId: null }, group, mixed], placements,
+	});
+	const migrated = directoryService.read().organization;
+	const course = migrated.folders.find((folder) => folder.id === group.id);
+	assert.deepEqual(course?.course?.lessons.map((lesson) => lesson.chatId), ["chat_b", "chat_a"]);
+	assert.equal(course?.parentId, group.parentId);
+	assert.equal(course?.order, group.order);
+	assert.deepEqual(migrated.placements, placements);
+	assert.equal(migrated.folders.find((folder) => folder.id === mixed.id)?.course, undefined);
+	assert.deepEqual(directoryService.read().organization, migrated);
+});
+
+it("uses the outline curator to propose edits and applies them only on confirmation", async () => {
+	const created = await handleCourseAction(courseRequest({
+		action: "create", requestId: "33333333-3333-4333-8333-333333333333", name: "Analysis",
+	}));
+	assert.equal(created.status, 200);
+	const { id } = await created.json() as { id: string };
+	const lesson = stores.chatStore.createChat("Limits");
+	await handleCourseAction(courseRequest({ action: "move-chat", courseId: id, chatId: lesson.id }));
+	const send = (instruction: string, args: ToolCall["arguments"]) => handleCourseAction(courseRequest({
+		action: "revise-outline", courseId: id, instruction, conversation: { history: [], selectedTopicIds: [] },
+	}), { engine: makeFauxEngine([fauxAssistantMessage([
+		{ type: "toolCall", id: "outline", name: SUBMIT_PLAN_CHAT_REPLY_TOOL, arguments: args },
+	])]) });
+	const question = await send("Why start with limits?", { reply: "Limits establish continuity." });
+	assert.equal(question.status, 200);
+	assert.equal((await question.json()).topics, undefined);
+	const proposal = await send("Rename Limits to One-sided limits", {
+		reply: "The draft now says One-sided limits.",
+		plan: { subject: "Analysis", topics: [{ id: lesson.id, title: "One-sided limits", goal: "", material: [] }] },
+		editScope: { subject: false, structure: false, topics: [{ id: lesson.id, fields: ["title"] }] },
+	});
+	assert.equal(proposal.status, 200);
+	const draft = await proposal.json() as { topics: unknown[]; base: string };
+	const title = () => directoryService.read().items.find((item) => item.id === lesson.id)?.title;
+	assert.equal(title(), "Limits");
+	const confirmation = await handleCourseAction(courseRequest({
+		action: "apply-outline", courseId: id, requestId: "44444444-4444-4444-8444-444444444444",
+		base: draft.base, topics: draft.topics, removed: [],
+	}));
+	assert.equal(confirmation.status, 200);
+	assert.equal(title(), "One-sided limits");
 });

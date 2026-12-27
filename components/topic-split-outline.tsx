@@ -55,7 +55,7 @@ export function TopicSplitOutline({
 	const editDisabled = committing || locked || conflict;
 	const selectedCount = topics.filter((topic) => topic.selected).length;
 	const noun = selectedCount === 1 ? "topic" : "topics";
-	const confirmLabel = mode === "add" ? `Add ${selectedCount} ${noun}` : `Create ${selectedCount} ${noun}`;
+	const confirmLabel = mode === "add" ? `Add ${selectedCount} ${noun}` : "Create course";
 	const canSubmit = selectedCount > 0 && subject.trim().length > 0 && !committing && !conflict;
 	const rowRefs = useRef(new Map<string, HTMLLIElement>());
 	const reduceMotion = useReducedMotion();

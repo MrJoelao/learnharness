@@ -30,6 +30,7 @@ import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type
 import { effectiveMaxTopics } from "../../core/settings.ts";
 import { graphToolsEnabled } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
+import { courseLessonOf, readCourseOrganization } from "../courses.ts";
 import { projectedContextTokens } from "../compaction.ts";
 import { deliverJobResult, noteSteersDurable, restoreUncommittedAutomatic } from "../jobs.ts";
 import { NativeConfirmedInputs } from "../pi/native-confirmed-inputs.ts";
@@ -113,8 +114,8 @@ function nativeOptions(ctx: TurnCtx, run: TurnRun): Pick<AgentBuildOptions, "acp
 	};
 }
 
-function sourceDocuments(ctx: TurnCtx) {
-	return (ctx.record.sourceDocuments ?? []).map((doc) => {
+function sourceDocuments(ctx: TurnCtx, keepSplitMaterial: boolean) {
+	return (ctx.record.sourceDocuments ?? []).filter((doc) => keepSplitMaterial || !doc.origin).map((doc) => {
 		const candidate = materialPathFor(doc.sourceId);
 		return fs.existsSync(candidate) ? { ...doc, path: candidate } : doc;
 	});
@@ -140,6 +141,17 @@ function teachingOptions(ctx: TurnCtx, teaching: boolean): Pick<AgentBuildOption
  * paths. */
 function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuildOptions {
 	const { record, effective } = ctx;
+	const organization = readCourseOrganization(stores.organizationV2Store, stores.chatStore);
+	const membership = courseLessonOf(organization, ctx.chatId);
+	const { course, lesson } = membership ?? {};
+	const sources = (course?.sources ?? []).flatMap((source) => {
+		const path = materialPathFor(source.sourceId);
+		const ranges = lesson?.material?.filter((range) => range.sourceId === source.sourceId) ?? [];
+		return fs.existsSync(path) ? [{ name: source.name, path, ranges }] : [];
+	});
+	const keepSplitMaterial = !lesson?.materialEdited && !lesson?.material?.some(
+		(range) => !course?.sources.some((source) => source.sourceId === range.sourceId),
+	);
 	return {
 		pluginContributions: ctx.pluginContributions,
 		engine: ctx.conversationEngine,
@@ -148,7 +160,8 @@ function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuild
 		...nativeOptions(ctx, run),
 		messages: asAgentMessages(run.agentMessages),
 		references: record.references ?? [],
-		sourceDocuments: sourceDocuments(ctx),
+		sourceDocuments: sourceDocuments(ctx, keepSplitMaterial),
+		...(course && lesson ? { courseLesson: { title: lesson.title, goal: lesson.goal, instructions: course.instructions, sources } } : {}),
 		maxTopics: effectiveMaxTopics(stores.settingsStore.readSettings() ?? undefined),
 		validateContext: (messages) => validateContext(ctx, run, messages),
 		contextUpdates: (messages) => contextUpdates(ctx, run, messages),

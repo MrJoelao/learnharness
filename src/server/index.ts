@@ -177,3 +177,5 @@ export {
 	getSyncProvider,
 	listSyncProviderDescriptors,
 } from "./sync/provider.ts";
+
+export { handleCourseAction } from "./course-actions.ts";

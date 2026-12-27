@@ -239,13 +239,11 @@ export function Chat({
 	sourceDocuments,
 	initialWidgets,
 	pendingStart,
-	studyGroupId,
 	initialTeachingStyleId,
 	initialTeachingStyle,
 }: {
 	/** Set while a topic chat is dormant: no turn runs until the learner starts it. */
 	pendingStart?: PendingStart;
-	studyGroupId?: string;
 	initialTeachingStyleId?: string;
 	initialTeachingStyle?: { id: string; name: string; requireQuestion?: boolean };
 	chatId: string;
@@ -340,7 +338,7 @@ export function Chat({
 			? snapshotSelectionKey
 			: pickedStyleId)
 		: teachingStyles.styleId;
-	const studyGroup = useStudyGroup(chatId, studyGroupId);
+	const studyGroup = useStudyGroup(chatId);
 	useStudyTracker(chatId, !isArchived && chatHasStarted(canonicalMessages));
 
 	const controller = useOptionalInteractionLayers();

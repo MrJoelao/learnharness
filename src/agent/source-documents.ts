@@ -111,7 +111,7 @@ export function buildDocumentOutline(filePath: string, maxChars = OUTLINE_MAX_CH
  * (the ordinary goal-described session — nothing is appended). */
 export function sourceDocumentsSegment(
 	documents: readonly SourceDocumentRef[] | undefined,
-	{ kind }: { kind: "prober" | "teacher" | "practice"; maxTopics?: number },
+	{ kind, courseScoped }: { kind: "prober" | "teacher" | "practice"; maxTopics?: number; courseScoped?: boolean },
 ): string | null {
 	if (!documents || documents.length === 0) return null;
 	const lines = documents.map((doc) => `- ${doc.name} — read it at \`${doc.path}\``);
@@ -121,6 +121,14 @@ export function sourceDocumentsSegment(
 			return outline ? `#### Outline: ${doc.name} (\`${doc.sourceId}\`)\n${outline}` : null;
 		}).filter((s): s is string => s !== null)
 		: [];
+	if (courseScoped) {
+		return [
+			"## Session source documents",
+			"Read the assigned material only as needed for this course lesson. Probe, plan, and teach within the current lesson title and goal.",
+			...lines,
+			...outlines,
+		].join("\n");
+	}
 	const readGuidance = kind === "prober"
 		? "- **Start from the document outline below — do NOT read large files front-to-back.** Use `read` with `offset`/`limit` only on specific pages/lines when you need detail (or for short documents)."
 		: "- **Read the material before anything else.** Use the `read` tool on each path above (continue with `offset` until you have the whole document) BEFORE planning or teaching. The document's content — its topics, its structure, its depth — defines what this lesson covers.";

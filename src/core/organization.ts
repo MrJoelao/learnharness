@@ -10,6 +10,8 @@
 
 import { type ChatFolder, getFolderDescendantIds } from "./chat-organization.ts";
 
+import { isCourse } from "./courses.ts";
+
 export type ChatItemKey = `chat:${string}`;
 export type WorkspaceItemKey = `workspace:${string}`;
 export type PluginPageItemKey = `plugin-page:${string}`;
@@ -175,7 +177,7 @@ export function parseOrganizationV2(raw: unknown): OrganizationV2 {
 	}
 
 	const folderIds = new Set<string>();
-	const allowedFolderKeys = new Set(["id", "name", "parentId", "createdAt", "updatedAt", "archivedAt", "order"]);
+	const allowedFolderKeys = new Set(["id", "name", "parentId", "createdAt", "updatedAt", "archivedAt", "order", "course"]);
 
 	for (const f of r.folders) {
 		if (!f || typeof f !== "object" || Array.isArray(f)) {
@@ -204,6 +206,7 @@ export function parseOrganizationV2(raw: unknown): OrganizationV2 {
 		if (f.order !== undefined && (typeof f.order !== "number" || !Number.isFinite(f.order))) {
 			return fail("invalid folder entry");
 		}
+		if (f.course !== undefined && !isCourse(f.course)) return fail("invalid course");
 		folderIds.add(f.id);
 	}
 

@@ -18,7 +18,6 @@
 
 import { randomUUID } from "node:crypto";
 import {
-	applyOrganizationAction,
 	chatKey,
 	parseOrganizationAction,
 	workspaceKey,
@@ -42,6 +41,7 @@ import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.t
 import type { WorkspaceAvailability, WorkspaceRecord } from "../core/workspaces.ts";
 import type { PluginPageAvailability, PluginPageRecord } from "../core/plugin-pages.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
+import { changeCoursePlacement, forgetCourseLesson, readCourseOrganization } from "./courses.ts";
 import { stores } from "./stores.ts";
 
 /** Resolve the availability of a workspace given the current plugin state. */
@@ -91,7 +91,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		// Parse failures propagate: a corrupt organization file is a hard
 		// failure (the same strategy as every other store) and is never
 		// silently rewritten from an empty state.
-		return deps.organizationStore.read();
+		return readCourseOrganization(deps.organizationStore, deps.chatStore);
 	}
 
 	function buildItems(
@@ -101,6 +101,8 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		options?: { includeArchived?: boolean },
 	): DirectoryEntry[] {
 		const folderIds = new Set(org.folders.map((f) => f.id));
+		const courseMembership = new Map(org.folders.flatMap((folder) =>
+			(folder.course?.lessons ?? []).map((lesson, order) => [lesson.chatId, { id: folder.id, order, title: lesson.title }] as const)));
 		const items: DirectoryEntry[] = [];
 
 		const chatSummaries = deps.chatStore.listChats();
@@ -114,21 +116,22 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 				? (placement?.folderId ?? null)
 				: (placement?.folderId && folderIds.has(placement.folderId) ? placement.folderId : null);
 
+			const membership = courseMembership.get(s.id);
 			const entry: ChatDirectoryEntry = {
 				kind: "chat",
 				id: s.id,
-				title: s.title,
+				title: membership?.title ?? s.title,
 				chatKind: s.kind,
 				createdAt: s.createdAt,
 				updatedAt: s.updatedAt,
 				folderId,
-				order: placement?.order,
+				order: membership?.order ?? placement?.order,
 				archivedAt,
 				messageCount: s.messageCount,
 				pendingQuestion: s.pendingQuestion,
 				pendingProblem: s.pendingProblem,
 				...(s.dormant ? { dormant: true } : {}),
-				...(s.studyGroupId ? { studyGroupId: s.studyGroupId } : {}),
+				...(membership ? { studyGroupId: membership.id } : s.studyGroupId && !org.folders.some((folder) => folder.id === s.studyGroupId && folder.course) ? { studyGroupId: s.studyGroupId } : {}),
 			};
 			items.push(entry);
 		}
@@ -266,7 +269,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		const fresh = freshFolder();
 		let next: OrganizationV2;
 		try {
-			next = applyOrganizationAction(org, action, itemKeys, fresh);
+			next = changeCoursePlacement(org, action, itemKeys, fresh, deps.chatStore);
 		} catch (error) {
 			throw new DirectoryInputError(error instanceof Error ? error.message : String(error));
 		}
@@ -286,6 +289,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		if (Object.hasOwn(org.placements, key)) {
 			const next = { ...org, placements: { ...org.placements } };
 			delete next.placements[key];
+			if (itemKeyKind(key) === "chat") forgetCourseLesson(next, itemKeyId(key));
 			deps.organizationStore.write(next);
 		}
 	}

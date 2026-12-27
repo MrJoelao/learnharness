@@ -37,6 +37,8 @@ const { sourceDocumentsSegment } = await import("../src/agent/source-documents.t
 const { piModels } = await import("../src/agent/models.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
+const { handleCourseAction } = await import("../src/server/course-actions.ts");
+const { organizationV2Store } = await import("../src/store/chat-organization.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { settingsStore } = await import("../src/store/settings.ts");
@@ -173,4 +175,57 @@ describe("legacy prober topic split removed", () => {
 		const results = chatStore.getChat(chat.id)!.messages.filter((m): m is LhMessage & ToolResultMessage => m.role === "toolResult");
 		assert.equal(results.length, 0, "no maxTopics refusal — question stays open for the learner");
 	});
+});
+
+it("limits the live tutor to the moved chat topic and refreshes shared course context on later turns", async () => {
+	const faux = createFauxCore({});
+	const provider = nextId("course-tutor");
+	const model = { ...faux.getModel(), provider, id: "offline" };
+	piModels().setProvider(createProvider({
+		id: provider, models: [model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } },
+		api: { stream: faux.streamSimple, streamSimple: faux.streamSimple },
+	}));
+	const chat = chatStore.createChat("Product rule");
+	chatStore.saveMessages(chat.id, [newUserMessage("I know basic derivatives.")]);
+	chatStore.saveSettings(chat.id, { model: { provider, id: model.id } });
+	const courseAction = (body: object | FormData) => handleCourseAction(new Request("http://test/api/courses", {
+		method: "POST",
+		...(body instanceof FormData ? { body } : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
+	}));
+	const created = await courseAction({ action: "create", requestId: "55555555-5555-4555-8555-555555555555", name: "Calculus" });
+	assert.equal(created.status, 200);
+	const { id } = await created.json() as { id: string };
+	assert.equal((await courseAction({ action: "move-chat", courseId: id, chatId: chat.id })).status, 200);
+	assert.equal((await courseAction({ action: "instructions", courseId: id, instructions: "Use short examples with simple notation." })).status, 200);
+	const files = new FormData();
+	files.set("courseId", id);
+	files.set("files", new File(["# Differentiating a product"], "course-notes.md"));
+	assert.equal((await courseAction(files)).status, 200);
+	const source = organizationV2Store.read().folders.find((folder) => folder.id === id)?.course?.sources[0];
+	assert.ok(source);
+
+	async function tutorPrompt(text: string) {
+		let prompt = "";
+		faux.setResponses([(context: TranscriptContext) => {
+			prompt = JSON.stringify(context);
+			return fauxAssistantMessage("Let's work it out.");
+		}]);
+		const response = await handleChatRequest(new Request("http://test/api/chat", {
+			method: "POST", headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ chatId: chat.id, input: { type: "text", text } }),
+		}));
+		assert.equal(response.status, 200);
+		const handle = runningTurn(chat.id);
+		if (handle) await new Response(handle.subscribe()).text();
+		return prompt;
+	}
+
+	const moved = await tutorPrompt("Explain this rule.");
+	assert.match(moved, /Stay within this lesson: Product rule/);
+	assert.match(moved, /Use short examples with simple notation/);
+	assert.match(moved, /course-notes\.md/);
+	assert.equal((await courseAction({ action: "remove-source", courseId: id, sourceId: source.sourceId, affectedChatIds: [] })).status, 200);
+	assert.doesNotMatch(await tutorPrompt("Can we do one more?"), /course-notes\.md/);
+	assert.equal((await courseAction({ action: "remove-chat", courseId: id, chatId: chat.id })).status, 200);
+	assert.doesNotMatch(await tutorPrompt("Let's review."), /## Course lesson|Use short examples with simple notation/);
 });

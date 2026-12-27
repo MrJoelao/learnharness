@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { changeCoursePlacement, forgetCourseLesson, readCourseOrganization } from "./courses.ts";
 import { stores } from "./stores.ts";
 import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.ts";
 import {
@@ -9,7 +10,6 @@ import {
 	type ChatOrganization,
 } from "../core/chat-organization.ts";
 import {
-	applyOrganizationAction,
 	chatKey,
 	workspaceKey,
 	pluginPageKey,
@@ -93,12 +93,12 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 	}
 
 	function read(options?: { includeArchived?: boolean }): ChatDirectory {
-		const org = deps.organizationStore.read();
+		const org = readCourseOrganization(deps.organizationStore, deps.chatStore);
 		return { organization: toV1Organization(org), chats: chatItems(org, options) };
 	}
 
 	function readArchived(): { folders: ChatFolder[]; chats: ChatDirectoryItem[]; activeFolders: ChatFolder[] } {
-		const org = deps.organizationStore.read();
+		const org = readCourseOrganization(deps.organizationStore, deps.chatStore);
 		const chats = chatItems(org, { includeArchived: true });
 		return {
 			folders: org.folders.filter((f) => Boolean(f.archivedAt)),
@@ -117,7 +117,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 			throw new ChatOrganizationInputError((error as Error).message);
 		}
 
-		const org = deps.organizationStore.read();
+		const org = readCourseOrganization(deps.organizationStore, deps.chatStore);
 		const fresh = freshFolder();
 		const itemKeys = new Set<ItemKey>([
 			...deps.chatStore.listChats().map((s) => chatKey(s.id)),
@@ -127,7 +127,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 
 		let next: OrganizationV2;
 		try {
-			next = applyOrganizationAction(org, action, itemKeys, fresh);
+			next = changeCoursePlacement(org, action, itemKeys, fresh, deps.chatStore);
 		} catch (error) {
 			throw new ChatOrganizationInputError((error as Error).message);
 		}
@@ -142,11 +142,12 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 
 	function removeChatPlacement(chatId: string): void {
 		try {
-			const org = deps.organizationStore.read();
+			const org = readCourseOrganization(deps.organizationStore, deps.chatStore);
 			const key = chatKey(chatId);
 			if (Object.hasOwn(org.placements, key)) {
 				const next = { ...org, placements: { ...org.placements } };
 				delete next.placements[key];
+				forgetCourseLesson(next, chatId);
 				deps.organizationStore.write(next);
 			}
 		} catch {
@@ -156,9 +157,9 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 
 	/** Put a new chat in the same folder as another one. */
 	function placeChatBeside(chatId: string, siblingId: string): void {
-		const org = deps.organizationStore.read();
+		const org = readCourseOrganization(deps.organizationStore, deps.chatStore);
 		const folderId = org.placements[chatKey(siblingId)]?.folderId;
-		if (!folderId) return;
+		if (!folderId || org.folders.some((folder) => folder.id === folderId && folder.course)) return;
 		deps.organizationStore.write({ ...org, placements: { ...org.placements, [chatKey(chatId)]: { folderId } } });
 	}
 

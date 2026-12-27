@@ -1,3 +1,4 @@
+import { CourseIcon } from "@/components/sidebar/course-icon";
 import type { MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { ArchiveIcon, FolderIcon, FolderOpenIcon, MoreVerticalIcon } from "lucide-react";
@@ -53,7 +54,7 @@ export function SidebarArchiveNavigation({
 				<div
 					role="button"
 					tabIndex={0}
-					aria-label={`Folder ${folder.name}`}
+					aria-label={`${folder.course ? "Course" : "Folder"} ${folder.name}`}
 					aria-expanded={hasChildFolders ? open : undefined}
 					aria-current={isSelected ? "page" : undefined}
 					data-folder-id={folder.id}
@@ -84,7 +85,7 @@ export function SidebarArchiveNavigation({
 				>
 					{depth > 0 && <OutlineGuide indent={indent} last={last} active={active} />}
 					<span className="flex size-3 shrink-0 items-center justify-center text-muted-foreground/70 transition-colors group-hover/archive-folder:text-foreground">
-						{open ? <FolderOpenIcon className="size-3" /> : <FolderIcon className="size-3" />}
+						{folder.course ? <CourseIcon icon={folder.course.icon} className="size-3" /> : open ? <FolderOpenIcon className="size-3" /> : <FolderIcon className="size-3" />}
 					</span>
 
 					<span className="min-w-0 flex-1 truncate font-prose text-sm text-foreground/90 font-medium leading-snug">
@@ -101,7 +102,7 @@ export function SidebarArchiveNavigation({
 					<button
 						type="button"
 						data-testid={`sidebar-archive-folder-options-${folder.id}`}
-						aria-label={`Options for archived folder ${folder.name}`}
+						aria-label={`Options for archived ${folder.course ? "course" : "folder"} ${folder.name}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							openFolderContext(e, folder);

@@ -38,6 +38,8 @@ interface SidebarContextMenusProps {
 	) => Promise<boolean>;
 	createFolder: (name: string, parentId: string) => Promise<void>;
 	onOpenWorkspace: (id: string, target: WorkspaceDirectoryEntry | PluginPageDirectoryEntry | undefined) => void;
+	onManageCourse?: (id: string) => void;
+	onMoveToCourse?: (id: string, title: string) => void;
 	onAddDocumentsToSubject?: (folder: ChatFolder, anchor: HTMLElement | null) => void;
 	setRenamingId: (id: string) => void;
 	setRenamingFolderId: (id: string) => void;
@@ -59,6 +61,8 @@ export function SidebarContextMenus({
 	createFolder,
 	onOpenWorkspace,
 	onAddDocumentsToSubject,
+	onManageCourse,
+	onMoveToCourse,
 	setRenamingId,
 	setRenamingFolderId,
 	setMovingTarget,
@@ -151,6 +155,20 @@ export function SidebarContextMenus({
 					>
 						Move to…
 					</button>
+					{onMoveToCourse && folders.some((folder) => folder.course && !folder.archivedAt) && (
+						<button type="button" data-testid="ctx-move-to-course"
+							className="flex items-center rounded-md px-2.5 py-1.5 text-left hover:bg-accent cursor-pointer"
+							onClick={() => {
+								const target = chats?.find((chat) => chat.id === ctxChatId);
+								closeContextMenus();
+								if (target) {
+									ctxAnchorRef.current?.focus({ preventScroll: true });
+									onMoveToCourse(target.id, target.title);
+								}
+							}}>
+							Move to course…
+						</button>
+					)}
 					{(() => {
 						const targetChat = chats?.find((c) => c.id === ctxChatId);
 						if (!targetChat) return null;
@@ -331,7 +349,7 @@ export function SidebarContextMenus({
 										}}
 										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
-										Restore folder
+										{targetFolder?.course ? "Restore course" : "Restore folder"}
 									</button>
 									<button
 										type="button"
@@ -369,7 +387,18 @@ export function SidebarContextMenus({
 
 						return (
 							<>
-								{onAddDocumentsToSubject && targetFolder && isEligibleSubjectFolder(ctxFolderId, chats) && (
+								{targetFolder?.course && onManageCourse && (
+									<button type="button" data-testid="ctx-manage-course"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left hover:bg-accent cursor-pointer"
+										onClick={() => {
+											closeContextMenus();
+											ctxFolderAnchorRef.current?.focus({ preventScroll: true });
+											onManageCourse(targetFolder.id);
+										}}>
+										Manage course…
+									</button>
+								)}
+								{onAddDocumentsToSubject && targetFolder && !targetFolder.course && isEligibleSubjectFolder(ctxFolderId, chats) && (
 									<button
 										type="button"
 										data-testid="ctx-folder-add-documents"
@@ -383,6 +412,7 @@ export function SidebarContextMenus({
 										Add documents to subject
 									</button>
 								)}
+								{!targetFolder?.course && (
 								<button
 									type="button"
 									data-testid="ctx-folder-new-subfolder"
@@ -395,6 +425,7 @@ export function SidebarContextMenus({
 								>
 									New subfolder…
 								</button>
+								)}
 								<button
 									type="button"
 									data-testid="ctx-folder-rename"
@@ -446,9 +477,9 @@ export function SidebarContextMenus({
 									}}
 									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
-									Archive folder
+									{targetFolder?.course ? "Archive course" : "Archive folder"}
 								</button>
-								{(() => {
+								{!targetFolder?.course && (() => {
 									let isFolderEmpty = false;
 									if (organization) {
 										if (organization.version === 2) {

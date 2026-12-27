@@ -15,6 +15,7 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { MessageResponse, streamdownRemend } from "../components/ai-elements/message.tsx";
+import { preloadMermaidRender } from "../components/md-blocks.tsx";
 import { MermaidError } from "../components/mermaid-error.tsx";
 import { transformMathDelimiters, healOverescapedCommands } from "../src/core/math-delims.ts";
 
@@ -189,7 +190,8 @@ describe("render — line breaks (remark-breaks)", () => {
 describe("render — mermaid", () => {
 	const renderedText = (html: string) => parseHTML(`<html><body>${html}</body></html>`).document.body.textContent ?? "";
 
-	it("renders a mermaid fence synchronously as a Pele diagram container, not a raw code block", () => {
+	it("renders a mermaid fence as a Pele diagram once the lazy renderer is loaded", async () => {
+		await preloadMermaidRender();
 		const html = render("```mermaid\ngraph TD\nA --> B\n```");
 		assert.ok(html.includes("pele-flowchart"), "diagram renders synchronously as Pele SVG");
 		assert.ok(
@@ -199,7 +201,8 @@ describe("render — mermaid", () => {
 		assert.doesNotMatch(renderedText(html), /graph TD/, "chart source is not leaked as text");
 	});
 
-	it("renders $$...$$ TeX labels synchronously via Temml MathML Core and falls back cleanly on invalid TeX", () => {
+	it("renders $$...$$ TeX labels via Temml MathML Core and falls back cleanly on invalid TeX", async () => {
+		await preloadMermaidRender();
 		const valid = render('```mermaid\nflowchart TD\nA["$$\\frac{a}{b} + \\mathbb{R}^n$$"] -->|"$$x^2$$"| B["Done"]\n```');
 		assert.ok(valid.includes('class="pele-math"'), "diagram embeds Pele math foreignObject");
 		assert.ok(valid.includes('xmlns="http://www.w3.org/1998/Math/MathML"'), "emits XML-namespaced MathML Core");

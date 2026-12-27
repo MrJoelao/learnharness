@@ -7,6 +7,7 @@
  * engine outside the background worker-request pool and honors `abortSignal`.
  */
 
+import { courseOutlineTopicSchema } from "../../core/courses.ts";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
@@ -60,6 +61,7 @@ export interface TopicRefineOptions extends TopicPlannerOptions {
 }
 
 interface PlanChatOptions extends TopicRefineOptions {
+	course?: { instructions: string; startedTopicIds: readonly string[]; syllabusSourceId?: string; examFormat?: string };
 	conversation: Static<typeof planChatContextSchema>;
 	styles: readonly { id: string; name: string; description: string }[];
 }
@@ -92,7 +94,15 @@ const submitPlanChatReplyInput = Type.Object({
 	styleId: Type.Optional(Type.String({ description: "An available teaching style ID. Include only to change the global style." })),
 });
 
-function loadTopicDocuments(documents: readonly TopicPlannerDocument[]): Map<string, TopicDocument> {
+const submitCoursePlanChatReplyInput = Type.Object({
+	...submitPlanChatReplyInput.properties,
+	plan: Type.Optional(Type.Object({
+		subject: Type.String({ minLength: 1, maxLength: 200 }),
+		topics: Type.Array(courseOutlineTopicSchema, { maxItems: 100 }),
+	})),
+});
+
+export function loadTopicDocuments(documents: readonly TopicPlannerDocument[]): Map<string, TopicDocument> {
 	const loaded = new Map<string, TopicDocument>();
 	for (const doc of documents) {
 		try {
@@ -148,16 +158,17 @@ function createBoundedReadTool(documents: readonly TopicPlannerDocument[]): AnyA
 	};
 }
 
-function validateSubmittedPlan(
+export function validateSubmittedPlan(
 	input: { subject: string; topics: TopicDraft[] },
 	docs: Map<string, TopicDocument>,
 	maxTopics: number,
+	course = false,
 ): { ok: true; plan: TopicPlannerResult } | { ok: false; error: string } {
 	const subject = input.subject.trim();
 	const problems: string[] = [];
 	if (!subject) problems.push("subject must not be empty.");
-	if (subject.length > 80) problems.push("subject must be at most 80 characters.");
-	if (input.topics.length === 0) problems.push("topics must contain at least 1 topic.");
+	if (subject.length > (course ? 200 : 80)) problems.push("The subject name is too long.");
+	if (!course && input.topics.length === 0) problems.push("topics must contain at least 1 topic.");
 	if (input.topics.length > maxTopics) {
 		problems.push(`At most ${maxTopics} topics are allowed (got ${input.topics.length}).`);
 	}
@@ -173,10 +184,10 @@ function validateSubmittedPlan(
 		else seenIds.add(id);
 
 		if (!title) problems.push(`Topic "${id || "?"}" must have a non-empty title.`);
-		else if (title.length > 80) problems.push(`Topic "${id || "?"}" title exceeds 80 characters.`);
-		if (!goal) problems.push(`Topic "${id || "?"}" must have a non-empty goal.`);
-		else if (goal.length > 600) problems.push(`Topic "${id || "?"}" goal exceeds 600 characters.`);
-		if (topic.material.length === 0) problems.push(`Topic "${id || "?"}" must reference at least 1 material range.`);
+		else if (title.length > (course ? 200 : 80)) problems.push(`Topic "${id || "?"}" title is too long.`);
+		if (!course && !goal) problems.push(`Topic "${id || "?"}" must have a non-empty goal.`);
+		else if (goal.length > (course ? 4000 : 600)) problems.push(`Topic "${id || "?"}" goal exceeds 600 characters.`);
+		if (!course && topic.material.length === 0) problems.push(`Topic "${id || "?"}" must reference at least 1 material range.`);
 		if (topic.material.length > 8) problems.push(`Topic "${id || "?"}" may reference at most 8 material ranges.`);
 
 		const rangeErrs = preparedTopicProblems(topic, docs);
@@ -212,6 +223,12 @@ function docMetadataLine(doc: TopicPlannerDocument, loaded?: TopicDocument): str
 		return `${doc.pages} pages${sparse} (use kind: "pages" with fromPage/toPage, or kind: "whole")`;
 	}
 	if (doc.lines !== undefined) return `Lines 1\u2013${doc.lines}${doc.nonblankLines !== undefined ? ` (${doc.nonblankLines} non-blank)` : ""} (use kind: "lines" with 1-based inclusive fromLine/toLine, or kind: "whole")`;
+	if (loaded) {
+		const pages = pageIndex(loaded.markdown);
+		return pages.length
+			? `Page markers ${pages[0]!.page}–${pages.at(-1)!.page} (use kind: "pages" or "whole")`
+			: `Lines 1–${loaded.markdown.split(/\r?\n/).length} (use kind: "lines" or "whole")`;
+	}
 	return `use kind: "whole"`;
 }
 
@@ -343,10 +360,15 @@ export async function refineTopics(opts: TopicRefineOptions): Promise<TopicPlann
 
 export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<PlanChatResult> {
 	const docs = loadTopicDocuments(opts.documents);
-	const maxTopics = Math.max(1, Math.min(20, opts.maxTopics));
+	const maxTopics = opts.course ? Math.max(opts.current.topics.length, 20) : Math.max(1, Math.min(20, opts.maxTopics));
+	const replyInput = opts.course ? submitCoursePlanChatReplyInput : submitPlanChatReplyInput;
 	const systemPrompt = [
-		buildSystemPrompt(maxTopics, SUBMIT_PLAN_CHAT_REPLY_TOOL),
-		"Discuss the draft study outline with the learner. Answer questions without including a plan or styleId.",
+		opts.course
+			? `Revise the existing course outline. Preserve the course name and teaching style. When a syllabus source is identified, use it to establish the scope of the course. Consider the exam format when proposing learning goals. A topic can have no attached material. When adding a material range, use only a listed source and a valid page or line range. If a merge, split, or removal affects a started lesson, ask what should happen to the original lesson before proposing the update. Never suggest deleting its chat. Finish by calling ${SUBMIT_PLAN_CHAT_REPLY_TOOL}.`
+			: buildSystemPrompt(maxTopics, SUBMIT_PLAN_CHAT_REPLY_TOOL),
+		"You are the course outline curator. Be concrete, friendly, and brief. Help the learner choose what to study and in what order, given their goal and stated level. Leave in-depth teaching to the topic chat.",
+		"Answer questions directly using the current draft and available material, without including a plan or styleId. Distinguish findings from the attached documents from teaching suggestions. When suggesting a topic or prerequisite, briefly explain why it helps.",
+		"When a request has plausible meanings that would lead to different edits, ask one focused question and leave the draft unchanged. For a clear request, make the edit in the draft and briefly say what changed. The learner confirms the draft separately.",
 		"When asked to change the outline, return the full updated plan and editScope. Set subject true only when changing the subject. For each existing topic explicitly changed, list its id and only the fields requested (title, goal, material). Omitted fields are preserved. Set structure true only when the learner asks to add, remove, merge, split or reorder topics; otherwise the existing topic order and membership are preserved. Use the current outline as the source of truth.",
 		"Keep stable topic IDs for surviving topics and use fresh IDs for new topics. To change only the global teaching style, omit the plan.",
 		"Use only an available teaching style ID. If the requested style is unavailable or ambiguous, explain or ask for clarification.",
@@ -360,6 +382,7 @@ export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<Pla
 		"## Current outline and teaching style",
 		JSON.stringify({ ...opts.current, selectedTopicIds: opts.conversation.selectedTopicIds, styleId: opts.conversation.styleId }),
 		"",
+		...(opts.course ? ["", "## Course instructions and started lessons", JSON.stringify(opts.course)] : []),
 		"## Available teaching styles",
 		JSON.stringify(opts.styles),
 		"",
@@ -374,9 +397,9 @@ export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<Pla
 		name: SUBMIT_PLAN_CHAT_REPLY_TOOL,
 		label: SUBMIT_PLAN_CHAT_REPLY_TOOL,
 		description: "Answer the learner and optionally update the current outline or global teaching style.",
-		parameters: submitPlanChatReplyInput,
+		parameters: replyInput,
 		executionMode: "sequential",
-		execute: serverExecute(SUBMIT_PLAN_CHAT_REPLY_TOOL, submitPlanChatReplyInput, (input) => {
+		execute: serverExecute(SUBMIT_PLAN_CHAT_REPLY_TOOL, replyInput, (input) => {
 			const reply = input.reply.trim();
 			if (!reply) return { ok: false, error: "Provide a reply to the learner." };
 			if (input.styleId !== undefined && !opts.styles.some((style) => style.id === input.styleId)) {
@@ -386,6 +409,7 @@ export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<Pla
 			if (!input.plan && input.editScope) return { ok: false, error: "editScope requires a plan." };
 			const scope = input.editScope;
 			const existing = new Map(opts.current.topics.map((topic) => [topic.id, topic]));
+			if (opts.course && scope?.subject) return { ok: false, error: "Keep the course name. It can be renamed in the sidebar." };
 			if (scope && (new Set(scope.topics.map((entry) => entry.id)).size !== scope.topics.length || scope.topics.some((entry) => !existing.has(entry.id)))) {
 				return { ok: false, error: "editScope must name distinct existing topic IDs." };
 			}
@@ -398,7 +422,7 @@ export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<Pla
 					return { ...topic, title: fields.includes("title") ? topic.title : previous.title, goal: fields.includes("goal") ? topic.goal : previous.goal, material: fields.includes("material") ? topic.material : previous.material };
 				}),
 			};
-			const check = scopedPlan && validateSubmittedPlan(scopedPlan, docs, maxTopics);
+			const check = scopedPlan && validateSubmittedPlan(scopedPlan, docs, maxTopics, opts.course !== undefined);
 			if (check && !check.ok) return { ok: false, error: check.error };
 			submitted = {
 				reply,

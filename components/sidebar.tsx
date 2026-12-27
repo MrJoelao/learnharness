@@ -7,6 +7,7 @@ import { SidebarArchiveNavigation } from "@/components/sidebar-archive-navigatio
 import { SidebarContextMenus } from "@/components/sidebar-context-menus";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { ArchiveHeader, ItemsHeader, SidebarTopBar } from "@/components/sidebar/sidebar-header";
+import { CourseDialog, type CourseDialogSelection } from "@/components/sidebar/course-dialog";
 import { SidebarDialogs } from "@/components/sidebar/sidebar-dialogs";
 export { timeAgo, SessionStatusMeta, SessionRow, RenameRow, type SessionRowItem } from "@/components/sidebar/session-row";
 import { pluginPagePath } from "@/components/sidebar/paths";
@@ -348,6 +349,7 @@ export function SessionsSidebar({
 		files: File[];
 		returnFocusEl: HTMLElement | null;
 	} | null>(null);
+	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
 	const [addDocsSetupOpen, setAddDocsSetupOpen] = useState(false);
 	const handleAddDocsModelsNeeded = useCallback(() => setAddDocsSetupOpen(true), []);
 	const handleAddDocumentsToSubject = useCallback((folder: ChatFolder, anchor: HTMLElement | null) => {
@@ -570,7 +572,11 @@ export function SessionsSidebar({
 					<ArchiveHeader count={archivedChats.length + archivedFolders.length} />
 				) : (
 					<ItemsHeader
-						onNewFolder={() => void createFolder()}
+						onNewFolder={() => {
+							const parent = folders.find((folder) => folder.id === selectedFolderId);
+							void createFolder("New folder", parent?.course ? parent.parentId : selectedFolderId);
+						}}
+						onNewCourse={() => setCourseDialog({ kind: "create", requestId: crypto.randomUUID() })}
 						searchRef={searchRef}
 						query={query}
 						setQuery={setQuery}
@@ -691,6 +697,8 @@ export function SessionsSidebar({
 					router.push(target?.kind === "plugin-page" ? pluginPagePath(target) : `/workspaces/${id}`);
 				}}
 				onAddDocumentsToSubject={handleAddDocumentsToSubject}
+				onManageCourse={(courseId) => setCourseDialog({ kind: "manage", courseId })}
+				onMoveToCourse={(chatId, title) => setCourseDialog({ kind: "move", chatId, title })}
 				setRenamingId={setRenamingId}
 				setRenamingFolderId={setRenamingFolderId}
 				setMovingTarget={setMovingTarget}
@@ -699,6 +707,20 @@ export function SessionsSidebar({
 				setDeletingPluginPage={setDeletingPluginPage}
 				setDeletingFolder={setDeletingFolder}
 			/>
+
+			{courseDialog && (
+				<CourseDialog key={courseDialog.kind} selection={courseDialog} folders={folders}
+					onClose={() => setCourseDialog(null)}
+					onChanged={async (courseId) => {
+						setExpandedFolderIds((previous) => new Set([...previous, courseId]));
+						await refresh();
+					}}
+					onSetup={(courseId) => setCourseDialog({ kind: "manage", courseId, setup: true })}
+					onProposeTopics={(folder, files) => setAddDocsState({
+						targetGroupId: folder.id, targetGroupName: folder.name, files, returnFocusEl: null,
+					})}
+				/>
+			)}
 
 			<SidebarDialogs
 				folders={folders}

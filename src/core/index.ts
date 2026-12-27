@@ -26,6 +26,7 @@ export * from "./ports.ts";
 export * from "./chains.ts";
 export * from "./source-organization.ts";
 export * from "./chat-organization.ts";
+export { COURSE_EMOJIS, COURSE_ICONS, DEFAULT_COURSE_ICON, type Course, type CourseIconId, type CourseOutlineTopic } from "./courses.ts";
 export * from "./workspaces.ts";
 export * from "./plugin-pages.ts";
 export * from "./directory.ts";

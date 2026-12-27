@@ -82,6 +82,8 @@ export interface SessionRecordReadOptions {
 	isCurrent?: () => boolean;
 	/** Internal pre-replay/terminal reads may replace while status is busy. */
 	allowInFlight?: boolean;
+	/** Reconciliation needs a GET issued for the current connection. */
+	fresh?: boolean;
 	recoveringDrop?: boolean;
 	/** Preserve reattach's existing non-OK-record replay fallback. */
 	tolerateHttpFailure?: boolean;
@@ -581,7 +583,7 @@ export class SessionModel {
 		const ticket = ++this.canonicalIssued;
 		const epoch = this.canonicalEpoch;
 		let text: string;
-		if (!this.hasCustomFetch && options.recoveringDrop !== true) {
+		if (!this.hasCustomFetch && !options.fresh && options.recoveringDrop !== true) {
 			const coalesced = await fetchChatRecordCoalesced(this.chatId, options.signal);
 			if (!coalesced.ok) {
 				if (coalesced.status === 404) this.onMissing?.();
@@ -654,7 +656,7 @@ export class SessionModel {
 		let task!: Promise<boolean>;
 		task = (async () => {
 			try {
-				const record = await this.readRecord({ allowInFlight: true, isCurrent });
+				const record = await this.readRecord({ allowInFlight: true, fresh: true, isCurrent });
 				if (!isCurrent()) return false;
 				if (this.canonicalEpoch !== epoch) throw new Error("Canonical read was invalidated.");
 				// A newer successfully adopted GET is authority too; a merely
