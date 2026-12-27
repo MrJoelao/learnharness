@@ -156,6 +156,7 @@ export function SessionRow({
 	return (
 		<button
 			type="button"
+			aria-current={active ? "page" : undefined}
 			onClick={(e) => {
 				if (e.detail > 1) return;
 				onOpen();
@@ -167,7 +168,7 @@ export function SessionRow({
 			data-session-id={chat.id}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			className={cn(
-				"group relative mb-0.5 flex w-full items-center gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-muted/40 cursor-pointer",
+				"group relative mb-0.5 flex w-full items-center gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-muted/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
 				active && "bg-accent text-foreground",
 				kbdSelected && !active && "bg-accent/40 ring-1 ring-border",
 			)}
@@ -195,7 +196,10 @@ export function SessionRow({
 						{chat.dormant ? (
 							<span data-testid="session-dormant" className="shrink-0 text-[10px] text-foreground/80">Not started</span>
 						) : !compact && (
-							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+							<span className={cn(
+								"min-w-[44px] text-right text-[10px] tabular-nums shrink-0",
+								active ? "text-foreground/80" : "text-muted-foreground/60",
+							)}>
 								{timeAgo(chat.updatedAt)}
 							</span>
 						)}

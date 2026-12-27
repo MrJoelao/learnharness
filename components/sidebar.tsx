@@ -385,12 +385,14 @@ export function SessionsSidebar({
 
 	const { activePluginId, activeFolders, activeChats, isArchiveMode, selectedArchiveFolderId, isUnorganizedArchivedActive, isAllArchivedActive, unorganizedArchivedChatsCount, archivedRootFolders, archivedAncestorsToExpand } = useSidebarArchive(pathname, searchParams, folders, chats, archivedFolders, archivedChats);
 
+	const { query, setQuery, kindFilter, setFilter, shown } = useSidebarSearch(activeChats);
 	const { expandedFolderIds, setExpandedFolderIds, toggleFolder } = useExpandedFolders({
 		pathname,
 		chats,
 		folders,
 		activePluginId,
 		archivedAncestorsToExpand,
+		searchActive: query.trim() !== "" && !isArchiveMode,
 		initial: {
 			expandedFolderIds: initialExpandedFolderIds,
 			archivedFolders: initialArchivedFolders,
@@ -400,7 +402,6 @@ export function SessionsSidebar({
 
 	const [unorganizedExpanded, setUnorganizedExpanded] = useState(true);
 	const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-	const { query, setQuery, kindFilter, setFilter, shown } = useSidebarSearch(activeChats);
 	const router = useSafeRouter();
 	const { open: openSettings } = useSettingsDialog();
 
@@ -612,6 +613,7 @@ export function SessionsSidebar({
 							folders={activeFolders}
 							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
+							orderingItems={activeChats}
 							activeChatId={keepAliveState?.activeChatId ?? (pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null)}
 							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
 							activePluginId={activePluginId}

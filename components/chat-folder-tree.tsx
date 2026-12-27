@@ -28,6 +28,7 @@ import { SessionRow, RenameRow } from "@/components/sidebar";
 import { WorkspaceRow, RenameWorkspaceRow } from "@/components/workspace-row";
 import { PluginPageRow, RenamePluginPageRow } from "@/components/plugin-page-row";
 import { cn } from "@/lib/utils";
+import { handleOutlineKeyDown, OutlineGuide } from "@/components/sidebar/outline";
 import {
 	CHAT_DRAG_TYPE,
 	calculateDropPosition,
@@ -37,10 +38,13 @@ import {
 	type DropTargetState,
 } from "@/components/chat-organization-interactions";
 
+type TreeItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+
 export interface ChatFolderTreeProps {
 	folders: ChatFolder[];
 	chats?: ChatDirectoryItem[];
-	items?: (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
+	items?: TreeItem[];
+	orderingItems?: TreeItem[];
 	activeChatId: string | null;
 	activeWorkspaceId?: string | null;
 	/** Plugin whose pages are open; highlights its list entry. */
@@ -153,13 +157,9 @@ export function getFolderPathString(folderId: string | null, folders: ChatFolder
 	return parts.length > 0 ? parts.join(" / ") : null;
 }
 
-/** Indentation metrics for outline list alignment.
- *  A folder row's name starts after its icon (size-4 = 16px) and name margin (ml-1.5 = 6px),
- *  i.e. 22px from the folder's base indentation. Each depth steps by that same 22px, so a
- *  nested folder's icon and a child chat's text both start exactly under the parent's name.
- */
+/** Align each child with the parent's title, after the 12px icon and 4px gap. */
 export const TREE_BASE_INDENT = 8;
-export const TREE_CHAT_OFFSET = 22;
+export const TREE_CHAT_OFFSET = 16;
 export const TREE_INDENT_PER_LEVEL = TREE_CHAT_OFFSET;
 
 export function folderPaddingLeft(depth: number): number {
@@ -168,6 +168,21 @@ export function folderPaddingLeft(depth: number): number {
 
 export function chatPaddingLeft(depth: number): number {
 	return TREE_BASE_INDENT + depth * TREE_INDENT_PER_LEVEL + TREE_CHAT_OFFSET;
+}
+
+function compareFolders(a: ChatFolder, b: ChatFolder): number {
+	if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+	if (a.order !== undefined) return -1;
+	if (b.order !== undefined) return 1;
+	return a.name.localeCompare(b.name);
+}
+
+function orderAtInsertion(siblings: { order?: number }[], index: number): number {
+	const before = siblings[index - 1];
+	const after = siblings[index];
+	if (!before) return after ? (after.order ?? 0) - 1 : 0;
+	if (!after) return (before.order ?? 0) + 1;
+	return ((before.order ?? 0) + (after.order ?? 0)) / 2;
 }
 
 /** Inline folder rename row (mirrors RenameRow). */
@@ -219,15 +234,15 @@ export function RenameFolderRow({
 	return (
 		<div
 			data-testid={`folder-rename-row-${folder.id}`}
-			className="relative mb-0.5 flex w-full items-center rounded-lg bg-accent/40 py-1.5 pr-2"
+			className={cn("relative mb-0.5 flex w-full items-center rounded-lg bg-accent/40 pr-2", depth > 0 ? "py-0.5" : "py-1")}
 			style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 		>
 			<span
 				data-testid={`folder-rename-icon-${folder.id}`}
-				className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+				className="flex size-3 shrink-0 items-center justify-center text-muted-foreground"
 				aria-hidden="true"
 			>
-				{isOpen ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
+				{isOpen ? <FolderOpenIcon className="size-3 text-primary/70" /> : <FolderIcon className="size-3" />}
 			</span>
 			<input
 				ref={inputRef}
@@ -247,7 +262,7 @@ export function RenameFolderRow({
 				}}
 				aria-label="Rename folder"
 				data-testid={`folder-rename-input-${folder.id}`}
-				className={cn("lh-input w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-sm font-medium leading-snug text-foreground outline-none ml-1.5", compact ? "font-ui" : "font-prose")}
+				className={cn("lh-input w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-sm font-medium leading-snug text-foreground outline-none ml-1", compact ? "font-ui" : "font-prose")}
 			/>
 		</div>
 	);
@@ -275,6 +290,7 @@ export function ChatFolderRow({
 	dropIndicator,
 	dragging = false,
 	compact = false,
+	guide,
 }: {
 	folder: ChatFolder;
 	depth: number;
@@ -296,6 +312,7 @@ export function ChatFolderRow({
 	dropIndicator?: DropPosition | null;
 	dragging?: boolean;
 	compact?: boolean;
+	guide?: ReactNode;
 }) {
 	// True only while the row's own click has toggled; any action-button click clears it first.
 	const toggledByRowClickRef = useRef(false);
@@ -352,25 +369,27 @@ export function ChatFolderRow({
 				}
 			}}
 			className={cn(
-				"group relative mb-0.5 flex w-full items-center rounded-lg py-1.5 pr-2 transition-[color,background-color,transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none cursor-pointer select-none text-muted-foreground hover:text-foreground hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+				"group/sidebar-folder relative mb-0.5 flex w-full items-center rounded-lg pr-2 transition-[color,background-color,transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none cursor-pointer select-none text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+				depth > 0 ? "py-0.5" : "py-1 hover:bg-muted/15",
 				selected && "bg-muted/20 ring-1 ring-border text-foreground",
 				isOpen && !selected && "text-foreground",
-				dropIndicator === "inside" && "ring-2 ring-primary/80 bg-accent shadow-sm text-foreground",
+				dropIndicator === "inside" && "bg-accent text-foreground after:pointer-events-none after:absolute after:inset-px after:z-10 after:rounded-[inherit] after:border-2 after:border-dashed after:border-primary",
 				dropIndicator === "before" && "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary before:content-['']",
 				dropIndicator === "after" && "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-primary after:content-['']",
 				dragging && "opacity-50",
 			)}
 			style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 		>
+			{guide}
 			<span
 				data-testid={`folder-icon-${folder.id}`}
-				className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+				className="flex size-3 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/sidebar-folder:text-foreground"
 				aria-hidden="true"
 			>
-				{isOpen ? <FolderOpenIcon className="size-3.5 text-primary/70" /> : <FolderIcon className="size-3.5" />}
+				{isOpen ? <FolderOpenIcon className="size-3 text-primary/60" /> : <FolderIcon className="size-3" />}
 			</span>
 
-			<span className={cn("min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground ml-1.5", compact ? "font-ui" : "font-prose")}>
+			<span className={cn("min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground ml-1", compact ? "font-ui" : "font-prose")}>
 				{folder.name}
 			</span>
 
@@ -385,7 +404,7 @@ export function ChatFolderRow({
 
 				{(onNewSession || onOpenOptions) && (
 					<div
-						className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+						className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover/sidebar-folder:opacity-100 group-focus-within/sidebar-folder:opacity-100 transition-opacity"
 						onDoubleClick={(e) => e.stopPropagation()}
 					>
 						{onNewSession && (
@@ -430,8 +449,10 @@ export function ChatFolderRow({
 export function CollapsibleFolderContent({
 	open,
 	children,
+	outline = false,
 }: {
 	open: boolean;
+	outline?: boolean;
 	children: ReactNode;
 }) {
 	const [rendered, setRendered] = useState(open);
@@ -463,6 +484,8 @@ export function CollapsibleFolderContent({
 
 	return (
 		<div
+			inert={!open}
+			data-outline-children={outline ? "" : undefined}
 			className={cn(
 				"overflow-hidden transition-[grid-template-rows,opacity] duration-(--lh-duration-180)",
 				animating && open ? "lh-folder-expand" : "lh-folder-collapse",
@@ -480,6 +503,7 @@ export function ChatFolderTree({
 	folders,
 	chats,
 	items,
+	orderingItems,
 	activeChatId,
 	activeWorkspaceId,
 	activePluginId,
@@ -514,15 +538,43 @@ export function ChatFolderTree({
 	emptyMessage = "No items match.",
 	compact = false,
 }: ChatFolderTreeProps) {
-	const isSearch = isSearchActive && searchQuery.trim() !== "";
+	const query = isSearchActive ? searchQuery.trim() : "";
+	const isSearch = query !== "";
+	const [searchExpansion, setSearchExpansion] = useState({ query, collapsed: new Set<string | null>() });
+	if (searchExpansion.query !== query) {
+		setSearchExpansion({ query, collapsed: new Set() });
+	}
+	const toggleSearchBranch = (id: string | null) => {
+		setSearchExpansion(({ collapsed }) => {
+			const next = new Set(collapsed);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return { query, collapsed: next };
+		});
+	};
 	// Drag and drop state
 	const [draggedItem, setDraggedItem] = useState<DraggedItemPayload | null>(null);
 	const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
 	const treeRef = useRef<HTMLDivElement>(null);
 	const dropPositions = useRef<Map<HTMLElement, number> | null>(null);
 	const allItems = useMemo(() => {
-		return (items ?? chats ?? []) as (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
-	}, [items, chats]);
+		const entries = items ?? chats ?? [];
+		return isSearch ? entries.filter((entry) => fuzzyScore(query, entry.title) !== null) : entries;
+	}, [items, chats, isSearch, query]);
+	const siblingsForOrdering = orderingItems ?? items ?? chats ?? allItems;
+	const activeFolderIds = useMemo(() => {
+		const activeChat = allItems.find((item) => item.id === activeChatId && item.kind !== "workspace" && item.kind !== "plugin-page");
+		return getChatFolderChain(activeChat?.folderId ?? null, folders);
+	}, [activeChatId, allItems, folders]);
+	const searchFolderIds = useMemo(() => {
+		const ids = new Set<string>();
+		if (isSearch) {
+			for (const item of allItems) {
+				for (const id of getChatFolderChain(item.folderId, folders)) ids.add(id);
+			}
+		}
+		return ids;
+	}, [allItems, folders, isSearch]);
 
 	useLayoutEffect(() => {
 		const positions = dropPositions.current;
@@ -550,20 +602,13 @@ export function ChatFolderTree({
 		dropPositions.current = new Map(Array.from(rows, row => [row, row.getBoundingClientRect().top - treeTop]));
 	};
 
-	// Filter & sort folders and chats
-	const topFolders = useMemo(() => {
-		const roots = folders.filter((f) => f.parentId === null);
-		return [...roots].sort((a, b) => {
-			if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-			if (a.order !== undefined) return -1;
-			if (b.order !== undefined) return 1;
-			return a.name.localeCompare(b.name);
-		});
-	}, [folders]);
-
-	const unorganizedItems = useMemo(() => {
-		return allItems.filter((c) => c.folderId === null);
-	}, [allItems]);
+	const visibleFolders = useMemo(
+		() => folders.filter((folder) => !isSearch || searchFolderIds.has(folder.id)).sort(compareFolders),
+		[folders, isSearch, searchFolderIds],
+	);
+	const topFolders = visibleFolders.filter((folder) => folder.parentId === null);
+	const unorganizedItems = allItems.filter((item) => item.folderId === null);
+	const showUnorganized = isSearch ? !searchExpansion.collapsed.has(null) : unorganizedExpanded;
 
 	// Drag event handlers
 	const handleDragStart = (
@@ -596,13 +641,15 @@ export function ChatFolderTree({
 
 		const rect = e.currentTarget.getBoundingClientRect();
 		const offsetY = e.clientY - rect.top;
-		const pos = calculateDropPosition(offsetY, rect.height, "folder");
+		const pos = draggedItem?.kind === "folder" ? calculateDropPosition(offsetY, rect.height, "folder") : "inside";
 
 		if (draggedItem?.kind === "folder") {
 			const targetParent = pos === "inside" ? folder.id : folder.parentId;
-			const valid = organization
-				? canMoveFolderV2(organization, draggedItem.id, targetParent)
-				: folder.id !== draggedItem.id;
+			const valid = folder.id !== draggedItem.id && (
+				organization
+					? canMoveFolderV2(organization, draggedItem.id, targetParent)
+					: !getChatFolderChain(targetParent, folders).has(draggedItem.id)
+			);
 
 			if (!valid) {
 				e.dataTransfer.dropEffect = "none";
@@ -635,11 +682,11 @@ export function ChatFolderTree({
 		setDropTarget(null);
 		setDraggedItem(null);
 
-		if (!target || target.id !== folder.id) return;
+		if (!target || target.id !== folder.id || (payload.kind === "folder" && payload.id === folder.id)) return;
 
 		if (target.position === "inside") {
 			if (payload.kind === "folder") {
-				if (organization && !canMoveFolderV2(organization, payload.id, folder.id)) return;
+				if (getChatFolderChain(folder.id, folders).has(payload.id)) return;
 			}
 			if (onMoveItem) captureDropPositions();
 			onMoveItem?.(payload.kind, payload.id, folder.id);
@@ -648,11 +695,11 @@ export function ChatFolderTree({
 
 		const parentId = folder.parentId;
 		if (payload.kind === "folder") {
-			if (organization && !canMoveFolderV2(organization, payload.id, parentId)) return;
+			if (getChatFolderChain(parentId, folders).has(payload.id)) return;
 
 			const siblings = folders
 				.filter((f) => f.parentId === parentId)
-				.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+				.sort(compareFolders);
 
 			const remainingIds = siblings.map((s) => s.id).filter((id) => id !== payload.id);
 			const targetIdx = remainingIds.indexOf(folder.id);
@@ -668,7 +715,7 @@ export function ChatFolderTree({
 				onReorderSiblings?.(parentId, "folder", newIds);
 			} else {
 				if (onMoveItem) captureDropPositions();
-				onMoveItem?.("folder", payload.id, parentId, insertIdx);
+				onMoveItem?.("folder", payload.id, parentId, orderAtInsertion(siblings, insertIdx));
 			}
 		} else {
 			// Chat or workspace dropped before/after a folder -> place inside that folder
@@ -686,7 +733,7 @@ export function ChatFolderTree({
 		e.stopPropagation();
 
 		// Folders cannot be dropped onto items
-		if (draggedItem?.kind === "folder") {
+		if (draggedItem?.kind === "folder" || draggedItem?.id === item.id) {
 			e.dataTransfer.dropEffect = "none";
 			setDropTarget(null);
 			return;
@@ -722,15 +769,15 @@ export function ChatFolderTree({
 		setDropTarget(null);
 		setDraggedItem(null);
 
-		if (!target || target.id !== item.id) return;
+		if (!target || target.id !== item.id || payload.id === item.id) return;
 
 		const parentId = item.folderId;
-		const siblings = allItems
-			.filter((c) => c.folderId === parentId)
-			.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+		const siblings = siblingsForOrdering.filter((entry) => entry.folderId === parentId);
+		if (parentId !== null) siblings.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
 		const remaining = siblings.filter((s) => s.id !== payload.id);
 		const targetIdx = remaining.findIndex((s) => s.id === item.id);
+		if (targetIdx < 0) return;
 		const insertIdx = target.position === "before" ? targetIdx : targetIdx + 1;
 		const draggedEntry = siblings.find((s) => s.id === payload.id) ?? {
 			kind: payload.kind,
@@ -752,7 +799,7 @@ export function ChatFolderTree({
 			onReorderSiblings?.(parentId, payload.kind, newIds, entries);
 		} else {
 			if (onMoveItem) captureDropPositions();
-			onMoveItem?.(payload.kind, payload.id, parentId, insertIdx);
+			onMoveItem?.(payload.kind, payload.id, parentId, orderAtInsertion(remaining, insertIdx));
 		}
 	};
 
@@ -786,8 +833,12 @@ export function ChatFolderTree({
 	const renderItemRow = (
 		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 		depth?: number,
+		last = false,
 	): ReactNode => {
-		const isDrop = dropTarget?.id === item.id;
+		const indent = depth !== undefined ? chatPaddingLeft(depth) : undefined;
+		const guide = indent !== undefined && <OutlineGuide indent={indent} last={last} active={item.id === activeChatId} />;
+		const trunk = indent !== undefined && <OutlineGuide indent={indent} last={last} active={item.id === activeChatId} trunk />;
+		const isDrop = dropTarget?.id === item.id && dropTarget.kind !== "folder" && dropTarget.kind !== "root";
 		const isActive = item.kind === "workspace"
 			? activeWorkspaceId === item.id
 			: item.kind === "plugin-page"
@@ -798,7 +849,9 @@ export function ChatFolderTree({
 		if (renamingId === item.id) {
 			if (item.kind === "plugin-page") {
 				return (
-					<div key={item.id} className="w-full">
+					<div key={item.id} className="relative w-full">
+						{trunk}
+						{guide}
 						<RenamePluginPageRow
 							page={item}
 							style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
@@ -810,7 +863,9 @@ export function ChatFolderTree({
 			}
 			if (item.kind === "workspace") {
 				return (
-					<div key={item.id} className="w-full">
+					<div key={item.id} className="relative w-full">
+						{trunk}
+						{guide}
 						<RenameWorkspaceRow
 							workspace={item}
 							style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
@@ -821,7 +876,9 @@ export function ChatFolderTree({
 				);
 			}
 			return (
-				<div key={item.id} className="w-full">
+				<div key={item.id} className="relative w-full">
+						{trunk}
+						{guide}
 					<RenameRow
 						chat={item}
 						compact={compact}
@@ -851,12 +908,15 @@ export function ChatFolderTree({
 				}}
 				onDrop={(e) => handleItemDrop(e, item)}
 				className={cn(
-					"relative w-full transition-[transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none",
+					"relative flow-root w-full transition-[transform,opacity] duration-(--lh-duration-180) ease-(--lh-ease) motion-reduce:transition-none",
 					isDrop && dropTarget?.position === "before" && "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-0.5 before:bg-primary before:content-['']",
 					isDrop && dropTarget?.position === "after" && "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:z-10 after:h-0.5 after:bg-primary after:content-['']",
+					depth !== undefined && "[&>button]:py-0.5",
 					draggedItem?.id === item.id && "opacity-50",
 				)}
 			>
+				{trunk}
+				{guide}
 				{item.kind === "plugin-page" ? (
 					<PluginPageRow
 						page={item}
@@ -902,31 +962,15 @@ export function ChatFolderTree({
 		);
 	};
 
-	const renderFolderContent = (folder: ChatFolder, depth: number): ReactNode => {
-		const isSearch = isSearchActive && searchQuery.trim() !== "";
-		const hasMatches = isSearch ? folderHasMatchingChat(folder.id, folders, allItems, searchQuery) : true;
-		if (isSearch && !hasMatches) {
-			return null;
-		}
-
-		// When searching, folders with matches are automatically displayed as open
-		const open = isSearch ? hasMatches : expandedFolderIds.has(folder.id);
+	const renderFolderContent = (folder: ChatFolder, depth: number, last = false): ReactNode => {
+		const open = isSearch ? !searchExpansion.collapsed.has(folder.id) : expandedFolderIds.has(folder.id);
 		const count = getFolderChatCount(folder.id, folders, allItems);
-
-		// Child folders
-		const childFolders = folders
-			.filter((f) => f.parentId === folder.id)
-			.sort((a, b) => {
-				if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-				if (a.order !== undefined) return -1;
-				if (b.order !== undefined) return 1;
-				return a.name.localeCompare(b.name);
-			});
-
-		// Child items (chats + workspaces interleaved by order)
+		const childFolders = visibleFolders.filter((f) => f.parentId === folder.id);
 		const childItems = allItems
-			.filter((c) => c.folderId === folder.id)
+			.filter((item) => item.folderId === folder.id)
 			.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+		const active = activeFolderIds.has(folder.id);
+		const guide = depth > 0 && <OutlineGuide indent={folderPaddingLeft(depth)} last={last} active={active} />;
 		const isSelected = selectedFolderId === folder.id;
 		const isFolderDrop = dropTarget?.id === folder.id;
 
@@ -934,17 +978,21 @@ export function ChatFolderTree({
 			<div
 				key={folder.id}
 				data-testid={`folder-container-${folder.id}`}
-				className={cn("relative", depth === 0 && "mb-1 last:mb-0")}
+				data-outline-node
+				className={cn("relative", depth === 0 && "mb-0.5 last:mb-0")}
 			>
 				{renamingFolderId === folder.id ? (
-					<RenameFolderRow
-						folder={folder}
-						depth={depth}
-						isOpen={open}
-						compact={compact}
-						onCommit={(next) => onCommitFolderRename?.(folder.id, next)}
-						onCancel={() => onCancelFolderRename?.()}
-					/>
+					<div className="relative">
+						{guide}
+						<RenameFolderRow
+							folder={folder}
+							depth={depth}
+							isOpen={open}
+							compact={compact}
+							onCommit={(next) => onCommitFolderRename?.(folder.id, next)}
+							onCancel={() => onCancelFolderRename?.()}
+						/>
+					</div>
 				) : (
 					<ChatFolderRow
 						folder={folder}
@@ -955,7 +1003,8 @@ export function ChatFolderTree({
 						compact={compact}
 						dropIndicator={isFolderDrop ? dropTarget.position : null}
 						dragging={draggedItem?.id === folder.id}
-						onToggle={() => onToggleFolder(folder.id)}
+						guide={guide}
+						onToggle={() => isSearch ? toggleSearchBranch(folder.id) : onToggleFolder(folder.id)}
 						onSelect={() => onSelectFolder?.(isSelected ? null : folder.id)}
 						onRename={onRenameFolder ? () => onRenameFolder(folder.id) : undefined}
 						onNewSession={onNewSessionInFolder ? () => onNewSessionInFolder(folder.id) : undefined}
@@ -972,23 +1021,25 @@ export function ChatFolderTree({
 					/>
 				)}
 
-				<CollapsibleFolderContent open={open}>
-					<div className="relative">
-						{childFolders.map((child) => renderFolderContent(child, depth + 1))}
+				<CollapsibleFolderContent open={open} outline>
+					<div className="relative flex flex-col">
+						{childFolders.map((child, index) => renderFolderContent(child, depth + 1, childItems.length === 0 && index === childFolders.length - 1))}
 
-						{childItems.map((item) => renderItemRow(item, depth))}
+						{childItems.map((item, index) => renderItemRow(item, depth, index === childItems.length - 1))}
 
 						{!isSearch && childFolders.length === 0 && childItems.length === 0 && (
 							<div
 								data-testid={`empty-folder-${folder.id}`}
 								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
-								className="py-1 text-[11px] italic text-muted-foreground/60 select-none"
+								className="relative py-1 text-[11px] italic text-muted-foreground/60 select-none"
 							>
+								<OutlineGuide indent={chatPaddingLeft(depth)} last active={false} />
 								Empty folder
 							</div>
 						)}
 					</div>
 				</CollapsibleFolderContent>
+				{depth > 0 && <OutlineGuide indent={folderPaddingLeft(depth)} last={last} active={active} trunk />}
 			</div>
 		);
 	};
@@ -999,28 +1050,35 @@ export function ChatFolderTree({
 	}
 
 	return (
-		<div ref={treeRef} className="flex flex-col gap-0.5">
+		<div ref={treeRef} onKeyDown={handleOutlineKeyDown} className="flex flex-col gap-0.5">
 			{/* Top-level folders */}
 			{topFolders.map((f) => renderFolderContent(f, 0))}
 
 			{/* Unorganized section for root-level chats & workspaces */}
 			{unorganizedItems.length > 0 && (
-				<div data-testid="unorganized-section" className="mt-1">
+				<div data-testid="unorganized-section" data-outline-node className="mt-1">
 					<div
 						data-testid="unorganized-header"
 						className="flex items-center justify-between px-2 py-1 text-xs text-muted-foreground"
 					>
 						<button
 							type="button"
-							aria-expanded={unorganizedExpanded}
-							aria-label={`${unorganizedExpanded ? "Collapse" : "Expand"} Unorganized`}
-							onClick={onToggleUnorganized}
+							aria-expanded={showUnorganized}
+							onKeyDown={(e) => {
+								if ((e.key === "ArrowRight" && !showUnorganized) || (e.key === "ArrowLeft" && showUnorganized)) {
+									e.preventDefault();
+									if (isSearch) toggleSearchBranch(null);
+									else onToggleUnorganized?.();
+								}
+							}}
+							aria-label={`${showUnorganized ? "Collapse" : "Expand"} Unorganized`}
+							onClick={isSearch ? () => toggleSearchBranch(null) : onToggleUnorganized}
 							className="flex items-center gap-1 font-medium text-muted-foreground/80 hover:text-foreground"
 						>
 							<ChevronRightIcon
 								className={cn(
 									"size-3 transition-transform duration-(--lh-duration)",
-									unorganizedExpanded && "rotate-90",
+									showUnorganized && "rotate-90",
 								)}
 							/>
 							<span>Unorganized</span>
@@ -1033,7 +1091,7 @@ export function ChatFolderTree({
 						</span>
 					</div>
 
-					{unorganizedExpanded && unorganizedItems.map((item) => renderItemRow(item))}
+					{showUnorganized && <div data-outline-children>{unorganizedItems.map((item) => renderItemRow(item))}</div>}
 				</div>
 			)}
 
@@ -1140,7 +1198,7 @@ export function ArchiveView({
 					tabIndex={0}
 					aria-label={`Folder ${folder.name}`}
 					className="group flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors hover:bg-muted/30 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
+					style={{ paddingLeft: `${TREE_BASE_INDENT + depth * 22}px` }}
 					aria-expanded={open}
 					onClick={(e) => {
 						if (e.detail > 1) return;
@@ -1216,7 +1274,7 @@ export function ArchiveView({
 				</div>
 
 				{open && (
-					<div className="relative">
+					<div className="relative flex flex-col">
 						{childFolders.map((child) => renderArchiveFolder(child, depth + 1))}
 						{childChats.map((c) => (
 							<div
@@ -1231,7 +1289,7 @@ export function ArchiveView({
 										onOpen={() => onSelectChat(c.id)}
 										onContextMenu={onContextMenuChat ? (e) => onContextMenuChat(e, c) : undefined}
 										folderPath={getFolderPathString(c.folderId, folders)}
-										style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
+										style={{ paddingLeft: `${TREE_BASE_INDENT + (depth + 1) * 22}px` }}
 									/>
 								</div>
 								{onRestoreChat && <RestoreChatButton chat={c} onRestore={onRestoreChat} className="absolute right-2" />}
@@ -1240,7 +1298,7 @@ export function ArchiveView({
 						{childFolders.length === 0 && childChats.length === 0 && (
 							<div
 								data-testid={`empty-folder-${folder.id}`}
-								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
+								style={{ paddingLeft: `${TREE_BASE_INDENT + (depth + 1) * 22}px` }}
 								className="py-1 text-[11px] italic text-muted-foreground/50 select-none"
 							>
 								Empty folder
