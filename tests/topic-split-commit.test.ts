@@ -56,7 +56,6 @@ const {
 	handleTopicSplitCommit,
 	handleTopicSplitRefine,
 } = await import("../src/server/topic-split-http.ts");
-const { SUBMIT_TOPIC_PLAN_TOOL } = await import("../src/agent/subagents/topic-planner.ts");
 const { abortExtraction, createExtractionPipeline, NotesImportError } = await import("../src/agent/subagents/extraction.ts");
 const { setRestoreBlocked } = await import("../src/core/restore-gate.ts");
 
@@ -1494,9 +1493,3 @@ function makeFauxEngine(steps: Parameters<ReturnType<typeof createFauxCore>["set
 	faux.setResponses(steps);
 	return { model, streamFn: faux.stream };
 }
-
-describe("commit integration with refine planner tool", () => {
-	it("preserves SUBMIT_TOPIC_PLAN_TOOL export for route/planner tests", () => {
-		assert.equal(typeof SUBMIT_TOPIC_PLAN_TOOL, "string");
-	});
-});

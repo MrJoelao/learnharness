@@ -2,8 +2,6 @@
 
 Sostituisce il flusso v2 ([`topic-split-design.md`](topic-split-design.md)), in cui la divisione viveva nascosta dentro il prober e sondava tutti gli argomenti insieme in una chat di preparazione usa-e-getta.
 
-Il [mockup interattivo](assets/topic-split-v3/mockup-interattivo.html) è la base approvata per la UI. Le scelte aperte si affinano durante l'implementazione (§6).
-
 ## Obiettivo e decisioni dell'utente
 
 1. **Ingresso esplicito dalla Home in Teach.** Il composer suggerisce **Split into topics** prima dell'invio quando il materiale allegato è lungo. La proposta considera il volume del materiale (§6). Invio avvia direttamente la lezione anche quando compare il suggerimento. Il vecchio split nel Prober viene rimosso.
@@ -136,18 +134,12 @@ L'aggiornamento deve completare gli split v2 già confermati. Gli strumenti che 
 
 ### 6. UI e decisioni aperte
 
-Aprire il [mockup interattivo](assets/topic-split-v3/mockup-interattivo.html) in un browser. Si apre con il caso **1 PDF · 300 pagine**. Premere **Split into topics**, modificare un argomento e chiudere con **×** o **Esc**. Il caso **6 PDF · 20 pagine** mostra il riepilogo degli allegati e l'elenco a richiesta.
-
 #### Comportamento approvato
 
 - **Allegati nel composer.** Nella barra sotto il testo si vede il nome dell'ultimo PDF con il numero degli altri file (es. `+5`). Il riepilogo è piatto, senza ombra. Premendolo si apre un elenco compatto, ancorato al riepilogo, con i nomi completi e una rimozione per riga. L'elenco inizia direttamente dai file. La bozza e Invio restano visibili e fermi. La rimozione aggiorna il nome e il conteggio.
 - **Suggerimento proporzionato al materiale.** Il mockup mostra due casi di confronto. Un PDF da 300 pagine può meritare l'invito anche da solo. Più PDF per 20 pagine complessive possono seguire il flusso ordinario. La domanda di studio può essere scritta prima o dopo aver allegato i file. Il suggerimento resta una scelta esplicita nella barra sotto il testo e Invio continua a iniziare la lezione in entrambi i casi.
 - **Apertura nel pannello principale.** Premendo **Split into topics**, la superficie del composer si espande dalle dimensioni e dalla posizione reali del bubble fino ai bordi del pannello principale (altezza piena, esclusa la sidebar sinistra visibile), con il pulsante **×** ancorato fisicamente in alto a destra con l'inset appropriato. L'animazione trasforma i reali bounds e il raggio della superficie (`cubic-bezier(0.16, 1, 0.3, 1)`, stesso feeling della chatbot a tutto schermo di Shell Desk, senza `clip-path`) mentre titolo, testo introduttivo e azioni salgono con continuità di posizione e opacità dall'interno del bubble. All'apertura compare una conferma introduttiva esplicita con i file selezionati; `POST /api/topic-split/plan` parte solo cliccando **Plan topics** (o **Retry**). **×** o **Esc** invertono l'animazione dalla geometria visiva corrente (anche su apertura/chiusura rapida) verso il rettangolo attuale del composer, ripristinano bozza, allegati (trattenuti in memoria durante la navigazione in-app fino a un invio o commit andato a buon fine) e focus. Con movimento ridotto l'apertura e la chiusura sono immediate. Applicare il contratto di focus e di gestione di **Esc** dell'app.
 - **Scaletta.** I numeri collegati riprendono la proposta di Neon. In lettura ogni riga mostra titolo e pagine, con la selezione dell'argomento. Premendo il titolo si modifica anche l'obiettivo nella stessa riga. L'altezza della riga e la posizione delle altre restano stabili. La conferma è **Create N topics** o **Add N topics**.
-
-Il mockup usa dati simulati ed è un riferimento per l'interazione. Riordinamento, rifinitura AI, integrazione con il server e avvio delle chat fanno parte del piano di implementazione. Riferimenti visivi della demo per il [composer](assets/topic-split-v3/composer.png), l'[elenco degli allegati](assets/topic-split-v3/elenco-senza-titolo.png) e la [scaletta a tutto schermo](assets/topic-split-v3/scaletta-schermo-intero.png).
-
-La demo isolata di LearnHarness ha verificato l'origine della transizione, l'espansione ai bordi, il ritorno alla stessa geometria e alla bozza, il focus, il movimento ridotto e la stabilità delle righe in modifica. Il file HTML è stato provato a 728 e 390 px. [Report di accessibilità della scaletta](assets/topic-split-v3/accessibilita.json).
 
 #### Da definire durante l'implementazione
 
