@@ -198,7 +198,7 @@ export function SessionRow({
 						) : !compact && (
 							<span className={cn(
 								"min-w-[44px] text-right text-[10px] tabular-nums shrink-0",
-								active ? "text-foreground/80" : "text-muted-foreground/60",
+								active ? "text-foreground" : "text-muted-foreground/60",
 							)}>
 								{timeAgo(chat.updatedAt)}
 							</span>
