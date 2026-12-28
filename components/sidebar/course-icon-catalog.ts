@@ -12,24 +12,28 @@ export interface IconChoice {
 
 const featured = ["BookOpen", "GraduationCap", "FlaskConical", "Calculator", "Code", "Palette", "Globe", "Music"];
 let lucideCatalog: Promise<readonly IconChoice[]> | undefined;
-
-export function loadLineIcons() {
-	return lucideCatalog ??= import("lucide-react").then(({ icons }) =>
-		Object.entries(icons)
-			.sort(([first], [second]) => Number(featured.includes(second)) - Number(featured.includes(first)))
-			.map(([name, image]): IconChoice => ({
-				id: `lucide:${name}`,
-				label: name.replace(/([a-z0-9])([A-Z])/g, "$1 $2"),
-				image,
-			})),
-	).catch((error: unknown) => { lucideCatalog = undefined; throw error; });
-}
-
 let iconLoaders: Promise<ReadonlyMap<string, () => Promise<{ default: LucideIcon }>>> | undefined;
 
+export function loadLineIcons() {
+	return lucideCatalog ??= import("lucide-react/dynamic").then(({ dynamicIconImports }) => {
+		const choices = new Map<string, IconChoice>();
+		for (const name of Object.keys(dynamicIconImports)) {
+			const key = name.replaceAll("-", "");
+			if (choices.has(key)) continue;
+			const id = name.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+			choices.set(key, {
+				id: `lucide:${id}`,
+				label: name.replaceAll("-", " ").replace(/^./, (letter) => letter.toUpperCase()),
+			});
+		}
+		return [...choices.values()].sort(({ id: a }, { id: b }) =>
+			Number(featured.includes(b.slice(7))) - Number(featured.includes(a.slice(7))));
+	}).catch((error: unknown) => { lucideCatalog = undefined; throw error; });
+}
+
 export async function loadCourseIcon(icon: CourseIconId): Promise<LucideIcon | undefined> {
-	iconLoaders ??= import("lucide-react/dynamicIconImports.mjs").then(({ default: loaders }) =>
-		new Map(Object.entries(loaders).map(([name, load]) => [name.replaceAll("-", ""), load])),
+	iconLoaders ??= import("lucide-react/dynamic").then(({ dynamicIconImports }) =>
+		new Map(Object.entries(dynamicIconImports).map(([name, load]) => [name.replaceAll("-", ""), load])),
 	).catch((error: unknown) => { iconLoaders = undefined; throw error; });
 	const loaders = await iconLoaders;
 	const load = loaders.get(icon.slice(7).toLowerCase());

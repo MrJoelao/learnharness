@@ -80,10 +80,13 @@ function cloneSummary(summary: ChatSummary): ChatSummary {
 		: { ...summary };
 }
 
+let chatFilesRevision = 0;
+
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	const filePath = chatFile(record.id);
 	summaryCache.delete(filePath);
 	writeFileAtomicSync(filePath, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }), { allowInPlaceFallback: !requireAtomic });
+	chatFilesRevision++;
 }
 
 function sameJsonValue(a: unknown, b: unknown): boolean {
@@ -594,7 +597,17 @@ function saveSideAntigravityResume(id: string, thread: SideChatThread, expected:
 	writeChat(record, true);
 }
 
-export const chatStore: ChatStore = {
+function listRevision(): string | undefined {
+	try {
+		const stat = fs.statSync(/* turbopackIgnore: true */ PATHS.chats, { bigint: true });
+		return `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${chatFilesRevision}`;
+	} catch {
+		return undefined;
+	}
+}
+
+export const chatStore: ChatStore & { listRevision: typeof listRevision } = {
+	listRevision,
 	createChat,
 	createChatRecord,
 	seedPendingChat,

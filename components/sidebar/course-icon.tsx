@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpenIcon, CalculatorIcon, CodeIcon, FlaskConicalIcon, GlobeIcon, GraduationCapIcon, MusicIcon, PaletteIcon } from "lucide-react";
 import { COURSE_EMOJIS, COURSE_ICONS, DEFAULT_COURSE_ICON, type CourseIconId } from "@/src/core";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,7 @@ function emojiCharacter(icon: CourseIconId): string | undefined {
 	return String.fromCodePoint(...points);
 }
 
-export function CourseIcon({ icon = DEFAULT_COURSE_ICON, className }: { icon?: CourseIconId; className?: string }) {
+export const CourseIcon = memo(function CourseIcon({ icon = DEFAULT_COURSE_ICON, className }: { icon?: CourseIconId; className?: string }) {
 	const [loaded, setLoaded] = useState<Pick<IconChoice, "id" | "image">>();
 	useEffect(() => {
 		if (!icon.startsWith("lucide:")) return;
@@ -52,7 +52,7 @@ export function CourseIcon({ icon = DEFAULT_COURSE_ICON, className }: { icon?: C
 	if (Image) return <Image aria-hidden="true" className={className} />;
 	if (icon.startsWith("lucide:")) return <BookOpenIcon aria-hidden="true" className={className} />;
 	return <span aria-hidden="true" className={className}>{emojiCharacter(icon) ?? icon}</span>;
-}
+});
 
 export function CourseIconPicker({ value, onChange, disabled }: {
 	value: CourseIconId;
@@ -71,11 +71,18 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 	const [emojis, setEmojis] = useState<readonly IconChoice[]>();
 	const [failed, setFailed] = useState(false);
 	const catalog = kind === "icons" ? lineIcons : emojis;
-	const term = query.trim().toLocaleLowerCase();
-	const matches = (catalog ?? (kind === "icons" ? fallbackIcons : fallbackEmojis)).filter(({ label, emoji, keywords, category: group }) =>
-		(!category || group === category) && (!term || term.split(/\s+/).every((part) =>
-			`${label} ${emoji ?? ""} ${keywords?.join(" ") ?? ""}`.toLocaleLowerCase().includes(part))),
-	);
+	const source = catalog ?? (kind === "icons" ? fallbackIcons : fallbackEmojis);
+	const deferredQuery = useDeferredValue(query);
+	const indexed = useMemo(() => source.map((choice) => ({
+		choice,
+		text: `${choice.label} ${choice.emoji ?? ""} ${choice.keywords?.join(" ") ?? ""}`.toLocaleLowerCase(),
+	})), [source]);
+	const matches = useMemo(() => {
+		const terms = deferredQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+		return indexed.filter(({ choice, text }) =>
+			(!category || choice.category === category) && terms.every((part) => text.includes(part)))
+			.map(({ choice }) => choice);
+	}, [indexed, category, deferredQuery]);
 	const label = isLineIcon(value) ? icons[value][1] : value.startsWith("lucide:")
 		? value.slice(7).replace(/([a-z0-9])([A-Z])/g, "$1 $2") : emojiCharacter(value) ?? value;
 
@@ -164,7 +171,7 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 									setOpen(false);
 									anchor.current?.focus();
 								}}>
-								{Image ? <Image aria-hidden="true" className="size-4" /> : <span aria-hidden="true">{emoji}</span>}
+								{Image ? <Image aria-hidden="true" className="size-4" /> : emoji ? <span aria-hidden="true">{emoji}</span> : <CourseIcon icon={id} className="size-4" />}
 							</Button>
 						))}
 					</div>

@@ -24,6 +24,7 @@ const { getChat, listChats, renameSession } = await import("../src/server/chats.
 const { getChatBoot } = await import("../src/server/boot.ts");
 const { readNotesFile } = await import("../src/server/notes-file.ts");
 const { directoryService } = await import("../src/server/directory.ts");
+const { bumpDatasetGeneration, hasActiveAdmittedWrites } = await import("../src/core/restore-gate.ts");
 const { chatKey } = await import("../src/core/organization.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { sourceIdForFile, materialPathFor } = await import("../src/server/session-documents.ts");
@@ -1260,6 +1261,17 @@ it("converts only unambiguous linked study groups in place", () => {
 	assert.deepEqual(migrated.placements, placements);
 	assert.equal(migrated.folders.find((folder) => folder.id === mixed.id)?.course, undefined);
 	assert.deepEqual(directoryService.read().organization, migrated);
+	// Removing an unplaced group member can unblock migration without an organization write.
+	const unplacedId = "chat_unplaced";
+	stores.chatStore.createChatRecord({
+		id: unplacedId, title: "Unplaced", createdAt: stamp, updatedAt: stamp, messages: [], studyGroup: { groupId: mixed.id },
+	});
+	const updated = stores.organizationV2Store.read();
+	delete updated.placements[chatKey(ordinary.id)];
+	stores.organizationV2Store.write(updated);
+	assert.equal(directoryService.read().folders.find((folder) => folder.id === mixed.id)?.course, undefined);
+	assert.equal(stores.chatStore.deleteChat(unplacedId), true);
+	assert.deepEqual(directoryService.read().folders.find((folder) => folder.id === mixed.id)?.course?.lessons.map((lesson) => lesson.chatId), ["chat_c"]);
 });
 
 it("uses the outline curator to propose edits and applies them only on confirmation", async () => {
@@ -1275,6 +1287,18 @@ it("uses the outline curator to propose edits and applies them only on confirmat
 	}), { engine: makeFauxEngine([fauxAssistantMessage([
 		{ type: "toolCall", id: "outline", name: SUBMIT_PLAN_CHAT_REPLY_TOOL, arguments: args },
 	])]) });
+	const stale = await handleCourseAction(courseRequest({
+		action: "revise-outline", courseId: id, instruction: "Explain the outline",
+		conversation: { history: [], selectedTopicIds: [] },
+	}), {
+		engine: makeFauxEngine([fauxAssistantMessage([
+			{ type: "toolCall", id: "outline", name: SUBMIT_PLAN_CHAT_REPLY_TOOL, arguments: { reply: "Limits establish continuity." } },
+		])], () => {
+			assert.equal(hasActiveAdmittedWrites(), false);
+			bumpDatasetGeneration();
+		}),
+	});
+	assert.equal(stale.status, 409);
 	const question = await send("Why start with limits?", { reply: "Limits establish continuity." });
 	assert.equal(question.status, 200);
 	assert.equal((await question.json()).topics, undefined);

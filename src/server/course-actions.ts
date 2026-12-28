@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { PATHS } from "../../config.ts";
@@ -9,8 +10,9 @@ import { planChatContextSchema, planChatInstructionSchema } from "../core/contra
 import { converseAboutTopicPlan, loadTopicDocuments, validateSubmittedPlan } from "../agent/subagents/topic-planner.ts";
 import { formatAndLogPlannerError, resolvePlannerEngine, type TopicSplitRouteDeps } from "./topic-split-http.ts";
 import { applyOrganizationAction, chatKey, type OrganizationV2 } from "../core/organization.ts";
-import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
-import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { mapInBatches } from "../core/map-in-batches.ts";
+import { datasetGeneration, isRestoreBlocked, tryEnterAdmittedWrite } from "../core/restore-gate.ts";
+import { writeFileAtomic } from "../store/atomic-write.ts";
 import { forgetCourseLesson, lessonGoal, preserveCourseLessonTitle, readCourseOrganization } from "./courses.ts";
 import { readBoundedActionJson } from "./directory.ts";
 import { readBoundedForm, readNotesFile } from "./notes-file.ts";
@@ -18,6 +20,15 @@ import { materialPathFor } from "./session-documents.ts";
 import { stores } from "./stores.ts";
 
 class CourseInputError extends Error {}
+class CourseRestoreConflict extends Error {
+	constructor() { super("Restore from sync is in progress."); }
+}
+
+function admitCourseWrite(generation: number): () => void {
+	const release = generation === datasetGeneration() ? tryEnterAdmittedWrite() : null;
+	if (!release) throw new CourseRestoreConflict();
+	return release;
+}
 
 const token = Type.String({ pattern: "^[a-f0-9-]{36}$" });
 const key = Type.String({ minLength: 1, maxLength: 256 });
@@ -93,7 +104,7 @@ function createCourse(raw: Static<typeof createCourseShape>, upload?: CourseUplo
 		...(raw.examFormat?.trim() ? { examFormat: raw.examFormat.trim() } : {}),
 		...(raw.description?.trim() ? { description: raw.description.trim() } : {}),
 	};
-	if (upload) storeSources(course, upload);
+	if (upload) applySources(course, upload);
 	next.folders.find((folder) => folder.id === id)!.course = course;
 	stores.organizationV2Store.write(next);
 	return { id };
@@ -194,7 +205,7 @@ async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSpli
 	}
 }
 
-async function applyOutline(raw: unknown) {
+async function applyOutline(raw: unknown, generation: number) {
 	if (!Value.Check(applyOutlineShape, raw)) throw new CourseInputError("Invalid outline confirmation.");
 	const findCourse = (organization: OrganizationV2) => organization.folders.find((entry) => entry.id === raw.courseId && !entry.archivedAt);
 	const initial = findCourse(readOrganization());
@@ -203,59 +214,64 @@ async function applyOutline(raw: unknown) {
 	if (raw.base !== courseVersion(initial.name, initial.course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
 	const documents = await loadTopicDocuments(courseDocuments(initial.course));
 
-	const organization = readOrganization();
-	const folder = findCourse(organization);
-	const course = folder?.course;
-	if (!folder || !course) throw new CourseInputError("This course is unavailable.");
-	if (course.lastOutlineRequest === raw.requestId) return { id: folder.id };
-	if (raw.base !== courseVersion(folder.name, course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
-	const prior = new Map(course.lessons.map((lesson) => [lesson.chatId, lesson]));
-	const oldTopics = new Map(courseTopics(course).map((topic) => [topic.id, topic]));
-	const checked = validateSubmittedPlan(
-		{ subject: folder.name, topics: raw.topics }, documents,
-		Math.max(course.lessons.length, 20), [...oldTopics.values()],
-	);
-	if (!checked.ok) throw new CourseInputError(checked.error);
-	const edited = new Set(checked.plan.topics.map((topic) => topic.id));
-	const dropped = course.lessons.filter((lesson) => !edited.has(lesson.chatId));
-	const decisions = new Map(raw.removed.map((decision) => [decision.chatId, decision.keepInCourse]));
-	if (dropped.some((lesson) => !decisions.has(lesson.chatId))) {
-		throw new CourseInputError("Choose where to keep each chat removed from the outline.");
-	}
-	const now = new Date().toISOString();
-	const updated = checked.plan.topics.map((topic): Course["lessons"][number] => {
-		const existing = prior.get(topic.id);
-		const chatId = existing?.chatId ?? `chat_${createHash("sha256").update(raw.requestId).update("\0").update(topic.id).digest("hex").slice(0, 24)}`;
-		if (!existing) {
-			stores.chatStore.createChatRecord({
-				id: chatId, title: topic.title, createdAt: now, updatedAt: now, messages: [],
-				pendingStart: { topicTitle: topic.title, goal: topic.goal || topic.title },
-			}, { silent: true });
+	const release = admitCourseWrite(generation);
+	try {
+		const organization = readOrganization();
+		const folder = findCourse(organization);
+		const course = folder?.course;
+		if (!folder || !course) throw new CourseInputError("This course is unavailable.");
+		if (course.lastOutlineRequest === raw.requestId) return { id: folder.id };
+		if (raw.base !== courseVersion(folder.name, course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
+		const prior = new Map(course.lessons.map((lesson) => [lesson.chatId, lesson]));
+		const oldTopics = new Map(courseTopics(course).map((topic) => [topic.id, topic]));
+		const checked = validateSubmittedPlan(
+			{ subject: folder.name, topics: raw.topics }, documents,
+			Math.max(course.lessons.length, 20), [...oldTopics.values()],
+		);
+		if (!checked.ok) throw new CourseInputError(checked.error);
+		const edited = new Set(checked.plan.topics.map((topic) => topic.id));
+		const dropped = course.lessons.filter((lesson) => !edited.has(lesson.chatId));
+		const decisions = new Map(raw.removed.map((decision) => [decision.chatId, decision.keepInCourse]));
+		if (dropped.some((lesson) => !decisions.has(lesson.chatId))) {
+			throw new CourseInputError("Choose where to keep each chat removed from the outline.");
 		}
-		const changedMaterial = JSON.stringify(oldTopics.get(topic.id)?.material ?? []) !== JSON.stringify(topic.material);
-		return {
-			...existing, chatId, title: topic.title, goal: topic.goal,
-			...(changedMaterial ? {
-				material: topic.material,
-				materialEdited: true,
-			} : {}),
-		};
-	});
-	for (const lesson of dropped) {
-		if (decisions.get(lesson.chatId)) updated.push(lesson);
-		else {
-			preserveCourseLessonTitle(stores.chatStore, lesson);
-			organization.placements[chatKey(lesson.chatId)] = { ...organization.placements[chatKey(lesson.chatId)], folderId: null };
+		const now = new Date().toISOString();
+		const updated = checked.plan.topics.map((topic): Course["lessons"][number] => {
+			const existing = prior.get(topic.id);
+			const chatId = existing?.chatId ?? `chat_${createHash("sha256").update(raw.requestId).update("\0").update(topic.id).digest("hex").slice(0, 24)}`;
+			if (!existing) {
+				stores.chatStore.createChatRecord({
+					id: chatId, title: topic.title, createdAt: now, updatedAt: now, messages: [],
+					pendingStart: { topicTitle: topic.title, goal: topic.goal || topic.title },
+				}, { silent: true });
+			}
+			const changedMaterial = JSON.stringify(oldTopics.get(topic.id)?.material ?? []) !== JSON.stringify(topic.material);
+			return {
+				...existing, chatId, title: topic.title, goal: topic.goal,
+				...(changedMaterial ? {
+					material: topic.material,
+					materialEdited: true,
+				} : {}),
+			};
+		});
+		for (const lesson of dropped) {
+			if (decisions.get(lesson.chatId)) updated.push(lesson);
+			else {
+				preserveCourseLessonTitle(stores.chatStore, lesson);
+				organization.placements[chatKey(lesson.chatId)] = { ...organization.placements[chatKey(lesson.chatId)], folderId: null };
+			}
 		}
+		updated.forEach((lesson, order) => {
+			const key = chatKey(lesson.chatId);
+			organization.placements[key] = { ...organization.placements[key], folderId: folder.id, order };
+		});
+		course.lessons = updated;
+		course.lastOutlineRequest = raw.requestId;
+		stores.organizationV2Store.write(organization);
+		return { id: folder.id };
+	} finally {
+		release();
 	}
-	updated.forEach((lesson, order) => {
-		const key = chatKey(lesson.chatId);
-		organization.placements[key] = { ...organization.placements[key], folderId: folder.id, order };
-	});
-	course.lessons = updated;
-	course.lastOutlineRequest = raw.requestId;
-	stores.organizationV2Store.write(organization);
-	return { id: folder.id };
 }
 
 async function stageSources(form: FormData): Promise<CourseUpload> {
@@ -269,11 +285,12 @@ async function stageSources(form: FormData): Promise<CourseUpload> {
 	if (syllabus !== null && (syllabusIndex < 0 || syllabusIndex >= files.length)) {
 		throw new CourseInputError("Choose a syllabus from the uploaded documents.");
 	}
-	const documents = [];
 	for (const file of files) {
 		if (!validNotesPath(file.name, file.name) || !IMPORT_EXTENSIONS.test(file.name)) {
 			throw new CourseInputError(`"${file.name}" is not a supported document.`);
 		}
+	}
+	const documents = await mapInBatches(files, 2, async (file) => {
 		const result = await readNotesFile(file);
 		if (result.kind === "refused") throw new CourseInputError(`${file.name}: ${result.error}`);
 		const hash = createHash("sha256").update(file.name).update("\0").update(result.text);
@@ -281,31 +298,40 @@ async function stageSources(form: FormData): Promise<CourseUpload> {
 		const legacySourceId = `course_src_${hash.copy().digest("hex")}`;
 		const sourceId = physicalPages === undefined ? legacySourceId
 			: `course_src_${hash.update("\0").update(String(physicalPages)).digest("hex")}`;
-		documents.push({
+		return {
 			sourceId, name: file.name, text: result.text,
 			...(physicalPages !== undefined ? { physicalPages, legacySourceId } : {}),
-		});
-	}
+		};
+	});
 	return { documents, syllabusIndex };
 }
 
-function storeSources(course: Course, { documents, syllabusIndex }: CourseUpload) {
-	fs.mkdirSync(PATHS.materials, { recursive: true });
-	for (const [index, { text, legacySourceId, ...source }] of documents.entries()) {
-		const existing = course.sources.find((entry) => entry.sourceId === source.sourceId)
-			?? course.sources.find((entry) => entry.sourceId === legacySourceId
-				&& (entry.physicalPages === undefined || entry.physicalPages === source.physicalPages));
-		if (existing) {
-			if (source.physicalPages !== undefined) existing.physicalPages = source.physicalPages;
-		} else {
-			writeFileAtomicSync(materialPathFor(source.sourceId), text);
-			course.sources.push(source);
-		}
+function existingSource(course: Course, source: CourseUpload["documents"][number]) {
+	return course.sources.find((entry) => entry.sourceId === source.sourceId)
+		?? course.sources.find((entry) => entry.sourceId === source.legacySourceId
+			&& (entry.physicalPages === undefined || entry.physicalPages === source.physicalPages));
+}
+
+function applySources(course: Course, { documents, syllabusIndex }: CourseUpload) {
+	for (const [index, document] of documents.entries()) {
+		const { text: _text, legacySourceId: _legacySourceId, ...source } = document;
+		const existing = existingSource(course, document);
+		if (!existing) course.sources.push(source);
+		else if (source.physicalPages !== undefined) existing.physicalPages = source.physicalPages;
 		if (index === syllabusIndex) course.syllabusSourceId = existing?.sourceId ?? source.sourceId;
 	}
 }
 
-async function uploadCourseDocuments(request: Request) {
+async function writeSourceFiles(documents: CourseUpload["documents"], generation: number): Promise<void> {
+	if (!documents.length) return;
+	await fsp.mkdir(PATHS.materials, { recursive: true });
+	const unique = [...new Map(documents.map((source) => [source.sourceId, source])).values()];
+	await mapInBatches(unique, 2, (source) => writeFileAtomic(materialPathFor(source.sourceId), source.text, () => {
+		if (generation !== datasetGeneration()) throw new CourseRestoreConflict();
+	}));
+}
+
+async function uploadCourseDocuments(request: Request, generation: number) {
 	const form = await readBoundedForm(request, MAX_IMPORT_BYTES + 512 * 1024).catch(() => {
 		throw new CourseInputError("Could not read the upload. The maximum is 25 MB.");
 	});
@@ -318,36 +344,66 @@ async function uploadCourseDocuments(request: Request) {
 			throw new CourseInputError("Invalid course action.");
 		}
 		if (!Value.Check(createCourseShape, raw)) throw new CourseInputError("Invalid course action.");
-		return createCourse(raw, await stageSources(form));
+		const upload = await stageSources(form);
+		const release = admitCourseWrite(generation);
+		try {
+			const id = `course_${raw.requestId}`;
+			if (readOrganization().folders.some((folder) => folder.id === id)) return { id };
+			await writeSourceFiles(upload.documents, generation);
+			return createCourse(raw, upload);
+		} finally {
+			release();
+		}
 	}
 	const courseId = form.get("courseId");
 	if (typeof courseId !== "string") throw new CourseInputError("Choose course documents to upload.");
 	const upload = await stageSources(form);
-	const organization = readOrganization();
-	const course = organization.folders.find((folder) => folder.id === courseId && !folder.archivedAt)?.course;
-	if (!course) throw new CourseInputError("This course is unavailable.");
-	storeSources(course, upload);
-	stores.organizationV2Store.write(organization);
-	return { id: courseId };
+	const release = admitCourseWrite(generation);
+	try {
+		const written = new Set<string>();
+		for (;;) {
+			const organization = readOrganization();
+			const course = organization.folders.find((folder) => folder.id === courseId && !folder.archivedAt)?.course;
+			if (!course) throw new CourseInputError("This course is unavailable.");
+			const missing = upload.documents.filter((source) => !written.has(source.sourceId) && !existingSource(course, source));
+			if (!missing.length) {
+				applySources(course, upload);
+				stores.organizationV2Store.write(organization);
+				return { id: courseId };
+			}
+			await writeSourceFiles(missing, generation);
+			for (const source of missing) written.add(source.sourceId);
+		}
+	} finally {
+		release();
+	}
 }
 
 export async function handleCourseAction(request: Request, deps?: TopicSplitRouteDeps): Promise<Response> {
-	const release = tryEnterAdmittedWrite();
-	if (!release) return Response.json({ error: "Restore from sync is in progress." }, { status: 409 });
+	const generation = datasetGeneration();
 	try {
+		if (isRestoreBlocked()) throw new CourseRestoreConflict();
 		if (request.headers.get("content-type")?.startsWith("multipart/form-data")) {
-			return Response.json(await uploadCourseDocuments(request));
+			return Response.json(await uploadCourseDocuments(request, generation));
 		}
 		const raw = await readBoundedActionJson(request, "Course", CourseInputError);
+		if (generation !== datasetGeneration() || isRestoreBlocked()) throw new CourseRestoreConflict();
 		if (raw && typeof raw === "object" && "action" in raw) {
-			if (raw.action === "revise-outline") return await reviseOutline(raw, request.signal, deps);
-			if (raw.action === "apply-outline") return Response.json(await applyOutline(raw));
+			if (raw.action === "revise-outline") {
+				const response = await reviseOutline(raw, request.signal, deps);
+				if (generation !== datasetGeneration() || isRestoreBlocked()) throw new CourseRestoreConflict();
+				return response;
+			}
+			if (raw.action === "apply-outline") return Response.json(await applyOutline(raw, generation));
 		}
-		return Response.json(changeCourse(raw));
+		const release = admitCourseWrite(generation);
+		try {
+			return Response.json(changeCourse(raw));
+		} finally {
+			release();
+		}
 	} catch (error) {
-		const status = error instanceof CourseInputError ? 400 : 500;
+		const status = error instanceof CourseRestoreConflict ? 409 : error instanceof CourseInputError ? 400 : 500;
 		return Response.json({ error: error instanceof Error ? error.message : "Course action failed." }, { status });
-	} finally {
-		release();
 	}
 }

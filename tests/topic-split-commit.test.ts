@@ -37,6 +37,7 @@ const {
 	hasTopicSplitCommit,
 	readTopicSplitDraft,
 	sweepExpiredTopicSplitDrafts,
+	archivedTopicSplitCommitPath,
 	topicSplitCommitPath,
 	topicSplitDraftsRoot,
 	withDraftLease,
@@ -291,7 +292,8 @@ describe("POST /api/topic-split/commit", () => {
 		deleteTopicSplitDraft(draftId);
 		stores.teachingStyleStore.deleteStyle("user-custom-style");
 		assert.equal(stores.chatStore.deleteChat(firstBody.chatIds[0]!), true);
-		assert.equal(fs.existsSync(topicSplitCommitPath(draftId)), true);
+		assert.equal(fs.existsSync(topicSplitCommitPath(draftId)), false);
+		assert.equal(fs.existsSync(archivedTopicSplitCommitPath(draftId)), true);
 
 		// Canonically identical replay (different object key order, trimmed strings).
 		const replay = await handleTopicSplitCommit(

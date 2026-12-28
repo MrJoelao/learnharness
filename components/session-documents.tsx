@@ -149,9 +149,8 @@ export function useDocumentMeasurements(documents: readonly File[]) {
 		}
 		setMeasuring(true);
 		void (async () => {
-			for (const file of missing) {
-				if (cancelled) return;
-				await measureDocument(file);
+			for (let start = 0; start < missing.length && !cancelled; start += 2) {
+				await Promise.all(missing.slice(start, start + 2).map(measureDocument));
 				if (!cancelled) publish();
 			}
 			if (!cancelled) setMeasuring(false);

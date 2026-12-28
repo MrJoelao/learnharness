@@ -22,12 +22,14 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import path from "node:path";
 import * as fsp from "node:fs/promises";
 import { loadTopicDocuments } from "../agent/subagents/topic-planner.ts";
 import { Value } from "typebox/value";
 import type { ChatSettings, SourceDocumentRef, TeachingStyleRef } from "../core/contracts.ts";
 import { topicDraftSchema } from "../core/contracts/topic-split.ts";
 import { abortExtraction, NotesImportError } from "../agent/subagents/extraction.ts";
+import { mapInBatches } from "../core/map-in-batches.ts";
 import { emptyCourse } from "../core/courses.ts";
 import { emit } from "../core/events.ts";
 import { applyOrganizationAction, chatKey, type ItemKey, type OrganizationV2 } from "../core/organization.ts";
@@ -52,6 +54,7 @@ import {
 	isValidDraftId,
 	markTopicSplitDraftCommitted,
 	readTopicSplitDraft,
+	archivedTopicSplitCommitPath,
 	topicSplitCommitPath,
 	topicSplitCommitsRoot,
 	topicSplitDraftDir,
@@ -226,15 +229,18 @@ function writeReceipt(receipt: TopicSplitCommitReceipt): void {
 	writeFileAtomicSync(topicSplitCommitPath(receipt.draftId), JSON.stringify(receipt, null, 2));
 }
 
+function parseReceipt(raw: string, draftId: string): TopicSplitCommitReceipt | null {
+	const parsed = JSON.parse(raw) as TopicSplitCommitReceipt;
+	return parsed?.version === 1 && parsed.draftId === draftId && Array.isArray(parsed.chatIds)
+		&& Array.isArray(parsed.extractions) ? parsed : null;
+}
+
 export function readTopicSplitCommit(draftId: string): TopicSplitCommitReceipt | null {
 	if (!isValidDraftId(draftId)) return null;
 	try {
-		const raw = fs.readFileSync(/* turbopackIgnore: true */ topicSplitCommitPath(draftId), "utf-8");
-		const parsed = JSON.parse(raw) as TopicSplitCommitReceipt;
-		if (!parsed || parsed.version !== 1 || parsed.draftId !== draftId || !Array.isArray(parsed.chatIds)) {
-			return null;
-		}
-		return parsed;
+		const activePath = topicSplitCommitPath(draftId);
+		const file = fs.existsSync(/* turbopackIgnore: true */ activePath) ? activePath : archivedTopicSplitCommitPath(draftId);
+		return parseReceipt(fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8"), draftId);
 	} catch {
 		return null;
 	}
@@ -289,7 +295,8 @@ function parseCommitShape(raw: {
 
 async function writeSliceFile(file: string, text: string, generation: number): Promise<void> {
 	try {
-		if (await fsp.readFile(/* turbopackIgnore: true */ file, "utf-8") === text) return;
+		if ((await fsp.stat(/* turbopackIgnore: true */ file)).size === Buffer.byteLength(text)
+			&& await fsp.readFile(/* turbopackIgnore: true */ file, "utf-8") === text) return;
 	} catch {
 		// Absent: write it atomically.
 	}
@@ -343,6 +350,16 @@ function maybeCleanupSettledDraft(draftId: string, generation?: number): void {
 	const receipt = readTopicSplitCommit(draftId);
 	if (!isTopicSplitReceiptSettled(receipt)) return;
 	deleteTopicSplitDraft(draftId);
+	if (fs.existsSync(/* turbopackIgnore: true */ topicSplitDraftDir(draftId))) return;
+	try {
+		const activePath = topicSplitCommitPath(draftId);
+		if (!fs.existsSync(/* turbopackIgnore: true */ activePath)) return;
+		const archivedPath = archivedTopicSplitCommitPath(draftId);
+		fs.mkdirSync(/* turbopackIgnore: true */ path.dirname(archivedPath), { recursive: true });
+		fs.renameSync(/* turbopackIgnore: true */ activePath, /* turbopackIgnore: true */ archivedPath);
+	} catch (error) {
+		console.warn(`[topic-split ${draftId}] could not archive settled commit:`, error);
+	}
 }
 
 /** Durably mark matching non-completed topic-split commit extractions as
@@ -434,17 +451,20 @@ async function settleUnsettledExtractions(
 	generation: number,
 	alreadyCompleted: boolean,
 	retryNonPermanentFailures = false,
+	approvedDocs?: TopicDocuments,
 ): Promise<{ ok: true; receipt: TopicSplitCommitReceipt } | { ok: false; status: 500; code: "commit_failed"; error: string }> {
 	const now = deps?.now ?? Date.now;
 	const enqueue = deps?.enqueueExtraction ?? defaultEnqueueExtraction;
 	const active = activeExtractions();
-	const snapshots = new Map<string, { text: string } | { error: string }>();
+	const snapshots = new Map<string, { text: string; contentSha256: string } | { error: string }>();
 	for (const entry of initial.extractions) {
 		if (isGenerationStale(generation)) return { ok: true, receipt: initial };
 		if (isTopicSplitExtractionTerminal(entry) || (entry.status === "failed" && !retryNonPermanentFailures)
 			|| active.get(extractionKey(initial.draftId, entry.draftSourceId))?.generation === generation) continue;
 		try {
-			snapshots.set(entry.draftSourceId, { text: await fsp.readFile(/* turbopackIgnore: true */ entry.snapshotPath, "utf-8") });
+			const approved = approvedDocs?.get(entry.draftSourceId);
+			const text = approved?.markdown ?? await fsp.readFile(/* turbopackIgnore: true */ entry.snapshotPath, "utf-8");
+			snapshots.set(entry.draftSourceId, { text, contentSha256: approved ? entry.contentSha256 : sha256Hex(text) });
 		} catch (error) {
 			snapshots.set(entry.draftSourceId, { error: error instanceof Error ? error.message : String(error) });
 		}
@@ -479,7 +499,7 @@ async function settleUnsettledExtractions(
 			return { ok: false, status: 500, code: "commit_failed", error: message };
 		}
 		const { text } = snapshot;
-		if (sha256Hex(text) !== entry.contentSha256) {
+		if (snapshot.contentSha256 !== entry.contentSha256) {
 			const message = `Approved material for "${entry.name}" changed before extraction could start.`;
 			if (alreadyCompleted) {
 				const next = receipt.extractions.slice();
@@ -687,22 +707,13 @@ async function advanceReceipt(
 
 	// 1. Atomic slices (pages, lines, or whole) via topicMaterial.
 	if (!receipt.slicesWrittenAt) {
-		for (const topic of receipt.intent.topics) {
-			if (isGenerationStale(generation)) {
-				return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
-			}
+		await mapInBatches(receipt.intent.topics, 2, async (topic) => {
+			if (isGenerationStale(generation)) return;
 			const material = topicMaterial(topic, docs);
-			if (!material.ok) {
-				return {
-					ok: false,
-					status: 500,
-					code: "commit_failed",
-					error: `${topic.title}: ${material.error}`,
-				};
-			}
+			if (!material.ok) throw new Error(`${topic.title}: ${material.error}`);
 			const sourceId = topicMaterialIdFor(receipt.draftId, topic.id);
 			await writeSliceFile(materialPathFor(sourceId), material.text, generation);
-		}
+		});
 		if (isGenerationStale(generation)) {
 			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
 		}
@@ -716,43 +727,48 @@ async function advanceReceipt(
 		const createdSet = new Set(receipt.createdChatIds);
 		const newlyCreated = !replayed;
 
-		for (let i = 0; i < receipt.intent.topics.length; i++) {
-			if (isGenerationStale(generation)) {
-				return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+		try {
+			for (let i = 0; i < receipt.intent.topics.length; i++) {
+				if (isGenerationStale(generation)) {
+					return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+				}
+				const topic = receipt.intent.topics[i]!;
+				const chatId = receipt.chatIds[i]!;
+				if (createdSet.has(chatId)) continue;
+
+				const materialId = topicMaterialIdFor(receipt.draftId, topic.id);
+				const originNames = [...new Set(topic.material.map((range) => docById.get(range.sourceId)?.name ?? range.sourceId))];
+				const sourceDocuments: SourceDocumentRef[] = [{
+					sourceId: materialId,
+					name: topic.title,
+					path: materialPathFor(materialId),
+					origin: topic.material,
+					originNames,
+				}];
+				const stamp = new Date((Number.isFinite(baseMs) ? baseMs : now()) + i).toISOString();
+
+				stores.chatStore.createChatRecord(
+					{
+						id: chatId,
+						title: topic.title,
+						createdAt: stamp,
+						updatedAt: stamp,
+						messages: [],
+						...(receipt.intent.teachingStyle ? { teachingStyle: receipt.intent.teachingStyle } : {}),
+						...(receipt.intent.settings ? { settings: receipt.intent.settings } : {}),
+						sourceDocuments,
+						pendingStart: { topicTitle: topic.title, goal: topic.goal },
+						studyGroup: { groupId: receipt.groupId },
+					},
+					{ silent: true },
+				);
+				createdSet.add(chatId);
 			}
-			const topic = receipt.intent.topics[i]!;
-			const chatId = receipt.chatIds[i]!;
-			if (createdSet.has(chatId)) continue;
-
-			const materialId = topicMaterialIdFor(receipt.draftId, topic.id);
-			const originNames = [...new Set(topic.material.map((range) => docById.get(range.sourceId)?.name ?? range.sourceId))];
-			const sourceDocuments: SourceDocumentRef[] = [{
-				sourceId: materialId,
-				name: topic.title,
-				path: materialPathFor(materialId),
-				origin: topic.material,
-				originNames,
-			}];
-			const stamp = new Date((Number.isFinite(baseMs) ? baseMs : now()) + i).toISOString();
-
-			stores.chatStore.createChatRecord(
-				{
-					id: chatId,
-					title: topic.title,
-					createdAt: stamp,
-					updatedAt: stamp,
-					messages: [],
-					...(receipt.intent.teachingStyle ? { teachingStyle: receipt.intent.teachingStyle } : {}),
-					...(receipt.intent.settings ? { settings: receipt.intent.settings } : {}),
-					sourceDocuments,
-					pendingStart: { topicTitle: topic.title, goal: topic.goal },
-					studyGroup: { groupId: receipt.groupId },
-				},
-				{ silent: true },
-			);
-			createdSet.add(chatId);
-			receipt = { ...receipt, createdChatIds: [...createdSet] };
-			writeReceipt(receipt);
+		} catch (error) {
+			if (createdSet.size !== receipt.createdChatIds.length) {
+				writeReceipt({ ...receipt, createdChatIds: [...createdSet] });
+			}
+			throw error;
 		}
 
 		if (newlyCreated && receipt.intent.teachingStyle && !isGenerationStale(generation)) {
@@ -763,7 +779,7 @@ async function advanceReceipt(
 			}
 		}
 
-		receipt = { ...receipt, chatsCreatedAt: new Date(now()).toISOString() };
+		receipt = { ...receipt, createdChatIds: [...createdSet], chatsCreatedAt: new Date(now()).toISOString() };
 		writeReceipt(receipt);
 	}
 
@@ -776,10 +792,10 @@ async function advanceReceipt(
 			? readCourseOrganization(stores.organizationV2Store, stores.chatStore).folders.find((folder) => folder.id === receipt.groupId)
 			: undefined;
 		if (!receipt.intent.targetGroupId || (destination?.course && !destination.archivedAt)) {
-			for (const source of receipt.extractions) {
+			await mapInBatches(receipt.extractions, 2, async (source) => {
 				const doc = docs.get(source.draftSourceId);
-				if (doc) await writeSliceFile(materialPathFor(source.sourceId), doc.markdown, generation);
-			}
+				if (doc && !isGenerationStale(generation)) await writeSliceFile(materialPathFor(source.sourceId), doc.markdown, generation);
+			});
 		}
 		if (isGenerationStale(generation)) {
 			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
@@ -791,7 +807,7 @@ async function advanceReceipt(
 	}
 
 	// 4. Durable deduplicated enqueue of original-source extraction using immutable snapshots.
-	const extResult = await settleUnsettledExtractions(receipt, deps, generation, false);
+	const extResult = await settleUnsettledExtractions(receipt, deps, generation, false, false, replayed ? undefined : docs);
 	if (!extResult.ok) return extResult;
 	receipt = readTopicSplitCommit(receipt.draftId) ?? extResult.receipt;
 
@@ -1055,13 +1071,18 @@ export async function recoverTopicSplitCommits(deps?: TopicSplitCommitDeps): Pro
 		if (isGenerationStale(generation)) return;
 		if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
 		const draftId = entry.name.slice(0, -5);
-		const receipt = readTopicSplitCommit(draftId);
+		if (!isValidDraftId(draftId)) continue;
+		let receipt: TopicSplitCommitReceipt | null;
+		try {
+			const raw = await fsp.readFile(/* turbopackIgnore: true */ topicSplitCommitPath(draftId), "utf-8");
+			receipt = parseReceipt(raw, draftId);
+		} catch {
+			continue;
+		}
+		if (isGenerationStale(generation)) return;
 		if (!receipt) continue;
-		const hasUnsettledExtraction = receipt.extractions.some((ext) => !isTopicSplitExtractionTerminal(ext));
-		if (receipt.completedAt && !hasUnsettledExtraction) {
-			if (fs.existsSync(/* turbopackIgnore: true */ topicSplitDraftDir(receipt.draftId))) {
-				maybeCleanupSettledDraft(receipt.draftId, generation);
-			}
+		if (isTopicSplitReceiptSettled(receipt)) {
+			maybeCleanupSettledDraft(draftId, generation);
 			continue;
 		}
 		await runCommit(

@@ -12,7 +12,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
-import { datasetGeneration } from "../core/restore-gate.ts";
+import { mapInBatches } from "../core/map-in-batches.ts";
+import { datasetGeneration, isRestoreBlocked, tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import * as path from "node:path";
 import { Value } from "typebox/value";
 import { PATHS } from "../../config.ts";
@@ -26,10 +27,12 @@ import {
 	type TopicDocuments,
 	type TopicDraft,
 } from "../core/topic-split.ts";
-import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { writeFileAtomic, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { readNotesFile } from "./notes-file.ts";
 
 export const TOPIC_SPLIT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+const stagingDrafts = new Set<string>();
+let lastSweep: { generation: number; time: number } | undefined;
 const DRAFT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type TopicSplitDraftStatus = "active" | "committed" | "cancelled";
@@ -96,11 +99,16 @@ export function topicSplitCommitPath(draftId: string): string {
 	return path.join(/* turbopackIgnore: true */ topicSplitCommitsRoot(), `${draftId}.json`);
 }
 
+export function archivedTopicSplitCommitPath(draftId: string): string {
+	return path.join(topicSplitCommitsRoot(), "settled", draftId.slice(0, 2), `${draftId}.json`);
+}
+
 /** True when a durable commit intent has been recorded for `draftId`, even if
  *  a crash happened before `draft.json` was marked committed. */
 export function hasTopicSplitCommit(draftId: string): boolean {
 	if (!isValidDraftId(draftId)) return false;
-	return fs.existsSync(/* turbopackIgnore: true */ topicSplitCommitPath(draftId));
+	return fs.existsSync(/* turbopackIgnore: true */ topicSplitCommitPath(draftId))
+		|| fs.existsSync(/* turbopackIgnore: true */ archivedTopicSplitCommitPath(draftId));
 }
 
 /** Single source of truth for whether a topic-split background extraction entry
@@ -127,7 +135,10 @@ export function isTopicSplitReceiptSettled(
 
 async function isCommitReceiptSettledForCleanup(draftId: string): Promise<boolean> {
 	try {
-		const raw = await fsp.readFile(/* turbopackIgnore: true */ topicSplitCommitPath(draftId), "utf-8");
+		const raw = await fsp.readFile(/* turbopackIgnore: true */ topicSplitCommitPath(draftId), "utf-8").catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+			return fsp.readFile(/* turbopackIgnore: true */ archivedTopicSplitCommitPath(draftId), "utf-8");
+		});
 		return isTopicSplitReceiptSettled(JSON.parse(raw) as { completedAt?: unknown; extractions?: unknown });
 	} catch {
 		return false;
@@ -243,9 +254,14 @@ export async function sweepExpiredTopicSplitDrafts(now = Date.now()): Promise<nu
 	}
 	let removed = 0;
 	for (const entry of entries) {
-		if (datasetGeneration() !== generation) break;
+		if (datasetGeneration() !== generation || isRestoreBlocked()) break;
 		const id = entry.name;
-		if (!entry.isDirectory() || !isValidDraftId(id) || hasActiveLease(id)) continue;
+		if (!entry.isDirectory()) continue;
+		if (id.startsWith(".expired-") && isValidDraftId(id.slice(9))) {
+			await fsp.rm(path.join(topicSplitDraftsRoot(), id), { recursive: true, force: true });
+			continue;
+		}
+		if (!isValidDraftId(id) || stagingDrafts.has(id) || hasActiveLease(id)) continue;
 		const committed = hasTopicSplitCommit(id);
 		if (committed) {
 			if (!await isCommitReceiptSettledForCleanup(id)) continue;
@@ -259,8 +275,17 @@ export async function sweepExpiredTopicSplitDrafts(now = Date.now()): Promise<nu
 			if (draft && (draft.status === "committed" || (draft.status !== "cancelled" && !isExpired(draft, now)))) continue;
 		}
 		// Commit acceptance or a new lease can race the asynchronous reads.
-		if (datasetGeneration() !== generation || hasActiveLease(id) || committed !== hasTopicSplitCommit(id)) continue;
-		if (removeDraftDir(id)) removed++;
+		if (datasetGeneration() !== generation || isRestoreBlocked() || stagingDrafts.has(id)
+			|| hasActiveLease(id) || committed !== hasTopicSplitCommit(id)) continue;
+		const retired = path.join(topicSplitDraftsRoot(), `.expired-${id}`);
+		try {
+			fs.renameSync(draftDirFor(id), retired);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		removed++;
+		await fsp.rm(retired, { recursive: true, force: true });
 	}
 	return removed;
 }
@@ -277,7 +302,7 @@ export async function createTopicSplitDraft(
 		return { ok: false, error: "Session documents are too large. Max 25 MB in total." };
 	}
 
-	const converted: Array<{ name: string; text: string; pageCount?: number; notice?: string }> = [];
+	const generation = datasetGeneration();
 	for (const file of files) {
 		if (!validNotesPath(file.name, file.name)) {
 			return { ok: false, error: `"${file.name}" is not a usable file name.` };
@@ -285,36 +310,43 @@ export async function createTopicSplitDraft(
 		if (!IMPORT_EXTENSIONS.test(file.name)) {
 			return { ok: false, error: `${file.name}: This file type isn't supported. Use text, Markdown, or PDF.` };
 		}
-		const notes = await readNotesFile(file);
-		if (notes.kind === "refused") return { ok: false, error: `${file.name}: ${notes.error}` };
-		converted.push({
-			name: file.name,
-			text: notes.text,
-			...(notes.pageCount !== undefined ? { pageCount: notes.pageCount } : {}),
-			...(notes.notice ? { notice: notes.notice } : {}),
-		});
+	}
+	const converted = await mapInBatches(files, 2, readNotesFile);
+	for (const [index, notes] of converted.entries()) {
+		if (notes.kind === "refused") return { ok: false, error: `${files[index]!.name}: ${notes.error}` };
 	}
 
 	const nowMs = opts?.now ?? Date.now();
-	await sweepExpiredTopicSplitDrafts(nowMs);
+	const release = generation === datasetGeneration() ? tryEnterAdmittedWrite() : null;
+	if (!release) return { ok: false, error: "Restore from sync is in progress." };
+	if (opts?.now === undefined && (lastSweep?.generation !== generation || nowMs - lastSweep.time >= 60_000)) {
+		lastSweep = { generation, time: nowMs };
+		void sweepExpiredTopicSplitDrafts(nowMs).catch((error: unknown) =>
+			console.warn("[topic-split] Could not sweep expired drafts:", error));
+	}
 
 	const draftId = randomUUID();
 	const matDir = draftMaterialsDir(draftId);
-	fs.mkdirSync(matDir, { recursive: true });
+	stagingDrafts.add(draftId);
+	const checkGeneration = () => {
+		if (generation !== datasetGeneration()) throw new Error("Restore from sync is in progress.");
+	};
 
 	const documents: StoredTopicSplitDraftDocument[] = [];
 	try {
-		for (let i = 0; i < converted.length; i++) {
-			const item = converted[i]!;
+		await fsp.mkdir(matDir, { recursive: true });
+		for (const [i, item] of converted.entries()) {
+			if (item.kind === "refused") throw new Error(item.error);
+			const name = files[i]!.name;
 			const sourceId = draftSourceIdFor(draftId, i);
 			const docPath = path.join(/* turbopackIgnore: true */ matDir, `${sourceId}.md`);
-			writeFileAtomicSync(docPath, item.text);
+			await writeFileAtomic(docPath, item.text, checkGeneration);
 
 			const textPages = pageIndex(item.text);
 			if (item.pageCount !== undefined && item.pageCount > 0) {
 				documents.push({
 					sourceId,
-					name: item.name,
+					name,
 					path: docPath,
 					pages: item.pageCount,
 					physicalPages: item.pageCount,
@@ -324,7 +356,7 @@ export async function createTopicSplitDraft(
 			} else if (textPages.length > 0) {
 				documents.push({
 					sourceId,
-					name: item.name,
+					name,
 					path: docPath,
 					pages: textPages.length,
 					textPages: textPages.length,
@@ -334,7 +366,7 @@ export async function createTopicSplitDraft(
 				const { lines, nonblankLines } = countLines(item.text);
 				documents.push({
 					sourceId,
-					name: item.name,
+					name,
 					path: docPath,
 					...(lines > 0 ? { lines } : {}),
 					nonblankLines,
@@ -354,11 +386,14 @@ export async function createTopicSplitDraft(
 			...(opts?.targetGroupId ? { targetGroupId: opts.targetGroupId } : {}),
 			documents,
 		};
-		writeManifest(draft);
+		await writeFileAtomic(draftManifestPath(draftId), JSON.stringify(draft, null, 2), checkGeneration);
 		return { ok: true, draft };
 	} catch (error) {
-		removeDraftDir(draftId);
+		if (generation === datasetGeneration()) await fsp.rm(draftDirFor(draftId), { recursive: true, force: true }).catch(() => undefined);
 		return { ok: false, error: error instanceof Error ? error.message : "Could not stage draft documents." };
+	} finally {
+		stagingDrafts.delete(draftId);
+		release();
 	}
 }
 

@@ -40,8 +40,8 @@ const { FROM_ZERO_ASSESSMENT, pendingSeedTurn, SEED_PROBE_DONE_MODEL } = await i
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { listJobs } = await import("../src/server/jobs.ts");
 const { topicSeedMessages, recoverTopicSplits } = await import("../src/server/topic-split.ts");
-const { recoverTopicSplitCommits, commitTopicSplit } = await import("../src/server/topic-split-commit.ts");
-const { createTopicSplitDraft, topicSplitCommitPath } = await import("../src/server/topic-split-drafts.ts");
+const { commitTopicSplit, readTopicSplitCommit, recoverTopicSplitCommits } = await import("../src/server/topic-split-commit.ts");
+const { archivedTopicSplitCommitPath, createTopicSplitDraft, topicSplitCommitPath } = await import("../src/server/topic-split-drafts.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
@@ -437,9 +437,11 @@ describe("recovery wiring and restore-gate safety", () => {
 
 		// Simulate crash before completedAt was recorded.
 		const receiptPath = topicSplitCommitPath(draft.draftId);
-		const receipt = JSON.parse(fs.readFileSync(receiptPath, "utf-8")) as Record<string, unknown>;
-		delete receipt.completedAt;
-		writeFileAtomicSync(receiptPath, JSON.stringify(receipt, null, 2));
+		const receipt = readTopicSplitCommit(draft.draftId);
+		assert.ok(receipt?.completedAt);
+		const { completedAt: _completed, ...interrupted } = receipt;
+		fs.rmSync(archivedTopicSplitCommitPath(draft.draftId), { force: true });
+		writeFileAtomicSync(receiptPath, JSON.stringify(interrupted, null, 2));
 
 		setRestoreBlocked(true);
 		try {
@@ -451,8 +453,9 @@ describe("recovery wiring and restore-gate safety", () => {
 		}
 
 		await recoverTopicSplitCommits({ enqueueExtraction: () => Promise.resolve() });
-		const finished = JSON.parse(fs.readFileSync(receiptPath, "utf-8")) as { completedAt?: string };
-		assert.ok(finished.completedAt, "recovery finishes receipt after restore gate opens");
+		const finished = readTopicSplitCommit(draft.draftId);
+		assert.ok(finished?.completedAt, "recovery finishes receipt after restore gate opens");
+		assert.equal(fs.existsSync(receiptPath), false, "settled recovery leaves the active directory");
 	});
 
 	it("SyncEngine invokes recoverTopicSplits after a completed pull restore and respects restore gate", async () => {

@@ -87,25 +87,26 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		createdAt: new Date().toISOString(),
 	});
 
-	function readOrganization(): OrganizationV2 {
+	function readOrganization(summaries?: ReturnType<ChatStore["listChats"]>): OrganizationV2 {
 		// Parse failures propagate: a corrupt organization file is a hard
 		// failure (the same strategy as every other store) and is never
 		// silently rewritten from an empty state.
-		return readCourseOrganization(deps.organizationStore, deps.chatStore);
+		return readCourseOrganization(deps.organizationStore, deps.chatStore, summaries);
 	}
 
 	function buildItems(
 		org: OrganizationV2,
 		wsDir: ReturnType<WorkspaceStore["list"]>,
 		pluginPages: readonly PluginPageRecord[],
+		chatSummaries: ReturnType<ChatStore["listChats"]>,
 		options?: { includeArchived?: boolean },
 	): DirectoryEntry[] {
 		const folderIds = new Set(org.folders.map((f) => f.id));
+		const courseIds = new Set(org.folders.flatMap((f) => f.course ? [f.id] : []));
 		const courseMembership = new Map(org.folders.flatMap((folder) =>
 			(folder.course?.lessons ?? []).map((lesson, order) => [lesson.chatId, { id: folder.id, order, title: lesson.title }] as const)));
 		const items: DirectoryEntry[] = [];
 
-		const chatSummaries = deps.chatStore.listChats();
 		for (const s of chatSummaries) {
 			const key = chatKey(s.id);
 			const placement = org.placements[key];
@@ -131,7 +132,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 				pendingQuestion: s.pendingQuestion,
 				pendingProblem: s.pendingProblem,
 				...(s.dormant ? { dormant: true } : {}),
-				...(membership ? { studyGroupId: membership.id } : s.studyGroupId && !org.folders.some((folder) => folder.id === s.studyGroupId && folder.course) ? { studyGroupId: s.studyGroupId } : {}),
+				...(membership ? { studyGroupId: membership.id } : s.studyGroupId && !courseIds.has(s.studyGroupId) ? { studyGroupId: s.studyGroupId } : {}),
 			};
 			items.push(entry);
 		}
@@ -221,10 +222,11 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	}
 
 	function read(options?: { includeArchived?: boolean; includeIssues?: boolean }): SharedDirectory {
-		const org = readOrganization();
+		const summaries = deps.chatStore.listChats();
+		const org = readOrganization(summaries);
 		const wsDir = deps.workspaceStore.list();
 		const plugin = readPluginPagesTolerant(deps.pluginPageStore);
-		const items = buildItems(org, wsDir, plugin.pages, options);
+		const items = buildItems(org, wsDir, plugin.pages, summaries, options);
 		const result: SharedDirectory = { organization: org, folders: org.folders, items };
 		if (options?.includeIssues) {
 			result.issues = [...wsDir.issues, ...plugin.issues];
@@ -233,9 +235,10 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	}
 
 	function readArchived(): ArchivedSharedDirectory {
-		const org = readOrganization();
+		const summaries = deps.chatStore.listChats();
+		const org = readOrganization(summaries);
 		const wsDir = deps.workspaceStore.list();
-		const allItems = buildItems(org, wsDir, readPluginPagesTolerant(deps.pluginPageStore).pages, { includeArchived: true });
+		const allItems = buildItems(org, wsDir, readPluginPagesTolerant(deps.pluginPageStore).pages, summaries, { includeArchived: true });
 		return {
 			archivedFolders: org.folders.filter((f) => Boolean(f.archivedAt)),
 			activeFolders: org.folders.filter((f) => !f.archivedAt),

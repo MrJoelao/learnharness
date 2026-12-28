@@ -5,27 +5,51 @@ import { applyOrganizationAction, chatKey, isChatItemKey, type ItemKey, type Org
 import type { ChatStore } from "../core/ports.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
 
-type CourseChatStore = Pick<ChatStore, "listChats" | "getChat">;
+type CourseChatStore = Pick<ChatStore, "listChats" | "getChat"> & { listRevision?(): string | undefined };
+
+const checkedLegacyGroups = new WeakMap<OrganizationV2Store, {
+	chats: CourseChatStore;
+	organizationRevision: string;
+	chatRevision: string;
+}>();
 
 /** Legacy groups qualify only when every immediate entry belongs to the split. */
-export function readCourseOrganization(store: OrganizationV2Store, chats: CourseChatStore): OrganizationV2 {
+export function readCourseOrganization(store: OrganizationV2Store, chats: CourseChatStore, summariesList?: ReturnType<CourseChatStore["listChats"]>): OrganizationV2 {
 	const organization = store.read();
-	const candidates = organization.folders.filter((folder) =>
-		!folder.course && folder.id.startsWith("folder_grp_")
-		&& !organization.folders.some((child) => child.parentId === folder.id));
-	if (candidates.length === 0) return organization;
+	const organizationRevision = store.readRevision?.();
+	const chatRevision = organizationRevision ? chats.listRevision?.() : undefined;
+	const previous = checkedLegacyGroups.get(store);
+	if (previous && previous.chats === chats && previous.organizationRevision === organizationRevision
+		&& previous.chatRevision === chatRevision) return organization;
 
-	const summaries = new Map(chats.listChats().map((chat) => [chatKey(chat.id), chat]));
+	const parents = new Set(organization.folders.map((folder) => folder.parentId));
+	const candidates = new Map(organization.folders.flatMap((folder) =>
+		!folder.course && folder.id.startsWith("folder_grp_") && !parents.has(folder.id) ? [[folder.id, folder] as const] : []));
+	if (candidates.size === 0) return organization;
+
+	const entries = new Map<string, Array<{ key: string; order: number }>>();
+	for (const [key, placement] of Object.entries(organization.placements)) {
+		if (!placement.folderId || !candidates.has(placement.folderId)) continue;
+		const grouped = entries.get(placement.folderId) ?? [];
+		grouped.push({ key, order: placement.order ?? Number.MAX_SAFE_INTEGER });
+		entries.set(placement.folderId, grouped);
+	}
+	if (entries.size === 0) return organization;
+
+	const summaries = new Map((summariesList ?? chats.listChats()).map((chat) => [chatKey(chat.id), chat]));
+	const separated = new Set<string>();
+	for (const [key, chat] of summaries) {
+		if (chat.studyGroupId && organization.placements[key]?.folderId !== chat.studyGroupId) separated.add(chat.studyGroupId);
+	}
 	let changed = false;
-	for (const folder of candidates) {
-		const entries = Object.entries(organization.placements).filter(([, placement]) => placement.folderId === folder.id);
-		const members = entries.flatMap(([key, placement]) => {
+	for (const [id, folder] of candidates) {
+		const placed = entries.get(id);
+		if (!placed || separated.has(id)) continue;
+		const members = placed.flatMap(({ key, order }) => {
 			const chat = isChatItemKey(key) ? summaries.get(key) : undefined;
-			return chat?.studyGroupId === folder.id ? [{ chat, order: placement.order ?? Number.MAX_SAFE_INTEGER }] : [];
+			return chat?.studyGroupId === id ? [{ chat, order }] : [];
 		});
-		if (members.length === 0 || members.length !== entries.length) continue;
-		if ([...summaries.values()].some((chat) =>
-			chat.studyGroupId === folder.id && organization.placements[chatKey(chat.id)]?.folderId !== folder.id)) continue;
+		if (members.length !== placed.length) continue;
 
 		members.sort((a, b) => a.order - b.order || a.chat.createdAt.localeCompare(b.chat.createdAt));
 		folder.course = {
@@ -37,6 +61,9 @@ export function readCourseOrganization(store: OrganizationV2Store, chats: Course
 			})),
 		};
 		changed = true;
+	}
+	if (!changed && organizationRevision && chatRevision) {
+		checkedLegacyGroups.set(store, { chats, organizationRevision, chatRevision });
 	}
 	if (changed) {
 		const release = tryEnterAdmittedWrite();

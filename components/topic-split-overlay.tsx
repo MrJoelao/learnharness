@@ -1,19 +1,18 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { ArrowUpIcon, CornerDownLeftIcon, FileTextIcon, MicIcon, PaperclipIcon, SquareIcon } from "lucide-react";
+import { ArrowUpIcon, CornerDownLeftIcon, FileTextIcon, MicIcon, PaperclipIcon } from "lucide-react";
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "motion/react";
 import { Value } from "typebox/value";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { HostCloseButton } from "@/components/host-close-button";
 import { HostContentRootContext } from "@/components/host-content-root";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer } from "@/components/interaction-layers";
 import { PlanModelControl, usePlanModelDefault } from "@/components/plan-model-control";
-import { syncActionButton } from "@/components/topic-split-chat/controls";
+import { createPlannerInstruction, PlanChatComposer } from "@/components/topic-split-chat/composer";
 import { PlanChatTurnView } from "@/components/topic-split-chat/turn";
 import { TopicSplitOutline, type OutlineTopicItem } from "@/components/topic-split-outline";
 import { useTeachingStyles } from "@/components/teaching-style-picker";
@@ -22,230 +21,16 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MAX_PLAN_CHAT_TURNS, planChatResponseSchema, type EffectiveModelSpec, type PlanChatTurn, type SplitDraft, type TopicDraft } from "@/src/core";
 
+import { applyRefineDraftResult, buildRefineRequestBody, readErrorEnvelope, sanitizeClientErrorMessage } from "@/components/topic-split-chat/requests";
 import type { ComposerOriginRect } from "@/components/topic-split-origin";
 
-export interface MainPaneBounds {
-	top: number;
-	left: number;
-	right: number;
-	bottom: number;
-	width: number;
-	height: number;
-}
+import { morphDurationMs } from "@/components/topic-split-geometry";
+import { useTopicSplitMotion } from "@/components/use-topic-split-motion";
 
-const MORPH_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
-const MORPH_DURATION_DEFAULT_MS = 340;
-const BASE_DURATION_TOKEN_MS = 150;
-const ANIMATION_FALLBACK_PAD_MS = 120;
-const RETARGET_MIN_DURATION_MS = 120;
-const GEOMETRY_EPSILON_PX = 0.5;
+export { applyRefineDraftResult, buildRefineRequestBody } from "@/components/topic-split-chat/requests";
+export { measureMainPaneBounds, type MainPaneBounds } from "@/components/topic-split-geometry";
+
 const PINNED_CLOSE_INSET_REM = 0.75;
-
-/** Measure the visible main content pane excluding any visible left sidebar
- *  and root scroll gutter. Falls back to viewport dimensions when rendered standalone. */
-export function measureMainPaneBounds(contentRoot?: HTMLElement | null): MainPaneBounds {
-	if (typeof window === "undefined") {
-		return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
-	}
-	const vw = document.documentElement.clientWidth || window.innerWidth;
-	const vh = document.documentElement.clientHeight || window.innerHeight;
-	const root = (contentRoot?.isConnected ? contentRoot : null)
-		?? document.querySelector<HTMLElement>('[data-testid="file-path-drop-zone"]');
-	let top = 0;
-	let left = 0;
-	let right = vw;
-	let bottom = vh;
-	if (root) {
-		const rect = root.getBoundingClientRect();
-		if (rect.width > 0 && rect.height > 0) {
-			top = Math.max(0, rect.top);
-			left = Math.max(0, rect.left);
-			right = Math.min(vw, rect.right);
-			bottom = Math.min(vh, rect.bottom);
-			// `html { scrollbar-gutter: stable }` reserves an empty right strip on
-			// `body` even when the document itself does not scroll. Extend to the
-			// real viewport edge in that case so no empty seam sits beside the X.
-			const hasRootScrollbar = document.documentElement.scrollHeight > document.documentElement.clientHeight + 1;
-			const bodyClientWidth = document.body?.clientWidth || vw;
-			if (!hasRootScrollbar && Math.abs(rect.right - bodyClientWidth) <= 1) {
-				right = vw;
-			}
-		}
-	}
-	const aside = document.querySelector<HTMLElement>("aside[data-sidebar]");
-	if (aside && aside.getAttribute("aria-hidden") !== "true") {
-		const asideRect = aside.getBoundingClientRect();
-		const asideStyle = getComputedStyle(aside);
-		const isInFlow = asideStyle.position !== "fixed" && asideStyle.position !== "absolute";
-		if (
-			isInFlow
-			&& asideRect.width > 0.5
-			&& asideRect.height > 0
-			&& asideStyle.visibility !== "hidden"
-			&& asideStyle.display !== "none"
-			&& asideRect.left <= left + 1
-			&& asideRect.right > left
-			&& asideRect.right < right
-		) {
-			left = Math.max(left, asideRect.right);
-		}
-	}
-	return {
-		top,
-		left,
-		right,
-		bottom,
-		width: Math.max(0, right - left),
-		height: Math.max(0, bottom - top),
-	};
-}
-
-function prefersReducedMotion(): boolean {
-	return typeof window !== "undefined"
-		&& typeof window.matchMedia === "function"
-		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
-function morphDurationMs(): number {
-	if (typeof window === "undefined") return 0;
-	const raw = getComputedStyle(document.documentElement).getPropertyValue("--lh-duration").trim();
-	const parsed = Number.parseFloat(raw);
-	if (!Number.isFinite(parsed) || parsed < 0) return MORPH_DURATION_DEFAULT_MS;
-	const baseMs = raw.endsWith("s") && !raw.endsWith("ms") ? parsed * 1000 : parsed;
-	if (baseMs === 0) return 0;
-	return Math.round(baseMs * (MORPH_DURATION_DEFAULT_MS / BASE_DURATION_TOKEN_MS));
-}
-
-function applyFrameBounds(frame: HTMLElement, bounds: MainPaneBounds): void {
-	frame.style.top = `${bounds.top}px`;
-	frame.style.left = `${bounds.left}px`;
-	frame.style.width = `${bounds.width}px`;
-	frame.style.height = `${bounds.height}px`;
-	frame.style.borderRadius = "0px";
-	frame.style.borderWidth = "0px";
-	frame.style.borderColor = "transparent";
-	frame.style.boxShadow = "none";
-}
-
-function bubbleStartShiftY(origin: ComposerOriginRect, motionEl: HTMLElement | null): number {
-	const header = motionEl?.querySelector<HTMLElement>("header");
-	const headerRect = header?.getBoundingClientRect();
-	const motionRect = motionEl?.getBoundingClientRect();
-	if (headerRect && motionRect && headerRect.height > 0 && motionRect.height > 0) {
-		const headerOffset = headerRect.top - motionRect.top;
-		const desiredTop = Math.max(8, Math.min(20, (origin.height - headerRect.height) * 0.35));
-		return Math.round(Math.max(-64, Math.min(0, desiredTop - headerOffset)));
-	}
-	return -36;
-}
-
-function originSurfaceKeyframe(origin: ComposerOriginRect): Keyframe {
-	return {
-		top: `${origin.top}px`,
-		left: `${origin.left}px`,
-		width: `${origin.width}px`,
-		height: `${origin.height}px`,
-		borderRadius: origin.radius || "16px",
-		borderWidth: origin.borderWidth || "1px",
-		borderColor: origin.borderColor || "var(--border)",
-		boxShadow: origin.boxShadow || "none",
-	};
-}
-
-function settledSurfaceKeyframe(bounds: MainPaneBounds): Keyframe {
-	return {
-		top: `${bounds.top}px`,
-		left: `${bounds.left}px`,
-		width: `${bounds.width}px`,
-		height: `${bounds.height}px`,
-		borderRadius: "0px",
-		borderWidth: "0px",
-		borderColor: "transparent",
-		boxShadow: "none",
-	};
-}
-
-function hasPositiveRect(rect: { width: number; height: number }): boolean {
-	return rect.width > 0.5 && rect.height > 0.5;
-}
-
-function sameBounds(a: MainPaneBounds, b: MainPaneBounds): boolean {
-	return Math.abs(a.top - b.top) <= GEOMETRY_EPSILON_PX
-		&& Math.abs(a.left - b.left) <= GEOMETRY_EPSILON_PX
-		&& Math.abs(a.width - b.width) <= GEOMETRY_EPSILON_PX
-		&& Math.abs(a.height - b.height) <= GEOMETRY_EPSILON_PX;
-}
-
-function sameOrigin(a: ComposerOriginRect, b: ComposerOriginRect): boolean {
-	return Math.abs(a.top - b.top) <= GEOMETRY_EPSILON_PX
-		&& Math.abs(a.left - b.left) <= GEOMETRY_EPSILON_PX
-		&& Math.abs(a.width - b.width) <= GEOMETRY_EPSILON_PX
-		&& Math.abs(a.height - b.height) <= GEOMETRY_EPSILON_PX
-		&& (a.radius || "16px") === (b.radius || "16px");
-}
-
-function applyFrameKeyframeInline(frame: HTMLElement, kf: Keyframe): void {
-	if (kf.top !== undefined) frame.style.top = String(kf.top);
-	if (kf.left !== undefined) frame.style.left = String(kf.left);
-	if (kf.width !== undefined) frame.style.width = String(kf.width);
-	if (kf.height !== undefined) frame.style.height = String(kf.height);
-	if (kf.borderRadius !== undefined) frame.style.borderRadius = String(kf.borderRadius);
-	if (kf.borderWidth !== undefined) frame.style.borderWidth = String(kf.borderWidth);
-	if (kf.borderColor !== undefined) frame.style.borderColor = String(kf.borderColor);
-	if (kf.boxShadow !== undefined) frame.style.boxShadow = String(kf.boxShadow);
-}
-
-function captureLiveFrameState(frame: HTMLElement, fallback: Keyframe): { keyframe: Keyframe; rect: DOMRect | null } {
-	const liveStyle = getComputedStyle(frame);
-	const liveRect = frame.getBoundingClientRect();
-	if (!hasPositiveRect(liveRect)) return { keyframe: fallback, rect: null };
-	return {
-		rect: liveRect,
-		keyframe: {
-			top: `${liveRect.top}px`,
-			left: `${liveRect.left}px`,
-			width: `${liveRect.width}px`,
-			height: `${liveRect.height}px`,
-			borderRadius: liveStyle.borderTopLeftRadius || "0px",
-			borderWidth: liveStyle.borderTopWidth || "0px",
-			borderColor: liveStyle.borderTopColor || "transparent",
-			boxShadow: liveStyle.boxShadow || "none",
-		},
-	};
-}
-
-function captureLiveOpacityTransform(element: HTMLElement | null, defaultOpacity: string, defaultTransform: string): { opacity: string; transform: string } {
-	if (!element) return { opacity: defaultOpacity, transform: defaultTransform };
-	const style = getComputedStyle(element);
-	return {
-		opacity: style.opacity || defaultOpacity,
-		transform: style.transform && style.transform !== "none" ? style.transform : defaultTransform,
-	};
-}
-
-function nowMs(): number {
-	return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
-}
-
-type ActiveMorphState =
-	| {
-		kind: "open";
-		hasFrameMorph: boolean;
-		targetPane: MainPaneBounds;
-		startedAt: number;
-		duration: number;
-		fullDuration: number;
-	}
-	| {
-		kind: "close";
-		hasFrameMorph: boolean;
-		targetPane: MainPaneBounds;
-		targetOrigin: ComposerOriginRect | null;
-		committed: boolean;
-		startedAt: number;
-		duration: number;
-		fullDuration: number;
-	};
 
 type OverlayPhase = "intro" | "loading" | "ready" | "models-needed" | "error" | "committing";
 
@@ -254,90 +39,6 @@ interface CanonicalCommitPayload {
 	subject: string;
 	topics: TopicDraft[];
 	styleId?: string;
-}
-
-const SWITCH_MODEL_CODES = new Set(["quota_exceeded", "rate_limited", "provider_auth", "model_unavailable"]);
-
-function looksLikeRawProviderBody(message: string): boolean {
-	const trimmed = message.trim();
-	if (!trimmed) return true;
-	if (/^[{[<]/.test(trimmed)) return true;
-	if (/<!doctype|<html\b|<head\b|<body\b/i.test(trimmed)) return true;
-	if (/"(?:error|message|status|details|code)"\s*:/i.test(trimmed)) return true;
-	if (/\{[\s\S]*"[\w-]+"[\s\S]*:/.test(trimmed)) return true;
-	return false;
-}
-
-function sanitizeClientErrorMessage(raw: unknown, fallback: string, status?: number): string {
-	const text = typeof raw === "string" ? raw.trim() : raw instanceof Error ? raw.message.trim() : "";
-	if (!text || looksLikeRawProviderBody(text)) {
-		if (status === 429 || /RESOURCE_EXHAUSTED|\b429\b/i.test(text)) {
-			return "Model quota or rate limit reached. Retry later or switch to another model in Settings.";
-		}
-		return fallback;
-	}
-	return text;
-}
-
-async function readErrorEnvelope(res: Response, fallback: string): Promise<{ error: string; code?: string; canSwitchModel: boolean }> {
-	let text = "";
-	try {
-		text = await res.text();
-		const data = JSON.parse(text) as { error?: unknown; code?: unknown };
-		const code = typeof data?.code === "string" ? data.code : undefined;
-		const error = sanitizeClientErrorMessage(data?.error, fallback, res.status);
-		return {
-			error,
-			code,
-			canSwitchModel: res.status === 429 || (code !== undefined && SWITCH_MODEL_CODES.has(code)),
-		};
-	} catch {
-		return {
-			error: sanitizeClientErrorMessage(text, fallback, res.status),
-			canSwitchModel: res.status === 429,
-		};
-	}
-}
-
-/** Build the `/api/topic-split/refine` payload from the visible outline,
- *  preserving row order, current text, and all rows including unchecked ones. */
-export function buildRefineRequestBody(input: {
-	draftId: string;
-	subject: string;
-	fallbackSubject: string;
-	topics: readonly OutlineTopicItem[];
-	instruction: string;
-}) {
-	return {
-		draftId: input.draftId,
-		subject: input.subject.trim() || input.fallbackSubject,
-		topics: input.topics.map(({ id, title, goal, material }) => ({
-			id,
-			title: title.trim(),
-			goal: goal.trim(),
-			material,
-		})),
-		instruction: input.instruction.trim(),
-	};
-}
-
-/** Merge a `/api/topic-split/refine` response onto the draft snapshot that was
- *  sent. Discards stale responses after any further local draft change. */
-export function applyRefineDraftResult(input: {
-	sentVersion: number;
-	currentVersion: number;
-	sentTopics: readonly OutlineTopicItem[];
-	serverDraft: SplitDraft;
-}): { applied: false } | { applied: true; subject: string; topics: OutlineTopicItem[] } {
-	if (input.sentVersion !== input.currentVersion) {
-		return { applied: false };
-	}
-	const selections = new Map(input.sentTopics.map((topic) => [topic.id, topic.selected]));
-	return {
-		applied: true,
-		subject: input.serverDraft.subject,
-		topics: input.serverDraft.topics.map((topic) => ({ ...topic, selected: selections.get(topic.id) ?? true })),
-	};
 }
 
 export interface TopicSplitOverlayProps {
@@ -409,27 +110,6 @@ function TopicSplitOverlayInner({
 	const contentRoot = useContext(HostContentRootContext);
 	const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
-	const frameRef = useRef<HTMLDivElement>(null);
-	const contentRef = useRef<HTMLDivElement>(null);
-	const motionRef = useRef<HTMLDivElement>(null);
-	const closeButtonRef = useRef<HTMLButtonElement>(null);
-	const composerChromeRef = useRef<HTMLDivElement>(null);
-	const composerMetaRef = useRef<HTMLDivElement>(null);
-	const composerDividerRef = useRef<HTMLDivElement>(null);
-	const originGhostRef = useRef<HTMLDivElement>(null);
-	const scrimRef = useRef<HTMLDivElement>(null);
-	const scrimCardRef = useRef<HTMLDivElement>(null);
-	const [frameNode, setFrameNode] = useState<HTMLDivElement | null>(null);
-	const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
-	const [scrollbarOffset, setScrollbarOffset] = useState(0);
-	const setFrameElement = useCallback((node: HTMLDivElement | null) => {
-		frameRef.current = node;
-		setFrameNode(node);
-	}, []);
-	const setContentElement = useCallback((node: HTMLDivElement | null) => {
-		contentRef.current = node;
-		setContentNode(node);
-	}, []);
 	const headingRef = useRef<HTMLHeadingElement>(null);
 
 	useLayoutEffect(() => {
@@ -442,30 +122,18 @@ function TopicSplitOverlayInner({
 	const committingRef = useRef(false);
 	const lockedCommitRef = useRef<CanonicalCommitPayload | null>(null);
 	const closingRef = useRef(false);
-	const closeCompletedRef = useRef(false);
 	const [closing, setClosing] = useState(false);
-	const openAnimatedRef = useRef(false);
-	const openingOriginRef = useRef(origin);
-	const animationsRef = useRef<Animation[]>([]);
-	const morphStateRef = useRef<ActiveMorphState | null>(null);
-	const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const contentRootRef = useRef<HTMLElement | null>(contentRoot);
 	const planInputsRef = useRef({ mode, targetGroupId, targetGroupName, files, instructions });
 	const planAttemptRef = useRef(0);
 	const refineAttemptRef = useRef(0);
 	const draftVersionRef = useRef(0);
 	const modelsNotifiedRef = useRef(false);
 	const onModelsNeededRef = useRef(onModelsNeeded);
-	const getOriginRectRef = useRef(getOriginRect);
-	const onCloseCompleteRef = useRef(onCloseComplete);
 	const topicsRef = useRef<OutlineTopicItem[]>(initialPlan?.topics ?? []);
 
 	useLayoutEffect(() => {
 		onModelsNeededRef.current = onModelsNeeded;
-		getOriginRectRef.current = getOriginRect;
-		onCloseCompleteRef.current = onCloseComplete;
-		contentRootRef.current = contentRoot;
-	}, [onModelsNeeded, getOriginRect, onCloseComplete, contentRoot]);
+	}, [onModelsNeeded]);
 
 	const [phase, setPhase] = useState<OverlayPhase>(initialPlan ? "ready" : "intro");
 	const [draft, setDraft] = useState<SplitDraft | null>(initialPlan?.draft ?? null);
@@ -476,20 +144,16 @@ function TopicSplitOverlayInner({
 	const [commitError, setCommitError] = useState<string | null>(null);
 	const [commitConflict, setCommitConflict] = useState(false);
 	const [commitLocked, setCommitLocked] = useState(false);
-	const [refineInstruction, setRefineInstruction] = useState(initialPlan?.instruction ?? "");
-	const refineInstructionRef = useRef(refineInstruction);
-	useLayoutEffect(() => {
-		refineInstructionRef.current = refineInstruction;
-	}, [refineInstruction]);
+	const [instructionDraft] = useState(() => createPlannerInstruction(initialPlan?.instruction ?? ""));
+	const hasInstruction = useSyncExternalStore(instructionDraft.subscribe, instructionDraft.hasText, instructionDraft.hasText);
 	const [hasSentMessage, setHasSentMessage] = useState(initialPlan?.hasSentMessage ?? false);
-	const chatExpanded = hasSentMessage || Boolean(refineInstruction.trim());
+	const chatExpanded = hasSentMessage || hasInstruction;
 	const strongModel = usePlanModelDefault();
 	const [planModel, setPlanModel] = useState<EffectiveModelSpec | undefined>(initialPlan?.model);
 	const planModelTrigger = useRef<HTMLButtonElement>(null);
 	const [conversation, setConversation] = useState<PlanChatTurn[]>(initialPlan?.conversation ?? []);
 	const [pendingTurn, setPendingTurn] = useState<{ instruction: string; editing: boolean } | null>(null);
 	const refining = pendingTurn !== null;
-	const actionButtonRef = useRef<HTMLButtonElement>(null);
 	const [selectedPlanStyleId, setSelectedPlanStyleId] = useState(initialPlan?.styleId);
 	const transcriptRef = useRef<HTMLDivElement>(null);
 	const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -500,10 +164,10 @@ function TopicSplitOverlayInner({
 	const reduceMotion = useReducedMotion();
 	const [layoutDuration] = useState(() => morphDurationMs() / 1000);
 	const ready = phase === "ready" || phase === "committing";
-
-	useLayoutEffect(() => {
-		if (actionButtonRef.current) syncActionButton(actionButtonRef.current, refining);
-	}, [ready, refining]);
+	const { frameRef, motionRef, closeButtonRef, composerChromeRef, composerMetaRef, composerDividerRef, originGhostRef, scrimRef, scrimCardRef,
+		setFrameElement, setContentElement, scrollbarOffset, animateClose, cancelActiveAnimations } = useTopicSplitMotion({
+		open, origin, contentRoot, phase, closingRef, getOriginRect, onCloseComplete,
+	});
 
 	useLayoutEffect(() => {
 		const transcript = transcriptRef.current;
@@ -549,7 +213,7 @@ function TopicSplitOverlayInner({
 		setCommitLocked(false);
 		setRefineError(null);
 		setRefineCanSwitchModel(false);
-		setRefineInstruction("");
+		instructionDraft.set("");
 		setConversation([]);
 		setHasSentMessage(false);
 		draftVersionRef.current = 0;
@@ -616,335 +280,9 @@ function TopicSplitOverlayInner({
 			setPlanCanSwitchModel(false);
 			setPhase("error");
 		}
-	}, [deleteDraftBestEffort, cancelInFlightRefine]);
+	}, [instructionDraft, deleteDraftBestEffort, cancelInFlightRefine]);
 
-	const cancelActiveAnimations = useCallback(() => {
-		if (animTimerRef.current !== null) {
-			clearTimeout(animTimerRef.current);
-			animTimerRef.current = null;
-		}
-		for (const animation of animationsRef.current) animation.cancel();
-		animationsRef.current = [];
-		morphStateRef.current = null;
-		if (frameRef.current) frameRef.current.style.willChange = "";
-		if (motionRef.current) motionRef.current.style.willChange = "";
-	}, []);
 
-	const startOpenFrameMorph = useCallback((
-		frame: HTMLElement,
-		startKeyframe: Keyframe,
-		targetPane: MainPaneBounds,
-		startMotion: { opacity: string; transform: string },
-		startClose: { opacity: string; transform: string },
-		duration: number,
-		fullDuration: number,
-		isRetarget: boolean,
-	) => {
-		const motionEl = motionRef.current;
-		const closeBtn = closeButtonRef.current;
-		const composerChrome = composerChromeRef.current;
-		const composerMeta = composerMetaRef.current;
-		const composerDivider = composerDividerRef.current;
-		const originGhost = originGhostRef.current;
-		const scrimEl = scrimRef.current;
-		const scrimCardEl = scrimCardRef.current;
-		const endTransform = "translate3d(0px, 0px, 0px) scale(1)";
-		if (isRetarget) {
-			applyFrameKeyframeInline(frame, startKeyframe);
-		}
-		frame.style.willChange = "top, left, width, height, border-radius";
-		const track = frame.animate(
-			[startKeyframe, settledSurfaceKeyframe(targetPane)],
-			{ duration, easing: MORPH_EASING, fill: "both" },
-		);
-		const active: Animation[] = [track];
-		if (motionEl) {
-			motionEl.style.willChange = "opacity, transform";
-			const motionFrames: Keyframe[] = isRetarget
-				? [
-					{ opacity: Number(startMotion.opacity), transform: startMotion.transform },
-					{ opacity: 1, transform: endTransform },
-				]
-				: [
-					{ opacity: 0, transform: startMotion.transform },
-					{ opacity: 0.6, offset: 0.25 },
-					{ opacity: 0.92, offset: 0.6 },
-					{ opacity: 1, transform: endTransform },
-				];
-			active.push(motionEl.animate(motionFrames, { duration, easing: MORPH_EASING, fill: "both" }));
-		}
-		if (closeBtn) {
-			const closeFrames: Keyframe[] = isRetarget
-				? [
-					{ opacity: Number(startClose.opacity), transform: startClose.transform },
-					{ opacity: 1, transform: "scale(1)" },
-				]
-				: [
-					{ opacity: 0, transform: "scale(0.92)" },
-					{ opacity: 0.65, offset: 0.35 },
-					{ opacity: 1, transform: "scale(1)" },
-				];
-			active.push(closeBtn.animate(closeFrames, { duration, easing: MORPH_EASING, fill: "both" }));
-		}
-		if (!isRetarget) {
-			if (composerChrome) {
-				active.push(composerChrome.animate(
-					[
-						{ opacity: 0, transform: "translate3d(6px, 0px, 0px) scale(0.92)" },
-						{ opacity: 0.85, offset: 0.55 },
-						{ opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
-					],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (composerMeta) {
-				active.push(composerMeta.animate(
-					[
-						{ opacity: 0, transform: "translate3d(0px, 6px, 0px)" },
-						{ opacity: 0, transform: "translate3d(0px, 6px, 0px)", offset: 0.35 },
-						{ opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
-					],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (composerDivider) {
-				active.push(composerDivider.animate(
-					[
-						{ opacity: 0, transform: "scaleX(0.92)" },
-						{ opacity: 1, transform: "scaleX(1)" },
-					],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (originGhost) {
-				originGhost.style.display = "flex";
-				active.push(originGhost.animate(
-					[
-						{ opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
-						{ opacity: 0, transform: "translate3d(0px, 6px, 0px) scale(0.98)" },
-					],
-					{ duration: Math.round(duration * 0.48), easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (scrimEl) {
-				active.push(scrimEl.animate(
-					[
-						{ opacity: 0 },
-						{ opacity: 0, offset: 0.28 },
-						{ opacity: 1 },
-					],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (scrimCardEl) {
-				active.push(scrimCardEl.animate(
-					[
-						{ opacity: 0, transform: "translate3d(0px, 12px, 0px) scale(0.96)" },
-						{ opacity: 0, transform: "translate3d(0px, 12px, 0px) scale(0.96)", offset: 0.34 },
-						{ opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
-					],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-		}
-		animationsRef.current = active;
-		morphStateRef.current = {
-			kind: "open",
-			hasFrameMorph: true,
-			targetPane,
-			startedAt: nowMs(),
-			duration,
-			fullDuration,
-		};
-		const finish = () => {
-			if (animationsRef.current !== active) return;
-			if (animTimerRef.current !== null) {
-				clearTimeout(animTimerRef.current);
-				animTimerRef.current = null;
-			}
-			frame.style.willChange = "";
-			applyFrameBounds(frame, measureMainPaneBounds(contentRootRef.current));
-			if (motionEl) {
-				motionEl.style.opacity = "1";
-				motionEl.style.transform = "none";
-				motionEl.style.willChange = "";
-			}
-			if (closeBtn) {
-				closeBtn.style.opacity = "1";
-				closeBtn.style.transform = "none";
-			}
-			if (scrimEl) scrimEl.style.opacity = "1";
-			if (scrimCardEl) {
-				scrimCardEl.style.opacity = "1";
-				scrimCardEl.style.transform = "none";
-			}
-			if (composerDivider) composerDivider.style.opacity = "1";
-			if (composerChrome) composerChrome.style.opacity = "1";
-			if (composerMeta) composerMeta.style.opacity = "1";
-			if (originGhost) originGhost.style.display = "none";
-			for (const anim of active) anim.cancel();
-			animationsRef.current = [];
-			morphStateRef.current = null;
-			openAnimatedRef.current = true;
-		};
-		track.addEventListener("finish", finish);
-		animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
-		return active;
-	}, []);
-
-	const startCloseFrameMorph = useCallback((
-		frame: HTMLElement,
-		motionEl: HTMLElement,
-		closeBtn: HTMLButtonElement | null,
-		currentFrameKeyframe: Keyframe,
-		targetPane: MainPaneBounds,
-		targetOrigin: ComposerOriginRect,
-		startMotion: { opacity: string; transform: string },
-		startClose: { opacity: string; transform: string },
-		committed: boolean,
-		duration: number,
-		fullDuration: number,
-	) => {
-		const endShiftY = bubbleStartShiftY(targetOrigin, motionEl);
-		const composerChrome = composerChromeRef.current;
-		const composerMeta = composerMetaRef.current;
-		const composerDivider = composerDividerRef.current;
-		const originGhost = originGhostRef.current;
-		const scrimEl = scrimRef.current;
-		const scrimCardEl = scrimCardRef.current;
-		const liveScrim = captureLiveOpacityTransform(scrimEl, "1", "none");
-		const liveScrimCard = captureLiveOpacityTransform(scrimCardEl, "1", "translate3d(0px, 0px, 0px) scale(1)");
-		applyFrameKeyframeInline(frame, currentFrameKeyframe);
-		frame.style.willChange = "top, left, width, height, border-radius";
-		motionEl.style.willChange = "opacity, transform";
-		const track = frame.animate(
-			[currentFrameKeyframe, originSurfaceKeyframe(targetOrigin)],
-			{ duration, easing: MORPH_EASING, fill: "both" },
-		);
-		const active: Animation[] = [track];
-		active.push(motionEl.animate(
-			[
-				{ opacity: startMotion.opacity, transform: startMotion.transform },
-				{ opacity: 0, offset: 0.72 },
-				{ opacity: 0, transform: `translate3d(0px, ${endShiftY}px, 0px) scale(0.94)` },
-			],
-			{ duration, easing: MORPH_EASING, fill: "both" },
-		));
-		if (closeBtn) {
-			active.push(closeBtn.animate(
-				[
-					{ opacity: startClose.opacity, transform: startClose.transform },
-					{ opacity: 0, transform: "scale(0.92)" },
-				],
-				{ duration: Math.round(duration * 0.7), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (composerChrome) {
-			active.push(composerChrome.animate(
-				[
-					{ opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
-					{ opacity: 0, transform: "translate3d(6px, 0px, 0px) scale(0.92)" },
-				],
-				{ duration: Math.round(duration * 0.65), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (composerMeta) {
-			active.push(composerMeta.animate(
-				[
-					{ opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
-					{ opacity: 0, transform: "translate3d(0px, 6px, 0px)" },
-				],
-				{ duration: Math.round(duration * 0.42), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (composerDivider) {
-			active.push(composerDivider.animate(
-				[
-					{ opacity: 1, transform: "scaleX(1)" },
-					{ opacity: 0, transform: "scaleX(0.92)" },
-				],
-				{ duration: Math.round(duration * 0.55), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (originGhost) {
-			originGhost.style.display = "flex";
-			active.push(originGhost.animate(
-				[
-					{ opacity: 0, transform: "translate3d(0px, 6px, 0px) scale(0.98)" },
-					{ opacity: 0, transform: "translate3d(0px, 6px, 0px) scale(0.98)", offset: 0.36 },
-					{ opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
-				],
-				{ duration, easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (scrimCardEl) {
-			active.push(scrimCardEl.animate(
-				[
-					{ opacity: liveScrimCard.opacity, transform: liveScrimCard.transform },
-					{ opacity: 0, transform: "translate3d(0px, 6px, 0px) scale(0.95)" },
-				],
-				{ duration: Math.max(60, Math.round(duration * 0.3)), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		if (scrimEl) {
-			active.push(scrimEl.animate(
-				[
-					{ opacity: liveScrim.opacity },
-					{ opacity: 0 },
-				],
-				{ duration: Math.max(80, Math.round(duration * 0.38)), easing: MORPH_EASING, fill: "both" },
-			));
-		}
-		animationsRef.current = active;
-		morphStateRef.current = {
-			kind: "close",
-			hasFrameMorph: true,
-			targetPane,
-			targetOrigin,
-			committed,
-			startedAt: nowMs(),
-			duration,
-			fullDuration,
-		};
-		let done = false;
-		const finish = () => {
-			if (done || animationsRef.current !== active) return;
-			done = true;
-			if (animTimerRef.current !== null) {
-				clearTimeout(animTimerRef.current);
-				animTimerRef.current = null;
-			}
-			// Commit the collapsed bubble geometry inline before cancelling WAAPI
-			// animations so the panel cannot flash back to fullscreen for a frame
-			// while React unmounts it.
-			applyFrameKeyframeInline(frame, originSurfaceKeyframe(targetOrigin));
-			motionEl.style.opacity = "0";
-			if (closeBtn) closeBtn.style.opacity = "0";
-			if (scrimEl) scrimEl.style.opacity = "0";
-			if (scrimCardEl) scrimCardEl.style.opacity = "0";
-			if (composerDivider) composerDivider.style.opacity = "0";
-			if (composerChrome) composerChrome.style.opacity = "0";
-			if (composerMeta) composerMeta.style.opacity = "0";
-			if (originGhost) {
-				originGhost.style.display = "flex";
-				originGhost.style.opacity = "1";
-			}
-			frame.style.willChange = "";
-			motionEl.style.willChange = "";
-			for (const anim of active) anim.cancel();
-			animationsRef.current = [];
-			morphStateRef.current = null;
-			if (!closeCompletedRef.current) {
-				closeCompletedRef.current = true;
-				onCloseCompleteRef.current(committed);
-			}
-		};
-		track.addEventListener("finish", finish);
-		animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
-	}, []);
-
-	// Reset refs per opening without starting /plan automatically.
-	// Planning only runs after the user clicks "Plan topics" (or "Retry").
 	useEffect(() => {
 		if (!open) return;
 		const attempts = planAttemptRef;
@@ -952,7 +290,6 @@ function TopicSplitOverlayInner({
 		const refineAttempts = refineAttemptRef;
 		const refineAborts = refineAbortRef;
 		closingRef.current = false;
-		closeCompletedRef.current = false;
 		draftIdRef.current = initialPlan?.draft.draftId ?? null;
 		commitAttemptedRef.current = false;
 		committingRef.current = false;
@@ -969,222 +306,6 @@ function TopicSplitOverlayInner({
 		};
 	}, [open, initialPlan, cancelActiveAnimations]);
 
-	// Keep the overlay aligned to the real content pane / docked sidebar,
-	// retarget active opening/closing morphs smoothly when destination geometry
-	// changes, and shift the pinned top-right X clear of any layout scrollbar.
-	useEffect(() => {
-		if (!open || !frameNode || !contentNode) return;
-		const syncGeometry = () => {
-			const nextScrollbar = Math.max(0, contentNode.offsetWidth - contentNode.clientWidth);
-			setScrollbarOffset((prev) => (prev === nextScrollbar ? prev : nextScrollbar));
-
-			const freshPane = measureMainPaneBounds(contentRootRef.current);
-			const activeMorph = morphStateRef.current;
-
-			if (!activeMorph || animationsRef.current.length === 0) {
-				if (!closingRef.current && hasPositiveRect(freshPane)) {
-					applyFrameBounds(frameNode, freshPane);
-				}
-				return;
-			}
-
-			if (prefersReducedMotion()) {
-				cancelActiveAnimations();
-				if (activeMorph.kind === "open") {
-					if (hasPositiveRect(freshPane)) applyFrameBounds(frameNode, freshPane);
-					if (motionRef.current) {
-						motionRef.current.style.opacity = "1";
-						motionRef.current.style.transform = "none";
-					}
-					if (closeButtonRef.current) {
-						closeButtonRef.current.style.opacity = "1";
-						closeButtonRef.current.style.transform = "none";
-					}
-					openAnimatedRef.current = true;
-				} else if (!closeCompletedRef.current) {
-					closeCompletedRef.current = true;
-					onCloseCompleteRef.current(activeMorph.committed);
-				}
-				return;
-			}
-
-			if (activeMorph.kind === "open") {
-				if (!hasPositiveRect(freshPane) || sameBounds(freshPane, activeMorph.targetPane)) return;
-				if (!activeMorph.hasFrameMorph) {
-					applyFrameBounds(frameNode, freshPane);
-					activeMorph.targetPane = freshPane;
-					return;
-				}
-				const liveFrame = captureLiveFrameState(frameNode, settledSurfaceKeyframe(activeMorph.targetPane));
-				const liveMotion = captureLiveOpacityTransform(motionRef.current, "1", "translate3d(0px, 0px, 0px) scale(1)");
-				const liveClose = captureLiveOpacityTransform(closeButtonRef.current, "1", "scale(1)");
-				const remaining = Math.max(
-					RETARGET_MIN_DURATION_MS,
-					Math.min(activeMorph.fullDuration, Math.round(activeMorph.startedAt + activeMorph.duration - nowMs())),
-				);
-				cancelActiveAnimations();
-				startOpenFrameMorph(frameNode, liveFrame.keyframe, freshPane, liveMotion, liveClose, remaining, activeMorph.fullDuration, true);
-				return;
-			}
-
-			// Closing morph retargeting
-			if (!activeMorph.hasFrameMorph || !activeMorph.targetOrigin) {
-				if (hasPositiveRect(freshPane) && !sameBounds(freshPane, activeMorph.targetPane)) {
-					applyFrameBounds(frameNode, freshPane);
-					activeMorph.targetPane = freshPane;
-				}
-				return;
-			}
-			const freshOrigin = getOriginRectRef.current();
-			if (!freshOrigin || !hasPositiveRect(freshOrigin) || sameOrigin(freshOrigin, activeMorph.targetOrigin)) return;
-			const motionEl = motionRef.current;
-			if (!motionEl) return;
-			const liveFrame = captureLiveFrameState(frameNode, settledSurfaceKeyframe(freshPane));
-			const liveMotion = captureLiveOpacityTransform(motionEl, "1", "translate3d(0px, 0px, 0px) scale(1)");
-			const liveClose = captureLiveOpacityTransform(closeButtonRef.current, "1", "scale(1)");
-			const remaining = Math.max(
-				RETARGET_MIN_DURATION_MS,
-				Math.min(activeMorph.fullDuration, Math.round(activeMorph.startedAt + activeMorph.duration - nowMs())),
-			);
-			cancelActiveAnimations();
-			startCloseFrameMorph(
-				frameNode,
-				motionEl,
-				closeButtonRef.current,
-				liveFrame.keyframe,
-				freshPane,
-				freshOrigin,
-				liveMotion,
-				liveClose,
-				activeMorph.committed,
-				remaining,
-				activeMorph.fullDuration,
-			);
-		};
-		syncGeometry();
-		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncGeometry);
-		if (observer) {
-			observer.observe(contentNode);
-			if (contentRootRef.current) observer.observe(contentRootRef.current);
-			const aside = document.querySelector<HTMLElement>("aside[data-sidebar]");
-			if (aside) observer.observe(aside);
-		}
-		window.addEventListener("resize", syncGeometry);
-		return () => {
-			observer?.disconnect();
-			window.removeEventListener("resize", syncGeometry);
-		};
-	}, [open, frameNode, contentNode, contentRoot, phase, cancelActiveAnimations, startOpenFrameMorph, startCloseFrameMorph]);
-
-	// Organic expand from the measured Home composer bubble to the main content
-	// pane (excluding any visible docked sidebar). Uses real panel bounds/radius
-	// and smooth content rise+fade from inside the bubble — never clip-path.
-	// Waits for HostDialog's portal frame and content refs to mount, runs once
-	// per opening, and replays cleanly under StrictMode.
-	useLayoutEffect(() => {
-		if (!open || !frameNode || !contentNode || openAnimatedRef.current || closingRef.current) return;
-		cancelActiveAnimations();
-		const paneBounds = measureMainPaneBounds(contentRootRef.current);
-		const motionEl = motionRef.current;
-		const closeBtn = closeButtonRef.current;
-		applyFrameBounds(frameNode, paneBounds);
-		const duration = prefersReducedMotion() ? 0 : morphDurationMs();
-		if (duration <= 0 || typeof frameNode.animate !== "function") {
-			if (motionEl) {
-				motionEl.style.opacity = "1";
-				motionEl.style.transform = "none";
-			}
-			if (closeBtn) closeBtn.style.opacity = "1";
-			openAnimatedRef.current = true;
-			return;
-		}
-		const openingOrigin = openingOriginRef.current;
-		if (!openingOrigin) {
-			const active: Animation[] = [];
-			if (motionEl) {
-				motionEl.style.willChange = "opacity, transform";
-				active.push(motionEl.animate(
-					[
-						{ opacity: 0, transform: "translate3d(0px, 8px, 0px)" },
-						{ opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
-					],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (closeBtn) {
-				active.push(closeBtn.animate(
-					[{ opacity: 0 }, { opacity: 1 }],
-					{ duration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			animationsRef.current = active;
-			morphStateRef.current = {
-				kind: "open",
-				hasFrameMorph: false,
-				targetPane: paneBounds,
-				startedAt: nowMs(),
-				duration,
-				fullDuration: duration,
-			};
-			const finish = () => {
-				if (animationsRef.current !== active) return;
-				if (animTimerRef.current !== null) {
-					clearTimeout(animTimerRef.current);
-					animTimerRef.current = null;
-				}
-				applyFrameBounds(frameNode, measureMainPaneBounds(contentRootRef.current));
-				if (motionEl) {
-					motionEl.style.opacity = "1";
-					motionEl.style.transform = "none";
-					motionEl.style.willChange = "";
-				}
-				if (closeBtn) closeBtn.style.opacity = "1";
-				for (const anim of active) anim.cancel();
-				animationsRef.current = [];
-				morphStateRef.current = null;
-				openAnimatedRef.current = true;
-			};
-			active[0]?.addEventListener("finish", finish);
-			animTimerRef.current = setTimeout(finish, duration + ANIMATION_FALLBACK_PAD_MS);
-			return () => {
-				if (animTimerRef.current !== null) {
-					clearTimeout(animTimerRef.current);
-					animTimerRef.current = null;
-				}
-				if (motionEl) motionEl.style.willChange = "";
-				for (const anim of active) anim.cancel();
-				if (animationsRef.current === active) {
-					animationsRef.current = [];
-					morphStateRef.current = null;
-				}
-			};
-		}
-
-		const startShiftY = bubbleStartShiftY(openingOrigin, motionEl);
-		const active = startOpenFrameMorph(
-			frameNode,
-			originSurfaceKeyframe(openingOrigin),
-			paneBounds,
-			{ opacity: "0", transform: `translate3d(0px, ${startShiftY}px, 0px) scale(0.94)` },
-			{ opacity: "0", transform: "scale(0.92)" },
-			duration,
-			duration,
-			false,
-		);
-		return () => {
-			if (animTimerRef.current !== null) {
-				clearTimeout(animTimerRef.current);
-				animTimerRef.current = null;
-			}
-			frameNode.style.willChange = "";
-			if (motionEl) motionEl.style.willChange = "";
-			for (const anim of active) anim.cancel();
-			if (animationsRef.current === active) {
-				animationsRef.current = [];
-				morphStateRef.current = null;
-			}
-		};
-	}, [open, frameNode, contentNode, cancelActiveAnimations, startOpenFrameMorph]);
 
 	const finishClose = useCallback((committed: boolean) => {
 		if (closingRef.current) return;
@@ -1197,135 +318,14 @@ function TopicSplitOverlayInner({
 		if (!committed && onSavePlan && draft && !commitAttemptedRef.current) {
 			onSavePlan(planInputsRef.current.files, {
 				draft, subject, topics: topicsRef.current, conversation,
-				instruction: refineInstructionRef.current, hasSentMessage, model: planModel, styleId: selectedPlanStyleId,
+				instruction: instructionDraft.get(), hasSentMessage, model: planModel, styleId: selectedPlanStyleId,
 			});
 		} else {
 			onSavePlan?.(planInputsRef.current.files, null);
 			if (!committed) deleteDraftBestEffort(draftIdRef.current);
 		}
-		const frame = frameRef.current;
-		const motionEl = motionRef.current;
-		const closeBtn = closeButtonRef.current;
-		const paneBounds = measureMainPaneBounds(contentRootRef.current);
-		const targetOrigin = getOriginRectRef.current() ?? openingOriginRef.current;
-		const fullDuration = committed || prefersReducedMotion() ? 0 : morphDurationMs();
-		if (!frame || !motionEl || fullDuration <= 0 || typeof frame.animate !== "function") {
-			cancelActiveAnimations();
-			if (!closeCompletedRef.current) {
-				closeCompletedRef.current = true;
-				onCloseCompleteRef.current(committed);
-			}
-			return;
-		}
-
-		// Capture live mid-animation geometry BEFORE cancelling active animations
-		// so rapid X/Esc reverses smoothly from the exact current visual state.
-		const liveFrame = captureLiveFrameState(frame, settledSurfaceKeyframe(paneBounds));
-		const liveMotion = captureLiveOpacityTransform(motionEl, "1", "translate3d(0px, 0px, 0px) scale(1)");
-		const liveClose = captureLiveOpacityTransform(closeBtn, "1", "scale(1)");
-		const scrimEl = scrimRef.current;
-		const scrimCardEl = scrimCardRef.current;
-		const liveScrim = captureLiveOpacityTransform(scrimEl, "1", "none");
-		const liveScrimCard = captureLiveOpacityTransform(scrimCardEl, "1", "translate3d(0px, 0px, 0px) scale(1)");
-
-		cancelActiveAnimations();
-		if (!targetOrigin) {
-			const active: Animation[] = [];
-			motionEl.style.willChange = "opacity, transform";
-			const fade = motionEl.animate(
-				[
-					{ opacity: liveMotion.opacity, transform: liveMotion.transform },
-					{ opacity: 0, transform: "translate3d(0px, 6px, 0px)" },
-				],
-				{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
-			);
-			active.push(fade);
-			if (closeBtn) {
-				active.push(closeBtn.animate(
-					[{ opacity: liveClose.opacity }, { opacity: 0 }],
-					{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (scrimCardEl) {
-				active.push(scrimCardEl.animate(
-					[
-						{ opacity: liveScrimCard.opacity, transform: liveScrimCard.transform },
-						{ opacity: 0, transform: "translate3d(0px, 6px, 0px) scale(0.96)" },
-					],
-					{ duration: Math.round(fullDuration * 0.7), easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			if (scrimEl) {
-				active.push(scrimEl.animate(
-					[{ opacity: liveScrim.opacity }, { opacity: 0 }],
-					{ duration: fullDuration, easing: MORPH_EASING, fill: "both" },
-				));
-			}
-			animationsRef.current = active;
-			morphStateRef.current = {
-				kind: "close",
-				hasFrameMorph: false,
-				targetPane: paneBounds,
-				targetOrigin: null,
-				committed,
-				startedAt: nowMs(),
-				duration: fullDuration,
-				fullDuration,
-			};
-			let done = false;
-			const finish = () => {
-				if (done || animationsRef.current !== active) return;
-				done = true;
-				if (animTimerRef.current !== null) {
-					clearTimeout(animTimerRef.current);
-					animTimerRef.current = null;
-				}
-				motionEl.style.opacity = "0";
-				if (closeBtn) closeBtn.style.opacity = "0";
-				if (scrimEl) scrimEl.style.opacity = "0";
-				if (scrimCardEl) scrimCardEl.style.opacity = "0";
-				motionEl.style.willChange = "";
-				for (const anim of active) anim.cancel();
-				animationsRef.current = [];
-				morphStateRef.current = null;
-				if (!closeCompletedRef.current) {
-					closeCompletedRef.current = true;
-					onCloseCompleteRef.current(committed);
-				}
-			};
-			fade.addEventListener("finish", finish);
-			animTimerRef.current = setTimeout(finish, fullDuration + ANIMATION_FALLBACK_PAD_MS);
-			return;
-		}
-
-		const fullDist = Math.max(1, Math.hypot(paneBounds.width - targetOrigin.width, paneBounds.height - targetOrigin.height));
-		const curDist = liveFrame.rect
-			? Math.hypot(liveFrame.rect.width - targetOrigin.width, liveFrame.rect.height - targetOrigin.height)
-			: fullDist;
-		const progress = Math.min(1, Math.max(0, curDist / fullDist));
-		const closeDuration = curDist < 2 ? 0 : Math.round(fullDuration * (0.45 + 0.55 * progress));
-		if (closeDuration <= 0) {
-			if (!closeCompletedRef.current) {
-				closeCompletedRef.current = true;
-				onCloseCompleteRef.current(committed);
-			}
-			return;
-		}
-
-		startCloseFrameMorph(
-			frame,
-			motionEl,
-			closeBtn,
-			liveFrame.keyframe,
-			paneBounds,
-			targetOrigin,
-			liveMotion,
-			liveClose,
-			committed,
-			closeDuration,
-			fullDuration,
-		);
-	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort, startCloseFrameMorph, onSavePlan, draft, subject, conversation, hasSentMessage, planModel, selectedPlanStyleId]);
+		animateClose(committed);
+	}, [instructionDraft, animateClose, cancelInFlightRefine, deleteDraftBestEffort, onSavePlan, draft, subject, conversation, hasSentMessage, planModel, selectedPlanStyleId]);
 
 	const requestClose = useCallback(() => {
 		if (committingRef.current || phase === "committing" || closingRef.current) return "blocked" as const;
@@ -1411,7 +411,7 @@ function TopicSplitOverlayInner({
 			}
 			if (body.styleId) setSelectedPlanStyleId(body.styleId);
 			setConversation([...history, { instruction, reply: body.reply }]);
-			if (editIndex === undefined) setRefineInstruction((current) => current.trim() === instruction ? "" : current);
+			if (editIndex === undefined) instructionDraft.set((current) => current.trim() === instruction ? "" : current);
 			return true;
 		} catch (err) {
 			if (controller.signal.aborted || attempt !== refineAttemptRef.current || sentVersion !== draftVersionRef.current) return;
@@ -1423,7 +423,7 @@ function TopicSplitOverlayInner({
 				setPendingTurn(null);
 			}
 		}
-	}, [draft, phase, commitLocked, commitConflict, subject, conversation, planStyleId, planModel]);
+	}, [instructionDraft, draft, phase, commitLocked, commitConflict, subject, conversation, planStyleId, planModel]);
 
 	const executeCommit = useCallback(async (payload: CanonicalCommitPayload) => {
 		if (closingRef.current || committingRef.current) return;
@@ -1553,13 +553,6 @@ function TopicSplitOverlayInner({
 	}, [markLocalDraftChange]);
 
 	const refineDisabled = phase === "committing" || commitLocked || commitConflict;
-	const dictation = useDictation({
-		append: (text) => {
-			setRefineInstruction((current) => joinDictation(current, text));
-		},
-		destination: "explicit",
-		disabled: !ready || refineDisabled || closing,
-	});
 
 	const layer = useInteractionLayer({
 		kind: "view",
@@ -1584,7 +577,7 @@ function TopicSplitOverlayInner({
 		if (!frameRef.current?.contains(document.activeElement)) {
 			(headingRef.current ?? closeButtonRef.current)?.focus({ preventScroll: true });
 		}
-	}, [portalTarget]);
+	}, [portalTarget, closeButtonRef, frameRef]);
 
 	const transcriptTurns = useMemo(() => conversation.map(({ instruction, reply }, index) => (
 		<PlanChatTurnView
@@ -1616,7 +609,7 @@ function TopicSplitOverlayInner({
 					aria-label="Topic outline"
 					data-testid="topic-split-overlay"
 					data-topic-fullscreen=""
-					className="pointer-events-auto fixed overflow-hidden border border-transparent bg-card text-foreground"
+					className="pointer-events-auto fixed origin-top-left overflow-hidden border border-transparent bg-card text-foreground"
 				>
 			<HostCloseButton
 				ref={closeButtonRef}
@@ -1752,85 +745,11 @@ function TopicSplitOverlayInner({
 										</motion.div>
 									)}
 								</AnimatePresence>
-								<motion.form
-									layout={reduceMotion ? false : "position"}
-									layoutDependency={chatExpanded}
-									data-testid="topic-split-refine-form"
-									className="copilot-composer mt-auto"
-									onSubmit={(event) => {
-										event.preventDefault();
-										composerRef.current?.focus({ preventScroll: true });
-										void runRefine(refineInstruction);
-									}}
-								>
-									{refineError && (
-										<div className="mb-1 flex flex-wrap items-center gap-2">
-											<p role="alert" data-testid="topic-split-refine-error" className="text-sm text-destructive">{refineError}</p>
-											{refineCanSwitchModel && (
-												<Button type="button" variant="outline" size="xs" data-testid="topic-split-refine-switch-model" disabled={refineDisabled || refining || closing}
-													onClick={() => planModelTrigger.current?.click()}>
-													Switch model
-												</Button>
-											)}
-										</div>
-									)}
-									<div className="copilot-composer-surface">
-										{dictation.active ? (
-											<ShellDeskDictationMeter dictation={dictation} />
-										) : (
-											<textarea
-												ref={composerRef}
-												rows={1}
-												value={refineInstruction}
-												disabled={refineDisabled}
-												maxLength={2000}
-												placeholder={conversation.length === 0 ? "What do you want to learn?" : "Ask about the study plan or request a change…"}
-												aria-label="Message the planner"
-												data-testid="topic-split-refine-input"
-												onChange={(event) => setRefineInstruction(event.target.value)}
-												onKeyDown={(event) => {
-													if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-													event.preventDefault();
-													event.currentTarget.form?.requestSubmit();
-												}}
-												className="copilot-composer-input font-sans lh-no-drag"
-											/>
-										)}
-										<div className="copilot-composer-actions">
-											<button
-												type="button"
-												onClick={dictation.toggle}
-												disabled={refineDisabled || closing || dictation.phase === "stopping"}
-												aria-label={dictation.active ? "Stop dictation" : "Dictate"}
-												aria-pressed={dictation.active}
-												data-testid="topic-split-mic"
-												className={cn(
-													"copilot-btn-pill-mic lh-no-drag",
-													dictation.active && "is-recording",
-												)}
-											>
-												{dictation.active ? <SquareIcon aria-hidden="true" className="size-3.5" fill="currentColor" /> : <MicIcon aria-hidden="true" className="size-[18px]" />}
-											</button>
-											<button
-												ref={actionButtonRef}
-												type={refining ? "button" : "submit"}
-												className="slp-assistant-send lh-no-drag"
-												data-testid={refining ? "topic-split-refine-cancel" : "topic-split-refine-submit"}
-												disabled={!refining && (refineDisabled || !refineInstruction.trim())}
-												aria-disabled={!refining && (refineDisabled || !refineInstruction.trim())}
-												onClick={(event) => {
-													if (!refining) return;
-													event.preventDefault();
-													cancelInFlightRefine();
-													composerRef.current?.focus({ preventScroll: true });
-												}}
-											/>
-										</div>
-									</div>
-									<div className="copilot-composer-footer flex min-h-7 flex-wrap items-center gap-1 lh-no-drag">
-										<PlanModelControl selected={planModel ?? strongModel} onChange={setPlanModel} triggerRef={planModelTrigger} disabled={refineDisabled || refining || closing} />
-									</div>
-								</motion.form>
+								<PlanChatComposer instruction={instructionDraft} composerRef={composerRef} planModelTrigger={planModelTrigger}
+									model={planModel ?? strongModel} onModelChange={setPlanModel} hasConversation={conversation.length > 0}
+									reduceMotion={reduceMotion} chatExpanded={chatExpanded} refining={refining} closing={closing}
+									refineDisabled={refineDisabled} refineError={refineError} refineCanSwitchModel={refineCanSwitchModel}
+									runRefine={runRefine} cancelInFlightRefine={cancelInFlightRefine} />
 							</section>
 						</div>
 					</div>
@@ -2062,47 +981,5 @@ function TopicSplitOverlayInner({
 			</div>
 		</InteractionLayerOwner.Provider>,
 		portalTarget,
-	);
-}
-
-const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
-
-function ShellDeskDictationMeter({ dictation }: { dictation: Dictation }) {
-	const meterRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const meter = meterRef.current;
-		if (!meter) return;
-		const bars = Array.from(meter.querySelectorAll("span"));
-		const levels = new Uint8Array(bars.length).fill(2);
-		const id = window.setInterval(() => {
-			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
-			const next = 2 + Math.round(normalized * 14);
-			bars.forEach((bar, index) => {
-				const height = levels[index + 1] ?? next;
-				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
-				levels[index] = height;
-			});
-		}, 60);
-		return () => window.clearInterval(id);
-	}, [dictation.levelRef]);
-
-	return (
-		<div
-			role="status"
-			aria-label="Recording voice input"
-			data-testid="topic-split-dictation-bar"
-			className="lh-shelldesk-dictation-bar flex min-h-9 min-w-0 flex-1 items-center gap-2 py-2"
-		>
-			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
-			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
-				{SHELLDESK_METER_CELLS.map((index) => (
-					<span
-						key={index}
-						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
-						style={{ scale: "1 0.125", ["--i" as string]: index }}
-					/>
-				))}
-			</div>
-		</div>
 	);
 }
