@@ -478,6 +478,7 @@ describe("SyncEngine & Two-Phase Restore", () => {
 			assert.equal(res.snapshot?.restartRequired, true);
 		} finally {
 			unsub();
+			await reloadEngine.stop();
 		}
 
 		for (const expected of [

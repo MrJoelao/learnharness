@@ -30,11 +30,12 @@ if (process.platform === "linux" && !process.env.LH_TEST_FULL_LOCKED && !rawArgs
 	const lockDir = path.join(os.homedir(), ".cache", "learnharness");
 	fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
 	console.error("run-tests: waiting for the per-user full-suite lock");
-	const queued = spawn("flock", ["--no-fork", path.join(lockDir, "full-suite.lock"), process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+	let queued;
+	for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => queued?.kill(signal));
+	queued = spawn("flock", ["--no-fork", path.join(lockDir, "full-suite.lock"), process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
 		stdio: "inherit",
 		env: { ...process.env, LH_TEST_FULL_LOCKED: "1" },
 	});
-	for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => queued.kill(signal));
 	queued.on("error", (error) => { console.error(`run-tests: cannot acquire full-suite lock: ${error.message}`); process.exit(1); });
 	queued.on("exit", (code, signal) => process.exit(signal ? 128 + (os.constants.signals[signal] ?? 1) : code ?? 1));
 } else {
