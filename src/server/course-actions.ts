@@ -8,7 +8,7 @@ import { courseDetailsFields, courseIconSchema, courseOutlineTopicSchema, emptyC
 import { planChatContextSchema, planChatInstructionSchema } from "../core/contracts/topic-split.ts";
 import { converseAboutTopicPlan, loadTopicDocuments, validateSubmittedPlan } from "../agent/subagents/topic-planner.ts";
 import { formatAndLogPlannerError, resolvePlannerEngine, type TopicSplitRouteDeps } from "./topic-split-http.ts";
-import { applyOrganizationAction, chatKey } from "../core/organization.ts";
+import { applyOrganizationAction, chatKey, type OrganizationV2 } from "../core/organization.ts";
 import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { forgetCourseLesson, lessonGoal, preserveCourseLessonTitle, readCourseOrganization } from "./courses.ts";
@@ -194,10 +194,17 @@ async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSpli
 	}
 }
 
-function applyOutline(raw: unknown) {
+async function applyOutline(raw: unknown) {
 	if (!Value.Check(applyOutlineShape, raw)) throw new CourseInputError("Invalid outline confirmation.");
+	const findCourse = (organization: OrganizationV2) => organization.folders.find((entry) => entry.id === raw.courseId && !entry.archivedAt);
+	const initial = findCourse(readOrganization());
+	if (!initial?.course) throw new CourseInputError("This course is unavailable.");
+	if (initial.course.lastOutlineRequest === raw.requestId) return { id: initial.id };
+	if (raw.base !== courseVersion(initial.name, initial.course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
+	const documents = await loadTopicDocuments(courseDocuments(initial.course));
+
 	const organization = readOrganization();
-	const folder = organization.folders.find((entry) => entry.id === raw.courseId && !entry.archivedAt);
+	const folder = findCourse(organization);
 	const course = folder?.course;
 	if (!folder || !course) throw new CourseInputError("This course is unavailable.");
 	if (course.lastOutlineRequest === raw.requestId) return { id: folder.id };
@@ -205,7 +212,7 @@ function applyOutline(raw: unknown) {
 	const prior = new Map(course.lessons.map((lesson) => [lesson.chatId, lesson]));
 	const oldTopics = new Map(courseTopics(course).map((topic) => [topic.id, topic]));
 	const checked = validateSubmittedPlan(
-		{ subject: folder.name, topics: raw.topics }, loadTopicDocuments(courseDocuments(course)),
+		{ subject: folder.name, topics: raw.topics }, documents,
 		Math.max(course.lessons.length, 20), [...oldTopics.values()],
 	);
 	if (!checked.ok) throw new CourseInputError(checked.error);
@@ -334,7 +341,7 @@ export async function handleCourseAction(request: Request, deps?: TopicSplitRout
 		const raw = await readBoundedActionJson(request, "Course", CourseInputError);
 		if (raw && typeof raw === "object" && "action" in raw) {
 			if (raw.action === "revise-outline") return await reviseOutline(raw, request.signal, deps);
-			if (raw.action === "apply-outline") return Response.json(applyOutline(raw));
+			if (raw.action === "apply-outline") return Response.json(await applyOutline(raw));
 		}
 		return Response.json(changeCourse(raw));
 	} catch (error) {

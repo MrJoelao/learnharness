@@ -484,7 +484,7 @@ describe("isolated draft staging", () => {
 		if (!expired.ok || !committed.ok || !fresh.ok) return;
 
 		markTopicSplitDraftCommitted(committed.draft.draftId);
-		const removed = sweepExpiredTopicSplitDrafts(5000);
+		const removed = await sweepExpiredTopicSplitDrafts(5000);
 		assert.equal(removed, 1);
 		assert.equal(readTopicSplitDraft(expired.draft.draftId), null);
 		assert.equal(readTopicSplitDraft(committed.draft.draftId)?.status, "committed");

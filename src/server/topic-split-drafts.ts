@@ -11,6 +11,8 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
+import { datasetGeneration } from "../core/restore-gate.ts";
 import * as path from "node:path";
 import { Value } from "typebox/value";
 import { PATHS } from "../../config.ts";
@@ -20,9 +22,8 @@ import {
 	countLines,
 	pageIndex,
 	preparedTopicProblems,
-	resolvePhysicalPageCount,
 	type SplitDraftDocument,
-	type TopicDocument,
+	type TopicDocuments,
 	type TopicDraft,
 } from "../core/topic-split.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
@@ -124,9 +125,9 @@ export function isTopicSplitReceiptSettled(
 	return extractions.every((entry) => isTopicSplitExtractionTerminal(entry as { status?: unknown; permanent?: unknown }));
 }
 
-function isCommitReceiptSettledForCleanup(draftId: string): boolean {
+async function isCommitReceiptSettledForCleanup(draftId: string): Promise<boolean> {
 	try {
-		const raw = fs.readFileSync(/* turbopackIgnore: true */ topicSplitCommitPath(draftId), "utf-8");
+		const raw = await fsp.readFile(/* turbopackIgnore: true */ topicSplitCommitPath(draftId), "utf-8");
 		return isTopicSplitReceiptSettled(JSON.parse(raw) as { completedAt?: unknown; extractions?: unknown });
 	} catch {
 		return false;
@@ -163,36 +164,22 @@ export function readTopicSplitDraft(draftId: string): StoredTopicSplitDraft | nu
 	if (!isValidDraftId(draftId)) return null;
 	try {
 		const raw = fs.readFileSync(draftManifestPath(draftId), "utf-8");
-		const parsed = JSON.parse(raw) as StoredTopicSplitDraft;
-		if (!parsed || parsed.draftId !== draftId || !Array.isArray(parsed.documents)) return null;
-		return parsed;
+		return parseManifest(raw, draftId);
 	} catch {
 		return null;
 	}
 }
 
-export function loadDraftTopicDocuments(draft: StoredTopicSplitDraft): Map<string, TopicDocument> {
-	const docs = new Map<string, TopicDocument>();
-	for (const doc of draft.documents) {
-		try {
-			const markdown = fs.readFileSync(doc.path, "utf-8");
-			const physicalPages = resolvePhysicalPageCount(markdown, doc);
-			docs.set(doc.sourceId, {
-				name: doc.name,
-				markdown,
-				...(physicalPages !== undefined ? { pages: physicalPages } : {}),
-			});
-		} catch {
-			// Unreadable file surfaces via preparedTopicProblems.
-		}
-	}
-	return docs;
+function parseManifest(raw: string, draftId: string): StoredTopicSplitDraft | null {
+	const parsed = JSON.parse(raw) as StoredTopicSplitDraft;
+	if (!parsed || parsed.draftId !== draftId || !Array.isArray(parsed.documents)) return null;
+	return parsed;
 }
 
 /** Validate an edited or submitted topic list against a draft's immutable documents. */
 export function validateDraftTopics(
 	input: { subject: unknown; topics: unknown },
-	draft: StoredTopicSplitDraft,
+	docs: TopicDocuments,
 	opts?: { maxTopics?: number },
 ): { ok: true; subject: string; topics: TopicDraft[] } | { ok: false; error: string } {
 	if (typeof input.subject !== "string") return { ok: false, error: "Invalid subject." };
@@ -206,7 +193,6 @@ export function validateDraftTopics(
 		return { ok: false, error: `At most ${max} topics are allowed.` };
 	}
 
-	const docs = loadDraftTopicDocuments(draft);
 	const seenIds = new Set<string>();
 	const topics: TopicDraft[] = [];
 
@@ -229,11 +215,13 @@ export function validateDraftTopics(
 	return { ok: true, subject, topics };
 }
 
-function removeDraftDir(draftId: string): void {
+function removeDraftDir(draftId: string): boolean {
 	try {
-		fs.rmSync(draftDirFor(draftId), { recursive: true, force: true });
+		fs.rmSync(draftDirFor(draftId), { recursive: true });
+		return true;
 	} catch {
 		// Best effort cleanup; next sweep retries.
+		return false;
 	}
 }
 
@@ -245,36 +233,34 @@ function hasActiveLease(draftId: string): boolean {
  *  Drafts with an active or unsettled commit intent are preserved until durable
  *  commit + background extraction finish (the commit receipt itself lives
  *  separately and is never deleted here). */
-export function sweepExpiredTopicSplitDrafts(now = Date.now()): number {
-	const root = topicSplitDraftsRoot();
+export async function sweepExpiredTopicSplitDrafts(now = Date.now()): Promise<number> {
+	const generation = datasetGeneration();
 	let entries: fs.Dirent[];
 	try {
-		entries = fs.readdirSync(root, { withFileTypes: true });
+		entries = await fsp.readdir(/* turbopackIgnore: true */ topicSplitDraftsRoot(), { withFileTypes: true });
 	} catch {
 		return 0;
 	}
 	let removed = 0;
 	for (const entry of entries) {
-		if (!entry.isDirectory() || !isValidDraftId(entry.name)) continue;
-		if (hasActiveLease(entry.name)) continue;
-		if (hasTopicSplitCommit(entry.name)) {
-			if (isCommitReceiptSettledForCleanup(entry.name)) {
-				removeDraftDir(entry.name);
-				removed++;
+		if (datasetGeneration() !== generation) break;
+		const id = entry.name;
+		if (!entry.isDirectory() || !isValidDraftId(id) || hasActiveLease(id)) continue;
+		const committed = hasTopicSplitCommit(id);
+		if (committed) {
+			if (!await isCommitReceiptSettledForCleanup(id)) continue;
+		} else {
+			let draft: StoredTopicSplitDraft | null = null;
+			try {
+				draft = parseManifest(await fsp.readFile(/* turbopackIgnore: true */ draftManifestPath(id), "utf-8"), id);
+			} catch {
+				// Orphaned directory or invalid manifest.
 			}
-			continue;
+			if (draft && (draft.status === "committed" || (draft.status !== "cancelled" && !isExpired(draft, now)))) continue;
 		}
-		const draft = readTopicSplitDraft(entry.name);
-		if (!draft) {
-			removeDraftDir(entry.name);
-			removed++;
-			continue;
-		}
-		if (draft.status === "committed") continue;
-		if (draft.status === "cancelled" || isExpired(draft, now)) {
-			removeDraftDir(entry.name);
-			removed++;
-		}
+		// Commit acceptance or a new lease can race the asynchronous reads.
+		if (datasetGeneration() !== generation || hasActiveLease(id) || committed !== hasTopicSplitCommit(id)) continue;
+		if (removeDraftDir(id)) removed++;
 	}
 	return removed;
 }
@@ -310,7 +296,7 @@ export async function createTopicSplitDraft(
 	}
 
 	const nowMs = opts?.now ?? Date.now();
-	sweepExpiredTopicSplitDrafts(nowMs);
+	await sweepExpiredTopicSplitDrafts(nowMs);
 
 	const draftId = randomUUID();
 	const matDir = draftMaterialsDir(draftId);

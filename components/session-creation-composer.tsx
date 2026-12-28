@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Composer } from "@/components/composer";
 import { ChosenDocumentsSummary, useDocumentMeasurements } from "@/components/session-documents";
-import { measureComposerOrigin, TopicSplitOverlay, type ComposerOriginRect } from "@/components/topic-split-overlay";
+import { LazyTopicSplitOverlay } from "@/components/topic-split-overlay-lazy";
+import { measureComposerOrigin, type ComposerOriginRect } from "@/components/topic-split-origin";
 import type { SourceDocumentsConfig } from "@/components/attach-files-button";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 
@@ -60,13 +61,16 @@ export function SessionCreationComposer({
 	const splitFilesRef = useRef<File[]>([]);
 	const restoreSplitFocusRef = useRef(false);
 	const [splitOpen, setSplitOpen] = useState(false);
-	const [splitOrigin, setSplitOrigin] = useState<ComposerOriginRect | null>(null);
+	const [splitMounted, setSplitMounted] = useState(false);
+	const handleSplitMounted = useCallback(() => setSplitMounted(true), []);
+	const [splitOrigin, setSplitOrigin] = useState<ComposerOriginRect | null>();
 
 	const openTopicSplit = useCallback((source: "inline" | "menu") => {
 		if (latestDocsRef.current.length === 0 || splitOpen) return;
 		splitOpenerRef.current = source;
 		splitFilesRef.current = latestDocsRef.current.slice();
 		setSplitOrigin(measureComposerOrigin(composerShellRef.current));
+		setSplitMounted(false);
 		setSplitOpen(true);
 	}, [splitOpen]);
 
@@ -106,7 +110,7 @@ export function SessionCreationComposer({
 				data-glass="panel"
 				aria-hidden={splitOpen || undefined}
 				inert={splitOpen || undefined}
-				style={splitOpen ? { opacity: 0 } : undefined}
+				style={splitOpen && splitMounted ? { opacity: 0 } : undefined}
 				className="pointer-events-auto rounded-2xl border bg-card shadow-lg"
 			>
 				<Composer
@@ -157,9 +161,10 @@ export function SessionCreationComposer({
 					autoFocus={autoFocus}
 				/>
 			</div>
-			{mode === "teach" && sourceDocuments && (
-				<TopicSplitOverlay
+			{mode === "teach" && sourceDocuments && splitOrigin !== undefined && (
+				<LazyTopicSplitOverlay
 					open={splitOpen}
+					onMounted={handleSplitMounted}
 					rememberPlan
 					files={sourceDocuments.documents}
 					instructions={value}

@@ -14,7 +14,7 @@ import { countLines, supportsTopicPlanner, type SplitDraft } from "../core/topic
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { sanitizeDiagnostic } from "../core/turn-error.ts";
 import { openPdfBytes } from "../agent/subagents/pdf-ops.ts";
-import { converseAboutTopicPlan, planTopics, refineTopics } from "../agent/subagents/topic-planner.ts";
+import { converseAboutTopicPlan, loadTopicDocuments, planTopics, refineTopics } from "../agent/subagents/topic-planner.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { FormBodyLimitError, readBoundedForm } from "./notes-file.ts";
@@ -440,7 +440,12 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 		if (!engineCheck.ok) return engineCheck.response;
 
 		const leased = await withDraftLease(raw.draftId, req.signal, async (draft, signal) => {
-			const validated = validateDraftTopics({ subject: raw.subject, topics: raw.topics }, draft);
+			const documents = await loadTopicDocuments(draft.documents);
+			if (hasTopicSplitCommit(draft.draftId)) {
+				return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
+			}
+			if (signal.aborted) return Response.json({ error: "Refinement cancelled." }, { status: 499 });
+			const validated = validateDraftTopics({ subject: raw.subject, topics: raw.topics }, documents);
 			if (!validated.ok) return Response.json({ error: validated.error }, { status: 400 });
 
 			let existingTopicTitles: string[] | undefined;
@@ -454,6 +459,7 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 				const options = {
 					engine: engineCheck.engine,
 					documents: draft.documents,
+					loadedDocuments: documents,
 					maxTopics: engineCheck.maxTopics,
 					existingTopicTitles,
 					current: { subject: validated.subject, topics: validated.topics },

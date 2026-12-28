@@ -387,3 +387,30 @@
 @media (prefers-reduced-motion: reduce) {
   .topic-split-chat .slp-assistant-typing span { animation: none; opacity: 0.6; transform: none; }
 }
+
+/* Shell Desk-style live dictation waveform bar */
+.lh-shelldesk-dictation-bar {
+	animation: lh-sd-fade-in 160ms ease-out;
+}
+.lh-shelldesk-dictation-dot {
+	animation: lh-sd-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.lh-shelldesk-dictation-meter > span {
+	transition: scale 60ms linear;
+	animation: lh-sd-cell-in 200ms ease-out calc(var(--i, 0) * 6ms) backwards;
+}
+@keyframes lh-sd-fade-in {
+	from { opacity: 0; }
+}
+@keyframes lh-sd-cell-in {
+	from { transform: scaleY(0); opacity: 0; }
+}
+@keyframes lh-sd-pulse {
+	50% { opacity: 0.5; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-shelldesk-dictation-bar,
+	.lh-shelldesk-dictation-dot,
+	.lh-shelldesk-dictation-meter > span { animation: none; }
+	.lh-shelldesk-dictation-meter > span { transition: none; }
+}

@@ -92,6 +92,17 @@ export interface ChatFolderTreeProps {
 	compact?: boolean;
 }
 
+function groupByFolder<T>(entries: readonly T[], keyFor: (entry: T) => string | null): Map<string | null, T[]> {
+	const groups = new Map<string | null, T[]>();
+	for (const entry of entries) {
+		const key = keyFor(entry);
+		const group = groups.get(key);
+		if (group) group.push(entry);
+		else groups.set(key, [entry]);
+	}
+	return groups;
+}
+
 /** Check if a folder or any of its descendant folders contains matching chats. */
 export function folderHasMatchingChat(
 	folderId: string,
@@ -603,12 +614,33 @@ export function ChatFolderTree({
 		dropPositions.current = new Map(Array.from(rows, row => [row, row.getBoundingClientRect().top - treeTop]));
 	};
 
-	const visibleFolders = useMemo(
-		() => folders.filter((folder) => !isSearch || searchFolderIds.has(folder.id)).sort(compareFolders),
-		[folders, isSearch, searchFolderIds],
-	);
-	const topFolders = visibleFolders.filter((folder) => folder.parentId === null);
-	const unorganizedItems = allItems.filter((item) => item.folderId === null);
+	const allFoldersByParent = useMemo(() => groupByFolder(folders, (folder) => folder.parentId), [folders]);
+	const foldersByParent = useMemo(() => groupByFolder(
+		folders.filter((folder) => !isSearch || searchFolderIds.has(folder.id)).sort(compareFolders),
+		(folder) => folder.parentId,
+	), [folders, isSearch, searchFolderIds]);
+	const itemsByFolder = useMemo(() => {
+		const grouped = groupByFolder(allItems, (item) => item.folderId);
+		for (const [folderId, entries] of grouped) {
+			if (folderId !== null) entries.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+		}
+		return grouped;
+	}, [allItems]);
+	const folderCounts = useMemo(() => {
+		const counts = new Map<string, number>();
+		const count = (id: string): number => {
+			const cached = counts.get(id);
+			if (cached !== undefined) return cached;
+			let total = itemsByFolder.get(id)?.length ?? 0;
+			for (const child of allFoldersByParent.get(id) ?? []) total += count(child.id);
+			counts.set(id, total);
+			return total;
+		};
+		for (const folder of allFoldersByParent.get(null) ?? []) count(folder.id);
+		return counts;
+	}, [allFoldersByParent, itemsByFolder]);
+	const topFolders = foldersByParent.get(null) ?? [];
+	const unorganizedItems = itemsByFolder.get(null) ?? [];
 	const showUnorganized = isSearch ? !searchExpansion.collapsed.has(null) : unorganizedExpanded;
 
 	// Drag event handlers
@@ -965,11 +997,9 @@ export function ChatFolderTree({
 
 	const renderFolderContent = (folder: ChatFolder, depth: number, last = false): ReactNode => {
 		const open = isSearch ? !searchExpansion.collapsed.has(folder.id) : expandedFolderIds.has(folder.id);
-		const count = getFolderChatCount(folder.id, folders, allItems);
-		const childFolders = visibleFolders.filter((f) => f.parentId === folder.id);
-		const childItems = allItems
-			.filter((item) => item.folderId === folder.id)
-			.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+		const count = folderCounts.get(folder.id) ?? 0;
+		const childFolders = foldersByParent.get(folder.id) ?? [];
+		const childItems = itemsByFolder.get(folder.id) ?? [];
 		const active = activeFolderIds.has(folder.id);
 		const guide = depth > 0 && <OutlineGuide indent={folderPaddingLeft(depth)} last={last} active={active} />;
 		const isSelected = selectedFolderId === folder.id;

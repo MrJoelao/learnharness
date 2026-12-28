@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -34,7 +34,7 @@ export interface TopicSplitOutlineProps {
 	onRetry?: () => void;
 }
 
-export function TopicSplitOutline({
+export const TopicSplitOutline = memo(function TopicSplitOutline({
 	mode,
 	subject,
 	topics,
@@ -146,7 +146,7 @@ export function TopicSplitOutline({
 			</footer>
 		</div>
 	);
-}
+});
 
 function TopicOutlineRow({
 	topic,

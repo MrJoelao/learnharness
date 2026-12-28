@@ -1,3 +1,4 @@
+import "../topic-split-chat/styles.css";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { PlanChatTurnView } from "@/components/topic-split-chat/turn";
 import { Button } from "@/components/ui/button";

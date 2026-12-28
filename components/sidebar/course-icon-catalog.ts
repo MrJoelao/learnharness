@@ -25,6 +25,17 @@ export function loadLineIcons() {
 	).catch((error: unknown) => { lucideCatalog = undefined; throw error; });
 }
 
+let iconLoaders: Promise<ReadonlyMap<string, () => Promise<{ default: LucideIcon }>>> | undefined;
+
+export async function loadCourseIcon(icon: CourseIconId): Promise<LucideIcon | undefined> {
+	iconLoaders ??= import("lucide-react/dynamicIconImports.mjs").then(({ default: loaders }) =>
+		new Map(Object.entries(loaders).map(([name, load]) => [name.replaceAll("-", ""), load])),
+	).catch((error: unknown) => { iconLoaders = undefined; throw error; });
+	const loaders = await iconLoaders;
+	const load = loaders.get(icon.slice(7).toLowerCase());
+	return (await load?.())?.default;
+}
+
 let emojiCatalog: Promise<readonly IconChoice[]> | undefined;
 
 export function loadEmojis() {

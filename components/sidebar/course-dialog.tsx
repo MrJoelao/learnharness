@@ -2,7 +2,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { XIcon } from "lucide-react";
 import { CourseCreateWizard } from "@/components/sidebar/course-create-wizard";
 import { CourseDetailsFields, saveCourse } from "@/components/sidebar/course-form";
-import { CourseOutlineChat } from "@/components/sidebar/course-outline-chat";
+import dynamic from "next/dynamic";
 import { HostDialog } from "@/components/host-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { DEFAULT_COURSE_ICON, type ChatFolder, type CourseIconId } from "@/src/core";
 import { CourseIcon, CourseIconPicker } from "@/components/sidebar/course-icon";
+
+const CourseOutlineChat = dynamic(() => import("@/components/sidebar/course-outline-chat").then((entry) => entry.CourseOutlineChat));
 
 const courseTabs = [
 	{ id: "outline", label: "Outline" },

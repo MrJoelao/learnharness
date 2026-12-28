@@ -2,7 +2,6 @@
 @import "./hallmark.css";
 @import "./brutalist.css";
 @import "./glass.css";
-@import "../components/topic-split-chat/styles.css";
 /* The bare .container utility is unused. Its viewport breakpoints still
    trigger document-wide style/layout work on long transcripts. */
 @source not inline("container");
@@ -1819,31 +1818,5 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 		color: var(--foreground);
 		background: var(--accent);
 		border-color: var(--border);
-	}
-	/* Shell Desk-style live dictation waveform bar */
-	.lh-shelldesk-dictation-bar {
-		animation: lh-sd-fade-in 160ms ease-out;
-	}
-	.lh-shelldesk-dictation-dot {
-		animation: lh-sd-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-	}
-	.lh-shelldesk-dictation-meter > span {
-		transition: height 60ms linear;
-		animation: lh-sd-cell-in 200ms ease-out calc(var(--i, 0) * 6ms) backwards;
-	}
-	@keyframes lh-sd-fade-in {
-		from { opacity: 0; }
-	}
-	@keyframes lh-sd-cell-in {
-		from { transform: scaleY(0); opacity: 0; }
-	}
-	@keyframes lh-sd-pulse {
-		50% { opacity: 0.5; }
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.lh-shelldesk-dictation-bar,
-		.lh-shelldesk-dictation-dot,
-		.lh-shelldesk-dictation-meter > span { animation: none; }
-		.lh-shelldesk-dictation-meter > span { transition: none; }
 	}
 }

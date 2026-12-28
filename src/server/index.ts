@@ -37,7 +37,6 @@ export {
 	isTopicSplitExtractionTerminal,
 	isTopicSplitReceiptSettled,
 	isValidDraftId,
-	loadDraftTopicDocuments,
 	markTopicSplitDraftCommitted,
 	readTopicSplitDraft,
 	sweepExpiredTopicSplitDrafts,

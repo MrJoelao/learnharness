@@ -56,6 +56,7 @@ export interface TopicPlannerOptions {
 }
 
 export interface TopicRefineOptions extends TopicPlannerOptions {
+	loadedDocuments?: Map<string, TopicDocument>;
 	current: { subject: string; topics: readonly TopicDraft[] };
 	instruction: string;
 }
@@ -102,11 +103,11 @@ const submitCoursePlanChatReplyInput = Type.Object({
 	})),
 });
 
-export function loadTopicDocuments(documents: readonly TopicPlannerDocument[]): Map<string, TopicDocument> {
+export async function loadTopicDocuments(documents: readonly TopicPlannerDocument[]): Promise<Map<string, TopicDocument>> {
 	const loaded = new Map<string, TopicDocument>();
 	for (const doc of documents) {
 		try {
-			const markdown = fs.readFileSync(doc.path, "utf-8");
+			const markdown = await fsp.readFile(/* turbopackIgnore: true */ doc.path, "utf-8");
 			const physicalPages = resolvePhysicalPageCount(markdown, doc);
 			loaded.set(doc.sourceId, {
 				name: doc.name,
@@ -327,7 +328,8 @@ async function runToSubmission(opts: TopicPlannerOptions, systemPrompt: string, 
 }
 
 export async function planTopics(opts: TopicPlannerOptions): Promise<TopicPlannerResult> {
-	const docs = loadTopicDocuments(opts.documents);
+	const docs = await loadTopicDocuments(opts.documents);
+	opts.abortSignal?.throwIfAborted();
 	const prompt = [
 		"Organize these staged documents into an ordered topic plan.",
 		"",
@@ -342,7 +344,8 @@ export async function planTopics(opts: TopicPlannerOptions): Promise<TopicPlanne
 }
 
 export async function refineTopics(opts: TopicRefineOptions): Promise<TopicPlannerResult> {
-	const docs = loadTopicDocuments(opts.documents);
+	const docs = opts.loadedDocuments ?? await loadTopicDocuments(opts.documents);
+	opts.abortSignal?.throwIfAborted();
 	const currentJson = JSON.stringify(
 		{ subject: opts.current.subject, topics: opts.current.topics },
 		null,
@@ -370,7 +373,8 @@ export async function refineTopics(opts: TopicRefineOptions): Promise<TopicPlann
 }
 
 export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<PlanChatResult> {
-	const docs = loadTopicDocuments(opts.documents);
+	const docs = opts.loadedDocuments ?? await loadTopicDocuments(opts.documents);
+	opts.abortSignal?.throwIfAborted();
 	const maxTopics = opts.course ? Math.max(opts.current.topics.length, 20) : Math.max(1, Math.min(20, opts.maxTopics));
 	const replyInput = opts.course ? submitCoursePlanChatReplyInput : submitPlanChatReplyInput;
 	const systemPrompt = [

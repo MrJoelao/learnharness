@@ -61,7 +61,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
 import { SetupDialog } from "@/components/setup-dialog";
 import { HomeDocumentsProvider } from "@/components/session-documents";
-import { TopicSplitOverlay } from "@/components/topic-split-overlay";
+import { LazyTopicSplitOverlay } from "@/components/topic-split-overlay-lazy";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayer } from "@/components/interaction-layers";
@@ -75,7 +75,6 @@ import { InteractionLayersProvider, useInteractionLayer } from "@/components/int
 
 const STORAGE_KEY = "lh:sidebar-open";
 const NO_ORIGIN_RECT = () => null;
-const EMPTY_FILES: readonly File[] = [];
 
 /*
  * Narrow-window behavior: below SIDEBAR_AUTOCLOSE (640px content floor +
@@ -756,18 +755,20 @@ export function SessionsSidebar({
 				onChange={handleAddDocumentsPicked}
 			/>
 
-			<TopicSplitOverlay
-				open={addDocsState !== null}
-				mode="add"
-				targetGroupId={addDocsState?.targetGroupId}
-				targetGroupName={addDocsState?.targetGroupName}
-				files={addDocsState?.files ?? EMPTY_FILES}
-				instructions=""
-				origin={null}
-				getOriginRect={NO_ORIGIN_RECT}
-				onModelsNeeded={handleAddDocsModelsNeeded}
-				onCloseComplete={handleAddDocsClosed}
-			/>
+			{addDocsState && (
+				<LazyTopicSplitOverlay
+					open
+					mode="add"
+					targetGroupId={addDocsState.targetGroupId}
+					targetGroupName={addDocsState.targetGroupName}
+					files={addDocsState.files}
+					instructions=""
+					origin={null}
+					getOriginRect={NO_ORIGIN_RECT}
+					onModelsNeeded={handleAddDocsModelsNeeded}
+					onCloseComplete={handleAddDocsClosed}
+				/>
+			)}
 
 			<SetupDialog
 				open={addDocsSetupOpen}

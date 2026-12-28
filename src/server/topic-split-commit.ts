@@ -22,6 +22,8 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
+import { loadTopicDocuments } from "../agent/subagents/topic-planner.ts";
 import { Value } from "typebox/value";
 import type { ChatSettings, SourceDocumentRef, TeachingStyleRef } from "../core/contracts.ts";
 import { topicDraftSchema } from "../core/contracts/topic-split.ts";
@@ -30,8 +32,8 @@ import { emptyCourse } from "../core/courses.ts";
 import { emit } from "../core/events.ts";
 import { applyOrganizationAction, chatKey, type ItemKey, type OrganizationV2 } from "../core/organization.ts";
 import { bumpDatasetGeneration, datasetGeneration, isRestoreBlocked } from "../core/restore-gate.ts";
-import { MAX_TOPICS_HARD, resolvePhysicalPageCount, topicMaterial, type MaterialRange, type TopicDraft } from "../core/topic-split.ts";
-import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { MAX_TOPICS_HARD, topicMaterial, type MaterialRange, type TopicDocuments, type TopicDraft } from "../core/topic-split.ts";
+import { writeFileAtomic, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 import { PATHS } from "../../config.ts";
 import { readCourseOrganization } from "./courses.ts";
@@ -48,7 +50,6 @@ import {
 	isTopicSplitExtractionTerminal,
 	isTopicSplitReceiptSettled,
 	isValidDraftId,
-	loadDraftTopicDocuments,
 	markTopicSplitDraftCommitted,
 	readTopicSplitDraft,
 	topicSplitCommitPath,
@@ -286,14 +287,16 @@ function parseCommitShape(raw: {
 	return { ok: true, draftId: raw.draftId, subject, topics, ...(styleId !== undefined ? { styleId } : {}) };
 }
 
-function writeSliceFile(file: string, text: string): void {
+async function writeSliceFile(file: string, text: string, generation: number): Promise<void> {
 	try {
-		if (fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8") === text) return;
+		if (await fsp.readFile(/* turbopackIgnore: true */ file, "utf-8") === text) return;
 	} catch {
 		// Absent: write it atomically.
 	}
-	fs.mkdirSync(PATHS.materials, { recursive: true });
-	writeFileAtomicSync(file, text);
+	await fsp.mkdir(/* turbopackIgnore: true */ PATHS.materials, { recursive: true });
+	await writeFileAtomic(file, text, () => {
+		if (isGenerationStale(generation)) throw new Error("Restore from sync is in progress.");
+	});
 }
 
 function snapshotStrongSettings(): ChatSettings | undefined {
@@ -425,17 +428,29 @@ function recordExtractionSettlement(
 	maybeCleanupSettledDraft(draftId, generation);
 }
 
-function settleUnsettledExtractions(
+async function settleUnsettledExtractions(
 	initial: TopicSplitCommitReceipt,
 	deps: TopicSplitCommitDeps | undefined,
 	generation: number,
 	alreadyCompleted: boolean,
 	retryNonPermanentFailures = false,
-): { ok: true; receipt: TopicSplitCommitReceipt } | { ok: false; status: 500; code: "commit_failed"; error: string } {
+): Promise<{ ok: true; receipt: TopicSplitCommitReceipt } | { ok: false; status: 500; code: "commit_failed"; error: string }> {
 	const now = deps?.now ?? Date.now;
 	const enqueue = deps?.enqueueExtraction ?? defaultEnqueueExtraction;
 	const active = activeExtractions();
-	let receipt = initial;
+	const snapshots = new Map<string, { text: string } | { error: string }>();
+	for (const entry of initial.extractions) {
+		if (isGenerationStale(generation)) return { ok: true, receipt: initial };
+		if (isTopicSplitExtractionTerminal(entry) || (entry.status === "failed" && !retryNonPermanentFailures)
+			|| active.get(extractionKey(initial.draftId, entry.draftSourceId))?.generation === generation) continue;
+		try {
+			snapshots.set(entry.draftSourceId, { text: await fsp.readFile(/* turbopackIgnore: true */ entry.snapshotPath, "utf-8") });
+		} catch (error) {
+			snapshots.set(entry.draftSourceId, { error: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	// A running extraction can settle or be cancelled while a snapshot is read.
+	let receipt = readTopicSplitCommit(initial.draftId) ?? initial;
 
 	for (let i = 0; i < receipt.extractions.length; i++) {
 		if (isGenerationStale(generation)) return { ok: true, receipt };
@@ -450,11 +465,10 @@ function settleUnsettledExtractions(
 			continue;
 		}
 
-		let text: string;
-		try {
-			text = fs.readFileSync(/* turbopackIgnore: true */ entry.snapshotPath, "utf-8");
-		} catch (error) {
-			const message = `Could not read approved material for "${entry.name}": ${error instanceof Error ? error.message : String(error)}`;
+		const snapshot = snapshots.get(entry.draftSourceId);
+		if (!snapshot) continue;
+		if ("error" in snapshot) {
+			const message = `Could not read approved material for "${entry.name}": ${snapshot.error}`;
 			if (alreadyCompleted) {
 				const next = receipt.extractions.slice();
 				next[i] = { ...entry, status: "failed", permanent: true, finishedAt: new Date(now()).toISOString(), error: message };
@@ -464,6 +478,7 @@ function settleUnsettledExtractions(
 			}
 			return { ok: false, status: 500, code: "commit_failed", error: message };
 		}
+		const { text } = snapshot;
 		if (sha256Hex(text) !== entry.contentSha256) {
 			const message = `Approved material for "${entry.name}" changed before extraction could start.`;
 			if (alreadyCompleted) {
@@ -544,32 +559,13 @@ function settleUnsettledExtractions(
 	return { ok: true, receipt };
 }
 
-function loadDocsFromReceipt(receipt: TopicSplitCommitReceipt): Map<string, { name: string; markdown: string; pages?: number }> {
-	const draft = readTopicSplitDraft(receipt.draftId);
-	if (draft) return loadDraftTopicDocuments(draft);
-	const docs = new Map<string, { name: string; markdown: string; pages?: number }>();
-	for (const doc of receipt.documents) {
-		try {
-			const markdown = fs.readFileSync(/* turbopackIgnore: true */ doc.path, "utf-8");
-			const physicalPages = resolvePhysicalPageCount(markdown, doc);
-			docs.set(doc.sourceId, {
-				name: doc.name,
-				markdown,
-				...(physicalPages !== undefined ? { pages: physicalPages } : {}),
-			});
-		} catch {
-			// Unreadable file surfaces via topicMaterial.
-		}
-	}
-	return docs;
-}
-
 /** Synchronously revalidate the destination (when appending to an existing
  *  subject folder), create the subject folder if new (even for a single topic),
  *  and append unplaced topic chats in order. No `await` between read and write,
  *  so concurrent commits targeting the same folder serialize cleanly. */
 function placeCommittedTopics(
 	receipt: TopicSplitCommitReceipt,
+	docs: TopicDocuments,
 ): { ok: true } | { ok: false; status: 409; code: "destination_unavailable"; error: string } {
 	const store = stores.organizationV2Store;
 	const org = readCourseOrganization(store, stores.chatStore);
@@ -600,11 +596,6 @@ function placeCommittedTopics(
 	const folder = next.folders.find((entry) => entry.id === receipt.groupId)!;
 	const course = folder.course ?? (receipt.intent.targetGroupId ? undefined : emptyCourse());
 	if (course) {
-		const docs = loadDocsFromReceipt(receipt);
-		for (const source of receipt.extractions) {
-			const doc = docs.get(source.draftSourceId);
-			if (doc) writeSliceFile(materialPathFor(source.sourceId), doc.markdown);
-		}
 		const knownLessons = new Set(course.lessons.map((lesson) => lesson.chatId));
 		const knownSources = new Set(course.sources.map((source) => source.sourceId));
 		const lessons = receipt.intent.topics.flatMap((topic, index) => {
@@ -650,12 +641,13 @@ function placeCommittedTopics(
 	return { ok: true };
 }
 
-function advanceReceipt(
+async function advanceReceipt(
 	initial: TopicSplitCommitReceipt,
+	docs: TopicDocuments,
 	replayed: boolean,
 	deps?: TopicSplitCommitDeps,
 	retryNonPermanentFailures = false,
-): TopicSplitCommitResult {
+): Promise<TopicSplitCommitResult> {
 	const now = deps?.now ?? Date.now;
 	const generation = datasetGeneration();
 	let receipt = initial;
@@ -669,7 +661,7 @@ function advanceReceipt(
 		// Never touch slices, chats, or folder placements once completed (so
 		// post-completion user-deleted chats are never resurrected). Only recover
 		// any persisted unsettled background extractions and clean up settled drafts.
-		const extResult = settleUnsettledExtractions(receipt, deps, generation, true, retryNonPermanentFailures);
+		const extResult = await settleUnsettledExtractions(receipt, deps, generation, true, retryNonPermanentFailures);
 		if (!extResult.ok) {
 			return {
 				ok: true,
@@ -695,7 +687,6 @@ function advanceReceipt(
 
 	// 1. Atomic slices (pages, lines, or whole) via topicMaterial.
 	if (!receipt.slicesWrittenAt) {
-		const docs = loadDocsFromReceipt(receipt);
 		for (const topic of receipt.intent.topics) {
 			if (isGenerationStale(generation)) {
 				return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
@@ -710,9 +701,12 @@ function advanceReceipt(
 				};
 			}
 			const sourceId = topicMaterialIdFor(receipt.draftId, topic.id);
-			writeSliceFile(materialPathFor(sourceId), material.text);
+			await writeSliceFile(materialPathFor(sourceId), material.text, generation);
 		}
-		receipt = { ...receipt, slicesWrittenAt: new Date(now()).toISOString() };
+		if (isGenerationStale(generation)) {
+			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+		}
+		receipt = { ...(readTopicSplitCommit(receipt.draftId) ?? receipt), slicesWrittenAt: new Date(now()).toISOString() };
 		writeReceipt(receipt);
 	}
 
@@ -778,16 +772,28 @@ function advanceReceipt(
 		if (isGenerationStale(generation)) {
 			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
 		}
-		const placed = placeCommittedTopics(receipt);
+		const destination = receipt.intent.targetGroupId
+			? readCourseOrganization(stores.organizationV2Store, stores.chatStore).folders.find((folder) => folder.id === receipt.groupId)
+			: undefined;
+		if (!receipt.intent.targetGroupId || (destination?.course && !destination.archivedAt)) {
+			for (const source of receipt.extractions) {
+				const doc = docs.get(source.draftSourceId);
+				if (doc) await writeSliceFile(materialPathFor(source.sourceId), doc.markdown, generation);
+			}
+		}
+		if (isGenerationStale(generation)) {
+			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+		}
+		const placed = placeCommittedTopics(receipt, docs);
 		if (!placed.ok) return placed;
-		receipt = { ...receipt, organizationWrittenAt: new Date(now()).toISOString() };
+		receipt = { ...(readTopicSplitCommit(receipt.draftId) ?? receipt), organizationWrittenAt: new Date(now()).toISOString() };
 		writeReceipt(receipt);
 	}
 
 	// 4. Durable deduplicated enqueue of original-source extraction using immutable snapshots.
-	const extResult = settleUnsettledExtractions(receipt, deps, generation, false);
+	const extResult = await settleUnsettledExtractions(receipt, deps, generation, false);
 	if (!extResult.ok) return extResult;
-	receipt = extResult.receipt;
+	receipt = readTopicSplitCommit(receipt.draftId) ?? extResult.receipt;
 
 	if (isGenerationStale(generation)) {
 		return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
@@ -806,17 +812,18 @@ function advanceReceipt(
 	};
 }
 
-function acceptAndCommit(
+async function acceptAndCommit(
 	raw: { draftId?: unknown; subject?: unknown; topics?: unknown; styleId?: unknown },
 	deps?: TopicSplitCommitDeps,
 	retryNonPermanentFailures = false,
-): TopicSplitCommitResult {
+): Promise<TopicSplitCommitResult> {
 	const now = deps?.now ?? Date.now;
 	const shape = parseCommitShape(raw);
 	if (!shape.ok) {
 		return { ok: false, status: 400, code: "invalid_request", error: shape.error };
 	}
 
+	const generation = datasetGeneration();
 	const intentHash = sha256Hex(canonicalIntentKey(shape));
 
 	// Fast path: existing durable receipt governs idempotent replay and 409 conflicts,
@@ -832,7 +839,13 @@ function acceptAndCommit(
 			};
 		}
 		try {
-			return advanceReceipt(existing, true, deps, retryNonPermanentFailures);
+			const docs = existing.organizationWrittenAt || existing.completedAt
+				? new Map()
+				: await loadTopicDocuments(readTopicSplitDraft(existing.draftId)?.documents ?? existing.documents);
+			if (isGenerationStale(generation)) {
+				return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+			}
+			return await advanceReceipt(existing, docs, true, deps, retryNonPermanentFailures);
 		} catch (error) {
 			return {
 				ok: false,
@@ -843,8 +856,7 @@ function acceptAndCommit(
 		}
 	}
 
-	// First commit attempt: validate draft state, materials, style, and destination
-	// synchronously before persisting the accepted intent.
+	// Confirm the draft and destination before persisting the accepted intent.
 	const draft = readTopicSplitDraft(shape.draftId);
 	if (!draft) {
 		return { ok: false, status: 404, code: "draft_not_found", error: "Draft not found or expired." };
@@ -865,7 +877,18 @@ function acceptAndCommit(
 		return { ok: false, status: 404, code: "draft_not_found", error: "Draft not found or expired." };
 	}
 
-	const validated = validateDraftTopics({ subject: shape.subject, topics: shape.topics }, draft, { maxTopics: MAX_TOPICS_HARD });
+	const docs = await loadTopicDocuments(draft.documents);
+	if (isGenerationStale(generation)) {
+		return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+	}
+	const latest = readTopicSplitDraft(shape.draftId);
+	if (latest?.status === "cancelled") {
+		return { ok: false, status: 409, code: "draft_cancelled", error: "This draft was cancelled." };
+	}
+	if (!latest || isExpired(latest.expiresAt, now())) {
+		return { ok: false, status: 404, code: "draft_not_found", error: "Draft not found or expired." };
+	}
+	const validated = validateDraftTopics({ subject: shape.subject, topics: shape.topics }, docs, { maxTopics: MAX_TOPICS_HARD });
 	if (!validated.ok) {
 		return { ok: false, status: 400, code: "invalid_request", error: validated.error };
 	}
@@ -905,15 +928,13 @@ function acceptAndCommit(
 	const chunkTokens = effectiveSettings().graph.extractionChunkTokens;
 	const extractions: TopicSplitCommitExtraction[] = [];
 	for (const doc of draft.documents) {
-		let text: string;
-		try {
-			text = fs.readFileSync(/* turbopackIgnore: true */ doc.path, "utf-8");
-		} catch (error) {
+		const text = docs.get(doc.sourceId)?.markdown;
+		if (text === undefined) {
 			return {
 				ok: false,
 				status: 500,
 				code: "commit_failed",
-				error: `Could not read staged material for "${doc.name}": ${error instanceof Error ? error.message : String(error)}`,
+				error: `Could not read staged material for "${doc.name}".`,
 			};
 		}
 		extractions.push({
@@ -975,7 +996,7 @@ function acceptAndCommit(
 	}
 
 	try {
-		return advanceReceipt(receipt, false, deps);
+		return await advanceReceipt(receipt, docs, false, deps);
 	} catch (error) {
 		return {
 			ok: false,
@@ -998,11 +1019,8 @@ async function runCommit(
 
 	const locks = commitLocks();
 	const prior = locks.get(draftId);
-	if (prior) {
-		await prior.catch(() => undefined);
-	}
-
-	const run = Promise.resolve().then(() => acceptAndCommit(raw, deps, retryNonPermanentFailures));
+	const run = (prior?.catch(() => undefined) ?? Promise.resolve())
+		.then(() => acceptAndCommit(raw, deps, retryNonPermanentFailures));
 	locks.set(draftId, run);
 	try {
 		return await run;
@@ -1029,7 +1047,7 @@ export async function recoverTopicSplitCommits(deps?: TopicSplitCommitDeps): Pro
 	const generation = datasetGeneration();
 	let entries: fs.Dirent[];
 	try {
-		entries = fs.readdirSync(/* turbopackIgnore: true */ topicSplitCommitsRoot(), { withFileTypes: true });
+		entries = await fsp.readdir(/* turbopackIgnore: true */ topicSplitCommitsRoot(), { withFileTypes: true });
 	} catch {
 		return;
 	}

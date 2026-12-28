@@ -115,6 +115,41 @@ export function ChatSessionComposer({
 	);
 }
 
+function captureDocumentLayout(surface: HTMLElement, form: HTMLFormElement, controls: Array<HTMLElement | null>) {
+	return {
+		surface: surface.getBoundingClientRect(),
+		form: form.getBoundingClientRect(),
+		controls: controls.map((control) => control?.getBoundingClientRect()),
+	};
+}
+
+function liveDocumentLayout(
+	previous: ReturnType<typeof captureDocumentLayout>,
+	surface: HTMLElement,
+	form: HTMLFormElement,
+	controls: Array<HTMLElement | null>,
+) {
+	const transform = (element: HTMLElement) => {
+		const value = getComputedStyle(element).transform;
+		return new DOMMatrixReadOnly(value === "none" ? undefined : value);
+	};
+	const skin = transform(surface);
+	const content = transform(form);
+	const height = previous.surface.height * skin.d;
+	const bottom = previous.surface.bottom + skin.f;
+	return {
+		...previous,
+		surface: new DOMRect(previous.surface.left, bottom - height, previous.surface.width, height),
+		controls: previous.controls.map((rect, index) => {
+			const control = controls[index];
+			if (!rect || !control) return undefined;
+			const offset = transform(control);
+			const formTop = previous.form.bottom + (rect.top + offset.f - previous.form.bottom) * content.d;
+			return new DOMRect(rect.left + offset.e, bottom + (formTop - previous.surface.bottom) * skin.d, rect.width, rect.height);
+		}),
+	};
+}
+
 export function Composer({
 	busy,
 	value,
@@ -199,182 +234,120 @@ export function Composer({
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
+	const editorWrapRef = useRef<HTMLDivElement>(null);
 	const formRef = useRef<HTMLFormElement>(null);
 	const attachWrapRef = useRef<HTMLDivElement>(null);
 	const summaryWrapRef = useRef<HTMLDivElement>(null);
 	const actionWrapRef = useRef<HTMLDivElement>(null);
 	const submitWrapRef = useRef<HTMLDivElement>(null);
+	const supportsDocumentLayout = sourceDocuments !== undefined;
 	const hasAttachedDocs = Boolean(sourceDocuments && sourceDocuments.documents.length > 0 && (documentSummarySlot || documentActionSlot));
 	const hasActionSlot = Boolean(hasAttachedDocs && documentActionSlot);
 	const prevAttachedDocsRef = useRef(hasAttachedDocs);
 	const prevActionSlotRef = useRef(hasActionSlot);
-	const prevLayoutRef = useRef<{
-		formHeight: number;
-		attachLeft: number | null;
-	} | null>(null);
+	const prevLayoutRef = useRef<ReturnType<typeof captureDocumentLayout> | null>(null);
 	const activeAnimsRef = useRef<Animation[]>([]);
 
-	// Keep the baseline layout snapshot current while idle so the FLIP transition
-	// starts from exact geometry even after window resizes or multiline edits.
+	const documentControls = useCallback(() => [editorWrapRef.current, attachWrapRef.current, submitWrapRef.current], []);
+	const captureLayout = useCallback((surface: HTMLElement, form: HTMLFormElement) => captureDocumentLayout(
+		surface, form, documentControls(),
+	), [documentControls]);
+
 	useLayoutEffect(() => {
 		const form = formRef.current;
-		if (!form) return;
+		const surface = form?.parentElement;
+		if (!form || !supportsDocumentLayout || !surface?.hasAttribute("data-attachment-composer")) return;
 		const capture = () => {
-			if (activeAnimsRef.current.length > 0) return;
-			prevLayoutRef.current = {
-				formHeight: form.getBoundingClientRect().height,
-				attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
-			};
+			if (activeAnimsRef.current.length === 0) prevLayoutRef.current = captureLayout(surface, form);
 		};
 		capture();
 		if (typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(capture);
-		observer.observe(form);
+		observer.observe(surface, { box: "border-box" });
 		return () => observer.disconnect();
-	}, []);
+	}, [supportsDocumentLayout, captureLayout]);
 
-	// Organic FLIP transition when switching between 1-row and 2-row document layout.
 	useLayoutEffect(() => {
 		const form = formRef.current;
+		const surface = form?.parentElement;
 		const prevAttached = prevAttachedDocsRef.current;
 		prevAttachedDocsRef.current = hasAttachedDocs;
-		if (!form) return;
+		if (!form || !supportsDocumentLayout || !surface?.hasAttribute("data-attachment-composer") || prevAttached === hasAttachedDocs) return;
 
-		if (prevAttached === hasAttachedDocs) {
-			if (activeAnimsRef.current.length === 0) {
-				prevLayoutRef.current = {
-					formHeight: form.getBoundingClientRect().height,
-					attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
-				};
-			}
-			return;
-		}
-
-		// Snapshot live visual rects before cancelling any in-flight animations so
-		// rapid attach/remove toggles retarget cleanly without jumping.
-		const prevSnapshot = activeAnimsRef.current.length > 0
-			? {
-				formHeight: form.getBoundingClientRect().height,
-				attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
-			}
-			: prevLayoutRef.current;
-		for (const anim of activeAnimsRef.current) anim.cancel();
+		const controls = documentControls();
+		const lastLayout = prevLayoutRef.current;
+		const previous = lastLayout && activeAnimsRef.current.length && typeof DOMMatrixReadOnly !== "undefined"
+			? liveDocumentLayout(lastLayout, surface, form, controls)
+			: lastLayout;
+		for (const animation of activeAnimsRef.current) animation.cancel();
 		activeAnimsRef.current = [];
-		form.style.overflow = "";
+		surface.style.overflow = "";
 
-		const nextFormHeight = form.getBoundingClientRect().height;
-		const nextAttachLeft = attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null;
-		prevLayoutRef.current = { formHeight: nextFormHeight, attachLeft: nextAttachLeft };
-
-		if (!prevSnapshot || typeof form.animate !== "function") return;
-		const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-		const rawDuration = typeof window !== "undefined"
-			? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-duration"))
-			: 150;
-		const baseMs = Number.isFinite(rawDuration) ? rawDuration : 150;
+		const next = captureLayout(surface, form);
+		prevLayoutRef.current = next;
+		if (!previous || !next.surface.height || !previous.surface.height || typeof form.animate !== "function") return;
+		const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		const token = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-duration"));
+		const baseMs = Number.isFinite(token) ? token : 150;
 		if (baseMs <= 0) return;
 
-		const easeSmooth = "cubic-bezier(0.32, 0.72, 0, 1)";
-		const duration = reducedMotion
-			? Math.round(baseMs * 0.8)
-			: Math.round(baseMs * (hasAttachedDocs ? 1.9 : 1.6));
+		const duration = Math.round(baseMs * (reducedMotion ? 0.8 : hasAttachedDocs ? 1.9 : 1.6));
+		const timing = { duration, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
 		const anims: Animation[] = [];
 
-		if (reducedMotion) {
-			if (hasAttachedDocs && summaryWrapRef.current) {
-				anims.push(summaryWrapRef.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" }));
-			}
-			if (hasAttachedDocs && actionWrapRef.current) {
-				anims.push(actionWrapRef.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" }));
-			}
-		} else {
-			const deltaH = nextFormHeight - prevSnapshot.formHeight;
-			if (Math.abs(deltaH) > 0.5) {
-				form.style.overflow = "hidden";
-				anims.push(
-					form.animate(
-						[{ height: `${prevSnapshot.formHeight}px` }, { height: `${nextFormHeight}px` }],
-						{ duration, easing: easeSmooth },
-					),
-				);
-			}
-
-			const attachEl = attachWrapRef.current;
-			if (attachEl && prevSnapshot.attachLeft !== null && nextAttachLeft !== null) {
-				const dx = prevSnapshot.attachLeft - nextAttachLeft;
-				if (Math.abs(dx) > 0.5 || Math.abs(deltaH) > 0.5) {
-					anims.push(
-						attachEl.animate(
-							[{ transform: `translate(${dx}px, ${-deltaH}px)` }, { transform: "translate(0px, 0px)" }],
-							{ duration, easing: easeSmooth },
-						),
-					);
-				}
+		if (!reducedMotion) {
+			const scale = previous.surface.height / next.surface.height;
+			const y = previous.surface.bottom - next.surface.bottom;
+			// Scale the shell from its old bounds and counter-scale the form
+			// around the same edge so text and controls retain their size.
+			if (Math.abs(previous.surface.height - next.surface.height) > 0.5 || Math.abs(y) > 0.5) {
+				const steps = Array.from({ length: 9 }, (_, index) => {
+					const progress = index / 8;
+					return { scale: scale + (1 - scale) * progress, y: y * (1 - progress) };
+				});
+				surface.style.overflow = "clip";
+				anims.push(surface.animate(steps.map((step) => ({
+					transformOrigin: "center bottom",
+					transform: `translateY(${step.y}px) scaleY(${step.scale})`,
+				})), timing));
+				anims.push(form.animate(steps.map((step) => ({
+					transformOrigin: "center bottom",
+					transform: `scaleY(${1 / step.scale})`,
+				})), timing));
 			}
 
-			const submitEl = submitWrapRef.current;
-			if (submitEl && Math.abs(deltaH) > 0.5) {
-				anims.push(
-					submitEl.animate(
-						[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
-						{ duration, easing: easeSmooth },
-					),
-				);
-			}
-
-			// Fade the new row labels in place once the pill has opened and the
-			// paperclip is settling on the left — no competing horizontal slides.
-			const summaryEl = summaryWrapRef.current;
-			if (hasAttachedDocs && summaryEl) {
-				if (Math.abs(deltaH) > 0.5) {
-					anims.push(
-						summaryEl.animate(
-							[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
-							{ duration, easing: easeSmooth },
-						),
-					);
-				}
-				anims.push(
-					summaryEl.animate(
-						[{ opacity: 0 }, { opacity: 0, offset: 0.42 }, { opacity: 1 }],
-						{ duration, easing: "ease-out" },
-					),
-				);
-			}
-
-			const actionEl = actionWrapRef.current;
-			if (hasAttachedDocs && actionEl) {
-				if (Math.abs(deltaH) > 0.5) {
-					anims.push(
-						actionEl.animate(
-							[{ transform: `translateY(${-deltaH}px)` }, { transform: "translateY(0px)" }],
-							{ duration, easing: easeSmooth },
-						),
-					);
-				}
-				anims.push(
-					actionEl.animate(
-						[{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }],
-						{ duration, easing: "ease-out" },
-					),
-				);
-			}
-		}
-
-		activeAnimsRef.current = anims;
-		if (anims.length > 0) {
-			void Promise.allSettled(anims.map((anim) => anim.finished)).then(() => {
-				if (activeAnimsRef.current === anims) {
-					activeAnimsRef.current = [];
-					form.style.overflow = "";
-					prevLayoutRef.current = {
-						formHeight: form.getBoundingClientRect().height,
-						attachLeft: attachWrapRef.current ? attachWrapRef.current.getBoundingClientRect().left : null,
-					};
-				}
+			controls.forEach((element, index) => {
+				const from = previous.controls[index];
+				const to = next.controls[index];
+				if (!element || !from || !to) return;
+				const dx = from.left - to.left;
+				const dy = from.top - to.top - y;
+				if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) return;
+				anims.push(element.animate(
+					[{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], timing,
+				));
 			});
 		}
-	}, [hasAttachedDocs]);
+
+		if (hasAttachedDocs) {
+			for (const [element, offset] of [[summaryWrapRef.current, 0.42], [actionWrapRef.current, 0.55]] as const) {
+				if (!element) continue;
+				anims.push(element.animate(
+					reducedMotion ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0 }, { opacity: 0, offset }, { opacity: 1 }],
+					{ duration, easing: "ease-out" },
+				));
+			}
+		}
+
+		if (anims.length === 0) return;
+		activeAnimsRef.current = anims;
+		void Promise.allSettled(anims.map((anim) => anim.finished)).then(() => {
+			if (activeAnimsRef.current !== anims) return;
+			activeAnimsRef.current = [];
+			surface.style.overflow = "";
+			prevLayoutRef.current = captureLayout(surface, form);
+		});
+	}, [hasAttachedDocs, supportsDocumentLayout, captureLayout, documentControls]);
 
 	// Gentle fade-in when the volume label + Split into topics action arrives
 	// asynchronously after document measurement completes.
@@ -492,7 +465,7 @@ export function Composer({
 					hasAttachedDocs ? "flex-wrap items-center" : "items-end",
 				)}
 			>
-				<div className={cn("min-w-0", hasAttachedDocs ? "basis-full" : "flex-1")}>
+				<div ref={editorWrapRef} className={cn("min-w-0", hasAttachedDocs ? "basis-full" : "flex-1")}>
 					{pathInput}
 				</div>
 				{!disabled && (

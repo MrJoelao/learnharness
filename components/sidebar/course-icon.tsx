@@ -4,7 +4,7 @@ import { COURSE_EMOJIS, COURSE_ICONS, DEFAULT_COURSE_ICON, type CourseIconId } f
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AnchoredPopover } from "@/components/anchored-popover";
-import { type IconChoice, loadEmojis, loadLineIcons } from "./course-icon-catalog";
+import { type IconChoice, loadCourseIcon, loadEmojis, loadLineIcons } from "./course-icon-catalog";
 
 const icons = {
 	book: [BookOpenIcon, "Book"],
@@ -39,12 +39,12 @@ function emojiCharacter(icon: CourseIconId): string | undefined {
 }
 
 export function CourseIcon({ icon = DEFAULT_COURSE_ICON, className }: { icon?: CourseIconId; className?: string }) {
-	const [loaded, setLoaded] = useState<IconChoice>();
+	const [loaded, setLoaded] = useState<Pick<IconChoice, "id" | "image">>();
 	useEffect(() => {
 		if (!icon.startsWith("lucide:")) return;
 		let current = true;
-		void loadLineIcons().then((items) => {
-			if (current) setLoaded(items.find((entry) => entry.id === icon));
+		void loadCourseIcon(icon).then((image) => {
+			if (current) setLoaded(image ? { id: icon, image } : undefined);
 		}).catch(() => undefined);
 		return () => { current = false; };
 	}, [icon]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { ArrowUpIcon, CornerDownLeftIcon, FileTextIcon, MicIcon, PaperclipIcon, SquareIcon } from "lucide-react";
@@ -22,18 +22,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MAX_PLAN_CHAT_TURNS, planChatResponseSchema, type EffectiveModelSpec, type PlanChatTurn, type SplitDraft, type TopicDraft } from "@/src/core";
 
-export interface ComposerOriginRect {
-	top: number;
-	left: number;
-	right: number;
-	bottom: number;
-	width: number;
-	height: number;
-	radius: string;
-	borderColor?: string;
-	borderWidth?: string;
-	boxShadow?: string;
-}
+import type { ComposerOriginRect } from "@/components/topic-split-origin";
 
 export interface MainPaneBounds {
 	top: number;
@@ -51,24 +40,6 @@ const ANIMATION_FALLBACK_PAD_MS = 120;
 const RETARGET_MIN_DURATION_MS = 120;
 const GEOMETRY_EPSILON_PX = 0.5;
 const PINNED_CLOSE_INSET_REM = 0.75;
-
-export function measureComposerOrigin(element: HTMLElement | null): ComposerOriginRect | null {
-	if (!element) return null;
-	const rect = element.getBoundingClientRect();
-	const style = getComputedStyle(element);
-	return {
-		top: rect.top,
-		left: rect.left,
-		right: rect.right,
-		bottom: rect.bottom,
-		width: rect.width,
-		height: rect.height,
-		radius: style.borderTopLeftRadius || "16px",
-		borderColor: style.borderTopColor || undefined,
-		borderWidth: style.borderTopWidth || undefined,
-		boxShadow: style.boxShadow || "none",
-	};
-}
 
 /** Measure the visible main content pane excluding any visible left sidebar
  *  and root scroll gutter. Falls back to viewport dimensions when rendered standalone. */
@@ -371,6 +342,7 @@ export function applyRefineDraftResult(input: {
 
 export interface TopicSplitOverlayProps {
 	open: boolean;
+	onMounted?: () => void;
 	rememberPlan?: boolean;
 	mode?: "create" | "add";
 	targetGroupId?: string;
@@ -412,6 +384,7 @@ export function TopicSplitOverlay(props: TopicSplitOverlayProps) {
 }
 
 function TopicSplitOverlayInner({
+	onMounted,
 	open,
 	mode = "create",
 	targetGroupId,
@@ -430,6 +403,7 @@ function TopicSplitOverlayInner({
 	initialPlan: SavedTopicPlan | null;
 	onSavePlan?: (files: readonly File[], plan: SavedTopicPlan | null) => void;
 }) {
+	useLayoutEffect(() => onMounted?.(), [onMounted]);
 	const [initialPlan] = useState(resumePlan);
 	const router = useRouter();
 	const contentRoot = useContext(HostContentRootContext);
@@ -503,6 +477,10 @@ function TopicSplitOverlayInner({
 	const [commitConflict, setCommitConflict] = useState(false);
 	const [commitLocked, setCommitLocked] = useState(false);
 	const [refineInstruction, setRefineInstruction] = useState(initialPlan?.instruction ?? "");
+	const refineInstructionRef = useRef(refineInstruction);
+	useLayoutEffect(() => {
+		refineInstructionRef.current = refineInstruction;
+	}, [refineInstruction]);
 	const [hasSentMessage, setHasSentMessage] = useState(initialPlan?.hasSentMessage ?? false);
 	const chatExpanded = hasSentMessage || Boolean(refineInstruction.trim());
 	const strongModel = usePlanModelDefault();
@@ -1219,7 +1197,7 @@ function TopicSplitOverlayInner({
 		if (!committed && onSavePlan && draft && !commitAttemptedRef.current) {
 			onSavePlan(planInputsRef.current.files, {
 				draft, subject, topics: topicsRef.current, conversation,
-				instruction: refineInstruction, hasSentMessage, model: planModel, styleId: selectedPlanStyleId,
+				instruction: refineInstructionRef.current, hasSentMessage, model: planModel, styleId: selectedPlanStyleId,
 			});
 		} else {
 			onSavePlan?.(planInputsRef.current.files, null);
@@ -1347,7 +1325,7 @@ function TopicSplitOverlayInner({
 			closeDuration,
 			fullDuration,
 		);
-	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort, startCloseFrameMorph, onSavePlan, draft, subject, conversation, refineInstruction, hasSentMessage, planModel, selectedPlanStyleId]);
+	}, [cancelActiveAnimations, cancelInFlightRefine, deleteDraftBestEffort, startCloseFrameMorph, onSavePlan, draft, subject, conversation, hasSentMessage, planModel, selectedPlanStyleId]);
 
 	const requestClose = useCallback(() => {
 		if (committingRef.current || phase === "committing" || closingRef.current) return "blocked" as const;
@@ -1355,10 +1333,10 @@ function TopicSplitOverlayInner({
 		return "closed" as const;
 	}, [phase, finishClose]);
 
-	const runRefine = useCallback(async (edit?: { index: number; text: string }) => {
+	const runRefine = useCallback(async (text: string, editIndex?: number) => {
 		if (closingRef.current || committingRef.current || refineAbortRef.current || !draft || phase !== "ready" || commitLocked || commitConflict) return;
-		const instruction = (edit?.text ?? refineInstruction).trim();
-		const history = edit ? conversation.slice(0, edit.index) : conversation;
+		const instruction = text.trim();
+		const history = editIndex === undefined ? conversation : conversation.slice(0, editIndex);
 		if (!instruction) return;
 		const attempt = ++refineAttemptRef.current;
 		const sentVersion = draftVersionRef.current;
@@ -1373,7 +1351,7 @@ function TopicSplitOverlayInner({
 		const controller = new AbortController();
 		refineAbortRef.current = controller;
 		setHasSentMessage(true);
-		setPendingTurn({ instruction, editing: edit !== undefined });
+		setPendingTurn({ instruction, editing: editIndex !== undefined });
 		setRefineError(null);
 		setRefineCanSwitchModel(false);
 
@@ -1433,7 +1411,7 @@ function TopicSplitOverlayInner({
 			}
 			if (body.styleId) setSelectedPlanStyleId(body.styleId);
 			setConversation([...history, { instruction, reply: body.reply }]);
-			if (!edit) setRefineInstruction((current) => current.trim() === instruction ? "" : current);
+			if (editIndex === undefined) setRefineInstruction((current) => current.trim() === instruction ? "" : current);
 			return true;
 		} catch (err) {
 			if (controller.signal.aborted || attempt !== refineAttemptRef.current || sentVersion !== draftVersionRef.current) return;
@@ -1445,7 +1423,7 @@ function TopicSplitOverlayInner({
 				setPendingTurn(null);
 			}
 		}
-	}, [draft, phase, commitLocked, commitConflict, refineInstruction, subject, conversation, planStyleId, planModel]);
+	}, [draft, phase, commitLocked, commitConflict, subject, conversation, planStyleId, planModel]);
 
 	const executeCommit = useCallback(async (payload: CanonicalCommitPayload) => {
 		if (closingRef.current || committingRef.current) return;
@@ -1608,8 +1586,24 @@ function TopicSplitOverlayInner({
 		}
 	}, [portalTarget]);
 
-	if (!portalTarget) return null;
+	const transcriptTurns = useMemo(() => conversation.map(({ instruction, reply }, index) => (
+		<PlanChatTurnView
+			key={index}
+			instruction={instruction}
+			reply={reply}
+			locked={refineDisabled || refining || closing}
+			hasFollowing
+			edit={async (text) => await runRefine(text, index) ? null : "Message was not replaced. Try again."}
+			remove={async () => {
+				if (refineAbortRef.current || committingRef.current || closingRef.current) return "Wait for the current action to finish.";
+				setConversation((history) => history.slice(0, index));
+				composerRef.current?.focus({ preventScroll: true });
+				return null;
+			}}
+		/>
+	)), [conversation, refineDisabled, refining, closing, runRefine]);
 
+	if (!portalTarget) return null;
 	return createPortal(
 		<InteractionLayerOwner.Provider value={layer.id}>
 			<div
@@ -1738,22 +1732,7 @@ function TopicSplitOverlayInner({
 											exit={reduceMotion ? undefined : { opacity: 0 }}
 											className="mx-auto flex w-full max-w-[44rem] flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4"
 										>
-											{conversation.map(({ instruction, reply }, index) => (
-												<PlanChatTurnView
-													key={index}
-													instruction={instruction}
-													reply={reply}
-													locked={refineDisabled || refining || closing}
-													hasFollowing
-													edit={async (text) => await runRefine({ index, text }) ? null : "Message was not replaced. Try again."}
-													remove={async () => {
-														if (refineAbortRef.current || committingRef.current || closingRef.current) return "Wait for the current action to finish.";
-														setConversation((history) => history.slice(0, index));
-														composerRef.current?.focus({ preventScroll: true });
-														return null;
-													}}
-												/>
-											))}
+											{transcriptTurns}
 											{pendingTurn && !pendingTurn.editing && (
 												<PlanChatTurnView
 													key={conversation.length}
@@ -1781,7 +1760,7 @@ function TopicSplitOverlayInner({
 									onSubmit={(event) => {
 										event.preventDefault();
 										composerRef.current?.focus({ preventScroll: true });
-										void runRefine();
+										void runRefine(refineInstruction);
 									}}
 								>
 									{refineError && (
@@ -2086,15 +2065,23 @@ function TopicSplitOverlayInner({
 	);
 }
 
-const SHELLDESK_METER_CELLS = 40;
+const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
 
 function ShellDeskDictationMeter({ dictation }: { dictation: Dictation }) {
-	const [levels, setLevels] = useState<number[]>(() => new Array(SHELLDESK_METER_CELLS).fill(0));
+	const meterRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
+		const meter = meterRef.current;
+		if (!meter) return;
+		const bars = Array.from(meter.querySelectorAll("span"));
+		const levels = new Uint8Array(bars.length).fill(2);
 		const id = window.setInterval(() => {
-			const rms = dictation.levelRef.current;
-			const normalized = Math.min(1, Math.max(0, rms * 3.5));
-			setLevels((prev) => [...prev.slice(1), normalized]);
+			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
+			const next = 2 + Math.round(normalized * 14);
+			bars.forEach((bar, index) => {
+				const height = levels[index + 1] ?? next;
+				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
+				levels[index] = height;
+			});
 		}, 60);
 		return () => window.clearInterval(id);
 	}, [dictation.levelRef]);
@@ -2107,12 +2094,12 @@ function ShellDeskDictationMeter({ dictation }: { dictation: Dictation }) {
 			className="lh-shelldesk-dictation-bar flex min-h-9 min-w-0 flex-1 items-center gap-2 py-2"
 		>
 			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
-			<div aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
-				{levels.map((level, index) => (
+			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
+				{SHELLDESK_METER_CELLS.map((index) => (
 					<span
 						key={index}
-						className="min-w-0 flex-1 rounded-full bg-destructive/70"
-						style={{ height: `${2 + Math.round(level * 14)}px`, ["--i" as string]: index }}
+						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
+						style={{ scale: "1 0.125", ["--i" as string]: index }}
 					/>
 				))}
 			</div>

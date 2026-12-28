@@ -366,7 +366,7 @@ describe("POST /api/topic-split/commit", () => {
 		// Cancel, refine, and TTL sweep MUST ALL protect the staged files.
 		assert.deepEqual(cancelTopicSplitDraft(draftId), { ok: false, reason: "committed" });
 		assert.equal((await handleTopicSplitCancel(draftId)).status, 409);
-		assert.equal(sweepExpiredTopicSplitDrafts(999_999), 0);
+		assert.equal(await sweepExpiredTopicSplitDrafts(999_999), 0);
 		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), draftId)), true);
 
 		const refineRes = await handleTopicSplitRefine(
@@ -752,7 +752,12 @@ describe("POST /api/topic-split/commit", () => {
 			},
 		};
 		faux.setResponses([
-			() => {
+			async (_context, options) => {
+				const signal = options?.signal;
+				assert.ok(signal);
+				if (!signal.aborted) {
+					await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+				}
 				throw new DOMException("aborted", "AbortError");
 			},
 		]);
@@ -1408,7 +1413,7 @@ describe("POST /api/topic-split/commit", () => {
 		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), draftId)), true);
 
 		// TTL sweep must preserve transient (non-permanent) failed snapshots.
-		assert.equal(sweepExpiredTopicSplitDrafts(Date.now() + 999_999_999), 0);
+		assert.equal(await sweepExpiredTopicSplitDrafts(Date.now() + 999_999_999), 0);
 		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), draftId)), true);
 
 		// User explicitly deletes the source from the directory.
@@ -1445,7 +1450,7 @@ describe("POST /api/topic-split/commit", () => {
 			topicSplitCommitPath(npId),
 			JSON.stringify({ ...npReceipt, extractions: [{ ...npReceipt.extractions[0]!, status: "cancelled" }] }),
 		);
-		assert.equal(sweepExpiredTopicSplitDrafts(Date.now() + 999_999_999), 0);
+		assert.equal(await sweepExpiredTopicSplitDrafts(Date.now() + 999_999_999), 0);
 		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), npId)), true);
 		assert.equal(cancelTopicSplitExtractionBySourceId(npReceipt.extractions[0]!.sourceId), true);
 		assert.equal(fs.existsSync(path.join(topicSplitDraftsRoot(), npId)), false);

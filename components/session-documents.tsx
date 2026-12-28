@@ -8,10 +8,11 @@
  * - SourceDocumentsChips: the SESSION's read-only indicator (chat top bar).
  *
  * The files ride the CREATE request (start-session.ts builds the multipart
- * body); nothing is read in the browser.
+ * body). Attachment previews measure document length locally.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
+import { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
 import { FileTextIcon, XIcon } from "lucide-react";
 import { AnchoredPopover } from "@/components/anchored-popover";
 import { countLines, equivalentPages, shouldSuggestTopicSplit, type SourceDocumentRef } from "@/src/core";
@@ -88,6 +89,27 @@ export function useHomeDocuments(): HomeDocumentsContextValue {
 
 const PDF_EXT_RE = /\.pdf$/i;
 const measurementCache = new WeakMap<File, DocumentMeasurement>();
+const pendingMeasurements = new WeakMap<File, Promise<DocumentMeasurement>>();
+
+function measureDocument(file: File): Promise<DocumentMeasurement> {
+	const ongoing = pendingMeasurements.get(file);
+	if (ongoing) return ongoing;
+	const measured = (async (): Promise<DocumentMeasurement> => {
+		try {
+			if (!PDF_EXT_RE.test(file.name)) return { name: file.name, ...countLines(await file.text()) };
+			const { countPdfPages } = await import("./pdf-page-count");
+			return { name: file.name, pages: await countPdfPages(file) };
+		} catch {
+			return { name: file.name };
+		}
+	})().then((result) => {
+		measurementCache.set(file, result);
+		pendingMeasurements.delete(file);
+		return result;
+	});
+	pendingMeasurements.set(file, measured);
+	return measured;
+}
 
 function hasOnlyPdfDocs(docs: readonly DocumentMeasurement[]): boolean {
 	return docs.length > 0 && docs.every((doc) => doc.pages !== undefined);
@@ -108,80 +130,33 @@ export function formatMeasuredVolumeLabel(docs: readonly DocumentMeasurement[]):
 	return `${rounded} ${rounded === 1 ? "eq. p." : "eq. pp."}`;
 }
 
-/** Measure attached lesson documents: counts lines client-side for text/MD files
- *  and asks the lightweight stateless `/api/topic-split/measure` endpoint only for
- *  uncached PDFs. Cached per `File` object so removals never re-upload. */
+/** Measure attachments locally and reuse the result when the same File reappears. */
 export function useDocumentMeasurements(documents: readonly File[]) {
 	const [measurements, setMeasurements] = useState<DocumentMeasurement[]>([]);
 	const [measuring, setMeasuring] = useState(false);
 
 	useEffect(() => {
-		if (documents.length === 0) {
-			setMeasurements((prev) => (prev.length === 0 ? prev : []));
-			setMeasuring(false);
-			return;
-		}
 		let cancelled = false;
-		const controller = new AbortController();
-		const missingText: File[] = [];
-		const missingPdf: File[] = [];
-		for (const file of documents) {
-			if (measurementCache.has(file)) continue;
-			if (PDF_EXT_RE.test(file.name)) missingPdf.push(file);
-			else missingText.push(file);
-		}
-		const publish = () => {
-			if (cancelled) return;
-			setMeasurements(documents.map((file) => measurementCache.get(file) ?? { name: file.name }));
-		};
+		const publish = () => setMeasurements((previous) => {
+			if (previous.length === 0 && documents.length === 0) return previous;
+			return documents.map((file) => measurementCache.get(file) ?? { name: file.name });
+		});
 		publish();
-		if (missingText.length === 0 && missingPdf.length === 0) {
+		const missing = documents.filter((file) => !measurementCache.has(file));
+		if (missing.length === 0 || documents.reduce((size, file) => size + file.size, 0) > MAX_IMPORT_BYTES) {
 			setMeasuring(false);
 			return;
 		}
 		setMeasuring(true);
 		void (async () => {
-			await Promise.all(
-				missingText.map(async (file) => {
-					try {
-						const counts = countLines(await file.text());
-						measurementCache.set(file, { name: file.name, ...counts });
-					} catch {
-						measurementCache.set(file, { name: file.name });
-					}
-				}),
-			);
-			publish();
-			if (missingPdf.length > 0 && !cancelled) {
-				try {
-					const form = new FormData();
-					for (const file of missingPdf) form.append("files", file);
-					const res = await fetch("/api/topic-split/measure", {
-						method: "POST",
-						body: form,
-						signal: controller.signal,
-					});
-					if (res.ok) {
-						const data = await res.json() as { documents?: DocumentMeasurement[] };
-						const list = Array.isArray(data.documents) ? data.documents : [];
-						missingPdf.forEach((file, index) => {
-							const measured = list[index];
-							measurementCache.set(file, measured && measured.name === file.name ? measured : { name: file.name });
-						});
-					}
-				} catch {
-					// Keep ordinary Teach flow working if measurement fails or is aborted.
-				}
+			for (const file of missing) {
+				if (cancelled) return;
+				await measureDocument(file);
+				if (!cancelled) publish();
 			}
-			if (!cancelled) {
-				publish();
-				setMeasuring(false);
-			}
+			if (!cancelled) setMeasuring(false);
 		})();
-		return () => {
-			cancelled = true;
-			controller.abort();
-		};
+		return () => { cancelled = true; };
 	}, [documents]);
 
 	const suggested = shouldSuggestTopicSplit(measurements);
