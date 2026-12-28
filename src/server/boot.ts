@@ -18,6 +18,7 @@ import { chatOrganizationStore, organizationV2Store } from "../store/chat-organi
 import { chatStore } from "../store/chats.ts";
 import { jobStore } from "../store/jobs.ts";
 import { readSettings } from "../store/settings.ts";
+import { projectCourseChat } from "./courses.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { nativeTurnFailure, turnFailure } from "./turn-runs.ts";
 
@@ -29,7 +30,8 @@ export function readSettingsRecord() {
 }
 
 export function getChatBoot(id: string): StoredChatRecord | null {
-	return chatStore.getChat(id);
+	const chat = chatStore.getChat(id);
+	return chat && projectCourseChat(chat, organizationV2Store.read());
 }
 
 export function isChatArchivedBoot(id: string): boolean {

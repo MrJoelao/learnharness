@@ -11,7 +11,7 @@ import { formatAndLogPlannerError, resolvePlannerEngine, type TopicSplitRouteDep
 import { applyOrganizationAction, chatKey } from "../core/organization.ts";
 import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { forgetCourseLesson, lessonGoal, readCourseOrganization } from "./courses.ts";
+import { forgetCourseLesson, lessonGoal, preserveCourseLessonTitle, readCourseOrganization } from "./courses.ts";
 import { readBoundedActionJson } from "./directory.ts";
 import { readBoundedForm, readNotesFile } from "./notes-file.ts";
 import { materialPathFor } from "./session-documents.ts";
@@ -59,7 +59,7 @@ function courseVersion(name: string, course: Course): string {
 
 function courseDocuments(course: Course) {
 	return course.sources.map((source) => ({
-		sourceId: source.sourceId, name: source.name, path: materialPathFor(source.sourceId),
+		...source, path: materialPathFor(source.sourceId),
 	})).filter((source) => fs.existsSync(source.path));
 }
 
@@ -74,7 +74,7 @@ function courseTopics(course: Course): CourseOutlineTopic[] {
 const readOrganization = () => readCourseOrganization(stores.organizationV2Store, stores.chatStore);
 
 type CourseUpload = {
-	documents: { sourceId: string; name: string; text: string }[];
+	documents: (Course["sources"][number] & { text: string; legacySourceId?: string })[];
 	syllabusIndex: number;
 };
 
@@ -129,7 +129,9 @@ function changeCourse(raw: unknown) {
 			break;
 		}
 		case "remove-chat": {
-			if (!course.lessons.some((lesson) => lesson.chatId === raw.chatId)) return { id: folder.id };
+			const lesson = course.lessons.find((entry) => entry.chatId === raw.chatId);
+			if (!lesson) return { id: folder.id };
+			preserveCourseLessonTitle(stores.chatStore, lesson);
 			forgetCourseLesson(organization, raw.chatId);
 			organization.placements[chatKey(raw.chatId)] = { folderId: null };
 			break;
@@ -150,7 +152,7 @@ function changeCourse(raw: unknown) {
 				.filter((placement) => placement.folderId === folder.id)
 				.reduce((max, placement) => Math.max(max, placement.order ?? 0), -1) + 1;
 			forgetCourseLesson(organization, chatId);
-			course.lessons.push({ chatId, title: chat.title, goal: existingLesson?.goal ?? lessonGoal(chat) });
+			course.lessons.push({ chatId, title: existingLesson?.title ?? chat.title, goal: existingLesson?.goal ?? lessonGoal(chat) });
 			organization.placements[chatKey(chatId)] = { folderId: folder.id, order };
 			stores.organizationV2Store.write(organization);
 			return { id: folder.id, chatId };
@@ -171,7 +173,8 @@ async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSpli
 	const engine = resolvePlannerEngine(deps);
 	if (!engine.ok) return engine.response;
 	const documents = courseDocuments(course);
-	const topics = raw.base ? raw.topics ?? courseTopics(course) : courseTopics(course);
+	const savedTopics = courseTopics(course);
+	const topics = raw.base ? raw.topics ?? savedTopics : savedTopics;
 	const startedTopicIds = course.lessons.filter((lesson) => !!stores.chatStore.getChat(lesson.chatId)?.messages.length)
 		.map((lesson) => lesson.chatId);
 	try {
@@ -181,7 +184,7 @@ async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSpli
 			instruction: raw.instruction,
 			conversation: raw.conversation,
 			styles: [],
-			course: { instructions: course.instructions, startedTopicIds, syllabusSourceId: course.syllabusSourceId, examFormat: course.examFormat },
+			course: { instructions: course.instructions, startedTopicIds, syllabusSourceId: course.syllabusSourceId, examFormat: course.examFormat, savedTopics },
 			abortSignal: signal,
 		});
 		return Response.json({ reply: result.reply, topics: result.plan?.topics, base });
@@ -203,7 +206,7 @@ function applyOutline(raw: unknown) {
 	const oldTopics = new Map(courseTopics(course).map((topic) => [topic.id, topic]));
 	const checked = validateSubmittedPlan(
 		{ subject: folder.name, topics: raw.topics }, loadTopicDocuments(courseDocuments(course)),
-		Math.max(course.lessons.length, 20), true,
+		Math.max(course.lessons.length, 20), [...oldTopics.values()],
 	);
 	if (!checked.ok) throw new CourseInputError(checked.error);
 	const edited = new Set(checked.plan.topics.map((topic) => topic.id));
@@ -233,7 +236,10 @@ function applyOutline(raw: unknown) {
 	});
 	for (const lesson of dropped) {
 		if (decisions.get(lesson.chatId)) updated.push(lesson);
-		else organization.placements[chatKey(lesson.chatId)] = { ...organization.placements[chatKey(lesson.chatId)], folderId: null };
+		else {
+			preserveCourseLessonTitle(stores.chatStore, lesson);
+			organization.placements[chatKey(lesson.chatId)] = { ...organization.placements[chatKey(lesson.chatId)], folderId: null };
+		}
 	}
 	updated.forEach((lesson, order) => {
 		const key = chatKey(lesson.chatId);
@@ -263,21 +269,33 @@ async function stageSources(form: FormData): Promise<CourseUpload> {
 		}
 		const result = await readNotesFile(file);
 		if (result.kind === "refused") throw new CourseInputError(`${file.name}: ${result.error}`);
-		const digest = createHash("sha256").update(file.name).update("\0").update(result.text).digest("hex");
-		documents.push({ sourceId: `course_src_${digest}`, name: file.name, text: result.text });
+		const hash = createHash("sha256").update(file.name).update("\0").update(result.text);
+		const physicalPages = result.pageCount;
+		const legacySourceId = `course_src_${hash.copy().digest("hex")}`;
+		const sourceId = physicalPages === undefined ? legacySourceId
+			: `course_src_${hash.update("\0").update(String(physicalPages)).digest("hex")}`;
+		documents.push({
+			sourceId, name: file.name, text: result.text,
+			...(physicalPages !== undefined ? { physicalPages, legacySourceId } : {}),
+		});
 	}
 	return { documents, syllabusIndex };
 }
 
 function storeSources(course: Course, { documents, syllabusIndex }: CourseUpload) {
 	fs.mkdirSync(PATHS.materials, { recursive: true });
-	for (const { sourceId, name, text } of documents) {
-		if (course.sources.some((source) => source.sourceId === sourceId)) continue;
-		writeFileAtomicSync(materialPathFor(sourceId), text);
-		course.sources.push({ sourceId, name });
+	for (const [index, { text, legacySourceId, ...source }] of documents.entries()) {
+		const existing = course.sources.find((entry) => entry.sourceId === source.sourceId)
+			?? course.sources.find((entry) => entry.sourceId === legacySourceId
+				&& (entry.physicalPages === undefined || entry.physicalPages === source.physicalPages));
+		if (existing) {
+			if (source.physicalPages !== undefined) existing.physicalPages = source.physicalPages;
+		} else {
+			writeFileAtomicSync(materialPathFor(source.sourceId), text);
+			course.sources.push(source);
+		}
+		if (index === syllabusIndex) course.syllabusSourceId = existing?.sourceId ?? source.sourceId;
 	}
-	const syllabusSource = documents[syllabusIndex];
-	if (syllabusSource) course.syllabusSourceId = syllabusSource.sourceId;
 }
 
 async function uploadCourseDocuments(request: Request) {

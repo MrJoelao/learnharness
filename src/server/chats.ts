@@ -10,7 +10,7 @@ import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt, type ChatRecord } from "../core/contracts.ts";
 import { graphRevision, pruneTopicOrganization } from "./graph.ts";
-import { courseLessonOf } from "./courses.ts";
+import { courseLessonOf, projectCourseChat } from "./courses.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
@@ -35,17 +35,7 @@ export const { createChat } = stores.chatStore;
 
 export function getChat(id: string) {
 	const record = stores.chatStore.getChat(id);
-	if (!record) return record;
-	const membership = courseLessonOf(stores.organizationV2Store.read(), id);
-	if (!membership) return record;
-	const { lesson } = membership;
-	return {
-		...record,
-		title: lesson.title,
-		...(record.pendingStart ? {
-			pendingStart: { ...record.pendingStart, topicTitle: lesson.title, goal: lesson.goal || lesson.title },
-		} : {}),
-	};
+	return record && projectCourseChat(record, stores.organizationV2Store.read());
 }
 
 export function renameSession(id: string, title: string) {
@@ -56,7 +46,15 @@ export function renameSession(id: string, title: string) {
 	stores.organizationV2Store.write(organization);
 	return { title };
 }
-export const listChats = () => stores.chatStore.listChats(record => projectNativePoseMessages(record));
+export function listChats() {
+	const organization = stores.organizationV2Store.read();
+	const titles = new Map(organization.folders.flatMap(({ course }) =>
+		course?.lessons.map(({ chatId, title }) => [chatId, title] as const) ?? []));
+	return stores.chatStore.listChats(record => projectNativePoseMessages(record)).map((chat) => {
+		const title = titles.get(chat.id);
+		return title === undefined ? chat : { ...chat, title };
+	});
+}
 export { titleFromPrompt };
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
 

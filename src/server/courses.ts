@@ -1,5 +1,6 @@
 import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
-import { emptyCourse } from "../core/courses.ts";
+import { emptyCourse, type Course } from "../core/courses.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
 import { applyOrganizationAction, chatKey, isChatItemKey, type ItemKey, type OrganizationAction, type OrganizationV2 } from "../core/organization.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
@@ -54,6 +55,28 @@ export function courseLessonOf(organization: OrganizationV2, chatId: string) {
 	return undefined;
 }
 
+export function projectCourseChat<T extends ChatRecord>(chat: T, organization: OrganizationV2): T {
+	const lesson = courseLessonOf(organization, chat.id)?.lesson;
+	if (!lesson) return chat;
+	return {
+		...chat,
+		title: lesson.title,
+		...(chat.pendingStart ? {
+			pendingStart: { ...chat.pendingStart, topicTitle: lesson.title, goal: lesson.goal || lesson.title },
+		} : {}),
+	};
+}
+
+export function preserveCourseLessonTitle(
+	chats: Pick<ChatStore, "getChat" | "renameChat">,
+	lesson: Course["lessons"][number],
+): void {
+	const chat = chats.getChat(lesson.chatId);
+	if (chat && (chat.title !== lesson.title || (chat.pendingStart && chat.pendingStart.topicTitle !== lesson.title))) {
+		chats.renameChat(lesson.chatId, lesson.title);
+	}
+}
+
 export function forgetCourseLesson(organization: OrganizationV2, chatId: string): void {
 	for (const { course } of organization.folders) {
 		if (course) course.lessons = course.lessons.filter((lesson) => lesson.chatId !== chatId);
@@ -72,7 +95,7 @@ export function changeCoursePlacement(
 	action: OrganizationAction,
 	itemKeys: ReadonlySet<ItemKey>,
 	fresh: { id: string; createdAt: string },
-	chats: CourseChatStore,
+	chats: Pick<ChatStore, "getChat" | "renameChat">,
 ): OrganizationV2 {
 	const destination = action.action === "restore" ? action.targetParentId
 		: action.action === "move" || action.action === "create-folder" ? action.parentId : undefined;
@@ -108,7 +131,7 @@ export function changeCoursePlacement(
 					const placement = next.placements[key];
 					if (placement) placement.order = target.lessons.length - 1;
 				}
-			}
+			} else if (lesson) preserveCourseLessonTitle(chats, lesson);
 		}
 	}
 	const reorderParent = action.action === "reorder-siblings" || action.action === "reorder-mixed-siblings"

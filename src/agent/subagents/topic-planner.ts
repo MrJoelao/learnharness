@@ -61,7 +61,7 @@ export interface TopicRefineOptions extends TopicPlannerOptions {
 }
 
 interface PlanChatOptions extends TopicRefineOptions {
-	course?: { instructions: string; startedTopicIds: readonly string[]; syllabusSourceId?: string; examFormat?: string };
+	course?: { instructions: string; startedTopicIds: readonly string[]; syllabusSourceId?: string; examFormat?: string; savedTopics: readonly TopicDraft[] };
 	conversation: Static<typeof planChatContextSchema>;
 	styles: readonly { id: string; name: string; description: string }[];
 }
@@ -162,8 +162,10 @@ export function validateSubmittedPlan(
 	input: { subject: string; topics: TopicDraft[] },
 	docs: Map<string, TopicDocument>,
 	maxTopics: number,
-	course = false,
+	savedCourseTopics?: readonly TopicDraft[],
 ): { ok: true; plan: TopicPlannerResult } | { ok: false; error: string } {
+	const course = savedCourseTopics !== undefined;
+	const savedMaterial = new Map(savedCourseTopics?.map(({ id, material }) => [id, material]));
 	const subject = input.subject.trim();
 	const problems: string[] = [];
 	if (!subject) problems.push("subject must not be empty.");
@@ -190,7 +192,16 @@ export function validateSubmittedPlan(
 		if (!course && topic.material.length === 0) problems.push(`Topic "${id || "?"}" must reference at least 1 material range.`);
 		if (topic.material.length > 8) problems.push(`Topic "${id || "?"}" may reference at most 8 material ranges.`);
 
-		const rangeErrs = preparedTopicProblems(topic, docs);
+		// Old courses did not record physical PDF bounds. Keep approved ranges
+		// on their original lesson, while subjecting new or changed ranges to validation.
+		const material = topic.material.filter((range) => {
+			if (range.kind !== "pages") return true;
+			const doc = docs.get(range.sourceId);
+			if (!doc || doc.pages !== undefined) return true;
+			return !savedMaterial.get(id)?.some((prior) => prior.kind === "pages"
+				&& prior.sourceId === range.sourceId && prior.fromPage === range.fromPage && prior.toPage === range.toPage);
+		});
+		const rangeErrs = preparedTopicProblems({ material }, docs);
 		for (const err of rangeErrs) problems.push(`Topic "${id || "?"}": ${err}`);
 
 		normalizedTopics.push({ id, title, goal, material: topic.material });
@@ -201,13 +212,13 @@ export function validateSubmittedPlan(
 }
 
 function docMetadataLine(doc: TopicPlannerDocument, loaded?: TopicDocument): string {
+	if (loaded?.pages !== undefined) {
+		const sparse = doc.textPages !== undefined && doc.textPages !== loaded.pages
+			? ` (${doc.textPages} with extracted text markers)`
+			: "";
+		return `${loaded.pages} pages${sparse} (use kind: "pages" with fromPage/toPage, or kind: "whole")`;
+	}
 	if (doc.pages !== undefined) {
-		if (loaded?.pages !== undefined) {
-			const sparse = doc.textPages !== undefined && doc.textPages !== loaded.pages
-				? ` (${doc.textPages} with extracted text markers)`
-				: "";
-			return `${loaded.pages} pages${sparse} (use kind: "pages" with fromPage/toPage, or kind: "whole")`;
-		}
 		if (loaded) {
 			const index = pageIndex(loaded.markdown);
 			if (index.length > 0) {
@@ -422,7 +433,7 @@ export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<Pla
 					return { ...topic, title: fields.includes("title") ? topic.title : previous.title, goal: fields.includes("goal") ? topic.goal : previous.goal, material: fields.includes("material") ? topic.material : previous.material };
 				}),
 			};
-			const check = scopedPlan && validateSubmittedPlan(scopedPlan, docs, maxTopics, opts.course !== undefined);
+			const check = scopedPlan && validateSubmittedPlan(scopedPlan, docs, maxTopics, opts.course?.savedTopics);
 			if (check && !check.ok) return { ok: false, error: check.error };
 			submitted = {
 				reply,

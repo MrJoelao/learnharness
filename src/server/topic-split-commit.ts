@@ -615,9 +615,11 @@ function placeCommittedTopics(
 			});
 			return knownLessons.has(chatId) ? [] : [{ chatId, title: topic.title, goal: topic.goal, material }];
 		});
-		const sources = receipt.extractions.flatMap((source) => knownSources.has(source.sourceId) ? [] : [{
-			sourceId: source.sourceId, name: source.name,
-		}]);
+		const sources = receipt.extractions.flatMap((source) => {
+			if (knownSources.has(source.sourceId)) return [];
+			const physicalPages = docs.get(source.draftSourceId)?.pages;
+			return [{ sourceId: source.sourceId, name: source.name, ...(physicalPages !== undefined ? { physicalPages } : {}) }];
+		});
 		next = {
 			...next,
 			folders: next.folders.map((entry) => entry.id === folder.id ? {

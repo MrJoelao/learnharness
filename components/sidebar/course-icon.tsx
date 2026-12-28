@@ -3,7 +3,7 @@ import { BookOpenIcon, CalculatorIcon, CodeIcon, FlaskConicalIcon, GlobeIcon, Gr
 import { COURSE_EMOJIS, COURSE_ICONS, DEFAULT_COURSE_ICON, type CourseIconId } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MenuShell } from "@/components/menu-shell";
+import { AnchoredPopover } from "@/components/anchored-popover";
 import { type IconChoice, loadEmojis, loadLineIcons } from "./course-icon-catalog";
 
 const icons = {
@@ -89,30 +89,14 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 		return () => { current = false; };
 	}, [catalog, kind, open]);
 
-	useEffect(() => {
-		if (!open) return;
-		const dismiss = (event: PointerEvent) => {
-			const target = event.target;
-			if (target instanceof Element && !anchor.current?.contains(target) && !target.closest('[data-testid="course-icon-picker"]')) setOpen(false);
-		};
-		document.addEventListener("pointerdown", dismiss);
-		return () => document.removeEventListener("pointerdown", dismiss);
-	}, [open]);
-
 	function resetResults() {
 		setVisibleCount(batchSize);
 		if (results.current) results.current.scrollTop = 0;
 	}
 
-	function close() {
-		setOpen(false);
-		anchor.current?.focus();
-		return "closed" as const;
-	}
-
 	return (
 		<>
-			<Button ref={anchor} type="button" size="icon" variant="outline" aria-haspopup="menu" aria-expanded={open}
+			<Button ref={anchor} type="button" size="icon" variant="outline" aria-haspopup="dialog" aria-expanded={open}
 				aria-label={`Choose course icon, current icon: ${label}`} disabled={disabled}
 				onClick={() => {
 					if (!open) {
@@ -123,9 +107,9 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 				}} className="size-10 shrink-0 text-xl">
 				<CourseIcon icon={value} />
 			</Button>
-			{open && <MenuShell testid="course-icon-picker" anchorRef={anchor} preferredSide="down" align="left" fitViewport
-				menuLabel="Course icon" onClose={close}
-				menuClass="grid w-80 max-w-[85vw] gap-3 rounded-xl border lh-surface-raised p-3">
+			{open && <AnchoredPopover testid="course-icon-picker" anchorRef={anchor} preferredSide="down" align="left"
+				title="Course icon" tabLoop="bubble" returnFocus onClose={() => { setOpen(false); return "closed"; }}
+				className="w-80 max-w-[85vw] rounded-xl border lh-surface-raised p-3 [&>div]:grid [&>div]:gap-3">
 				<div className="grid grid-cols-2 gap-1">
 					{(["icons", "emoji"] as const).map((tab) => (
 						<Button key={tab} type="button" variant={kind === tab ? "secondary" : "ghost"} size="sm"
@@ -140,7 +124,7 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 						if (event.key === "Enter") event.preventDefault();
 						if (event.key !== "ArrowDown") return;
 						event.preventDefault();
-						event.currentTarget.closest('[role="menu"]')?.querySelector<HTMLElement>('[role="menuitemradio"]')?.focus();
+						results.current?.querySelector("button")?.focus();
 					}} />
 				{kind === "emoji" && emojis && (
 					<select aria-label="Emoji category" value={category}
@@ -153,6 +137,18 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 				{failed && <p role="status" className="text-sm text-muted-foreground">Full catalog unavailable. Showing built-in choices.</p>}
 				{!failed && !catalog && <p role="status" className="text-sm text-muted-foreground">Loading catalog…</p>}
 				<div ref={results} className="max-h-40 overflow-y-auto overscroll-contain"
+					onKeyDown={(event) => {
+						if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+						const { key } = event;
+						if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+						const options = Array.from(event.currentTarget.querySelectorAll("button"));
+						const current = options.findIndex((option) => option === event.target);
+						if (current === -1) return;
+						event.preventDefault();
+						const next = key === "Home" ? 0 : key === "End" ? options.length - 1
+							: (current + (key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+						options[next]?.focus();
+					}}
 					onScroll={(event) => {
 						const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
 						if (scrollHeight - scrollTop - clientHeight <= 32 && visibleCount < matches.length) {
@@ -161,16 +157,20 @@ export function CourseIconPicker({ value, onChange, disabled }: {
 					}}>
 					<div className="grid grid-cols-7 justify-items-center gap-1">
 						{matches.slice(0, visibleCount).map(({ id, label: option, image: Image, emoji }) => (
-							<Button key={id} type="button" role="menuitemradio" variant={id === value ? "secondary" : "ghost"}
+							<Button key={id} type="button" variant={id === value ? "secondary" : "ghost"}
 								size="icon" className="size-7 text-base" aria-label={option} title={option}
-								aria-checked={id === value} onClick={() => { onChange(id); close(); }}>
+								aria-pressed={id === value} onClick={() => {
+									onChange(id);
+									setOpen(false);
+									anchor.current?.focus();
+								}}>
 								{Image ? <Image aria-hidden="true" className="size-4" /> : <span aria-hidden="true">{emoji}</span>}
 							</Button>
 						))}
 					</div>
 				</div>
 				{!matches.length && (catalog || failed) && <p role="status" className="text-sm text-muted-foreground">No matches. Try another search.</p>}
-			</MenuShell>}
+			</AnchoredPopover>}
 		</>
 	);
 }

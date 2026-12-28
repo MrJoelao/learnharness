@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -19,6 +20,9 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { PATHS } = await import("../config.ts");
 const { handleCourseAction } = await import("../src/server/course-actions.ts");
+const { getChat, listChats, renameSession } = await import("../src/server/chats.ts");
+const { getChatBoot } = await import("../src/server/boot.ts");
+const { readNotesFile } = await import("../src/server/notes-file.ts");
 const { directoryService } = await import("../src/server/directory.ts");
 const { chatKey } = await import("../src/core/organization.ts");
 const { stores } = await import("../src/server/stores.ts");
@@ -296,12 +300,45 @@ describe("isolated draft staging", () => {
 			{ enqueueExtraction: () => Promise.resolve() },
 		);
 		assert.equal(commitOk.status, 200);
-		const committed = await commitOk.json() as { firstChatId: string };
+		const committed = await commitOk.json() as { firstChatId: string; groupId: string };
 		const chat = stores.chatStore.getChat(committed.firstChatId)!;
 		const matText = fs.readFileSync(chat.sourceDocuments![0]!.path, "utf-8");
 		assert.match(matText, /# sparse\.pdf, pp\. 1\u20135/);
 		assert.match(matText, /Page two content/);
 		assert.match(matText, /Page four content/);
+
+		const organization = stores.organizationV2Store.read();
+		const folder = organization.folders.find((entry) => entry.id === committed.groupId);
+		assert.ok(folder?.course);
+		const { course } = folder;
+		assert.equal(course.sources[0]?.physicalPages, 5);
+		let coursePrompt = "";
+		const discussion = await handleCourseAction(courseRequest({
+			action: "revise-outline", courseId: folder.id, instruction: "Confirm the source page count",
+			conversation: { history: [], selectedTopicIds: [] },
+		}), { engine: makeFauxEngine([fauxAssistantMessage([
+			{ type: "toolCall", id: "count", name: SUBMIT_PLAN_CHAT_REPLY_TOOL, arguments: { reply: "Five pages." } },
+		])], (prompt) => { coursePrompt = prompt; }) });
+		assert.equal(discussion.status, 200);
+		assert.match(coursePrompt, /Range format: 5 pages/);
+		const lesson = course.lessons[0]!;
+		const renameOutline = (title: string, material = lesson.material) => handleCourseAction(courseRequest({
+			action: "apply-outline", courseId: folder.id, requestId: randomUUID(),
+			base: createHash("sha256").update(JSON.stringify([folder.name, course])).digest("hex"),
+			topics: [{ id: lesson.chatId, title, goal: lesson.goal, material }], removed: [],
+		}));
+		assert.equal((await renameOutline("Sparse revised")).status, 200);
+		assert.equal(getChatBoot(chat.id)?.title, "Sparse revised");
+
+		// Pre-fix courses can still edit the lesson without acquiring bounds
+		// from a draft receipt or making newly supplied page ranges valid.
+		delete course.sources[0]!.physicalPages;
+		stores.organizationV2Store.write(organization);
+		assert.equal((await renameOutline("Out of range", [{
+			kind: "pages", sourceId: course.sources[0]!.sourceId, fromPage: 1, toPage: 6,
+		}])).status, 400);
+		assert.equal((await renameOutline("Legacy sparse revised")).status, 200);
+		assert.equal(getChat(chat.id)?.pendingStart?.topicTitle, "Legacy sparse revised");
 	});
 
 	it("allows valid offset marker-bearing MD/TXT uploads and legacy manifests to plan, refine, and commit", async () => {
@@ -1110,6 +1147,31 @@ it("creates a course with materials only after validating the upload and keeps r
 	assert.equal(course?.instructor, "Ada");
 	assert.deepEqual(course?.sources.map(({ name }) => name), ["notes.md", "syllabus.md"]);
 	assert.equal(course?.syllabusSourceId, course?.sources[1]?.sourceId);
+
+	const pdfs = new FormData();
+	pdfs.set("courseId", id);
+	pdfs.set("syllabusIndex", "0");
+	const page = { runs: [{ text: "Course materials", x: 72, y: 700 }] };
+	const firstPdf = new File([tinyPdf([page])], "readings.pdf");
+	const secondPdf = new File([tinyPdf([page, { runs: [] }])], "readings.pdf");
+	const extracted = await readNotesFile(firstPdf);
+	assert.equal(extracted.kind, "notes");
+	const legacySourceId = `course_src_${createHash("sha256").update(firstPdf.name).update("\0").update(extracted.text).digest("hex")}`;
+	const organization = stores.organizationV2Store.read();
+	const savedCourse = organization.folders.find((folder) => folder.id === id)?.course;
+	assert.ok(savedCourse);
+	savedCourse.sources.push({ sourceId: legacySourceId, name: firstPdf.name });
+	fs.writeFileSync(materialPathFor(legacySourceId), extracted.text);
+	stores.organizationV2Store.write(organization);
+	pdfs.append("files", firstPdf);
+	pdfs.append("files", secondPdf);
+	assert.equal((await handleCourseAction(courseRequest(pdfs))).status, 200);
+	const after = stored()[0]?.course;
+	const readings = after?.sources.filter((source) => source.name === firstPdf.name);
+	assert.deepEqual(readings?.map((source) => source.physicalPages), [1, 2]);
+	assert.equal(readings?.[0]?.sourceId, legacySourceId);
+	assert.notEqual(readings?.[1]?.sourceId, legacySourceId);
+	assert.equal(after?.syllabusSourceId, legacySourceId);
 });
 
 it("creates empty courses, moves existing chats, and restores course state with its contents", async () => {
@@ -1136,6 +1198,10 @@ it("creates empty courses, moves existing chats, and restores course state with 
 	const messages = [{ id: "course-history-message", role: "user" as const, content: "Review derivatives", timestamp: 10 }];
 	stores.chatStore.saveMessages(chat.id, messages);
 	assert.equal((await handleCourseAction(courseRequest({ action: "move-chat", courseId: id, chatId: chat.id }))).status, 200);
+	renameSession(chat.id, "Review product derivatives");
+	assert.equal(getChatBoot(chat.id)?.title, "Review product derivatives");
+	assert.equal(getChat(chat.id)?.title, "Review product derivatives");
+	assert.equal(listChats().find((summary) => summary.id === chat.id)?.title, "Review product derivatives");
 	assert.equal((await handleCourseAction(courseRequest({ action: "instructions", courseId: id, instructions: "Use short examples.", icon: "lucide:Microscope", instructor: "" }))).status, 200);
 	const upload = new FormData();
 	upload.set("courseId", id);
@@ -1163,6 +1229,7 @@ it("creates empty courses, moves existing chats, and restores course state with 
 	assert.equal(saved()?.course?.syllabusSourceId, undefined);
 
 	assert.equal((await handleCourseAction(courseRequest({ action: "remove-chat", courseId: id, chatId: chat.id }))).status, 200);
+	assert.equal(getChatBoot(chat.id)?.title, "Review product derivatives");
 	assert.deepEqual(stores.chatStore.getChat(chat.id)?.messages, messages);
 	assert.equal(stores.organizationV2Store.read().placements[chatKey(chat.id)]?.folderId, null);
 	assert.deepEqual(saved()?.course?.lessons.map((lesson) => lesson.chatId), [chatId]);
@@ -1226,4 +1293,7 @@ it("uses the outline curator to propose edits and applies them only on confirmat
 	}));
 	assert.equal(confirmation.status, 200);
 	assert.equal(title(), "One-sided limits");
+	assert.equal(getChatBoot(lesson.id)?.title, "One-sided limits");
+	directoryService.change({ action: "move", kind: "chat", id: lesson.id, parentId: null });
+	assert.equal(getChat(lesson.id)?.title, "One-sided limits");
 });

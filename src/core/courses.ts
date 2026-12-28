@@ -53,6 +53,7 @@ const courseSchema = Type.Object({
 	sources: Type.Array(Type.Object({
 		sourceId: Type.String({ pattern: "^[A-Za-z0-9_-]+$" }),
 		name: id,
+		physicalPages: Type.Optional(Type.Integer({ minimum: 1 })),
 	}, { additionalProperties: false })),
 }, { additionalProperties: false });
 

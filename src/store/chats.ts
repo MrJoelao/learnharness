@@ -521,6 +521,7 @@ function renameChat(id: string, title: string): ChatRecord {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
+	if (record.pendingStart) record.pendingStart.topicTitle = record.title;
 	writeChat(record);
 	emit("chats-changed", {});
 	return publicChat(record);
