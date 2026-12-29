@@ -496,7 +496,8 @@ describe("start-lesson", () => {
 
 	it("a crash after the write-ahead, before any teacher output, is recovered by the learner's next message", async () => {
 		const dormant = dormantChat();
-		chatStore.seedPendingChat(dormant.id, topicSeedMessages(dormant.id, dormant.pendingStart!));
+		assert.ok(dormant.pendingStart?.assessment);
+		chatStore.seedPendingChat(dormant.id, topicSeedMessages(dormant.id, { ...dormant.pendingStart, assessment: dormant.pendingStart.assessment }));
 		chatStore.saveMessages(dormant.id, [...chatStore.getChat(dormant.id)!.messages, newHandoffMessage(dormant.id)]);
 		listJobs(dormant.id);
 		assert.equal(runningTurn(dormant.id), undefined, "nothing runs by itself");
@@ -579,6 +580,15 @@ describe("store", () => {
 		}
 		assert.ok(chatStore.getChat("chat_synced_topic")!.pendingStart);
 		assert.ok(chatStore.getChat("chat_synced_setup")!.topicSplitMaterializedAt);
+	});
+
+	it("reads a persisted dormant topic without an assessment", () => {
+		const dormant = dormantChat();
+		const file = path.join(PATHS.chats, `${dormant.id}.json`);
+		const saved = JSON.parse(fs.readFileSync(file, "utf-8"));
+		saved.pendingStart = { topicTitle: "New", goal: "Learn" };
+		fs.writeFileSync(file, JSON.stringify(saved));
+		assert.deepEqual(chatStore.getChat(dormant.id)!.pendingStart, { topicTitle: "New", goal: "Learn" });
 	});
 });
 

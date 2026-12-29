@@ -45,7 +45,6 @@ import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 import type { AnyAgentTool } from "./tool-execute.ts";
-import { PREPARE_TOPIC_TOOL, SPLIT_INTO_TOPICS_TOOL } from "../core/contracts/topic-split.ts";
 import { DEFAULT_MAX_TOPICS } from "../core/settings.ts";
 
 /**
@@ -78,7 +77,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "demo" /* retired; old transcripts still render it */, "probe_done", PREPARE_TOPIC_TOOL, SPLIT_INTO_TOPICS_TOOL, "read", "ls", "find", "grep",
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "demo" /* retired; old transcripts still render it */, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -210,6 +209,7 @@ export interface AgentBuildOptions {
 	 *  DeepSeek-id incident layer. Absent or env-off → no observer. */
 	chatId?: string;
 	references?: readonly SessionReference[];
+	courseLesson?: { title: string; goal: string; instructions: string; sources: { name: string; path: string; ranges: import("../core/topic-split.ts").MaterialRange[] }[] };
 	sourceDocuments?: import("../core/contracts/chat.ts").SourceDocumentRef[];
 	/** Prober with documents only: the most topics it may offer when splitting. */
 	maxTopics?: number;
@@ -238,9 +238,7 @@ export interface AgentBuildOptions {
  * `details.ok !== false`), the turn ends immediately so the queued handoff
  * steer wakes the teacher without a redundant closing turn. A batch with
  * only refused or errored `probe_done` calls can still retry; any matching
- * clean result has already concluded the probe. A successful prober
- * `split_into_topics` (`details.ok === true`) ends the session the same way;
- * a refused one retries. maxTurns is gone
+ * clean result has already concluded the probe. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
@@ -251,18 +249,15 @@ function makeQuestionStopper(kind: AgentKind) {
 	}): boolean => {
 		const questionCalled = new Set<string>();
 		const probeDoneCalled = new Set<string>();
-		const splitCalled = new Set<string>();
 		for (const c of context.message.content) {
 			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
 				questionCalled.add(c.id);
 			} else if (kind === "prober" && c.name === "probe_done") {
 				probeDoneCalled.add(c.id);
-			} else if (kind === "prober" && c.name === SPLIT_INTO_TOPICS_TOOL) {
-				splitCalled.add(c.id);
 			}
 		}
-		if (questionCalled.size === 0 && probeDoneCalled.size === 0 && splitCalled.size === 0) return false;
+		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
 		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
 			const result = resultsById.get(id);
@@ -272,11 +267,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		const anySplitClean = [...splitCalled].some((id) => {
-			const result = resultsById.get(id);
-			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok === true;
-		});
-		return allQuestionsClean || anyProbeDoneClean || anySplitClean;
+		return allQuestionsClean || anyProbeDoneClean;
 	};
 }
 
@@ -433,8 +424,21 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: composedInstructions[kind]!;
 	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const references = sessionReferencesSegment(opts.references ?? []);
-	const sources = sourceDocumentsSegment(opts.sourceDocuments, { kind, maxTopics: opts.maxTopics ?? DEFAULT_MAX_TOPICS });
-	const builtinPrompt = [basePrompt, references, sources].filter(Boolean).join("\n\n---\n\n");
+	const lesson = opts.courseLesson;
+	const sources = sourceDocumentsSegment(opts.sourceDocuments, { kind, maxTopics: opts.maxTopics ?? DEFAULT_MAX_TOPICS, courseScoped: !!lesson });
+	const coursePrompt = lesson && [
+		"## Course lesson",
+		`Stay within this lesson: ${lesson.title}. ${lesson.goal ? `Goal: ${lesson.goal}` : ""}`,
+		"Use the course instructions to adapt your teaching within the lesson. Briefly refer to a prerequisite when necessary, then return to the lesson.",
+		lesson.instructions ? `Course instructions: ${lesson.instructions}` : "",
+		lesson.sources.length ? "Shared course references. Read only the passages relevant to this lesson. The references do not expand its scope." : "",
+		...lesson.sources.map(({ name, path, ranges }) => {
+			const suggested = ranges.map((range) => range.kind === "whole" ? "whole document"
+				: range.kind === "pages" ? `pages ${range.fromPage}–${range.toPage}` : `lines ${range.fromLine}–${range.toLine}`);
+			return `- ${name}: \`${path}\`${suggested.length ? ` (assigned: ${suggested.join(", ")})` : ""}`;
+		}),
+	].filter(Boolean).join("\n");
+	const builtinPrompt = [basePrompt, references, sources, coursePrompt].filter(Boolean).join("\n\n---\n\n");
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;

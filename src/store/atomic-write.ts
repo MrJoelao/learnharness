@@ -30,6 +30,7 @@
 
 import fs from "node:fs"; // default import on purpose: tests patch fs.renameSync on this object, namespace imports would not see it
 import path from "node:path";
+import * as fsp from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
 const TEMP_MARKER = ".tmp-";
@@ -64,6 +65,45 @@ export function writeFileAtomicSync(file: string, text: string, options?: { mode
 	}
 	console.warn(`[store] ${file} is held open by another program; saved it in place`);
 	removeTemp(tmp);
+}
+
+/** Stage large writes off the event loop, then check the caller's write guard
+ *  and publish atomically in the same turn. */
+export async function writeFileAtomic(file: string, text: string, beforePublish: () => void): Promise<void> {
+	const staged = await stageAtomicWrite(file, text);
+	try {
+		beforePublish();
+		staged.publish();
+	} finally {
+		staged.discard();
+	}
+}
+
+export async function stageAtomicWrite(file: string, text: string) {
+	const tmp = `${file}${TEMP_MARKER}${randomUUID()}`;
+	try {
+		const fd = await fsp.open(/* turbopackIgnore: true */ tmp, "wx");
+		try {
+			await fd.writeFile(text, "utf-8");
+			await fd.sync();
+		} finally {
+			await fd.close();
+		}
+	} catch (error) {
+		removeTemp(tmp);
+		throw error;
+	}
+	let pending = true;
+	return {
+		publish() {
+			renameRetryingSync(tmp, file, false);
+			pending = false;
+		},
+		discard() {
+			if (pending) removeTemp(tmp);
+			pending = false;
+		},
+	};
 }
 
 /**

@@ -34,6 +34,7 @@ interface SidebarContextMenusProps {
 	) => Promise<boolean>;
 	createFolder: (name: string, parentId: string) => Promise<void>;
 	onOpenWorkspace: (id: string, target: WorkspaceDirectoryEntry | PluginPageDirectoryEntry | undefined) => void;
+	onManageCourse?: (id: string) => void;
 	setRenamingId: (id: string) => void;
 	setRenamingFolderId: (id: string) => void;
 	setMovingTarget: (target: MoveTargetItem) => void;
@@ -53,6 +54,7 @@ export function SidebarContextMenus({
 	executeAction,
 	createFolder,
 	onOpenWorkspace,
+	onManageCourse,
 	setRenamingId,
 	setRenamingFolderId,
 	setMovingTarget,
@@ -145,6 +147,7 @@ export function SidebarContextMenus({
 					>
 						Move to…
 					</button>
+
 					{(() => {
 						const targetChat = chats?.find((c) => c.id === ctxChatId);
 						if (!targetChat) return null;
@@ -325,7 +328,7 @@ export function SidebarContextMenus({
 										}}
 										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
-										Restore folder
+										{targetFolder?.course ? "Restore course" : "Restore folder"}
 									</button>
 									<button
 										type="button"
@@ -363,6 +366,19 @@ export function SidebarContextMenus({
 
 						return (
 							<>
+								{targetFolder?.course && onManageCourse && (
+									<button type="button" data-testid="ctx-manage-course"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left hover:bg-accent cursor-pointer"
+										onClick={() => {
+											closeContextMenus();
+											ctxFolderAnchorRef.current?.focus({ preventScroll: true });
+											onManageCourse(targetFolder.id);
+										}}>
+										Manage course…
+									</button>
+								)}
+
+								{!targetFolder?.course && (
 								<button
 									type="button"
 									data-testid="ctx-folder-new-subfolder"
@@ -375,6 +391,7 @@ export function SidebarContextMenus({
 								>
 									New subfolder…
 								</button>
+								)}
 								<button
 									type="button"
 									data-testid="ctx-folder-rename"
@@ -426,9 +443,9 @@ export function SidebarContextMenus({
 									}}
 									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
-									Archive folder
+									{targetFolder?.course ? "Archive course" : "Archive folder"}
 								</button>
-								{(() => {
+								{!targetFolder?.course && (() => {
 									let isFolderEmpty = false;
 									if (organization) {
 										if (organization.version === 2) {

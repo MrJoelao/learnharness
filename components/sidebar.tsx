@@ -7,6 +7,8 @@ import { SidebarArchiveNavigation } from "@/components/sidebar-archive-navigatio
 import { SidebarContextMenus } from "@/components/sidebar-context-menus";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { ArchiveHeader, ItemsHeader, SidebarTopBar } from "@/components/sidebar/sidebar-header";
+import dynamic from "next/dynamic";
+import type { CourseDialogSelection } from "@/components/sidebar/course-dialog";
 import { SidebarDialogs } from "@/components/sidebar/sidebar-dialogs";
 export { timeAgo, SessionStatusMeta, SessionRow, RenameRow, type SessionRowItem } from "@/components/sidebar/session-row";
 import { pluginPagePath } from "@/components/sidebar/paths";
@@ -58,6 +60,9 @@ import { ChatFolderTree } from "@/components/chat-folder-tree";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
+import { SetupDialog } from "@/components/setup-dialog";
+import { HomeDocumentsProvider } from "@/components/session-documents";
+import { LazyTopicSplitOverlay } from "@/components/topic-split-overlay-lazy";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayer } from "@/components/interaction-layers";
 
@@ -69,6 +74,7 @@ import { InteractionLayersProvider, useInteractionLayer } from "@/components/int
  */
 
 const STORAGE_KEY = "lh:sidebar-open";
+const NO_ORIGIN_RECT = () => null;
 
 /*
  * Narrow-window behavior: below SIDEBAR_AUTOCLOSE (640px content floor +
@@ -83,6 +89,8 @@ import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/sr
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
+
+const CourseDialog = dynamic(() => import("@/components/sidebar/course-dialog").then((module) => module.CourseDialog));
 export const SIDEBAR_AUTOCLOSE = 928;
 
 // Module scope, guarded for SSR (the server has no navigator).
@@ -327,13 +335,22 @@ export function SessionsSidebar({
 	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const asideRef = useRef<HTMLElement>(null);
 	const { activities: activitiesEnabled } = useGeneralSettings();
-	const { feed: activityFeed } = useActivity();
-	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
 	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [folders, setFolders] = useState<ChatFolder[]>(initialFolders ?? []);
 	const [chats, setChats] = useState<SidebarItem[] | null>(initialChats ?? null);
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialArchivedFolders ?? []);
 	const [archivedChats, setArchivedChats] = useState<SidebarItem[]>(initialArchivedChats ?? []);
+
+
+	const [addDocsState, setAddDocsState] = useState<{
+		targetGroupId: string;
+		targetGroupName: string;
+		files: File[];
+	} | null>(null);
+	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
+	const [addDocsSetupOpen, setAddDocsSetupOpen] = useState(false);
+	const handleAddDocsModelsNeeded = useCallback(() => setAddDocsSetupOpen(true), []);
+	const handleAddDocsClosed = useCallback(() => setAddDocsState(null), []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 	const keepAliveActions = useChatKeepAliveActions();
@@ -341,12 +358,14 @@ export function SessionsSidebar({
 
 	const { activePluginId, activeFolders, activeChats, isArchiveMode, selectedArchiveFolderId, isUnorganizedArchivedActive, isAllArchivedActive, unorganizedArchivedChatsCount, archivedRootFolders, archivedAncestorsToExpand } = useSidebarArchive(pathname, searchParams, folders, chats, archivedFolders, archivedChats);
 
+	const { query, setQuery, kindFilter, setFilter, shown } = useSidebarSearch(activeChats);
 	const { expandedFolderIds, setExpandedFolderIds, toggleFolder } = useExpandedFolders({
 		pathname,
 		chats,
 		folders,
 		activePluginId,
 		archivedAncestorsToExpand,
+		searchActive: query.trim() !== "" && !isArchiveMode,
 		initial: {
 			expandedFolderIds: initialExpandedFolderIds,
 			archivedFolders: initialArchivedFolders,
@@ -356,7 +375,6 @@ export function SessionsSidebar({
 
 	const [unorganizedExpanded, setUnorganizedExpanded] = useState(true);
 	const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-	const { query, setQuery, kindFilter, setFilter, shown } = useSidebarSearch(activeChats);
 	const router = useSafeRouter();
 	const { open: openSettings } = useSettingsDialog();
 
@@ -513,6 +531,7 @@ export function SessionsSidebar({
 		{narrow && open && <SidebarOverlayLayer rootRef={asideRef} close={close} />}
 		<aside
 			ref={asideRef}
+			data-sidebar=""
 			className={cn("sidebar-motion overflow-hidden duration-(--lh-duration-200)", narrow ? "fixed inset-y-0 left-0 z-40 max-w-full" : "shrink-0", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 			inert={narrow && !open}
@@ -524,7 +543,11 @@ export function SessionsSidebar({
 					<ArchiveHeader count={archivedChats.length + archivedFolders.length} />
 				) : (
 					<ItemsHeader
-						onNewFolder={() => void createFolder()}
+						onNewFolder={() => {
+							const parent = folders.find((folder) => folder.id === selectedFolderId);
+							void createFolder("New folder", parent?.course ? parent.parentId : selectedFolderId);
+						}}
+						onNewCourse={() => setCourseDialog({ kind: "create", requestId: crypto.randomUUID() })}
 						searchRef={searchRef}
 						query={query}
 						setQuery={setQuery}
@@ -567,6 +590,7 @@ export function SessionsSidebar({
 							folders={activeFolders}
 							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
+							orderingItems={activeChats}
 							activeChatId={keepAliveState?.activeChatId ?? (pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null)}
 							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
 							activePluginId={activePluginId}
@@ -618,10 +642,9 @@ export function SessionsSidebar({
 					onDismiss={() => setFeedback(null)}
 				/>
 
-				<SidebarFooter
+				<ActivitySidebarFooter
 					newSessionMenu={newSessionMenu}
 					activitiesEnabled={activitiesEnabled}
-					hasActiveJobs={hasActiveJobs}
 					pathname={pathname}
 					isArchiveMode={isArchiveMode}
 					onNewSession={newSession}
@@ -643,6 +666,7 @@ export function SessionsSidebar({
 				onOpenWorkspace={(id, target) => {
 					router.push(target?.kind === "plugin-page" ? pluginPagePath(target) : `/workspaces/${id}`);
 				}}
+				onManageCourse={(courseId) => setCourseDialog({ kind: "manage", courseId })}
 				setRenamingId={setRenamingId}
 				setRenamingFolderId={setRenamingFolderId}
 				setMovingTarget={setMovingTarget}
@@ -651,6 +675,20 @@ export function SessionsSidebar({
 				setDeletingPluginPage={setDeletingPluginPage}
 				setDeletingFolder={setDeletingFolder}
 			/>
+
+			{courseDialog && (
+				<CourseDialog key={courseDialog.kind} selection={courseDialog} folders={folders}
+					onClose={() => setCourseDialog(null)}
+					onChanged={async (courseId) => {
+						setExpandedFolderIds((previous) => new Set([...previous, courseId]));
+						await refresh();
+						if (courseDialog.kind === "create") setFeedback({ type: "success", message: "Course created." });
+					}}
+					onProposeTopics={(folder, files) => setAddDocsState({
+						targetGroupId: folder.id, targetGroupName: folder.name, files,
+					})}
+				/>
+			)}
 
 			<SidebarDialogs
 				folders={folders}
@@ -674,6 +712,27 @@ export function SessionsSidebar({
 				setDeletingPluginPage={setDeletingPluginPage}
 				deletingWorkspace={deletingWorkspace}
 				setDeletingWorkspace={setDeletingWorkspace}
+			/>
+
+			{addDocsState && (
+				<LazyTopicSplitOverlay
+					open
+					mode="add"
+					targetGroupId={addDocsState.targetGroupId}
+					targetGroupName={addDocsState.targetGroupName}
+					files={addDocsState.files}
+					instructions=""
+					origin={null}
+					getOriginRect={NO_ORIGIN_RECT}
+					onModelsNeeded={handleAddDocsModelsNeeded}
+					onCloseComplete={handleAddDocsClosed}
+				/>
+			)}
+
+			<SetupDialog
+				open={addDocsSetupOpen}
+				onClose={() => setAddDocsSetupOpen(false)}
+				onDone={() => setAddDocsSetupOpen(false)}
 			/>
 		</aside>
 		</>
@@ -728,6 +787,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
 		<InteractionLayersProvider><SettingsDialogProvider>
+		<HomeDocumentsProvider>
 		<ChatKeepAliveProvider pathname={pathname}>
 			<SessionsSidebar />
 			<AppShellContent onContentRoot={setContentRoot}>{children}</AppShellContent>
@@ -737,8 +797,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			<KeyboardShortcuts />
 			<PluginWidgets />
 		</ChatKeepAliveProvider>
+		</HomeDocumentsProvider>
 		</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>
 	);
+}
+
+function ActivitySidebarFooter(props: Omit<React.ComponentProps<typeof SidebarFooter>, "hasActiveJobs">) {
+	const { feed: activityFeed } = useActivity();
+	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
+	return <SidebarFooter {...props} hasActiveJobs={hasActiveJobs} />;
 }

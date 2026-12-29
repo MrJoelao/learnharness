@@ -1,3 +1,4 @@
+import { createTextDraft } from "../components/text-draft.ts";
 import React, { act, type ReactNode } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
@@ -16,7 +17,7 @@ import type { PluginUi, PluginWidgetHandle, PluginSurfaceProps } from "../src/co
 import type { GraphSnapshot } from "../src/core/contracts.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
-const draft = <DraftShell busy={false} text="Preserved draft" onChange={() => {}} onSend={() => {}} />;
+const draft = <DraftShell busy={false} draft={createTextDraft("Preserved draft")} onSend={() => {}} />;
 type Page = { name: string; path: string; node: ReactNode; floating: boolean; content: string };
 const pages: Page[] = [
 	{ name: "Home graph", path: "/", node: <Home initialConfigured rendering />, floating: true, content: '[data-testid="home-mode-switch"]' },

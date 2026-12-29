@@ -6,6 +6,7 @@ import { XIcon } from "lucide-react";
 import { useServerEvent } from "@/components/server-events";
 import { fetchStudyDirectory, type StudyDirectory } from "@/components/study-group";
 import { useSafeRouter } from "@/components/use-safe-router";
+import { TopicSplitToast } from "@/components/topic-split-toast";
 
 const TOAST_MS = 8000;
 
@@ -52,13 +53,16 @@ export function ChatReplaced() {
 		const timer = setTimeout(() => setToast(null), TOAST_MS);
 		return () => clearTimeout(timer);
 	}, [toast]);
-	if (!toast) return null;
+	if (!toast) return <TopicSplitToast />;
 	return (
+		<>
 		<div role="status" data-testid="chat-replaced-toast" className="fixed inset-x-4 top-28 z-50 mx-auto flex max-w-md items-start gap-2 rounded-lg border lh-surface-raised px-3 py-2 text-sm">
 			<span className="min-w-0 flex-1 break-words">{toast}</span>
 			<button type="button" aria-label="Chiudi" className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => setToast(null)}>
 				<XIcon aria-hidden="true" className="size-4" />
 			</button>
 		</div>
+		<TopicSplitToast />
+		</>
 	);
 }

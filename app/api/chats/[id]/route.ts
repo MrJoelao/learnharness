@@ -1,4 +1,4 @@
-import { assertNotRestoring, chatDirectory, compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
+import { assertNotRestoring, chatDirectory, compactionInFlight, deleteChatSession, getChat, renameSession, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf, isChatArchived, tryEnterAdmittedWrite } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -74,7 +74,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 			return Response.json({ error: "title must be a non-empty string" }, { status: 400 });
 		}
 		const title = body.title.trim();
-		const record = stores.chatStore.renameChat(id, title);
+		const record = renameSession(id, title);
 		return Response.json({ title: record.title });
 	} finally {
 		release();

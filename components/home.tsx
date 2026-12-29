@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import { Clock3Icon, DumbbellIcon } from "lucide-react";
+import { DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -18,9 +18,10 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { ChosenDocumentsList } from "@/components/session-documents";
+import { useHomeDocuments } from "@/components/session-documents";
+import { createTextDraft } from "@/components/text-draft";
+import { SessionCreationComposer } from "@/components/session-creation-composer";
 import { cn } from "@/lib/utils";
-import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { TurnUsage } from "@/src/core";
@@ -56,12 +57,7 @@ export function Home({
 	const panelRef = useRef<HTMLElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef, frameRef, panelRef, panelView: ["home"] });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
-	const [topic, setTopic] = useState("");
-	/* The topic MIRROR ("nothing gets lost" round, 2026-10-01 — same
-	 * mechanics as the chat composer, owner's consistency ruling): a
-	 * dictation flush lands via setState, invisible to a closure that
-	 * waited through `await finish()`. Kept current at every write. */
-	const topicRef = useRef("");
+	const [draft] = useState(createTextDraft);
 	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
 	// start until the user has picked all three slots — no defaults for
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
@@ -74,13 +70,7 @@ export function Home({
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
-		// Ref-first: the join reads the mirror so the send resuming after
-		// `await finish()` sees the dictated tail.
-		append: (t) => {
-			const v = joinDictation(topicRef.current, t);
-			topicRef.current = v;
-			setTopic(v);
-		},
+		append: (text) => draft.set((current) => joinDictation(current, text)),
 	});
 	const [busy, setBusy] = useState(false);
 	const [studyTimeOpen, setStudyTimeOpen] = useState(false);
@@ -133,9 +123,7 @@ export function Home({
 	const teachingStyles = useTeachingStyles(mode === "teach");
 	const styleId = teachingStyles.styleId;
 	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
-	const [documents, setDocuments] = useState<File[]>([]);
-	const documentsRef = useRef<File[]>([]);
-	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
+	const { documents, documentsRef, setDocuments: applyDocuments, removeDocuments } = useHomeDocuments();
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -156,7 +144,7 @@ export function Home({
 	};
 	const begin = async (captureImages?: CaptureClipboardSubmission) => {
 		if (startingRef.current) return;
-		const t = topicRef.current.trim();
+		const t = draft.get().trim();
 		const files = captureImages?.().files ?? [];
 		if (!t && !files.length) return;
 		const start = new AbortController();
@@ -176,12 +164,14 @@ export function Home({
 			// graph-context marker as message[0] (a separate custom message
 			// before the learner's first user message, propositions + the
 			// chains among them); the prompt stays the learner's own words.
+			const sentDocuments = mode === "teach" ? documentsRef.current.slice() : [];
 			const target = await starterRef.current.start({
 				title: t,
 				...(mode === "practice" ? { kind: "practice" } : ready.styleId ? { styleId: ready.styleId } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(ready.strong), files, start.signal, mode === "teach" ? documentsRef.current : []);
+			}, fetch, JSON.stringify(ready.strong), files, start.signal, sentDocuments);
 			start.signal.throwIfAborted();
+			if (sentDocuments.length > 0) removeDocuments(sentDocuments);
 			router.push(target);
 		} catch {
 			startingRef.current = null;
@@ -225,6 +215,7 @@ export function Home({
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
 						onChainSelectClose={() => setChainSelectOpen(false)}
+						onOpenStudyTime={() => setStudyTimeOpen(true)}
 					/>
 				) : (
 					<MinimalHome
@@ -232,6 +223,7 @@ export function Home({
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
 						onChainSelectClose={() => setChainSelectOpen(false)}
+						onOpenStudyTime={() => setStudyTimeOpen(true)}
 					/>
 				)}
 			</main>
@@ -257,15 +249,9 @@ export function Home({
 					)}
 					<ComposerActions
 						picker={
-							<div className="flex flex-wrap items-center gap-2">
-								{(practiceProps.length > 0 || mode === "practice") && (
-									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
-								)}
-								{mode === "teach" && <ChosenDocumentsList documents={documents} onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))} />}
-								<button type="button" data-testid="study-time-button" data-icon="start" data-glass="control" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
-									<Clock3Icon aria-hidden="true" className="text-muted-foreground" />Study time
-								</button>
-							</div>
+							practiceProps.length > 0 || mode === "practice" ? (
+								<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
+							) : undefined
 						}
 						setup={!configured && !providerNeeded ? (
 							<button
@@ -281,26 +267,20 @@ export function Home({
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
 					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
-					<div data-attachment-composer="" data-glass="panel" className="rounded-2xl border bg-card shadow-lg">
-						<Composer
-							inputRef={topicInputRef}
-							value={topic}
-							onChange={(value) => {
-								topicRef.current = value;
-								setTopic(value);
-							}}
-							onSend={start}
-							onStop={() => {}}
-							busy={false}
-							starting={busy}
-							canSend={!!topic.trim() || dictation.active}
-							submitLabel="Start session"
-							sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
-							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
-							autoFocus
-						/>
-					</div>
+					<SessionCreationComposer
+						mode={mode}
+						inputRef={topicInputRef}
+						draft={draft}
+						onSend={start}
+						starting={busy}
+						dictating={dictation.active}
+						sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+						onRemoveDocuments={removeDocuments}
+						styleId={teachingStyles.startStyleId}
+						onModelsNeeded={openSetup}
+						onEscape={dictation.active ? dictation.cancel : undefined}
+						autoFocus
+					/>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
 					    while the RIGHT keeps the strong-slot control (fix wave: the

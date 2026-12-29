@@ -10,6 +10,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 	type ComponentProps,
 	type ReactNode,
 } from "react";
@@ -20,6 +21,9 @@ export type ChatFromSeedProps = ComponentProps<typeof ChatFromSeed>;
 const MAX_KEPT_CHATS = 4;
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+const subscribeToHydration = () => () => {};
+const clientSnapshot = () => false;
+const serverSnapshot = () => true;
 
 export interface KeptChatEntry {
 	chatId: string;
@@ -27,7 +31,6 @@ export interface KeptChatEntry {
 }
 
 interface ChatKeepAliveActions {
-	isHydrated: () => boolean;
 	register: (props: ChatFromSeedProps) => void;
 	selectKeptChat: (chatId: string) => boolean;
 	clearOptimistic: () => void;
@@ -71,11 +74,6 @@ export function useChatKeepAliveState(): ChatKeepAliveState | null {
  * re-renders of inactive chats.
  */
 export function ChatKeepAliveProvider({ pathname, children }: { pathname: string | null; children: ReactNode }) {
-	const hydratedRef = useRef(false);
-	useEffect(() => {
-		hydratedRef.current = true;
-	}, []);
-
 	const [entries, setEntries] = useState<KeptChatEntry[]>([]);
 	const entriesRef = useRef(entries);
 	entriesRef.current = entries;
@@ -90,8 +88,6 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 	const optimisticChatId = optimistic && optimistic.fromPathname === pathname ? optimistic.chatId : null;
 	const activeChatId = optimisticChatId ?? routeChatId;
 	const showingKeptChat = activeChatId !== null && entries.some((entry) => entry.chatId === activeChatId);
-
-	const isHydrated = useCallback(() => hydratedRef.current, []);
 
 	const register = useCallback((props: ChatFromSeedProps) => {
 		setEntries((prev) => {
@@ -134,12 +130,11 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 	}, []);
 
 	const actions = useMemo<ChatKeepAliveActions>(() => ({
-		isHydrated,
 		register,
 		selectKeptChat,
 		clearOptimistic,
 		evictChat,
-	}), [isHydrated, register, selectKeptChat, clearOptimistic, evictChat]);
+	}), [register, selectKeptChat, clearOptimistic, evictChat]);
 
 	const state = useMemo<ChatKeepAliveState>(() => ({
 		entries,
@@ -205,7 +200,9 @@ export function ChatKeepAliveHost() {
  */
 export function ChatRouteBridge(props: ChatFromSeedProps) {
 	const actions = useChatKeepAliveActions();
-	const [inline] = useState(() => !actions || !actions.isHydrated());
+	// A streamed route can hydrate after its provider has already mounted.
+	const hydrating = useSyncExternalStore(subscribeToHydration, clientSnapshot, serverSnapshot);
+	const [inline] = useState(!actions || hydrating);
 	const propsRef = useRef(props);
 	propsRef.current = props;
 

@@ -166,7 +166,9 @@ describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, ()
 
 	describe("browser Back", () => {
 		const RECOVERED = "Recovered after the scripted error.";
-		const userMessages = (page: Page) => page.$$eval('main [data-testid="user-message"]', (els) => els.length);
+		const userMessage = 'main [data-testid="user-message"]:not([inert] *)';
+		const userMessages = (page: Page) => page.$$eval(userMessage, (els) =>
+			els.filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible").length);
 		const readChat = async (id: string): Promise<ChatRecord & { turnInFlight: boolean }> => (await fetch(`${ctx.baseUrl}/api/chats/${id}`)).json();
 		const idOf = (chatPath: string) => chatPath.replace("/chat/", "");
 		/** The seeded chat: it holds a conversation from the start. */
@@ -181,7 +183,7 @@ describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, ()
 			await page.waitForSelector(row, { timeout: UI_TIMEOUT });
 			await page.$eval(row, (el) => (el as HTMLElement).click());
 			await page.waitForFunction((p) => location.pathname === p, { timeout: UI_TIMEOUT }, `/chat/${id}`);
-			await page.waitForSelector('main [data-testid="user-message"]', { timeout: UI_TIMEOUT });
+			await page.waitForSelector(userMessage, { visible: true, timeout: UI_TIMEOUT });
 		}
 		async function goBack(page: Page, id: string): Promise<void> {
 			await page.evaluate(() => history.back());

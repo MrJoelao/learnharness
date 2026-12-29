@@ -608,7 +608,10 @@ async function edit(options: Options = {}) {
 	const tool = (id: string) => f.get(`[data-edit-tool="${id}"]`);
 	const captured: Element[] = [];
 	let under: Element | null = null;
-	Object.assign(f.panel()!, { setPointerCapture() { captured.push(f.panel()!); } });
+	Object.assign(f.panel()!, {
+		setPointerCapture() { captured.push(f.panel()!); },
+		getBoundingClientRect: () => ({ top: 0, bottom: 600, left: 0, right: 360, width: 360, height: 600, x: 0, y: 0, toJSON() {} }),
+	});
 	Object.assign(f.doc, { elementFromPoint: () => under });
 	Object.assign(window.HTMLElement.prototype, { scrollIntoView() {} });
 	const pointer = async (type: string, target: Element, x: number, fields: Record<string, unknown> = {}) => {
@@ -760,7 +763,6 @@ test("holding a drag at the panel's edge keeps scrolling until the release", asy
 		const root = f.panel()!;
 		let top = 500;
 		Object.defineProperty(root, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
-		root.getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 0, right: 360, width: 360, height: 600, x: 0, y: 0, toJSON() {} });
 		const wait = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
 		await f.carry(DRAW, DICTIONARY);
 		await wait();

@@ -1,0 +1,9 @@
+# Piano per la sidebar
+
+1. **Guide gerarchiche.** Conservare l'aspetto delle righe e il rientro di 22 px. Usare lo spazio del rientro per una guida verticale per antenato visibile, con raccordi orizzontali corti e un gomito che chiude l'ultimo figlio visibile. Dare più risalto al ramo della chat aperta. Verificare anche la resa con cartelle vuote, titoli lunghi e sidebar stretta.
+2. **Ricerca ed espansione.** Calcolare i raccordi sulle righe effettivamente visibili, comprese quelle filtrate dalla ricerca. Conservare lo stato delle sottocartelle quando si richiude e riapre un antenato. Uscendo dalla ricerca, ripristinare lo stato di espansione precedente.
+3. **Trascinamento.** Verificare l'indicatore esistente e rendere inequivocabili le due destinazioni: linea orizzontale per riordinare tra due righe, evidenziazione della cartella per spostare al suo interno. Verificare il rilascio alla radice, tra livelli diversi e su una destinazione non valida.
+4. **Tastiera e azioni.** Distinguere focus, chat corrente e destinazione di rilascio. Verificare frecce verticali tra le righe, destra per espandere o entrare, sinistra per chiudere o risalire e Invio per aprire. Verificare che spostamento e riordino abbiano un percorso da tastiera tramite le azioni esistenti.
+5. **Verifica.** Provare almeno tre livelli, una ricerca con un unico risultato, titoli lunghi, archivio, cartelle miste con chat e workspace, temi chiaro e scuro e navigazione senza mouse. Usare un profilo demo isolato e raccogliere screenshot, report di accessibilità, test mirati, verify ed E2E.
+
+Riferimenti: [guide di VS Code](https://code.visualstudio.com/updates/v1_36), [persistenza dei rami in GitHub Primer](https://github.com/primer/design/blob/main/content/components/tree-view.mdx), [tastiera in WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/).

@@ -18,7 +18,6 @@
 
 import { randomUUID } from "node:crypto";
 import {
-	applyOrganizationAction,
 	chatKey,
 	parseOrganizationAction,
 	workspaceKey,
@@ -42,6 +41,7 @@ import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.t
 import type { WorkspaceAvailability, WorkspaceRecord } from "../core/workspaces.ts";
 import type { PluginPageAvailability, PluginPageRecord } from "../core/plugin-pages.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
+import { changeCoursePlacement, forgetCourseLesson } from "./courses.ts";
 import { stores } from "./stores.ts";
 
 /** Resolve the availability of a workspace given the current plugin state. */
@@ -98,12 +98,15 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		org: OrganizationV2,
 		wsDir: ReturnType<WorkspaceStore["list"]>,
 		pluginPages: readonly PluginPageRecord[],
+		chatSummaries: ReturnType<ChatStore["listChats"]>,
 		options?: { includeArchived?: boolean },
 	): DirectoryEntry[] {
 		const folderIds = new Set(org.folders.map((f) => f.id));
+		const courseIds = new Set(org.folders.flatMap((f) => f.course ? [f.id] : []));
+		const courseMembership = new Map(org.folders.flatMap((folder) =>
+			(folder.course?.lessons ?? []).map((lesson, order) => [lesson.chatId, { id: folder.id, order, title: lesson.title }] as const)));
 		const items: DirectoryEntry[] = [];
 
-		const chatSummaries = deps.chatStore.listChats();
 		for (const s of chatSummaries) {
 			const key = chatKey(s.id);
 			const placement = org.placements[key];
@@ -114,21 +117,22 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 				? (placement?.folderId ?? null)
 				: (placement?.folderId && folderIds.has(placement.folderId) ? placement.folderId : null);
 
+			const membership = courseMembership.get(s.id);
 			const entry: ChatDirectoryEntry = {
 				kind: "chat",
 				id: s.id,
-				title: s.title,
+				title: membership?.title ?? s.title,
 				chatKind: s.kind,
 				createdAt: s.createdAt,
 				updatedAt: s.updatedAt,
 				folderId,
-				order: placement?.order,
+				order: membership?.order ?? placement?.order,
 				archivedAt,
 				messageCount: s.messageCount,
 				pendingQuestion: s.pendingQuestion,
 				pendingProblem: s.pendingProblem,
 				...(s.dormant ? { dormant: true } : {}),
-				...(s.studyGroupId ? { studyGroupId: s.studyGroupId } : {}),
+				...(membership ? { studyGroupId: membership.id } : s.studyGroupId && !courseIds.has(s.studyGroupId) ? { studyGroupId: s.studyGroupId } : {}),
 			};
 			items.push(entry);
 		}
@@ -218,10 +222,11 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	}
 
 	function read(options?: { includeArchived?: boolean; includeIssues?: boolean }): SharedDirectory {
+		const summaries = deps.chatStore.listChats();
 		const org = readOrganization();
 		const wsDir = deps.workspaceStore.list();
 		const plugin = readPluginPagesTolerant(deps.pluginPageStore);
-		const items = buildItems(org, wsDir, plugin.pages, options);
+		const items = buildItems(org, wsDir, plugin.pages, summaries, options);
 		const result: SharedDirectory = { organization: org, folders: org.folders, items };
 		if (options?.includeIssues) {
 			result.issues = [...wsDir.issues, ...plugin.issues];
@@ -230,9 +235,10 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	}
 
 	function readArchived(): ArchivedSharedDirectory {
+		const summaries = deps.chatStore.listChats();
 		const org = readOrganization();
 		const wsDir = deps.workspaceStore.list();
-		const allItems = buildItems(org, wsDir, readPluginPagesTolerant(deps.pluginPageStore).pages, { includeArchived: true });
+		const allItems = buildItems(org, wsDir, readPluginPagesTolerant(deps.pluginPageStore).pages, summaries, { includeArchived: true });
 		return {
 			archivedFolders: org.folders.filter((f) => Boolean(f.archivedAt)),
 			activeFolders: org.folders.filter((f) => !f.archivedAt),
@@ -266,7 +272,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		const fresh = freshFolder();
 		let next: OrganizationV2;
 		try {
-			next = applyOrganizationAction(org, action, itemKeys, fresh);
+			next = changeCoursePlacement(org, action, itemKeys, fresh, deps.chatStore);
 		} catch (error) {
 			throw new DirectoryInputError(error instanceof Error ? error.message : String(error));
 		}
@@ -286,6 +292,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		if (Object.hasOwn(org.placements, key)) {
 			const next = { ...org, placements: { ...org.placements } };
 			delete next.placements[key];
+			if (itemKeyKind(key) === "chat") forgetCourseLesson(next, itemKeyId(key));
 			deps.organizationStore.write(next);
 		}
 	}
@@ -369,8 +376,8 @@ export async function readBoundedActionJson(
 	request: Request,
 	label: string,
 	InputError: new (message: string) => Error,
+	limit = 64 * 1024,
 ): Promise<unknown> {
-	const limit = 64 * 1024;
 	const noun = label.toLowerCase();
 	if (Number(request.headers.get("content-length")) > limit) {
 		void request.body?.cancel().catch(() => undefined);

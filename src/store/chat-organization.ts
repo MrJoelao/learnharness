@@ -22,6 +22,7 @@ import {
 } from "../core/organization.ts";
 import { parseChatOrganization, emptyChatOrganization, type ChatOrganization } from "../core/chat-organization.ts";
 import type { ChatOrganizationStore } from "../core/ports.ts";
+import { datasetGeneration } from "../core/restore-gate.ts";
 import { emit } from "../core/events.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -29,40 +30,69 @@ import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 export interface OrganizationV2Store {
 	read(): OrganizationV2;
+	readSnapshot?(): Readonly<OrganizationV2>;
+	readRevision?(): string | undefined;
 	write(state: OrganizationV2): void;
 }
 
-export const organizationV2Store: OrganizationV2Store = {
+function parseStoredOrganization(raw: string): OrganizationV2 {
+	const parsed: unknown = JSON.parse(raw);
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error(
+			"Could not read organization. Its data is invalid or newer than this app. (not an object)",
+		);
+	}
+	const obj = parsed as Record<string, unknown>;
+	if (obj["version"] === 2) {
+		return parseOrganizationV2(parsed);
+	}
+	if (obj["version"] === 1) {
+		// Migrate v1 → v2 in memory; will be written on next mutation.
+		const v1 = parseChatOrganization(parsed);
+		return migrateV1toV2(v1 as {
+			version: 1;
+			folders: ChatOrganization["folders"];
+			placements: Record<string, unknown>;
+		});
+	}
+	throw new Error(
+		"Could not read organization. Its data is invalid or newer than this app. (unknown version)",
+	);
+}
+
+function organizationSignature(): string {
+	const stat = fs.statSync(CHAT_ORGANIZATION_FILE, { bigint: true });
+	return `${datasetGeneration()}:${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`;
+}
+
+let snapshot: { signature: string; state: OrganizationV2 } | undefined;
+
+export const organizationV2Store: OrganizationV2Store & { readSnapshot(): Readonly<OrganizationV2> } = {
 	read(): OrganizationV2 {
+		return structuredClone(this.readSnapshot());
+	},
+
+	readSnapshot() {
+		let signature: string;
 		let raw: string;
 		try {
+			signature = organizationSignature();
+			if (snapshot?.signature === signature) return snapshot.state;
 			raw = fs.readFileSync(CHAT_ORGANIZATION_FILE, "utf8");
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyOrganizationV2();
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				snapshot = undefined;
+				return emptyOrganizationV2();
+			}
 			throw error;
 		}
-		const parsed: unknown = JSON.parse(raw);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			throw new Error(
-				"Could not read organization. Its data is invalid or newer than this app. (not an object)",
-			);
-		}
-		const obj = parsed as Record<string, unknown>;
-		if (obj["version"] === 2) {
-			return parseOrganizationV2(parsed);
-		}
-		if (obj["version"] === 1) {
-			// Migrate v1 → v2 in memory; will be written on next mutation.
-			const v1 = parseChatOrganization(parsed);
-			return migrateV1toV2(v1 as {
-				version: 1;
-				folders: ChatOrganization["folders"];
-				placements: Record<string, unknown>;
-			});
-		}
-		throw new Error(
-			"Could not read organization. Its data is invalid or newer than this app. (unknown version)",
-		);
+		const state = parseStoredOrganization(raw);
+		snapshot = { signature, state };
+		return state;
+	},
+
+	readRevision() {
+		return snapshot?.signature;
 	},
 
 	write(state: OrganizationV2): void {
@@ -89,6 +119,11 @@ export const organizationV2Store: OrganizationV2Store = {
 		}
 		fs.mkdirSync(path.dirname(CHAT_ORGANIZATION_FILE), { recursive: true });
 		writeFileAtomicSync(CHAT_ORGANIZATION_FILE, JSON.stringify(valid, null, "\t") + "\n");
+		try {
+			snapshot = { signature: organizationSignature(), state: structuredClone(valid) };
+		} catch {
+			snapshot = undefined;
+		}
 		removeLeftoverTemps(CHAT_ORGANIZATION_FILE);
 		emit("chat-organization-changed", {});
 		emit("chats-changed", {});
