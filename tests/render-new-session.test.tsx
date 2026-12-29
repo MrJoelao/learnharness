@@ -1,3 +1,4 @@
+import { createTextDraft } from "../components/text-draft.ts";
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
@@ -91,10 +92,39 @@ describe("startDraftSession — the create-on-send contract", () => {
 
 describe("DraftShell — the sessionless surface", () => {
 	it("storage failure leaves the full draft editable beside the approved error", () => {
-		const html = renderToStaticMarkup(<DraftShell busy={false} text="keep all my text" onChange={() => {}} onSend={() => {}} startError />);
+		const html = renderToStaticMarkup(<DraftShell busy={false} draft={createTextDraft("keep all my text")} onSend={() => {}} startError />);
 		assert.ok(html.includes('role="alert"'));
 		assert.ok(html.includes(OPENING_PROMPT_FAILURE));
 		assert.match(html, /<div[^>]*role="textbox"[^>]*contentEditable="true"[^>]*>keep all my text<\/div>/);
+	});
+
+	it("teach drafts expose the same lesson-document attachment option as the graph composer", () => {
+		const documents: File[] = [];
+		const html = renderToStaticMarkup(
+			<DraftShell
+				busy={false}
+				draft={createTextDraft("")}
+				onSend={() => {}}
+				mode="teach"
+				sourceDocuments={{ documents, onFiles: () => {} }}
+			/>,
+		);
+		assert.ok(html.includes('data-testid="attach-documents-input"'));
+	});
+
+	it("teach drafts render attached documents inside the unified composer pill", () => {
+		const documents = [new File(["hello"], "notes.pdf", { type: "application/pdf" })];
+		const html = renderToStaticMarkup(
+			<DraftShell
+				busy={false}
+				draft={createTextDraft("")}
+				onSend={() => {}}
+				mode="teach"
+				sourceDocuments={{ documents, onFiles: () => {} }}
+			/>,
+		);
+		assert.ok(html.includes('data-testid="chosen-documents-summary"'));
+		assert.equal(html.includes('data-testid="chosen-documents"'), false);
 	});
 
 });

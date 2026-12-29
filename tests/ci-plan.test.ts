@@ -72,12 +72,13 @@ test("classifyChange is conservative", () => {
 	assert.equal(classifyChange([]), "code");
 	assert.equal(classifyChange(["docs/a.md", "LICENSE", "LICENSE-FSRS.txt", "SECURITY.md"]), "docs");
 	for (const file of [
-		"README.md", "THIRD-PARTY.md", "AGENTS.md", "CLAUDE.md", "package.json", "package-lock.json", "plugins/x/package.json",
+		"README.md", "THIRD-PARTY.md", "AGENTS.md", "DESIGN.md", "components/AGENTS.md", "electron/AGENTS.md", "CLAUDE.md", "package.json", "package-lock.json", "plugins/x/package.json",
 		"src/agent/system-prompt.md", "skills/learnharness-plugins/SKILL.md", "docs/plugin-authoring.md", "docs/plugin-api/README.md",
-		"docs/dialog-overlay-contract.md", "docs/pill-buttons.md", "docs/compaction-accounting.md", "docs/parakeet-model.md",
+		"docs/dialog-overlay-contract.md", "docs/pill-buttons.md", "docs/compaction-accounting.md", "docs/parakeet-model.md", "docs/agent-tooling.md",
 		"docs/licenses/onnxruntime.txt", "examples/plugins/a/README.md", "tests/fixtures/a.md", "scripts/notes.md", ".github/x.md",
 		".claude/a.md", ".agents/a.md", "t3.json", "docs/a.ts", "next.config.ts",
 	]) assert.equal(classifyChange(["docs/a.md", file]), "code", file);
+	assert.equal(classifyChange(["docs/agent-tooling.md"]), "code");
 });
 
 test("a rename out of a protected path lists the old path, so it is not docs-only", () => {

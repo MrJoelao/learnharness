@@ -26,6 +26,7 @@ export * from "./ports.ts";
 export * from "./chains.ts";
 export * from "./source-organization.ts";
 export * from "./chat-organization.ts";
+export { COURSE_EMOJIS, COURSE_ICONS, DEFAULT_COURSE_ICON, type Course, type CourseIconId, type CourseOutlineTopic } from "./courses.ts";
 export * from "./workspaces.ts";
 export * from "./plugin-pages.ts";
 export * from "./directory.ts";
@@ -113,6 +114,7 @@ export * from "./session-find.ts";
 export * from "./session-navigation.ts";
 export * from "./chat-cut.ts";
 export * from "./topic-split.ts";
+export { mapInBatches } from "./map-in-batches.ts";
 // auth-keys.ts (auth-keys wave, 2026-09-19): the curated key catalog +
 // shape rules + masking — pure, browser-safe (the auth page binds to the
 // /api/keys routes built on it).

@@ -49,7 +49,7 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 	const previousContext = Object.getOwnPropertyDescriptor(canvasProto, "getContext");
 	Object.defineProperty(canvasProto, "getContext", { configurable: true, value() {
 		return {
-			fillStyle: "#000000", setTransform() {}, fillRect() {},
+			fillStyle: "#000000", setTransform() {}, clearRect() {}, fillRect() {},
 			getImageData(this: { fillStyle: string }) {
 				const hex = this.fillStyle.slice(1);
 				return { data: [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) };

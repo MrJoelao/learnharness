@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
+import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TeachingStyleRef, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { ChatCut } from "../core/chat-cut.ts";
@@ -21,7 +21,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { sanitizeTopicFields } from "../core/topic-split.ts";
-import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { removeLeftoverTemps, stageAtomicWrite, writeFileAtomicSync } from "./atomic-write.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -80,10 +80,13 @@ function cloneSummary(summary: ChatSummary): ChatSummary {
 		: { ...summary };
 }
 
+let chatFilesRevision = 0;
+
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	const filePath = chatFile(record.id);
 	summaryCache.delete(filePath);
 	writeFileAtomicSync(filePath, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }), { allowInPlaceFallback: !requireAtomic });
+	chatFilesRevision++;
 }
 
 function sameJsonValue(a: unknown, b: unknown): boolean {
@@ -378,26 +381,51 @@ function branchChat(sourceId: string, title: string, cut: ChatCut): ChatRecord {
 
 /** Create a record under an explicit id (deterministic topic chats), only when no
  *  file exists yet: a retry never overwrites, and never recreates over a live chat.
- *  Announces the new list row only when it really created one. */
-function createChatRecord(input: ChatRecord): { created: boolean; record: ChatRecord } {
+ *  Announces the new list row only when it really created one (unless `silent` is
+ *  true, for callers that emit after a paired organization write). */
+function createChatRecord(input: ChatRecord, options?: { silent?: boolean }): { created: boolean; record: ChatRecord } {
 	const existing = getChat(input.id);
 	if (existing || fs.existsSync(chatFile(input.id))) return { created: false, record: existing ?? input };
 	const { record, dropped } = sanitizeTopicFields(input);
 	if (dropped.length) console.error(`[chat ${input.id}] dropped invalid topic fields: ${dropped.join(", ")}`);
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record, true);
-	emit("chats-changed", {});
+	if (!options?.silent) emit("chats-changed", {});
 	return { created: true, record: { ...record, version: CURRENT_CHAT_VERSION } };
 }
 
-/** Start a dormant chat: its transcript becomes the seed and pendingStart goes,
- *  in one atomic write. Silent: the turn that follows announces itself. */
-function seedPendingChat(id: string, seed: LhMessage[]): "seeded" | "not-dormant" | "missing" {
+async function stageChatRecord(input: ChatRecord) {
+	const file = chatFile(input.id);
+	if (fs.existsSync(file)) return undefined;
+	const { record, dropped } = sanitizeTopicFields(input);
+	if (dropped.length) console.error(`[chat ${input.id}] dropped invalid topic fields: ${dropped.join(", ")}`);
+	await fs.promises.mkdir(PATHS.chats, { recursive: true });
+	const staged = await stageAtomicWrite(file, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }));
+	return {
+		publish() {
+			if (fs.existsSync(file)) return;
+			staged.publish();
+			summaryCache.delete(file);
+			chatFilesRevision++;
+		},
+		discard: staged.discard,
+	};
+}
+
+/** Start a dormant chat: its transcript becomes the seed, optional teachingStyle
+ *  is persisted, and pendingStart goes, in one atomic write. Silent: the turn
+ *  that follows announces itself. */
+function seedPendingChat(id: string, seed: LhMessage[], options?: { teachingStyle?: TeachingStyleRef }): "seeded" | "not-dormant" | "missing" {
 	const record = getStoredChat(id);
 	if (!record) return "missing";
 	if (record.pendingStart === undefined) return "not-dormant";
 	const { pendingStart: _pending, ...rest } = record;
-	writeChat({ ...rest, messages: seed, updatedAt: new Date().toISOString() }, true);
+	writeChat({
+		...rest,
+		...(options?.teachingStyle ? { teachingStyle: options.teachingStyle } : {}),
+		messages: seed,
+		updatedAt: new Date().toISOString(),
+	}, true);
 	return "seeded";
 }
 
@@ -518,6 +546,7 @@ function renameChat(id: string, title: string): ChatRecord {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
+	if (record.pendingStart) record.pendingStart.topicTitle = record.title;
 	writeChat(record);
 	emit("chats-changed", {});
 	return publicChat(record);
@@ -590,9 +619,20 @@ function saveSideAntigravityResume(id: string, thread: SideChatThread, expected:
 	writeChat(record, true);
 }
 
-export const chatStore: ChatStore = {
+function listRevision(): string | undefined {
+	try {
+		const stat = fs.statSync(/* turbopackIgnore: true */ PATHS.chats, { bigint: true });
+		return `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${chatFilesRevision}`;
+	} catch {
+		return undefined;
+	}
+}
+
+export const chatStore: ChatStore & { listRevision: typeof listRevision; stageChatRecord: typeof stageChatRecord } = {
+	listRevision,
 	createChat,
 	createChatRecord,
+	stageChatRecord,
 	seedPendingChat,
 	markSplitMaterialized,
 	getChat,

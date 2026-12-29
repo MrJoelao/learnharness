@@ -2,11 +2,33 @@
 
 import { BookOpenIcon, CheckIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { parsePrepareTopicInput, type LhViewMessage, type LhViewPart, type MaterialRange, type SourceDocumentRef } from "@/src/core";
+import { parsePrepareTopicInput, type LhViewMessage, type LhViewPart, type MaterialRange, type SourceDocumentRef, type SplitDraftDocument } from "@/src/core";
 
-/** The page ranges of a topic's material, "pp. 12–40" (whole documents have none). */
+/** The page or inclusive line ranges of a topic's material, "pp. 12–40" / "Lines 1–80". */
 export function pagesLabel(material: readonly MaterialRange[]): string {
-	return material.flatMap((range) => (range.kind === "pages" ? [`pp. ${range.fromPage}\u2013${range.toPage}`] : [])).join(", ");
+	return material.flatMap((range) => {
+		if (range.kind === "pages") return [`pp. ${range.fromPage}\u2013${range.toPage}`];
+		if (range.kind === "lines") return [`Lines ${range.fromLine}\u2013${range.toLine}`];
+		return [];
+	}).join(", ");
+}
+
+/** Human-readable range summary for a topic draft row against the draft's documents. */
+export function materialRangeLabel(material: readonly MaterialRange[], docs: readonly SplitDraftDocument[]): string {
+	const parts: string[] = [];
+	for (const range of material) {
+		if (range.kind === "pages") {
+			parts.push(`pp. ${range.fromPage}\u2013${range.toPage}`);
+		} else if (range.kind === "lines") {
+			parts.push(`Lines ${range.fromLine}\u2013${range.toLine}`);
+		} else {
+			const doc = docs.find((entry) => entry.sourceId === range.sourceId);
+			if (doc?.pages !== undefined) parts.push(`${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`);
+			else if (doc?.lines !== undefined) parts.push(`${doc.lines} ${doc.lines === 1 ? "line" : "lines"}`);
+			else parts.push("Whole doc");
+		}
+	}
+	return parts.join(", ");
 }
 
 /** What the learner reads for a source: a topic slice goes by the documents it was cut from.

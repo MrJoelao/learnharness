@@ -1,9 +1,12 @@
+import { CourseIcon } from "@/components/sidebar/course-icon";
 import type { MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { ArchiveIcon, FolderIcon, FolderOpenIcon, MoreVerticalIcon } from "lucide-react";
 import type { ChatDirectoryItem, ChatFolder, PluginPageDirectoryEntry, WorkspaceDirectoryEntry } from "@/src/core";
 import { cn } from "@/lib/utils";
-import { folderPaddingLeft, getFolderChatCount } from "@/components/chat-folder-tree";
+import { folderPaddingLeft, getFolderChatCount, getChatFolderChain } from "@/components/chat-folder-tree";
+
+import { handleOutlineKeyDown, OutlineGuide } from "@/components/sidebar/outline";
 
 interface SidebarArchiveNavigationProps {
 	archivedFolders: ChatFolder[];
@@ -32,7 +35,10 @@ export function SidebarArchiveNavigation({
 	toggleFolder,
 	openFolderContext,
 }: SidebarArchiveNavigationProps) {
-	const renderArchivedFolderSidebar = (folder: ChatFolder, depth: number): ReactNode => {
+	const activeFolderIds = getChatFolderChain(selectedArchiveFolderId, archivedFolders);
+	const renderArchivedFolderSidebar = (folder: ChatFolder, depth: number, last = false): ReactNode => {
+		const indent = folderPaddingLeft(depth);
+		const active = activeFolderIds.has(folder.id);
 		const open = expandedFolderIds.has(folder.id);
 		const isSelected = selectedArchiveFolderId === folder.id;
 		const count = getFolderChatCount(folder.id, archivedFolders, archivedChats);
@@ -44,17 +50,20 @@ export function SidebarArchiveNavigation({
 		};
 
 		return (
-			<div key={folder.id} data-testid={`sidebar-archive-folder-${folder.id}`} className="relative">
+			<div key={folder.id} data-testid={`sidebar-archive-folder-${folder.id}`} data-outline-node className="relative">
 				<div
 					role="button"
 					tabIndex={0}
-					aria-label={`Folder ${folder.name}`}
+					aria-label={`${folder.course ? "Course" : "Folder"} ${folder.name}`}
 					aria-expanded={hasChildFolders ? open : undefined}
+					aria-current={isSelected ? "page" : undefined}
+					data-folder-id={folder.id}
 					className={cn(
-						"group flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 transition-colors hover:bg-accent/60 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-						isSelected ? "bg-accent text-foreground font-semibold" : "text-muted-foreground hover:text-foreground",
+						"group/archive-folder relative flex w-full items-center gap-1 rounded-lg pr-2 transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+						depth > 0 ? "py-0.5" : "py-1 hover:bg-muted/15",
+						isSelected ? "bg-accent text-foreground font-semibold" : "text-muted-foreground",
 					)}
-					style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
+					style={{ paddingLeft: `${indent}px` }}
 					onClick={(e) => {
 						if (e.detail > 1) return;
 						selectFolder();
@@ -74,8 +83,9 @@ export function SidebarArchiveNavigation({
 					}}
 					onContextMenu={(e) => openFolderContext(e, folder)}
 				>
-					<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
-						{open ? <FolderOpenIcon className="size-3.5" /> : <FolderIcon className="size-3.5" />}
+					{depth > 0 && <OutlineGuide indent={indent} last={last} active={active} />}
+					<span className="flex size-3 shrink-0 items-center justify-center text-muted-foreground/70 transition-colors group-hover/archive-folder:text-foreground">
+						{folder.course ? <CourseIcon icon={folder.course.icon} className="size-3" /> : open ? <FolderOpenIcon className="size-3" /> : <FolderIcon className="size-3" />}
 					</span>
 
 					<span className="min-w-0 flex-1 truncate font-prose text-sm text-foreground/90 font-medium leading-snug">
@@ -92,22 +102,23 @@ export function SidebarArchiveNavigation({
 					<button
 						type="button"
 						data-testid={`sidebar-archive-folder-options-${folder.id}`}
-						aria-label={`Options for archived folder ${folder.name}`}
+						aria-label={`Options for archived ${folder.course ? "course" : "folder"} ${folder.name}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							openFolderContext(e, folder);
 						}}
-						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
+						className="opacity-0 group-hover/archive-folder:opacity-100 group-focus-within/archive-folder:opacity-100 flex size-5 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
 					>
 						<MoreVerticalIcon className="size-3" />
 					</button>
 				</div>
 
 				{open && childFolders.length > 0 && (
-					<div className="flex flex-col">
-						{childFolders.map((child) => renderArchivedFolderSidebar(child, depth + 1))}
+					<div className="flex flex-col" data-outline-children>
+						{childFolders.map((child, index) => renderArchivedFolderSidebar(child, depth + 1, index === childFolders.length - 1))}
 					</div>
 				)}
+				{depth > 0 && <OutlineGuide indent={indent} last={last} active={active} trunk />}
 			</div>
 		);
 	};
@@ -168,7 +179,7 @@ export function SidebarArchiveNavigation({
 							({archivedFolders.length})
 						</span>
 					</div>
-					<div data-testid="sidebar-archived-folders" className="space-y-0.5">
+					<div data-testid="sidebar-archived-folders" onKeyDown={handleOutlineKeyDown} className="space-y-0.5">
 						{archivedRootFolders.map((f) => renderArchivedFolderSidebar(f, 0))}
 					</div>
 				</div>

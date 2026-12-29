@@ -82,6 +82,8 @@ export interface SessionRecordReadOptions {
 	isCurrent?: () => boolean;
 	/** Internal pre-replay/terminal reads may replace while status is busy. */
 	allowInFlight?: boolean;
+	/** Reconciliation needs a GET issued for the current connection. */
+	fresh?: boolean;
 	recoveringDrop?: boolean;
 	/** Preserve reattach's existing non-OK-record replay fallback. */
 	tolerateHttpFailure?: boolean;
@@ -610,7 +612,7 @@ export class SessionModel {
 		const ticket = ++this.canonicalIssued;
 		const epoch = this.canonicalEpoch;
 		let text: string;
-		if (!this.hasCustomFetch && options.recoveringDrop !== true) {
+		if (!this.hasCustomFetch && !options.fresh && options.recoveringDrop !== true) {
 			const coalesced = await fetchChatRecordCoalesced(this.chatId, options.signal);
 			if (!coalesced.ok) {
 				if (coalesced.status === 404) this.onMissing?.();
@@ -683,7 +685,7 @@ export class SessionModel {
 		let task!: Promise<boolean>;
 		task = (async () => {
 			try {
-				const record = await this.readRecord({ allowInFlight: true, isCurrent });
+				const record = await this.readRecord({ allowInFlight: true, fresh: true, isCurrent });
 				if (!isCurrent()) return false;
 				if (this.canonicalEpoch !== epoch) throw new Error("Canonical read was invalidated.");
 				// A newer successfully adopted GET is authority too; a merely
@@ -1197,7 +1199,7 @@ export class SessionModel {
 				// flow parses them. Retry's 400s are ordinary user-facing
 				// guidance, so show their error text without JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
-				if ((input.type === "retry" || input.type === "retry-question") && res.status === 400) {
+				if ((input.type === "retry" || input.type === "retry-question" || input.type === "start-lesson") && res.status === 400) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;

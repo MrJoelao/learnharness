@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from "react";
+import { MenuShell } from "@/components/menu-shell";
 import type { KeyboardEventHandler, RefObject } from "react";
 import Link from "next/link";
-import { FolderPlusIcon, PanelLeftCloseIcon, SearchIcon, XIcon } from "lucide-react";
+import { PlusIcon, PanelLeftCloseIcon, SearchIcon, XIcon } from "lucide-react";
 import { LhMark } from "@/components/lh-mark";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
@@ -131,6 +133,7 @@ function KindFilterBar({ kindFilter, setFilter }: { kindFilter: KindFilter; setF
 
 export function ItemsHeader({
 	onNewFolder,
+	onNewCourse,
 	searchRef,
 	query,
 	setQuery,
@@ -140,6 +143,7 @@ export function ItemsHeader({
 	setFilter,
 }: {
 	onNewFolder: () => void;
+	onNewCourse: () => void;
 	searchRef: RefObject<HTMLInputElement | null>;
 	query: string;
 	setQuery: (q: string) => void;
@@ -148,21 +152,48 @@ export function ItemsHeader({
 	kindFilter: KindFilter;
 	setFilter: (f: KindFilter) => void;
 }) {
+	const createAnchor = useRef<HTMLButtonElement>(null);
+	const [createOpen, setCreateOpen] = useState(false);
+	useEffect(() => {
+		if (!createOpen) return;
+		const dismiss = (event: PointerEvent) => {
+			const target = event.target;
+			if (target instanceof Element && !createAnchor.current?.contains(target)
+				&& !target.closest('[data-testid="sidebar-create-options"]')) setCreateOpen(false);
+		};
+		document.addEventListener("pointerdown", dismiss);
+		return () => document.removeEventListener("pointerdown", dismiss);
+	}, [createOpen]);
 	return (
 		<div className="px-2 pt-1.5 pb-1 flex flex-col gap-1.5">
 			<div className="flex items-center justify-between px-1">
 				<span className={SECTION_LABEL}>Items</span>
-				<Hint label="New folder" side="bottom">
+				<Hint label="Create" side="bottom">
 					<button
 						type="button"
-						data-testid="new-folder-button"
-						aria-label="New folder"
-						onClick={onNewFolder}
+						ref={createAnchor}
+						data-testid="sidebar-create"
+						aria-label="Create"
+						aria-haspopup="menu"
+						aria-expanded={createOpen}
+						onClick={() => setCreateOpen(!createOpen)}
 						className="flex size-5 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 					>
-						<FolderPlusIcon className="size-3.5" />
+						<PlusIcon className="size-3.5" />
 					</button>
 				</Hint>
+				{createOpen && (
+					<MenuShell testid="sidebar-create-options" anchorRef={createAnchor} preferredSide="down" menuLabel="Create"
+						onClose={() => { setCreateOpen(false); createAnchor.current?.focus(); return "closed"; }}
+						menuClass="flex w-36 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs">
+						{([["New folder", onNewFolder], ["New course", onNewCourse]] as const).map(([label, create]) => (
+							<button key={label} type="button" role="menuitem" className="rounded-md px-2.5 py-1.5 text-left hover:bg-accent cursor-pointer"
+								onClick={() => { setCreateOpen(false); createAnchor.current?.focus(); create(); }}>
+								{label}
+							</button>
+						))}
+					</MenuShell>
+				)}
 			</div>
 			<SearchField
 				searchRef={searchRef}

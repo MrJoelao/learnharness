@@ -69,6 +69,7 @@
 		"@cortexkit/antigravity-auth-core": "3.0.12",
 		"@earendil-works/pi-agent-core": "1.10.0",
 		"@earendil-works/pi-ai": "1.10.0",
+		"@emoji-mart/data": "^1.2.1",
 		"@googleapis/drive": "^27.1.0",
 		"@modelcontextprotocol/sdk": "1.32.1",
 		"@mozilla/readability": "^0.6.0",

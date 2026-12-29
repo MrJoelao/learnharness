@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import type { SidebarItem } from "@/components/use-sidebar-archive";
 import { getAncestorFolderIds, getChatFolderChain } from "@/components/chat-folder-tree";
 import type { ChatFolder, PluginPageDirectoryEntry } from "@/src/core";
@@ -49,6 +49,7 @@ export function useExpandedFolders({
 	folders,
 	activePluginId,
 	archivedAncestorsToExpand,
+	searchActive,
 	initial,
 }: {
 	pathname: string | null;
@@ -56,6 +57,7 @@ export function useExpandedFolders({
 	folders: ChatFolder[];
 	activePluginId: string | null | undefined;
 	archivedAncestorsToExpand: Set<string>;
+	searchActive: boolean;
 	initial: InitialExpansion;
 }) {
 	const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() =>
@@ -76,20 +78,22 @@ export function useExpandedFolders({
 		});
 	}, []);
 
-	// Auto-expand folder chain for the currently active session or workspace
+	const targetId = routeItemId(pathname, "/chat/") ?? routeItemId(pathname, "/workspaces/");
+	const targetFolderId = (targetId
+		? chats?.find((item) => item.id === targetId)
+		: activePluginId
+			? chats?.find((item): item is PluginPageDirectoryEntry => item.kind === "plugin-page" && item.pluginId === activePluginId)
+			: undefined)?.folderId;
+
+	const revealActiveFolder = useEffectEvent((folderId: string) => {
+		if (searchActive) return;
+		const chain = getChatFolderChain(folderId, folders);
+		setExpandedFolderIds((prev) => withAll(prev, chain));
+	});
+
 	useEffect(() => {
-		const targetId = routeItemId(pathname, "/chat/") ?? routeItemId(pathname, "/workspaces/");
-		if (!chats || folders.length === 0) return;
-		const item = targetId
-			? chats.find((c) => c.id === targetId)
-			: activePluginId
-				? chats.find((c): c is PluginPageDirectoryEntry => c.kind === "plugin-page" && c.pluginId === activePluginId)
-				: undefined;
-		if (item?.folderId) {
-			const chain = getChatFolderChain(item.folderId, folders);
-			setExpandedFolderIds((prev) => withAll(prev, chain));
-		}
-	}, [pathname, chats, folders, activePluginId]);
+		if (targetFolderId && folders.length > 0) revealActiveFolder(targetFolderId);
+	}, [targetId, targetFolderId, folders, activePluginId]);
 
 	return { expandedFolderIds, setExpandedFolderIds, toggleFolder };
 }

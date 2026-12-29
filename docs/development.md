@@ -114,7 +114,7 @@ npm run lint           # ESLint, including import restrictions
 npm run build          # Next production build
 ```
 
-Run single files with `node scripts/run-tests.mjs <file>`, not `tsx --test`, to keep the memory cap and DOM-safe asserts ([Test runner guards](../AGENTS.md#test-runner-guards)).
+Run single files with `node scripts/run-tests.mjs <file>`, not `tsx --test`, to keep the memory cap and DOM-safe asserts ([Test runner guards](agent-tooling.md#test-runner-guards)).
 
 On Linux, full suites queue per user across checkouts using `flock`. Guarded suites also share an 8 GiB systemd user slice with swap disabled; each suite retains its own `TEST_MEMORY_MAX` cap, but the shared limit still applies when that cap is higher. Setting `TEST_MEMORY_MAX=off` disables the systemd guard for that suite.
 

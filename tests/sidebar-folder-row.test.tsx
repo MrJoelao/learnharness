@@ -552,3 +552,51 @@ describe("Chat folder row alignment", () => {
 		assert.equal(chatPaddingLeft(2), folderPaddingLeft(2) + nameOffset);
 	});
 });
+
+it("ends guides at filtered children and keeps search expansion out of the main tree", async () => {
+	const { dom, restore } = setupDom();
+	const root = createRoot(dom.window.document.getElementById("root")!);
+	const nested = { ...folder, id: "nested", parentId: folder.id };
+	const later = { ...folder, id: "later", parentId: folder.id, order: 1 };
+	const matching = { ...chat, folderId: nested.id };
+	const unseen = { ...chat, id: "unseen", title: "Other", folderId: later.id };
+	const persistentToggles: string[] = [];
+	const render = async (query: string) => {
+		await act(async () => root.render(
+			<ChatFolderTree
+				folders={[folder, nested, later]}
+				items={[matching, unseen]}
+				activeChatId={matching.id}
+				expandedFolderIds={new Set([nested.id])}
+				onToggleFolder={(id) => persistentToggles.push(id)}
+				onSelectChat={() => {}}
+				isSearchActive={Boolean(query)}
+				searchQuery={query}
+			/>,
+		));
+	};
+	const findRow = (id: string) => dom.document.querySelector(`[data-folder-id="${id}"]`);
+	const folderExpanded = (id: string) => findRow(id)?.getAttribute("aria-expanded");
+
+	try {
+		await render("Chat A");
+		assert.equal(folderExpanded(folder.id), "true");
+		assert.equal(folderExpanded(nested.id), "true");
+		assert.equal(findRow(later.id) === null, true);
+		assert.equal(findRow(nested.id)?.querySelector('[data-outline-guide="elbow"]')?.getAttribute("data-outline-active"), "true");
+
+		await act(async () => {
+			findRow(nested.id)?.dispatchEvent(new dom.window.CustomEvent("click", { bubbles: true }));
+		});
+		assert.equal(folderExpanded(nested.id), "false");
+		assert.deepEqual(persistentToggles, []);
+
+		await render("");
+		assert.equal(folderExpanded(folder.id), "false");
+		await render("Chat A");
+		assert.equal(folderExpanded(nested.id), "true");
+	} finally {
+		await act(async () => root.unmount());
+		restore();
+	}
+});

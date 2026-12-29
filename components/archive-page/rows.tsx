@@ -1,3 +1,4 @@
+import { CourseIcon } from "@/components/sidebar/course-icon";
 import Link from "next/link";
 import { BoxIcon, ChevronRightIcon, DumbbellIcon, FolderIcon, GraduationCapIcon, MoreVerticalIcon, PuzzleIcon } from "lucide-react";
 import { timeAgo } from "@/components/sidebar";
@@ -19,7 +20,7 @@ export function FolderRow({ folder, env }: { folder: ChatFolder; env: ArchiveRow
 			onContextMenu={(e) => env.openFolderContext(e, folder)}
 		>
 			<span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted/40 text-muted-foreground group-hover:text-foreground">
-				<FolderIcon className="size-4" />
+				{folder.course ? <CourseIcon icon={folder.course.icon} className="size-4" /> : <FolderIcon className="size-4" />}
 			</span>
 
 			<div className="min-w-0 flex-1">
@@ -51,7 +52,7 @@ export function FolderRow({ folder, env }: { folder: ChatFolder; env: ArchiveRow
 				<button
 					type="button"
 					data-testid={`archive-folder-options-${folder.id}`}
-					aria-label={`Options for archived folder ${folder.name}`}
+					aria-label={`Options for archived ${folder.course ? "course" : "folder"} ${folder.name}`}
 					onClick={(e) => {
 						e.stopPropagation();
 						env.openFolderContext(e, folder);
@@ -63,7 +64,7 @@ export function FolderRow({ folder, env }: { folder: ChatFolder; env: ArchiveRow
 
 				<Link
 					href={`/archive?folder=${folder.id}`}
-					aria-label={`Open folder ${folder.name}`}
+					aria-label={`Open ${folder.course ? "course" : "folder"} ${folder.name}`}
 					onClick={(e) => e.stopPropagation()}
 					className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
 				>

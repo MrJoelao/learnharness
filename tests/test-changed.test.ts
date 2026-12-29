@@ -20,9 +20,9 @@ test("nothing changed or only docs: none", () => {
 
 test("documentation read at runtime selects the full suite, and agrees with the CI docs-only denylist", () => {
 	const runtimeDocs = [
-		"README.md", "AGENTS.md", "CLAUDE.md", "THIRD-PARTY.md", "skills/learnharness-plugins/SKILL.md", "src/agent/system-prompt.md", "docs/plugin-authoring.md",
+		"README.md", "AGENTS.md", "DESIGN.md", "components/AGENTS.md", "electron/AGENTS.md", "CLAUDE.md", "THIRD-PARTY.md", "skills/learnharness-plugins/SKILL.md", "src/agent/system-prompt.md", "docs/plugin-authoring.md",
 		"docs/plugin-api/README.md", "docs/dialog-overlay-contract.md", "docs/pill-buttons.md", "docs/compaction-accounting.md",
-		"docs/parakeet-model.md", "docs/licenses/onnxruntime.txt",
+		"docs/parakeet-model.md", "docs/agent-tooling.md", "docs/licenses/onnxruntime.txt",
 	];
 	for (const file of runtimeDocs) {
 		assert.equal(select([file], ctx).kind, "full", file);

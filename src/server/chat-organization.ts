@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { changeCoursePlacement, forgetCourseLesson } from "./courses.ts";
 import { stores } from "./stores.ts";
 import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.ts";
 import {
@@ -9,7 +10,6 @@ import {
 	type ChatOrganization,
 } from "../core/chat-organization.ts";
 import {
-	applyOrganizationAction,
 	chatKey,
 	workspaceKey,
 	pluginPageKey,
@@ -127,7 +127,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 
 		let next: OrganizationV2;
 		try {
-			next = applyOrganizationAction(org, action, itemKeys, fresh);
+			next = changeCoursePlacement(org, action, itemKeys, fresh, deps.chatStore);
 		} catch (error) {
 			throw new ChatOrganizationInputError((error as Error).message);
 		}
@@ -147,6 +147,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 			if (Object.hasOwn(org.placements, key)) {
 				const next = { ...org, placements: { ...org.placements } };
 				delete next.placements[key];
+				forgetCourseLesson(next, chatId);
 				deps.organizationStore.write(next);
 			}
 		} catch {
@@ -158,7 +159,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 	function placeChatBeside(chatId: string, siblingId: string): void {
 		const org = deps.organizationStore.read();
 		const folderId = org.placements[chatKey(siblingId)]?.folderId;
-		if (!folderId) return;
+		if (!folderId || org.folders.some((folder) => folder.id === folderId && folder.course)) return;
 		deps.organizationStore.write({ ...org, placements: { ...org.placements, [chatKey(chatId)]: { folderId } } });
 	}
 

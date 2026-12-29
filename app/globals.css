@@ -1800,4 +1800,23 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 		-webkit-backdrop-filter: var(--lh-scrim-backdrop, none);
 		backdrop-filter: var(--lh-scrim-backdrop, none);
 	}
+	/* Shell Desk-style flat composer chips (model & thinking triggers without pill borders) */
+	.lh-shelldesk-chips button.lh-pill {
+		height: 24px;
+		padding: 0 8px;
+		border: 1px solid transparent;
+		border-radius: var(--lh-radius-md, 8px);
+		background: transparent;
+		color: var(--muted-foreground);
+		box-shadow: none;
+		transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+	}
+	.lh-shelldesk-chips button.lh-pill > span:first-child {
+		color: inherit;
+	}
+	.lh-shelldesk-chips button.lh-pill:hover:not(:disabled) {
+		color: var(--foreground);
+		background: var(--accent);
+		border-color: var(--border);
+	}
 }

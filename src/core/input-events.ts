@@ -81,7 +81,7 @@ export type ChatInput =
 	| { type: "next" }
 	/** The learner starts a dormant topic chat ("Prepare lesson"): the
 	 *  server seeds its transcript and runs the teacher's first turn. */
-	| { type: "start-lesson" };
+	| { type: "start-lesson"; mode?: "probe" | "from-zero"; styleId?: string };
 
 /** A wake-pipeline steer delivery — same turn composition, server-origin.
  *  Wave C (2026-09-26): the idle wake carries EVERY queued marker as its
@@ -293,7 +293,9 @@ export function parseChatInput(input: unknown): ChatInput {
 		case "next":
 			return { type: "next" };
 		case "start-lesson":
-			return { type: "start-lesson" };
+			if (i.mode !== undefined && i.mode !== "probe" && i.mode !== "from-zero") throw new ChatInputError("invalid start-lesson mode");
+			if (i.styleId !== undefined && !isNonEmptyText(i.styleId)) throw new ChatInputError("invalid start-lesson styleId");
+			return { type: "start-lesson", ...(i.mode !== undefined ? { mode: i.mode } : {}), ...(i.styleId !== undefined ? { styleId: i.styleId } : {}) };
 		default:
 			throw new ChatInputError(`unknown input type: ${String(i.type)}`);
 	}

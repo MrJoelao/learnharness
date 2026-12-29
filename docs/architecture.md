@@ -150,6 +150,12 @@ Core extractor/auditor/research/visual/PDF requests and all detached `ctx.worker
 
 [`learner-image.ts`](../src/agent/tools/learner-image.ts) stores processed bytes under SHA-256 identities in `ChatRecord.imageSnapshots`, deduplicated per session. Cards and annotation SVGs reference snapshots, so moving the original does not break saved results. Session-scoped image reads resolve references; SVG downloads embed their image. The annotator edits a placeholder href, not base64, and uses static native rendering. Ordinary visual SVGs retain their existing behavior. Offline regression tests exercise snapshot storage, display, and payload delivery, not model-driven annotation quality.
 
+## Topic planning and courses
+
+The [topic planner](../src/agent/subagents/topic-planner.ts) proposes an ordered outline from staged documents. Its read tool is restricted to that draft, and the submit tools validate source ranges and declared edits. Planning starts with the Strong model. Course outline chat can choose a supported model per conversation. Planner requests share worker admission. Usage is recorded locally in `topic-planner-usage.jsonl` under the app data directory.
+
+[Topic split commit](../src/server/topic-split-commit.ts) checkpoints a durable receipt and materializes lesson chats and course sources. [Course outline edits](../src/server/course-actions.ts) stay in a proposal until Apply outline. Before applying a proposal that removes a lesson, the learner chooses where to keep its chat. A course owns the shared documents and each lesson's assigned ranges.
+
 ## Knowledge graph and imports
 
 The graph records objective propositions and jointly-entailing reasoning chains, not learner understanding levels. Construction is post-hoc and independent of the lesson plan:

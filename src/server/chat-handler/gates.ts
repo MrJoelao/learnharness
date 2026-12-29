@@ -18,7 +18,7 @@ import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../../core/settings.ts";
 import { QUERY_SESSIONS_TOOL } from "../../core/pending.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
-import { isSealed } from "../../core/topic-split.ts";
+import { isSealed, pendingSeedTurn } from "../../core/topic-split.ts";
 import { effectiveThresholdTokens, ensureCompacted, kickCompaction } from "../compaction.ts";
 import { providerKeyPresent } from "../keys.ts";
 import { catalogContextLimits } from "../model-catalog.ts";
@@ -26,7 +26,8 @@ import { reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from 
 import { requirePluginProblemTarget, type ProblemTypeResolver } from "../plugin-problems.ts";
 import { getPluginHost } from "../plugins.ts";
 import { effectiveSettings, stores } from "../stores.ts";
-import { prepareProblemSubmissionImageChannels, prepareSubmissionImageChannels, prepareSubmissionImages, submissionImagePolicyKey } from "../submission-images.ts";
+import { submissionImagePolicyKey, prepareProblemSubmissionImageChannels, prepareSubmissionImageChannels, prepareSubmissionImages } from "../submission-images.ts";
+import { teachingStyleRefFor } from "../teaching-styles.ts";
 import { isTurnRunning } from "../turn-liveness.ts";
 import {
 	DispatchState,
@@ -63,11 +64,18 @@ export interface SubmissionResolvers {
 	problemResolver?: ProblemTypeResolver;
 }
 
+function alreadyStarted(error = "The lesson has already been started."): Response {
+	return Response.json({ code: "already-started", error }, { status: 409 });
+}
+
 /** A sealed chat (dormant, or its split not yet retired) takes no turns; the one
- * way out of dormancy is start-lesson, which a started chat refuses as a repeat. */
+ * way out of dormancy is start-lesson, which also resumes an interrupted accepted
+ * seed before its first turn without duplicating the seed. */
 export function sealedRefusal(record: StoredChat, input: TurnInput): Response | undefined {
 	if (input.type === "start-lesson") {
-		return record.pendingStart ? undefined : Response.json({ code: "already-started", error: "The lesson has already been started." }, { status: 409 });
+		if (record.pendingStart) return undefined;
+		if (pendingSeedTurn(record.id, record.messages) !== null && !isTurnRunning(record.id)) return undefined;
+		return alreadyStarted();
 	}
 	if (isSealed(record)) return Response.json({ code: "sealed", error: "This session is waiting to be started or replaced." }, { status: 409 });
 }
@@ -81,6 +89,18 @@ export interface Opening {
 /** Sync refusals on the saved record: pose settlement, input target, a turn
  * already running for a plugin submission. */
 function targetRefusal(chatId: string, record: StoredChat, input: TurnInput, freshSubmission: boolean): Response | undefined {
+	if (input.type === "start-lesson") {
+		if (input.styleId !== undefined && !teachingStyleRefFor(input.styleId)) {
+			return Response.json({ error: "Unknown teaching style." }, { status: 400 });
+		}
+		if (!record.pendingStart) {
+			const seededMode = pendingSeedTurn(chatId, record.messages);
+			if (seededMode === null || isTurnRunning(chatId)) return alreadyStarted();
+			if ((input.mode === "probe" && seededMode !== "probe") || (input.mode === "from-zero" && seededMode !== "teacher")) {
+				return alreadyStarted("The lesson has already been started in a different mode.");
+			}
+		}
+	}
 	// A known settlement failure in this process must not reach a grader.
 	// Cached CLI authority is not needed to answer a canonical pending pose.
 	const preliminaryPoseError = poseAdmission(freshSubmission, record);

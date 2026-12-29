@@ -10,6 +10,7 @@ import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt, type ChatRecord } from "../core/contracts.ts";
 import { graphRevision, pruneTopicOrganization } from "./graph.ts";
+import { courseLessonOf, courseLessonsByChat, projectCourseChat } from "./courses.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
@@ -30,8 +31,28 @@ import { hasLiveNativePoseFailure, projectNativePoseMessages } from "./antigravi
  * argument.
  */
 
-export const { createChat, getChat } = stores.chatStore;
-export const listChats = () => stores.chatStore.listChats(record => projectNativePoseMessages(record), hasLiveNativePoseFailure);
+export const { createChat } = stores.chatStore;
+
+export function getChat(id: string) {
+	const record = stores.chatStore.getChat(id);
+	return record && projectCourseChat(record, stores.organizationV2Store.readSnapshot());
+}
+
+export function renameSession(id: string, title: string) {
+	const organization = stores.organizationV2Store.read();
+	const membership = courseLessonOf(organization, id);
+	if (!membership) return stores.chatStore.renameChat(id, title);
+	membership.lesson.title = title;
+	stores.organizationV2Store.write(organization);
+	return { title };
+}
+export function listChats() {
+	const lessons = courseLessonsByChat(stores.organizationV2Store.readSnapshot());
+	return stores.chatStore.listChats(record => projectNativePoseMessages(record), hasLiveNativePoseFailure).map((chat) => {
+		const title = lessons.get(chat.id)?.lesson.title;
+		return title === undefined ? chat : { ...chat, title };
+	});
+}
 export { titleFromPrompt };
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
 

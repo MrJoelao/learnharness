@@ -8,7 +8,7 @@ import type { RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
-import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
+import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCaptureRole } from "../background-capture.ts";
 import type { ModelRole } from "../../../config.ts";
 
 /**
@@ -27,6 +27,7 @@ export interface SubagentRunOptions {
 	/** Named core role for engine resolution and opt-in captures. Optional when
 	 * an explicit engine is supplied; plugin runs do not invent core roles. */
 	role?: ModelRole;
+	captureRole?: BackgroundCaptureRole;
 	/** Explicit engine (also the off-network test seam); required without a role. */
 	engine?: PiEngine;
 	/** Offline native ACP fixture; analogous to an injected Pi stream. */
@@ -86,12 +87,11 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 		? clampThinkingLevel(engine.model, opts.thinkingLevel)
 		: engine.level;
 	let turns = 0;
-	// Debug recorder (owner, 2026-10-04): raw provider events per job run.
-	const providerEvents = opts.chatId && opts.role ? providerEventObserver(opts.chatId, `job:${opts.role}`) : undefined;
 	const sessionId = randomUUID();
-	// Captures have a core-role identity. Explicit plugin engines have no such
-	// role; do not misattribute them or invent a new capture product surface.
-	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
+	const captureRole = opts.captureRole ?? opts.role;
+	const providerEvents = captureRole && (opts.chatId || opts.captureRole)
+		? providerEventObserver(opts.chatId ?? sessionId, `job:${captureRole}`) : undefined;
+	const capture = captureRole ? createBackgroundCapture({ role: captureRole, runId: sessionId, sourceId: opts.chatId }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const agent = createAppAgent({

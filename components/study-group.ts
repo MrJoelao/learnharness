@@ -42,20 +42,25 @@ export function studyGroupLabel({ name, index, total }: StudyGroupView): string 
 export async function fetchStudyDirectory(): Promise<StudyDirectory | null> {
 	try {
 		const response = await fetch("/api/directory", { cache: "no-store" });
-		return response.ok ? ((await response.json()) as StudyDirectory) : null;
+		if (!response.ok) return null;
+		const directory = (await response.json()) as Partial<StudyDirectory> | null;
+		return directory && Array.isArray(directory.folders) && Array.isArray(directory.items)
+			? { folders: directory.folders, items: directory.items } : null;
 	} catch {
 		return null;
 	}
 }
 
-export function useStudyGroup(chatId: string, groupId: string | undefined): StudyGroupView | null {
+export function useStudyGroup(chatId: string): StudyGroupView | null {
 	const [view, setView] = useState<StudyGroupView | null>(null);
 	const refresh = useCallback(() => {
-		if (!groupId) return;
 		void fetchStudyDirectory().then((directory) => {
-			if (directory) setView(studyGroupView(directory, chatId, groupId));
+			if (directory) {
+				const membership = directory.items.find((item) => item.kind === "chat" && item.id === chatId)?.studyGroupId;
+				setView(membership ? studyGroupView(directory, chatId, membership) : null);
+			}
 		});
-	}, [chatId, groupId]);
+	}, [chatId]);
 	useEffect(refresh, [refresh]);
 	useServerEvent("chats-changed", refresh);
 	useServerEvent("chat-organization-changed", refresh);
