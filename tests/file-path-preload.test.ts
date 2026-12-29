@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 interface PathBridge {
 	platform: string;
 	getPathForFile(file: unknown): string;
+	readDocumentImage(file: unknown, source: string): Promise<unknown> | null;
 	chooseAttachmentFolder(...args: unknown[]): Promise<string | null>;
 	expandWindow(minimumCssWidth?: number): void;
 	[key: string]: unknown;
@@ -74,11 +75,21 @@ describe("path-only preload bridge", () => {
 		assert.deepEqual(f.invoked, []);
 	});
 
+	it("reads only through a backing File and the document image channel", async () => {
+		const file = new File(["notes"], "lesson.md");
+		const virtual = new File(["notes"], "/actual/course/lesson.md");
+		const f = fixture((value) => value === file ? "/actual/course/lesson.md" : "");
+		assert.equal(f.bridge.readDocumentImage(virtual, "figures/light.png"), null);
+		await f.bridge.readDocumentImage(file, "figures/light.png");
+		assert.deepEqual(f.invoked, [["lh:document:image", "/actual/course/lesson.md", "figures/light.png"]]);
+		assert.deepEqual(f.supplied, [virtual, file]);
+	});
+
 	it("keeps the explicit preload surface free of general Electron and filesystem APIs", () => {
 		const f = fixture(() => "");
 		assert.deepEqual(Object.keys(f.bridge).sort(), [
 			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "expandWindow", "getPathForFile", "getUpdateState", "getZoom",
-			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "uiPreferences",
+			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "readDocumentImage", "setAppearance", "subscriptions", "uiPreferences",
 		]);
 		assert.deepEqual(Object.keys(f.bridge.uiPreferences as object).sort(), ["read", "write"]);
 		assert.equal(f.bridge.platform, "darwin");

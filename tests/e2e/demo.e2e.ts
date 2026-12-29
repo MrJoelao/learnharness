@@ -12,3 +12,5 @@ if (process.env.LH_E2E_DEMO_REVERSE === "1") {
 	await import("./flows.e2e.ts");
 	await import("./keyboard.e2e.ts");
 }
+
+await import("./documents.e2e.ts");

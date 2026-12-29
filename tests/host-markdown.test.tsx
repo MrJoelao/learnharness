@@ -191,7 +191,7 @@ it("passive document code stays independent of asynchronous session highlighting
 			<div id="readme"><CatalogReadmeMarkdown markdown={fenced(remoteSource)} baseHref="https://example.invalid/readme" imageHref={() => undefined} /></div>
 			<div id="session"><MessageResponse mode="static">{fenced(sessionSource)}</MessageResponse></div>
 		</>);
-		assert.deepEqual(calls, [sessionSource], "session highlighting runs, passive code never enters either renderer");
+		assert.deepEqual(calls, [" ", sessionSource], "session highlighting runs, passive code never enters either renderer");
 		const rendered = (id: string) => document.querySelector(`#${id} [data-streamdown='code-block-body'] pre code`)?.textContent?.trim();
 		assert.equal(rendered("remote"), remoteSource);
 		assert.equal(rendered("session"), sessionSource);
@@ -230,7 +230,7 @@ it("ctx.ui colors the same source as native code fences in both themes without t
 		// Warm each independent adapter so the assertion isn't timed against
 		// cold grammar compilation or a browser's paint scheduling.
 		await new Promise(resolve => {
-			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
+			const ready = nativeCode.highlight({ code: " ", language: "js", themes: nativeCode.getThemes() }, resolve);
 			if (ready) resolve(ready);
 		});
 		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: text, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));

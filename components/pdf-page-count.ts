@@ -1,6 +1,4 @@
-import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
-
-GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).href;
+import { getDocument } from "./pdf-client";
 
 export async function countPdfPages(file: File): Promise<number> {
 	const url = URL.createObjectURL(file);

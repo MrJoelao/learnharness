@@ -65,6 +65,7 @@ import { HomeDocumentsProvider } from "@/components/session-documents";
 import { LazyTopicSplitOverlay } from "@/components/topic-split-overlay-lazy";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayer } from "@/components/interaction-layers";
+import { DocumentPanes, DocumentTabRows, DocumentTabsProvider, useDocumentTabs } from "@/components/documents/document-tabs";
 
 /**
  * Toggleable sidebar. At SIDEBAR_AUTOCLOSE and above it sits inline next to
@@ -104,6 +105,7 @@ declare global {
 			platform?: string;
 			/** Resolve an OS-backed File without copying/uploading its contents. */
 			getPathForFile?: (file: File) => string;
+			readDocumentImage?: (file: File, source: string) => Promise<{ mime: string; bytes: Uint8Array<ArrayBuffer> } | null> | null;
 			/** Choose one original directory path, without reading its contents. */
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
@@ -332,6 +334,7 @@ export function SessionsSidebar({
 	initialFolders?: ChatFolder[];
 } = {}) {
 	const { open, narrow, toggle, close } = useSidebar();
+	const documents = useDocumentTabs();
 	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const asideRef = useRef<HTMLElement>(null);
 	const { activities: activitiesEnabled } = useGeneralSettings();
@@ -433,6 +436,7 @@ export function SessionsSidebar({
 	const listRef = useRef<HTMLDivElement>(null);
 
 	const selectChat = (id: string) => {
+		documents.showRoute();
 		setKbdIndex(null);
 		keepAliveActions?.selectKeptChat(id);
 		router.push(`/chat/${id}`, { scroll: false });
@@ -525,6 +529,7 @@ export function SessionsSidebar({
 	// Successful navigation (links, Back/Forward) closes the narrow overlay.
 	const navigationKey = `${pathname}?${searchParams?.toString() ?? ""}`;
 	useEffect(() => { close(); }, [navigationKey, close]);
+	useEffect(() => { if (documents.activeId) close(); }, [documents.activeId, close]);
 
 	return (
 		<>
@@ -534,6 +539,9 @@ export function SessionsSidebar({
 			data-sidebar=""
 			className={cn("sidebar-motion overflow-hidden duration-(--lh-duration-200)", narrow ? "fixed inset-y-0 left-0 z-40 max-w-full" : "shrink-0", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
+			onClickCapture={(event) => {
+				if (event.target instanceof Element && event.target.closest("a[href]")) documents.showRoute();
+			}}
 			inert={narrow && !open}
 		>
 			<div data-glass="sidebar" className="flex h-full w-72 flex-col border-r bg-background">
@@ -564,6 +572,7 @@ export function SessionsSidebar({
 					onPointerOver={(e) => prefetchListItem(e.target)}
 					onFocus={(e) => prefetchListItem(e.target)}
 				>
+					<DocumentTabRows onActivate={close} />
 					{isArchiveMode ? (
 						<SidebarArchiveNavigation
 							archivedFolders={archivedFolders}
@@ -591,14 +600,15 @@ export function SessionsSidebar({
 							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
 							orderingItems={activeChats}
-							activeChatId={keepAliveState?.activeChatId ?? (pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null)}
-							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
-							activePluginId={activePluginId}
+							activeChatId={documents.activeId ? null : keepAliveState?.activeChatId ?? (pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null)}
+							activeWorkspaceId={!documents.activeId && pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
+							activePluginId={documents.activeId ? null : activePluginId}
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
 							expandedFolderIds={expandedFolderIds}
 							onToggleFolder={toggleFolder}
 							onSelectChat={selectChat}
 							onSelectWorkspace={(id) => {
+								documents.showRoute();
 								setKbdIndex(null);
 								keepAliveActions?.clearOptimistic();
 								router.push(`/workspaces/${id}`);
@@ -606,12 +616,13 @@ export function SessionsSidebar({
 							onContextMenuChat={openContext}
 							onContextMenuWorkspace={openWorkspaceContext}
 							onSelectPluginPage={(page) => {
+								documents.showRoute();
 								setKbdIndex(null);
 								keepAliveActions?.clearOptimistic();
 								router.push(pluginPagePath(page));
 							}}
 							onContextMenuPluginPage={openWorkspaceContext}
-							onNewSessionInFolder={(fId) => newSession(undefined, fId)}
+							onNewSessionInFolder={(fId) => { documents.showRoute(); newSession(undefined, fId); }}
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
 							onSelectFolder={setSelectedFolderId}
@@ -647,8 +658,9 @@ export function SessionsSidebar({
 					activitiesEnabled={activitiesEnabled}
 					pathname={pathname}
 					isArchiveMode={isArchiveMode}
-					onNewSession={newSession}
-					onStartPractice={() => router.push("/chat/new?mode=practice")}
+					onNewSession={() => { documents.showRoute(); newSession(); }}
+					onStartPractice={() => { documents.showRoute(); router.push("/chat/new?mode=practice"); }}
+					onOpenFile={documents.pick}
 					onOpenArchive={() => router.push("/archive")}
 					openSettings={openSettings}
 				/>
@@ -771,10 +783,14 @@ export function SidebarOverlayLayer({ rootRef, close }: { rootRef: React.RefObje
 function AppShellContent({ children, onContentRoot }: { children: React.ReactNode; onContentRoot: (el: HTMLElement | null) => void }) {
 	const keepAliveState = useChatKeepAliveState();
 	const showingKept = keepAliveState?.showingKeptChat ?? false;
+	const { activeId } = useDocumentTabs();
 	return (
 		<FilePathDropZone className="relative isolate min-h-dvh min-w-0 flex-1" onContentRoot={onContentRoot}>
-			<ChatKeepAliveHost />
-			<div className={showingKept ? "hidden" : "contents"}>{children}</div>
+			<div className={cn("contents", activeId && "invisible")} inert={Boolean(activeId)}>
+				<ChatKeepAliveHost />
+				<div className={showingKept ? "hidden" : "contents"}>{children}</div>
+			</div>
+			<DocumentPanes sidebarToggle={<SidebarToggle />} />
 		</FilePathDropZone>
 	);
 }
@@ -789,6 +805,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		<InteractionLayersProvider><SettingsDialogProvider>
 		<HomeDocumentsProvider>
 		<ChatKeepAliveProvider pathname={pathname}>
+		<DocumentTabsProvider>
 			<SessionsSidebar />
 			<AppShellContent onContentRoot={setContentRoot}>{children}</AppShellContent>
 			{/* The single document-level keydown listener (keyboard wave A) —
@@ -796,6 +813,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			    matters for the events it dispatches, never for DOM priority. */}
 			<KeyboardShortcuts />
 			<PluginWidgets />
+		</DocumentTabsProvider>
 		</ChatKeepAliveProvider>
 		</HomeDocumentsProvider>
 		</SettingsDialogProvider></InteractionLayersProvider>

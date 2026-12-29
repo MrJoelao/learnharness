@@ -46,6 +46,11 @@ contextBridge.exposeInMainWorld("lh", {
 	// Resolve only a renderer-supplied, OS-backed File. No filesystem API,
 	// uploads, copies, or DOM File IPC to main; sandbox/isolation stay on.
 	getPathForFile: (file) => webUtils.getPathForFile(file),
+	// Only Chromium can supply the backing path of an OS-selected File.
+	readDocumentImage: (file, source) => {
+		const path = webUtils.getPathForFile(file);
+		return path ? ipcRenderer.invoke("lh:document:image", path, source) : null;
+	},
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
 	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
 	// Host-owned preferences only. Main checks the exact sender and key/codec.
