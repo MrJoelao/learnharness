@@ -26,6 +26,7 @@
 
 const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog, screen } = require("electron");
 const { expandAppWindow } = require("./window-expansion.cjs");
+const { readDocumentImage } = require("./document-images.cjs");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { attachContextMenu } = require("./context-menu.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
@@ -955,6 +956,8 @@ async function main() {
 	trustedIpc.handle("lh:attachment:pick", (event, mode) => pickAttachmentPath(event, mode, {
 		BrowserWindow, dialog, trustedAppWindows, origin: appOrigin,
 	}));
+
+	trustedIpc.handle("lh:document:image", (_event, file, source) => readDocumentImage(file, source));
 
 	// Only the trusted app window can open this fixed directory. The
 	// renderer supplies no path (and this channel cannot open a file).

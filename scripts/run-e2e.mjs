@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
-const standalone = new Set(["flows.e2e.ts", "keyboard.e2e.ts"]);
+const standalone = new Set(["documents.e2e.ts", "flows.e2e.ts", "keyboard.e2e.ts"]);
 const SHARD_FILES = {
 	a11y: new Set(["a11y.e2e.ts"]),
 	chat: new Set(["chat-ai.e2e.ts", "smoke.e2e.ts"]),

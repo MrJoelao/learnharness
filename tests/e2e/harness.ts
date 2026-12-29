@@ -366,6 +366,23 @@ export async function openWatchedPage(ctx: E2EContext): Promise<PageWatch> {
 	};
 }
 
+/**
+ * A server-rendered trigger can accept a click before React hydrates it.
+ * Retry activation until the resulting control is visible.
+ */
+export async function activateUntilVisible(page: Page, selector: string, activate: () => Promise<void>) {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		await activate();
+		const target = await page.waitForSelector(selector, { visible: true, timeout: scaled(5000) })
+			.catch(error => {
+				if (error instanceof Error && error.name === "TimeoutError") return null;
+				throw error;
+			});
+		if (target) return;
+	}
+	throw new Error(`Activation did not reveal ${selector}`);
+}
+
 const SETTINGS_ENTRY = '[data-testid="settings-entry"]';
 
 /** Open settings from the sidebar entry and wait for the dialog. The entry is server-rendered before hydration, so retry the click. */

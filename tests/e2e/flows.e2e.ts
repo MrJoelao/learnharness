@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { type E2EContext, openSettingsFromSidebar, settle as harnessSettle, withEvidence, scaled } from "./harness.ts";
+import { activateUntilVisible, type E2EContext, openSettingsFromSidebar, settle as harnessSettle, withEvidence, scaled } from "./harness.ts";
 import { startDemoSuite } from "./shared-demo.ts";
 import type { Page } from "puppeteer-core";
 
 const UI_TIMEOUT = scaled(30_000);
+
+function openChainTable(page: Page) {
+	return activateUntilVisible(page, '[data-testid="chains-group-by-topics"]',
+		() => page.locator('[data-testid="open-chain-table"]').click());
+}
 
 describe("e2e flows (demo profile)", { timeout: scaled(600_000) }, () => {
 	let ctx: E2EContext;
@@ -48,8 +53,7 @@ describe("e2e flows (demo profile)", { timeout: scaled(600_000) }, () => {
 	it("knowledge graph: chain table lists the seeded chain", async () => {
 		await withEvidence(ctx, "knowledge graph: chain table lists the seeded chain", async (page) => {
 			await page.goto(`${ctx.baseUrl}/`);
-			const open = await page.waitForSelector('[data-testid="open-chain-table"]', { timeout: UI_TIMEOUT });
-			await open?.click();
+			await openChainTable(page);
 			await page.waitForFunction(
 				() => /Chains 1\D+Nodes 2/.test(document.body.innerText) && document.body.innerText.includes("Learning about plants"),
 				{ timeout: UI_TIMEOUT },
@@ -73,7 +77,7 @@ describe("e2e flows (demo profile)", { timeout: scaled(600_000) }, () => {
 	it("topics: the chain table groups the seeded topic", async () => {
 		await withEvidence(ctx, "topics: the chain table groups the seeded topic", async (page) => {
 			await page.goto(`${ctx.baseUrl}/`);
-			await page.locator('[data-testid="open-chain-table"]').click();
+			await openChainTable(page);
 			await page.locator('[data-testid="chains-group-by-topics"]').click();
 			await page.waitForSelector('button[aria-label="Expand topic Plants"]', { timeout: scaled(120_000) });
 		});

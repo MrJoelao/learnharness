@@ -78,6 +78,7 @@ const nextConfig: NextConfig = {
 	// import.meta.url resolution inside .next/dev chunks — the live smoke
 	// caught it; unit tests run unbundled and never see it.
 	outputFileTracingIncludes: {
+		"/api/pdf-assets/**": ["node_modules/pdfjs-dist/cmaps/*.bcmap"],
 		"*": [
 			// The standalone trace omitted this entire runtime-imported directory
 			// in 0.3.0, so importing puppeteer-core failed before browser startup.

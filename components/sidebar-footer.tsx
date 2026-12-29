@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArchiveIcon, DumbbellIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
+import { ArchiveIcon, DumbbellIcon, FileUpIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ActivitySection } from "@/components/activity-dock";
 import { MenuShell } from "@/components/menu-shell";
@@ -16,6 +16,7 @@ interface SidebarFooterProps {
 	isArchiveMode: boolean;
 	onNewSession: () => void;
 	onStartPractice: () => void;
+	onOpenFile: () => void;
 	onOpenArchive: () => void;
 	openSettings: () => void;
 }
@@ -28,6 +29,7 @@ export function SidebarFooter({
 	isArchiveMode,
 	onNewSession,
 	onStartPractice,
+	onOpenFile,
 	onOpenArchive,
 	openSettings,
 }: SidebarFooterProps) {
@@ -115,6 +117,24 @@ export function SidebarFooter({
 										<span className="font-medium text-foreground text-xs leading-none">Practice</span>
 										<span className="text-xs text-muted-foreground/80 mt-1 truncate">Quiz and active recall</span>
 									</div>
+								</button>
+								<button
+									type="button"
+									data-testid="open-local-file"
+									onClick={() => {
+										setIsNewMenuOpen(false);
+										newMenuAnchorRef.current?.focus();
+										onOpenFile();
+									}}
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+								>
+									<span className="flex size-7 shrink-0 items-center justify-center">
+										<FileUpIcon className="size-3.5 text-foreground/80" />
+									</span>
+									<span className="flex flex-col min-w-0">
+										<span className="font-medium text-foreground text-xs leading-none">Open file</span>
+										<span className="mt-1 truncate text-xs text-muted-foreground/80">PDF, Markdown, TXT, LaTeX</span>
+									</span>
 								</button>
 							</div>
 						</MenuShell>

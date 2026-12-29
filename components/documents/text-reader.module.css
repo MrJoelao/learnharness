@@ -1,0 +1,15 @@
+.reading :global(.lh-prose) strong {
+	color: color-mix(in oklab, var(--foreground) 75%, var(--lh-ink-strong));
+}
+
+.reading :global(.lh-prose) blockquote p {
+	color: color-mix(in oklab, var(--foreground) 35%, var(--muted-foreground));
+}
+
+.command {
+	color: color-mix(in oklab, var(--foreground) 75%, var(--lh-ink-code));
+}
+
+.secondary {
+	color: color-mix(in oklab, var(--foreground) 35%, var(--muted-foreground));
+}

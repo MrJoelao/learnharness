@@ -374,6 +374,18 @@ function loadCodePlugin(): Promise<StreamdownCodePlugin> {
   ));
 }
 
+const highlightLoadedCode: StreamdownCodePlugin["highlight"] = (options, callback) => {
+  const plugin = loadedCodePlugin;
+  if (!plugin) return null;
+  // Shiki's first tokenization can spend its time budget compiling scanners.
+  // Warm the grammar before the adapter caches tokens for a real fence.
+  const warm = plugin.highlight({ ...options, code: " " }, () => {
+    const result = plugin.highlight(options, callback);
+    if (result) callback?.(result);
+  });
+  return warm ? plugin.highlight(options, callback) : null;
+};
+
 // Lazy wrapper around @streamdown/code so Shiki (~1.5-2 MB) stays out of the
 // initial / bundle and only loads when a rendered code block requests tokens.
 const lazyCodePlugin: StreamdownCodePlugin = {
@@ -384,10 +396,10 @@ const lazyCodePlugin: StreamdownCodePlugin = {
   supportsLanguage: (language) =>
     loadedCodePlugin ? loadedCodePlugin.supportsLanguage(language) : Boolean(language && language.trim().length > 0),
   highlight(options, callback) {
-    if (loadedCodePlugin) return loadedCodePlugin.highlight(options, callback);
+    if (loadedCodePlugin) return highlightLoadedCode(options, callback);
     void loadCodePlugin()
-      .then((plugin) => {
-        const result = plugin.highlight(options, callback);
+      .then(() => {
+        const result = highlightLoadedCode(options, callback);
         if (result && callback) callback(result);
       })
       .catch(() => {

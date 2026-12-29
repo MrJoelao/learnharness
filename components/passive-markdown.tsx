@@ -14,7 +14,7 @@ const readmeElements = [...plainMarkdown, "b", "details", "div", "i", "img", "kb
 // ordinary fallback img; a source element cannot initiate a network request.
 const [sanitize] = defaultRehypePlugins.sanitize as [unknown, Record<string, unknown>];
 const align = ["align", "left", "center", "right"];
-const readmeRehypePlugins = [defaultRehypePlugins.raw, [sanitize, {
+export const readmeRehypePlugins = [defaultRehypePlugins.raw, [sanitize, {
 	tagNames: readmeElements,
 	attributes: {
 		a: ["href", "title"], img: ["src", "alt", "width", "title"],

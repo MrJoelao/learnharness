@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useDocumentTabs } from "@/components/documents/document-tabs";
 import { HostDialog } from "@/components/host-dialog";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { useRouter } from "next/navigation";
@@ -51,6 +52,7 @@ const isComposingKey = (event: KeyboardEvent) => composingQuestionKey(event) || 
 
 export function KeyboardShortcuts() {
 	const router = useRouter();
+	const { showRoute } = useDocumentTabs();
 	const [cheatOpen, setCheatOpen] = useState(false);
 	useEffect(() => {
 		if (!cheatOpen) return;
@@ -67,8 +69,9 @@ export function KeyboardShortcuts() {
 		router: ReturnType<typeof useRouter>;
 		setCheatOpen: (v: boolean) => void;
 		openSettings: () => void;
-	}>({ router, setCheatOpen, openSettings });
-	handlersRef.current = { router, setCheatOpen, openSettings };
+		showRoute: () => void;
+	}>({ router, setCheatOpen, openSettings, showRoute });
+	handlersRef.current = { router, setCheatOpen, openSettings, showRoute };
 
 	useLayoutEffect(() => {
 		const releaseClosePress = () => { heldPanelCloseKey.current = null; };
@@ -155,6 +158,7 @@ export function KeyboardShortcuts() {
 			// ride the window event for the mounted surface to catch.
 			switch (action) {
 				case "new-session":
+					handlersRef.current.showRoute();
 					handlersRef.current.router.push("/chat/new");
 					break;
 				case "open-settings":
@@ -163,6 +167,7 @@ export function KeyboardShortcuts() {
 					handlersRef.current.openSettings();
 					break;
 				case "jump-graph":
+					handlersRef.current.showRoute();
 					handlersRef.current.router.push("/");
 					break;
 				case "cheat-sheet":
