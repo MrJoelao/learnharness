@@ -66,16 +66,43 @@ export function settingsAreAbsent(): boolean {
 	return fileIsAbsent(SETTINGS_FILE);
 }
 
+let fileAccessCache: { file: string; mtimeMs: number; size: number; result: FileAccessSettingsResult } | null = null;
+let settingsSnapshotCache: {
+	file: string;
+	mtimeMs: number;
+	size: number;
+	snapshot: { settings: UserSettings | null; dictationRoutingValid: boolean; readable: boolean };
+} | null = null;
+
 export function readFileAccessSettings(): FileAccessSettingsResult {
-	let raw: string;
-	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
-	catch (error) {
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(SETTINGS_FILE);
+	} catch (error) {
+		fileAccessCache = null;
 		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
 			? { ok: true, settings: { restricted: false, folders: [] } }
 			: { ok: false, error: FILE_ACCESS_ERROR };
 	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+	if (fileAccessCache && fileAccessCache.file === SETTINGS_FILE && fileAccessCache.mtimeMs === stat.mtimeMs && fileAccessCache.size === stat.size) {
+		return structuredClone(fileAccessCache.result);
+	}
+	let raw: string;
+	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
+	catch (error) {
+		fileAccessCache = null;
+		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
+			? { ok: true, settings: { restricted: false, folders: [] } }
+			: { ok: false, error: FILE_ACCESS_ERROR };
+	}
+	try {
+		const result = fileAccessFromRecord(JSON.parse(raw));
+		fileAccessCache = { file: SETTINGS_FILE, mtimeMs: stat.mtimeMs, size: stat.size, result };
+		return structuredClone(result);
+	} catch {
+		fileAccessCache = null;
+		return { ok: false, error: FILE_ACCESS_ERROR };
+	}
 }
 
 /** Validate the unsanitized routing choice: a genuinely absent engine is
@@ -112,6 +139,8 @@ function planV2(record: Record<string, unknown>): { record: Record<string, unkno
 }
 
 function writeRecordFile(record: unknown): void {
+	fileAccessCache = null;
+	settingsSnapshotCache = null;
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(record, null, "\t"), { allowInPlaceFallback: true });
 }
@@ -169,10 +198,27 @@ function persistV2(settings: UserSettings): UserSettings {
  * and whether a null record means "nothing saved" (`readable`) or a file
  * that could not be read. */
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean; readable: boolean } {
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(SETTINGS_FILE);
+	} catch (error) {
+		settingsSnapshotCache = null;
+		const absent = (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent();
+		return { settings: null, dictationRoutingValid: absent, readable: absent };
+	}
+	if (
+		settingsSnapshotCache &&
+		settingsSnapshotCache.file === SETTINGS_FILE &&
+		settingsSnapshotCache.mtimeMs === stat.mtimeMs &&
+		settingsSnapshotCache.size === stat.size
+	) {
+		return structuredClone(settingsSnapshotCache.snapshot);
+	}
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
 	} catch (error) {
+		settingsSnapshotCache = null;
 		const absent = (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent();
 		return { settings: null, dictationRoutingValid: absent, readable: absent };
 	}
@@ -180,10 +226,14 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
+		settingsSnapshotCache = null;
 		return { settings: null, dictationRoutingValid: false, readable: false };
 	}
 	const record = sanitizeUserSettings(migrate(parsed));
-	if (!record) return { settings: null, dictationRoutingValid: false, readable: false };
+	if (!record) {
+		settingsSnapshotCache = null;
+		return { settings: null, dictationRoutingValid: false, readable: false };
+	}
 	if (!fileAccessFromRecord(parsed).ok) {
 		// Unrelated section writes carry this safe placeholder, not a dropped
 		// malformed policy that would silently restore unrestricted reads.
@@ -191,7 +241,13 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	}
 	// Unknown NEWER versions pass through untouched (migrate skips them,
 	// the sanitizer preserves unknowns).
-	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed), readable: true };
+	const snapshot = { settings: record, dictationRoutingValid: dictationRoutingValid(parsed), readable: true };
+	if (isRecord(parsed) && rawVersion(parsed) >= CURRENT_SETTINGS_VERSION) {
+		settingsSnapshotCache = { file: SETTINGS_FILE, mtimeMs: stat.mtimeMs, size: stat.size, snapshot };
+		return structuredClone(snapshot);
+	}
+	settingsSnapshotCache = null;
+	return snapshot;
 }
 
 /** The persisted record, retaining its historical null/default semantics. */

@@ -69,15 +69,28 @@ export function viewTokens(lines: string[]): number {
 	return Math.ceil(lines.join("\n").length / 4);
 }
 
+const emptyRoleFingerprints = new Map<string | undefined, string>();
+
+function fingerprintLines(role: string | undefined, lines: string[]): string {
+	if (lines.length === 0) {
+		const cached = emptyRoleFingerprints.get(role);
+		if (cached !== undefined) return cached;
+		const digest = createHash("sha256").update(JSON.stringify([role, lines])).digest("hex");
+		emptyRoleFingerprints.set(role, digest);
+		return digest;
+	}
+	return createHash("sha256").update(JSON.stringify([role, lines])).digest("hex");
+}
+
 /**
  * A message's coverage fingerprint: sha256 of role + its view lines (the
  * teacher prose, with the message id as the tag). Changes exactly when
  * the teacher prose of the message changes — nothing else can re-open it.
  */
 export function messageFingerprint(message: LhMessage, failedOutputCalls?: ReadonlySet<string>): string {
-	const h = createHash("sha256");
-	h.update(JSON.stringify([(message as { role?: string }).role, messageViewLines(message, message.id, failedOutputCalls)]));
-	return h.digest("hex");
+	const role = (message as { role?: string }).role;
+	const lines = messageViewLines(message, message.id, failedOutputCalls);
+	return fingerprintLines(role, lines);
 }
 
 /** One message's coverage-relevant projection. */
@@ -91,11 +104,15 @@ export interface CoverageSlot {
  *  and the coverage view — one derivation everywhere). */
 export function coverageSlots(messages: ReadonlyArray<LhMessage>): CoverageSlot[] {
 	const failedOutputCalls = failedOutputCallIds(messages);
-	return messages.map((message) => ({
-		message,
-		fp: messageFingerprint(message, failedOutputCalls),
-		tokens: viewTokens(messageViewLines(message, message.id, failedOutputCalls)),
-	}));
+	return messages.map((message) => {
+		const role = (message as { role?: string }).role;
+		const lines = messageViewLines(message, message.id, failedOutputCalls);
+		return {
+			message,
+			fp: fingerprintLines(role, lines),
+			tokens: lines.length === 0 ? 0 : viewTokens(lines),
+		};
+	});
 }
 
 /** The covered-fingerprint set for one chat, from the ledger. */

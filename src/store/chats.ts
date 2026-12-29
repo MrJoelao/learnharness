@@ -240,7 +240,10 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 	}
 }
 
-function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
+function listChats(
+	projectMessages?: (record: StoredChatRecord) => readonly LhMessage[],
+	shouldProject?: (id: string) => boolean,
+): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		const seenPaths = new Set<string>();
@@ -255,7 +258,8 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 					const filePath = chatFile(id);
 					seenPaths.add(filePath);
 					const stat = fs.statSync(/* turbopackIgnore: true */ filePath);
-					if (!projectMessages) {
+					const useProjection = Boolean(projectMessages && (!shouldProject || shouldProject(id)));
+					if (!useProjection) {
 						const cached = summaryCache.get(filePath);
 						if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
 							return cloneSummary(cached.summary);
@@ -272,7 +276,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						return null;
 					}
 					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, widgets: _widgets, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, pendingStart, studyGroup, replacesChatId, topicSplitMaterializedAt: _topicSplitMaterializedAt, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, antigravityResume: _antigravityResume, ...summary } = record;
-					const projected = projectMessages?.(record) ?? messages;
+					const projected = useProjection ? projectMessages!(record) : messages;
 					const computed: ChatSummary = {
 						// turns and extractions stay out of the list payload (list =
 						// summaries; usage aggregates ride the full record, the picker
@@ -298,7 +302,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						...(studyGroup ? { studyGroupId: studyGroup.groupId } : {}),
 						...(replacesChatId ? { replacesChatId } : {}),
 					};
-					if (!projectMessages) {
+					if (!useProjection) {
 						summaryCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary: computed });
 					}
 					return cloneSummary(computed);

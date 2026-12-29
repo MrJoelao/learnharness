@@ -33,10 +33,12 @@
  */
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
+import { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { activeProblemOf, lastWidgetAnswerOf, modelSolutionForConclude, nativePoseBlocked, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, callProse, failedOutputCallIds, LESSON_QUESTION_TOOLS, pluginQuestionResultMatches } from "./native-messages.ts";
+import { activeProblemOf, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, callProse, failedOutputCallIds, LESSON_QUESTION_TOOLS, pluginQuestionResultMatches } from "./native-messages.ts";
+import { nativePoseErrorSnapshot } from "./native-messages/question-calls.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
-import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
+import { pluginProblemIndex, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
@@ -152,14 +154,24 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
-	// Output calls become text rather than tool parts, so read settled
-	// failures up front: a failed call must retain the normal error path.
+	// Single-pass pre-indexing to avoid O(N^2) scans and per-message tail slices.
 	const outputErrors = new Map<string, ToolResultMessage>();
-	for (const message of messages) {
+	const poseErrorLastIndex = new Map<string, number>();
+	const lastWidgetAnswers = new Map<string, unknown>();
+	for (let i = 0; i < messages.length; i++) {
+		const message = messages[i]!;
 		if (message.role === "toolResult" && message.toolName === SEND_TO_USER_TOOL && message.isError) {
 			outputErrors.set(message.toolCallId, message);
+		} else if (nativePoseErrorSnapshot(message)) {
+			poseErrorLastIndex.set(message.id, i);
+		} else if (message.role === "custom" && message.customType === "practice-thinking") {
+			const details = message.details as { problemCallId?: string; widgetAnswer?: unknown } | undefined;
+			if (details?.problemCallId && details.widgetAnswer) {
+				lastWidgetAnswers.set(details.problemCallId, details.widgetAnswer);
+			}
 		}
 	}
+	const pluginProblems = pluginProblemIndex(messages);
 	// A rejected question never reached the learner, so neither did its lesson.
 	const failedCalls = failedOutputCallIds(messages);
 
@@ -167,25 +179,28 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		const last = out[out.length - 1];
 		return last && last.role === "assistant" ? last : undefined;
 	};
+	const toolPartsByCallId = new Map<string, LhViewPart[]>();
+	const registerToolPart = (part: LhViewPart): void => {
+		if (!part.toolCallId || !part.type.startsWith("tool-")) return;
+		let stack = toolPartsByCallId.get(part.toolCallId);
+		if (!stack) {
+			stack = [];
+			toolPartsByCallId.set(part.toolCallId, stack);
+		}
+		stack.push(part);
+	};
 	const findToolPart = (result: LhMessage & ToolResultMessage): LhViewPart | undefined => {
-		for (let i = out.length - 1; i >= 0; i--) {
-			// NEWEST-FIRST part scan within a group (the Lacan heal, 2026-10-04):
-			// a result pairs with the most RECENT call carrying its id. Unique
-			// ids (the uniquifier guarantees them for new turns) make scan order
-		// irrelevant; for legacy duplicate-id records (DeepSeek's per-response
-		// `call_0`) this routes each answer to its own call instead of letting
-		// a later result overwrite an earlier question's card.
-			const parts = out[i]!.parts;
-			for (let p = parts.length - 1; p >= 0; p--) {
-				const part = parts[p]!;
-				if (!part.type.startsWith("tool-") || part.toolCallId !== result.toolCallId) continue;
-				if (part.pluginQuestion) {
-					const occurrence = { messageId: part.sourceMessageId!, contentIndex: part.sourceContentIndex!, toolCallId: part.toolCallId!, toolName: part.type.slice(5) };
-					if (pluginQuestionResultMatches(result, occurrence, part.pluginQuestion) || (result.isError && part.pluginQuestion.status !== "posed")) return part;
-					continue;
-				}
-				if (!result.lhQuestionOccurrence && !readPluginQuestionCancellation(result.details)) return part;
+		const candidates = toolPartsByCallId.get(result.toolCallId);
+		if (!candidates) return undefined;
+		// NEWEST-FIRST scan among calls sharing this id (the Lacan heal, 2026-10-04).
+		for (let p = candidates.length - 1; p >= 0; p--) {
+			const part = candidates[p]!;
+			if (part.pluginQuestion) {
+				const occurrence = { messageId: part.sourceMessageId!, contentIndex: part.sourceContentIndex!, toolCallId: part.toolCallId!, toolName: part.type.slice(5) };
+				if (pluginQuestionResultMatches(result, occurrence, part.pluginQuestion) || (result.isError && part.pluginQuestion.status !== "posed")) return part;
+				continue;
 			}
+			if (!result.lhQuestionOccurrence && !readPluginQuestionCancellation(result.details)) return part;
 		}
 		return undefined;
 	};
@@ -273,14 +288,17 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				} else if (block.type === "toolCall") {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
+						const blocked = assistant.provider === ANTIGRAVITY_PROVIDER && (poseErrorLastIndex.get(antigravityPoseErrorId(m.id)) ?? -1) > mi;
 						// Source position, not reasoning-partitioned/grouped view index.
-						rest.push(sourced({ type: `tool-${block.name}`, toolCallId: block.id,
+						const qPart = sourced({ type: `tool-${block.name}`, toolCallId: block.id,
 							sourceMessageId: m.id, sourceContentIndex: contentIndex, pluginQuestion: annotation,
-							state: nativePoseBlocked(m, messages.slice(mi + 1)) ? "output-error" : annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" }, m, mi, contentIndex));
+							state: blocked ? "output-error" : annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" }, m, mi, contentIndex);
+						registerToolPart(qPart);
+						rest.push(qPart);
 						continue;
 					}
 					const part = sourced(toolPartOf(block, live, streamingMessage), m, mi, contentIndex);
-					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
+					const pluginProblem = pluginProblems.get(`${mi}\u0000${block.id}\u0000${block.name}`) ?? null;
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
@@ -299,6 +317,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						const error = outputErrors.get(block.id);
 						if (error) applyResult(part, error);
 						if (part.state === "output-error") {
+							registerToolPart(part);
 							rest.push(part);
 						} else {
 							const text = callProse(block);
@@ -314,13 +333,15 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					// hero of a conclude card is the modelSolution committed at POSE
 					// time — a record fold, enriched here so the card renders pure.
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
-						part.reveal = modelSolutionForConclude(messages, block.id);
-						part.problemInput = problemInputForConclude(messages, block.id);
+						const problemInput = problemInputForConclude(messages, block.id);
+						part.reveal = typeof problemInput?.modelSolution === "string" ? problemInput.modelSolution : undefined;
+						part.problemInput = problemInput;
 					}
 					// A concluded (or dismissed) problem keeps the widget answer it was left with.
 					if (block.name === PRACTICE_PROBLEM_TOOL && activeProblemId !== block.id) {
-						part.widgetAnswer = lastWidgetAnswerOf(messages, block.id);
+						part.widgetAnswer = lastWidgetAnswers.get(block.id);
 					}
+					registerToolPart(part);
 					rest.push(part);
 				}
 			}

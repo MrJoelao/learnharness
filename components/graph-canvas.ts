@@ -356,13 +356,19 @@ export function boxBlurRound(
 		dst.set(src);
 		return;
 	}
-	const div = radius * 2 + 1;
+	const invDiv = 1 / (radius * 2 + 1);
+	const rowStride = w * 4;
+	const maxX = w - 1;
+	const maxY = h - 1;
+	const innerXEnd = w - radius - 1;
+	const innerYEnd = h - radius - 1;
 	// Horizontal: src → tmp (clamped window, running sum).
 	for (let y = 0; y < h; y++) {
-		const row = y * w * 4;
+		const row = y * rowStride;
 		let sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
 		for (let x = -radius; x <= radius; x++) {
-			const i = row + Math.min(Math.max(x, 0), w - 1) * 4;
+			const clamped = x < 0 ? 0 : x > maxX ? maxX : x;
+			const i = row + clamped * 4;
 			sum0 += src[i]!;
 			sum1 += src[i + 1]!;
 			sum2 += src[i + 2]!;
@@ -370,12 +376,14 @@ export function boxBlurRound(
 		}
 		for (let x = 0; x < w; x++) {
 			const o = row + x * 4;
-			tmp[o] = sum0 / div;
-			tmp[o + 1] = sum1 / div;
-			tmp[o + 2] = sum2 / div;
-			tmp[o + 3] = sum3 / div;
-			const addI = row + Math.min(x + radius + 1, w - 1) * 4;
-			const subI = row + Math.max(x - radius, 0) * 4;
+			tmp[o] = sum0 * invDiv;
+			tmp[o + 1] = sum1 * invDiv;
+			tmp[o + 2] = sum2 * invDiv;
+			tmp[o + 3] = sum3 * invDiv;
+			const addX = x < innerXEnd ? x + radius + 1 : maxX;
+			const subX = x > radius ? x - radius : 0;
+			const addI = row + addX * 4;
+			const subI = row + subX * 4;
 			sum0 += src[addI]! - src[subI]!;
 			sum1 += src[addI + 1]! - src[subI + 1]!;
 			sum2 += src[addI + 2]! - src[subI + 2]!;
@@ -387,20 +395,23 @@ export function boxBlurRound(
 		const col = x * 4;
 		let sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
 		for (let y = -radius; y <= radius; y++) {
-			const i = col + Math.min(Math.max(y, 0), h - 1) * w * 4;
+			const clamped = y < 0 ? 0 : y > maxY ? maxY : y;
+			const i = col + clamped * rowStride;
 			sum0 += tmp[i]!;
 			sum1 += tmp[i + 1]!;
 			sum2 += tmp[i + 2]!;
 			sum3 += tmp[i + 3]!;
 		}
 		for (let y = 0; y < h; y++) {
-			const o = col + y * w * 4;
-			dst[o] = sum0 / div;
-			dst[o + 1] = sum1 / div;
-			dst[o + 2] = sum2 / div;
-			dst[o + 3] = sum3 / div;
-			const addI = col + Math.min(y + radius + 1, h - 1) * w * 4;
-			const subI = col + Math.max(y - radius, 0) * w * 4;
+			const o = col + y * rowStride;
+			dst[o] = sum0 * invDiv;
+			dst[o + 1] = sum1 * invDiv;
+			dst[o + 2] = sum2 * invDiv;
+			dst[o + 3] = sum3 * invDiv;
+			const addY = y < innerYEnd ? y + radius + 1 : maxY;
+			const subY = y > radius ? y - radius : 0;
+			const addI = col + addY * rowStride;
+			const subI = col + subY * rowStride;
 			sum0 += tmp[addI]! - tmp[subI]!;
 			sum1 += tmp[addI + 1]! - tmp[subI + 1]!;
 			sum2 += tmp[addI + 2]! - tmp[subI + 2]!;
@@ -1636,6 +1647,16 @@ export class GraphCanvasRenderer {
 		rctx.lineCap = "round";
 		rctx.lineWidth = (dilationW * 2) / cell;
 
+		// Pre-group visible intra-cluster edges in one O(E) pass instead of
+		// scanning every edge for every cluster (O(C * E) -> O(C + E)).
+		const clusterEdges: CanvasEdge[][] = Array.from({ length: data.clusters.length }, () => []);
+		for (const e of data.edges) {
+			const ci = clusterOf.get(e.from);
+			if (ci === undefined || clusterOf.get(e.to) !== ci) continue;
+			if (!isVisible(e.from) || !isVisible(e.to)) continue;
+			clusterEdges[ci]!.push(e);
+		}
+
 		// The region IS the dilated skeleton: intra-cluster edges as
 		// round-cap strokes (Minkowski dilation). NO blanket per-node discs
 		// — they double-counted where nodes sit on edges (user-identified
@@ -1653,14 +1674,7 @@ export class GraphCanvasRenderer {
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.
 			const touched = new Set<string>();
-			for (const e of data.edges) {
-				if (clusterOf.get(e.from) !== ci) continue;
-				if (clusterOf.get(e.to) !== ci) continue;
-				// Search filter: stroke only fully-visible edges. Invisible-node
-				// segments still stroked into the (visible-only) bitmap cut
-				// diagonal hue streaks across other clusters' regions (user-
-				// reported 2026-09-14) — rect, discs, and anchors already filter.
-				if (!isVisible(e.from) || !isVisible(e.to)) continue;
+			for (const e of clusterEdges[ci]!) {
 				const a = this.nodeById.get(e.from);
 				const b = this.nodeById.get(e.to);
 				if (!a || !b) continue;

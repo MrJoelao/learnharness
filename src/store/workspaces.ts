@@ -52,6 +52,8 @@ function isWorkspaceDeletionJournalEntry(e: unknown): e is WorkspaceDeletionJour
 export function createWorkspaceStore(directory: string): WorkspaceStore {
 	const root = path.resolve(/* turbopackIgnore: true */ directory);
 	const indexFile = path.join(/* turbopackIgnore: true */ root, "index.json");
+	let indexCache: { mtimeMs: number; size: number; index: WorkspaceIndex } | null = null;
+	const recordCache = new Map<string, { mtimeMs: number; size: number; record: WorkspaceRecord }>();
 
 	function ensureRoot(create: boolean): boolean {
 		let stat: fs.Stats;
@@ -73,19 +75,37 @@ export function createWorkspaceStore(directory: string): WorkspaceStore {
 	}
 
 	function readIndex(): WorkspaceIndex {
-		if (!ensureRoot(false)) return emptyWorkspaceIndex();
-		assertRegularFile(indexFile, "Workspace index");
+		if (!ensureRoot(false)) {
+			indexCache = null;
+			return emptyWorkspaceIndex();
+		}
+		let stat: fs.Stats | null = null;
+		try {
+			stat = fs.lstatSync(/* turbopackIgnore: true */ indexFile);
+			if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Unsafe workspace index path.");
+		} catch (error) {
+			indexCache = null;
+			if (isEnoent(error)) return emptyWorkspaceIndex();
+			throw error;
+		}
+		if (indexCache && indexCache.mtimeMs === stat.mtimeMs && indexCache.size === stat.size) {
+			return { version: indexCache.index.version, workspaceIds: [...indexCache.index.workspaceIds] };
+		}
 		let text: string;
 		try {
 			text = fs.readFileSync(/* turbopackIgnore: true */ indexFile, "utf8");
 		} catch (error) {
+			indexCache = null;
 			if (isEnoent(error)) return emptyWorkspaceIndex();
 			throw error;
 		}
 		try {
 			const parsed: unknown = JSON.parse(text);
-			return parseWorkspaceIndex(parsed);
+			const index = parseWorkspaceIndex(parsed);
+			indexCache = { mtimeMs: stat.mtimeMs, size: stat.size, index };
+			return { version: index.version, workspaceIds: [...index.workspaceIds] };
 		} catch (error) {
+			indexCache = null;
 			throw new Error("Could not read workspace index. Its data is invalid or newer than this app.", { cause: error });
 		}
 	}
@@ -93,30 +113,47 @@ export function createWorkspaceStore(directory: string): WorkspaceStore {
 	function readRecord(id: WorkspaceId): RecordRead {
 		if (!ensureRoot(false)) return { kind: "missing" };
 		const file = fileFor(id);
+		let stat: fs.Stats;
 		try {
-			const stat = fs.lstatSync(/* turbopackIgnore: true */ file);
-			if (!stat.isFile() || stat.isSymbolicLink()) return { kind: "unreadable" };
+			stat = fs.lstatSync(/* turbopackIgnore: true */ file);
+			if (!stat.isFile() || stat.isSymbolicLink()) {
+				recordCache.delete(file);
+				return { kind: "unreadable" };
+			}
 		} catch (error) {
+			recordCache.delete(file);
 			if (isEnoent(error)) return { kind: "missing" };
 			return { kind: "unreadable" };
+		}
+		const cached = recordCache.get(file);
+		if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+			return { kind: "found", record: structuredClone(cached.record) };
 		}
 
 		let text: string;
 		try {
 			text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
 		} catch {
+			recordCache.delete(file);
 			return { kind: "unreadable" };
 		}
 		try {
 			const parsed: unknown = JSON.parse(text);
 			const record = parseWorkspaceRecord(parsed);
-			return record.id === id ? { kind: "found", record } : { kind: "invalid" };
+			if (record.id !== id) {
+				recordCache.delete(file);
+				return { kind: "invalid" };
+			}
+			recordCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, record });
+			return { kind: "found", record: structuredClone(record) };
 		} catch {
+			recordCache.delete(file);
 			return { kind: "invalid" };
 		}
 	}
 
 	function writeIndex(index: WorkspaceIndex): void {
+		indexCache = null;
 		ensureRoot(true);
 		const valid = parseWorkspaceIndex(index);
 		writeFileAtomicSync(indexFile, `${JSON.stringify(valid, null, "\t")}\n`);
@@ -126,6 +163,7 @@ export function createWorkspaceStore(directory: string): WorkspaceStore {
 		ensureRoot(true);
 		const record = parseWorkspaceRecord(recordValue);
 		const file = fileFor(record.id);
+		recordCache.delete(file);
 		assertRegularFileIfPresent(file, "Workspace record");
 		writeFileAtomicSync(file, `${JSON.stringify(record, null, "\t")}\n`);
 	}
@@ -189,6 +227,7 @@ export function createWorkspaceStore(directory: string): WorkspaceStore {
 		}
 		if (result.kind === "found") {
 			const file = fileFor(id);
+			recordCache.delete(file);
 			try {
 				fs.unlinkSync(/* turbopackIgnore: true */ file);
 				removeLeftoverTemps(file);

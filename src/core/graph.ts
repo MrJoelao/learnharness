@@ -442,18 +442,35 @@ export interface DerivedGraph {
 export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
 	// Merge node lines by id (first line defines; later lines add phrasings).
 	const byId = new Map<string, GraphNode>();
+	const aliasSets = new Map<string, Set<string>>();
+	const nodeProvSets = new Map<string, Set<string>>();
 	for (const line of graphStore.readNodes()) {
 		const existing = byId.get(line.id);
 		if (!existing) {
 			byId.set(line.id, { ...line, aliases: [...line.aliases], provenance: [...line.provenance] });
+			aliasSets.set(line.id, new Set(line.aliases));
+			nodeProvSets.set(line.id, new Set(line.provenance.map((pt) => `${pt.chatId}\u0000${pt.messageId}`)));
 			continue;
 		}
+		const aliases = aliasSets.get(line.id)!;
+		const provs = nodeProvSets.get(line.id)!;
 		// A later line's statement is a phrasing, not a replacement.
-		for (const phrasing of [line.statement, ...line.aliases]) {
-			if (phrasing.length > 0 && !existing.aliases.includes(phrasing)) existing.aliases.push(phrasing);
+		if (line.statement.length > 0 && !aliases.has(line.statement)) {
+			aliases.add(line.statement);
+			existing.aliases.push(line.statement);
+		}
+		for (const phrasing of line.aliases) {
+			if (phrasing.length > 0 && !aliases.has(phrasing)) {
+				aliases.add(phrasing);
+				existing.aliases.push(phrasing);
+			}
 		}
 		for (const pt of line.provenance) {
-			if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
+			const pk = `${pt.chatId}\u0000${pt.messageId}`;
+			if (!provs.has(pk)) {
+				provs.add(pk);
+				existing.provenance.push(pt);
+			}
 		}
 	}
 
@@ -461,16 +478,23 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 	// line's id/premises/createdAt stand, provenance unions.
 	const chains: GraphChain[] = [];
 	const byKey = new Map<string, GraphChain>();
+	const chainProvSets = new Map<string, Set<string>>();
 	for (const line of graphStore.readChains()) {
 		const key = chainKey(line.premises, line.conclusion);
 		const existing = byKey.get(key);
 		if (existing) {
+			const provs = chainProvSets.get(key)!;
 			for (const pt of line.provenance) {
-				if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
+				const pk = `${pt.chatId}\u0000${pt.messageId}`;
+				if (!provs.has(pk)) {
+					provs.add(pk);
+					existing.provenance.push(pt);
+				}
 			}
 		} else {
 			const chain: GraphChain = { ...line, premises: [...line.premises], provenance: [...line.provenance] };
 			byKey.set(key, chain);
+			chainProvSets.set(key, new Set(line.provenance.map((pt) => `${pt.chatId}\u0000${pt.messageId}`)));
 			chains.push(chain);
 		}
 	}
@@ -573,17 +597,29 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	}
 	const sessions: Record<string, string> = {};
 	const fileSources: Record<string, string> = {};
-	// One read of the sources map per snapshot: readSources() re-reads and
-	// re-parses sources.json on every call.
+	// One read of the sources map and cached chat summaries per snapshot:
+	// avoids reading and parsing full chat JSON files (messages, images,
+	// widgets) just to resolve titles.
 	const sourcePaths = new Map(deps.graphStore.readSources().map((s) => [s.id, s.filePath]));
+	const chatTitles = new Map<string, string>();
+	for (const c of deps.chatStore.listChats()) {
+		if (typeof c.title === "string") chatTitles.set(c.id, c.title);
+	}
 	for (const id of sourceIds) {
-		const chat = deps.chatStore.getChat(id);
-		if (chat) {
-			sessions[id] = chat.title;
+		const title = chatTitles.get(id);
+		if (title !== undefined) {
+			sessions[id] = title;
 			continue;
 		}
 		const filePath = sourcePaths.get(id);
-		if (filePath !== undefined) fileSources[id] = filePath;
+		if (filePath !== undefined) {
+			fileSources[id] = filePath;
+			continue;
+		}
+		if (chatTitles.size === 0) {
+			const chat = deps.chatStore.getChat(id);
+			if (chat) sessions[id] = chat.title;
+		}
 	}
 
 	const nodeSessions: Record<string, string[]> = {};

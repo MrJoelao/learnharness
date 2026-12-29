@@ -206,8 +206,8 @@ const transcriptScrollByChat = new Map<string, number>();
 export { PendingTurnIndicator } from "./chat-transcript-tail";
 
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
-export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs" | "initialTurns"> & { seedJson: string }) {
-	const { messages, jobs, modelDisplay, turns } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
+export function ChatFromSeed({ seedJson, parsedSeed, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs" | "initialTurns"> & { seedJson?: string; parsedSeed?: ReturnType<typeof parseSessionSeed> }) {
+	const { messages, jobs, modelDisplay, turns } = useMemo(() => parsedSeed ?? parseSessionSeed(seedJson ?? "{}"), [parsedSeed, seedJson]);
 	return <ComposerModelDisplay seed={modelDisplay}>
 		<Chat {...props} initialMessages={messages} initialJobs={jobs} initialTurns={turns} />
 	</ComposerModelDisplay>;

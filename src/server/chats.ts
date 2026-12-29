@@ -17,7 +17,7 @@ import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
-import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { hasLiveNativePoseFailure, projectNativePoseMessages } from "./antigravity-pose.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -48,7 +48,7 @@ export function renameSession(id: string, title: string) {
 }
 export function listChats() {
 	const lessons = courseLessonsByChat(stores.organizationV2Store.readSnapshot());
-	return stores.chatStore.listChats(record => projectNativePoseMessages(record)).map((chat) => {
+	return stores.chatStore.listChats(record => projectNativePoseMessages(record), hasLiveNativePoseFailure).map((chat) => {
 		const title = lessons.get(chat.id)?.lesson.title;
 		return title === undefined ? chat : { ...chat, title };
 	});
