@@ -1,23 +1,31 @@
-# Phantom Next.js PoC
+# Phantom Next.js Runtime (Fork-Isolated)
 
-Runs LearnHarness (React 19 UI + Tailwind v4 + all 95 upstream `app/api/**/route.ts` handlers) without the Next.js runtime, leaving all upstream files untouched.
+Zero-Next.js runtime for LearnHarness. Keeps 100% of upstream `app/`, `components/`, `src/`, and `electron/` untouched so upstream merges stay conflict-free.
+
+## Features
+- Compiles Tailwind v4 + KaTeX + offline variable fonts (`JetBrains Mono`, `Source Sans 3`) into a single CSS asset.
+- Bundles the React 19 SPA with `esbuild` using lightweight `next/navigation`, `next/link`, and `next/dynamic` shims (including real `router.refresh()`, `RouteErrorBoundary`, and styled 404).
+- Serves all upstream `app/**/route.ts` Web Standard handlers directly over `node:http` with `AbortSignal` disconnect propagation, `HEAD` support, brotli/gzip compression, and `/study-hub` → `/activities` redirect parity.
+- Supports `--watch` incremental dev mode with live reload and `--standalone` self-contained Electron packaging.
 
 ## Quick start
 
 ```bash
-# Make sure dependencies and core plugins are installed/built once:
-npm ci
-npm run plugins:build-core && npm run plugins:build-authoring
-
-# Launch Electron desktop app against Phantom server (auto-builds on first run):
+# Build and launch Electron desktop app
 node fork/phantom/run.mjs
 
-# Or launch with an isolated temporary data directory:
+# Dev watch mode (auto-rebuild + live reload)
+node fork/phantom/run.mjs --watch --browser
+
+# Isolated sandbox (temporary LH_DATA_DIR & auth.json)
 node fork/phantom/run.mjs --sandbox
 
-# Or run in browser only:
-node fork/phantom/run.mjs --browser --port 3456
+# Build self-contained Electron standalone payload
+node fork/phantom/build.mjs --standalone
+node fork/phantom/run.mjs --standalone --sandbox --browser
+```
 
-# Force rebuild after editing code:
-node fork/phantom/run.mjs --rebuild
+To build a drop-in standalone payload for `electron-builder`:
+```bash
+node fork/phantom/build.mjs --standalone .next/standalone
 ```

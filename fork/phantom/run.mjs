@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * Phantom Next.js PoC launcher (zero Next.js runtime).
+ * Phantom Next.js launcher (zero Next.js runtime).
  *
  * Usage:
  *   node fork/phantom/run.mjs              # Auto-builds if needed, launches Electron desktop app
- *   node fork/phantom/run.mjs --sandbox    # Launches Electron with isolated temporary LH_DATA_DIR
+ *   node fork/phantom/run.mjs --watch      # Dev watch mode (auto-rebuild + live reload)
+ *   node fork/phantom/run.mjs --standalone # Build & launch self-contained Electron standalone payload
+ *   node fork/phantom/run.mjs --sandbox    # Launches with isolated temporary LH_DATA_DIR
  *   node fork/phantom/run.mjs --browser    # Runs server only and prints http://127.0.0.1:<port>
  *   node fork/phantom/run.mjs --rebuild    # Force rebuild before starting
  *   node fork/phantom/run.mjs --port 3456  # Bind to a specific port
@@ -18,7 +20,6 @@ import * as path from "node:path";
 
 const PHANTOM_DIR = import.meta.dirname;
 const REPO = path.resolve(PHANTOM_DIR, "../..");
-const SERVER_ENTRY = path.join(REPO, "dist", "phantom", "out", "phantom-server.js");
 const BUILD_SCRIPT = path.join(PHANTOM_DIR, "build.mjs");
 const ELECTRON_BIN = path.join(
 	REPO,
@@ -31,12 +32,18 @@ const args = process.argv.slice(2);
 const browserOnly = args.includes("--browser");
 const sandbox = args.includes("--sandbox");
 const rebuild = args.includes("--rebuild");
+const watchMode = args.includes("--watch");
+const standaloneMode = args.includes("--standalone");
 const portIdx = args.indexOf("--port");
 const explicitPort = portIdx >= 0 ? Number(args[portIdx + 1]) : 0;
 
+const SERVER_DIR = path.join(REPO, "dist", "phantom", standaloneMode ? "standalone" : "out");
+const SERVER_ENTRY = path.join(SERVER_DIR, "server.js");
+
 if (rebuild || !fs.existsSync(SERVER_ENTRY)) {
-	console.log("[phantom] building frontend SPA + 95 API routes...");
-	const res = spawnSync(process.execPath, [BUILD_SCRIPT], { cwd: REPO, stdio: "inherit" });
+	console.log(`[phantom] building ${standaloneMode ? "standalone payload" : "SPA + API routes"}...`);
+	const buildArgs = [BUILD_SCRIPT, ...(standaloneMode ? ["--standalone"] : [])];
+	const res = spawnSync(process.execPath, buildArgs, { cwd: REPO, stdio: "inherit" });
 	if (res.status !== 0) process.exit(res.status ?? 1);
 }
 
@@ -81,9 +88,10 @@ const url = `http://127.0.0.1:${port}`;
 let sandboxDir = null;
 const env = {
 	...process.env,
-	NODE_ENV: "production",
+	NODE_ENV: watchMode ? "development" : "production",
 	HOSTNAME: "127.0.0.1",
 	PORT: String(port),
+	...(watchMode ? { PHANTOM_DEV_RELOAD: "1" } : {}),
 };
 
 if (sandbox) {
@@ -97,12 +105,22 @@ if (sandbox) {
 
 const t0 = performance.now();
 const serverChild = spawn(process.execPath, [SERVER_ENTRY], {
-	cwd: REPO,
+	cwd: standaloneMode ? SERVER_DIR : REPO,
 	env,
 	stdio: "inherit",
 });
 
+let watchChild = null;
+if (watchMode && !standaloneMode) {
+	watchChild = spawn(process.execPath, [BUILD_SCRIPT, "--watch"], {
+		cwd: REPO,
+		env: { ...env, PHANTOM_DEV_URL: url },
+		stdio: "inherit",
+	});
+}
+
 const cleanup = () => {
+	if (watchChild && watchChild.exitCode === null) watchChild.kill("SIGTERM");
 	if (serverChild.exitCode === null) serverChild.kill("SIGTERM");
 	if (sandboxDir) {
 		try {

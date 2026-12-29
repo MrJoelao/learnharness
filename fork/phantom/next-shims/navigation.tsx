@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const NAV_EVENT = "phantom:navigate";
+const REFRESH_EVENT = "phantom:refresh";
 
 function emitNavigate() {
 	window.dispatchEvent(new Event(NAV_EVENT));
+}
+
+function emitRefresh() {
+	window.dispatchEvent(new Event(REFRESH_EVENT));
 }
 
 export function navigateTo(href: string, options?: { replace?: boolean }) {
@@ -45,6 +50,16 @@ export function useLocationSnapshot() {
 	return loc;
 }
 
+export function useRefreshToken(): number {
+	const [token, setToken] = useState(0);
+	useEffect(() => {
+		const onRefresh = () => setToken((n) => n + 1);
+		window.addEventListener(REFRESH_EVENT, onRefresh);
+		return () => window.removeEventListener(REFRESH_EVENT, onRefresh);
+	}, []);
+	return token;
+}
+
 export function usePathname(): string {
 	return useLocationSnapshot().pathname;
 }
@@ -59,7 +74,7 @@ export function useRouter() {
 	const replace = useCallback((href: string) => navigateTo(href, { replace: true }), []);
 	const back = useCallback(() => window.history.back(), []);
 	const forward = useCallback(() => window.history.forward(), []);
-	const refresh = useCallback(() => emitNavigate(), []);
+	const refresh = useCallback(() => emitRefresh(), []);
 	const prefetch = useCallback((_href: string) => {}, []);
 	return useMemo(
 		() => ({ push, replace, back, forward, refresh, prefetch }),
@@ -68,7 +83,21 @@ export function useRouter() {
 }
 
 export function useParams(): Record<string, string> {
-	return {};
+	const pathname = usePathname();
+	return useMemo((): Record<string, string> => {
+		const chatMatch = /^\/chat\/([^/]+)$/.exec(pathname);
+		if (chatMatch && chatMatch[1] !== "new") return { id: decodeURIComponent(chatMatch[1]!) };
+		const wsMatch = /^\/workspaces\/([^/]+)$/.exec(pathname);
+		if (wsMatch) return { id: decodeURIComponent(wsMatch[1]!) };
+		const pluginMatch = /^\/plugins\/([^/]+)\/([^/]+)$/.exec(pathname);
+		if (pluginMatch) {
+			return {
+				pluginId: decodeURIComponent(pluginMatch[1]!),
+				viewId: decodeURIComponent(pluginMatch[2]!),
+			};
+		}
+		return {};
+	}, [pathname]);
 }
 
 export function redirect(url: string): never {
