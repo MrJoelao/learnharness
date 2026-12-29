@@ -1,4 +1,4 @@
-import React, { Component, Suspense, useEffect, useState } from "react";
+import React, { Component, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { navigateTo, useLocationSnapshot, useRefreshToken } from "./next-shims/navigation.tsx";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
@@ -10,23 +10,29 @@ import AsciiVideo from "@/components/ascii-video";
 import GlassRefraction from "@/components/glass-refraction";
 import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
-import { Home } from "@/components/home";
 import { ComposerModelDisplay } from "@/components/model-picker";
-import { NewSession } from "@/components/new-session";
-import { ChatRouteBridge } from "@/components/chat-keep-alive";
-import { ActivitiesCatalog } from "@/components/activities-catalog";
 import { useGeneralSettings } from "@/components/settings/general-settings";
-import { ArchivePage } from "@/components/archive-page";
-import { PluginViewScreen } from "@/components/plugin-view";
-import { WorkspaceScreen } from "@/components/workspace-screen";
+import type { Home as HomeType } from "@/components/home";
+import type { NewSession as NewSessionType } from "@/components/new-session";
+import type { ChatRouteBridge as ChatRouteBridgeType } from "@/components/chat-keep-alive";
+import type { ArchivePage as ArchivePageType } from "@/components/archive-page";
+import type { WorkspaceScreen as WorkspaceScreenType } from "@/components/workspace-screen";
+
+const Home = lazy(() => import("@/components/home").then((m) => ({ default: m.Home })));
+const NewSession = lazy(() => import("@/components/new-session").then((m) => ({ default: m.NewSession })));
+const ChatRouteBridge = lazy(() => import("@/components/chat-keep-alive").then((m) => ({ default: m.ChatRouteBridge })));
+const ActivitiesCatalog = lazy(() => import("@/components/activities-catalog").then((m) => ({ default: m.ActivitiesCatalog })));
+const ArchivePage = lazy(() => import("@/components/archive-page").then((m) => ({ default: m.ArchivePage })));
+const PluginViewScreen = lazy(() => import("@/components/plugin-view").then((m) => ({ default: m.PluginViewScreen })));
+const WorkspaceScreen = lazy(() => import("@/components/workspace-screen").then((m) => ({ default: m.WorkspaceScreen })));
 
 type AppearanceProps = React.ComponentProps<typeof AppearanceProvider>;
-type HomeProps = React.ComponentProps<typeof Home>;
+type HomeProps = React.ComponentProps<typeof HomeType>;
 type ModelDisplayProps = React.ComponentProps<typeof ComposerModelDisplay>;
-type NewSessionProps = React.ComponentProps<typeof NewSession>;
-type ChatBridgeProps = React.ComponentProps<typeof ChatRouteBridge>;
-type ArchiveProps = React.ComponentProps<typeof ArchivePage>;
-type WorkspaceProps = React.ComponentProps<typeof WorkspaceScreen>;
+type NewSessionProps = React.ComponentProps<typeof NewSessionType>;
+type ChatBridgeProps = React.ComponentProps<typeof ChatRouteBridgeType>;
+type ArchiveProps = React.ComponentProps<typeof ArchivePageType>;
+type WorkspaceProps = React.ComponentProps<typeof WorkspaceScreenType>;
 
 type BootData =
 	| { kind: "home"; props: { modelSeed: ModelDisplayProps["seed"]; initialConfigured: HomeProps["initialConfigured"]; rendering: HomeProps["rendering"] } }
@@ -263,7 +269,9 @@ function PhantomApp() {
 							<ActivityProvider>
 								<AppShell>
 									<RouteErrorBoundary resetKey={`${pathname}${search}`}>
-										<RouteView />
+										<Suspense fallback={null}>
+											<RouteView />
+										</Suspense>
 									</RouteErrorBoundary>
 								</AppShell>
 							</ActivityProvider>

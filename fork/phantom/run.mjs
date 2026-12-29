@@ -104,7 +104,7 @@ if (sandbox) {
 }
 
 const t0 = performance.now();
-const serverChild = spawn(process.execPath, [SERVER_ENTRY], {
+const serverChild = spawn(process.execPath, ["--optimize-for-size", SERVER_ENTRY], {
 	cwd: standaloneMode ? SERVER_DIR : REPO,
 	env,
 	stdio: "inherit",

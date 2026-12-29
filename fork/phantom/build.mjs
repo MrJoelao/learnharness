@@ -9,10 +9,12 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import * as esbuild from "esbuild";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
+import ts from "typescript";
 
 const args = process.argv.slice(2);
 const WATCH_MODE = args.includes("--watch");
@@ -193,6 +195,32 @@ const DEV_RELOAD = process.env.PHANTOM_DEV_RELOAD === "1";
 const devClients = new Set<http.ServerResponse>();
 const moduleCache = new Map<string, Promise<Record<string, unknown>>>();
 
+const STATIC_ROUTES = new Map<string, (typeof ROUTES)[number]>();
+const DYNAMIC_ROUTES: (typeof ROUTES)[number][] = [];
+for (const route of ROUTES) {
+	if (route.paramNames.length === 0) STATIC_ROUTES.set(route.pattern, route);
+	else DYNAMIC_ROUTES.push(route);
+}
+
+interface StaticFileMeta {
+	size: number;
+	contentType: string;
+	cacheControl: string;
+	brPath: string | null;
+	brSize: number;
+	gzPath: string | null;
+	gzSize: number;
+}
+const staticMetaCache = new Map<string, StaticFileMeta | null>();
+
+let authEnvReady: Promise<void> | null = null;
+function ensureAuthEnv(): Promise<void> {
+	if (!authEnvReady) {
+		authEnvReady = import("@/src/server/keys").then(() => {});
+	}
+	return authEnvReady;
+}
+
 function isCompressibleContentType(ct: string | null | undefined): boolean {
 	if (!ct) return false;
 	const lower = ct.toLowerCase();
@@ -243,12 +271,12 @@ function sendBuffered(
 	let payload = buf;
 	if (enc === "br") {
 		payload = zlib.brotliCompressSync(buf, {
-			params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+			params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 },
 		});
 		outHeaders["content-encoding"] = "br";
 		outHeaders["vary"] = "accept-encoding";
 	} else if (enc === "gzip") {
-		payload = zlib.gzipSync(buf);
+		payload = zlib.gzipSync(buf, { level: 1 });
 		outHeaders["content-encoding"] = "gzip";
 		outHeaders["vary"] = "accept-encoding";
 	}
@@ -261,7 +289,9 @@ function sendBuffered(
 
 function matchRoute(pathname: string) {
 	const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-	for (const route of ROUTES) {
+	const exact = STATIC_ROUTES.get(clean);
+	if (exact) return { route: exact, params: {} as Record<string, string | string[]> };
+	for (const route of DYNAMIC_ROUTES) {
 		const m = route.regex.exec(clean);
 		if (!m) continue;
 		const params: Record<string, string | string[]> = {};
@@ -344,8 +374,8 @@ async function sendWebResponse(req: http.IncomingMessage, res: http.ServerRespon
 		res.writeHead(webRes.status, headersObj);
 		const compressor =
 			enc === "br"
-				? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
-				: zlib.createGzip();
+				? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 } })
+				: zlib.createGzip({ level: 1 });
 		await new Promise<void>((resolve) => {
 			pipeline(nodeStream, compressor, res, () => resolve());
 		});
@@ -358,10 +388,21 @@ async function sendWebResponse(req: http.IncomingMessage, res: http.ServerRespon
 	});
 }
 
-function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse, filePath: string): boolean {
-	if (!fs.existsSync(filePath)) return false;
-	const stat = fs.statSync(filePath);
-	if (!stat.isFile()) return false;
+function getStaticMeta(filePath: string): StaticFileMeta | null {
+	if (!DEV_RELOAD && staticMetaCache.has(filePath)) {
+		return staticMetaCache.get(filePath) ?? null;
+	}
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(filePath);
+	} catch {
+		if (!DEV_RELOAD) staticMetaCache.set(filePath, null);
+		return null;
+	}
+	if (!stat.isFile()) {
+		if (!DEV_RELOAD) staticMetaCache.set(filePath, null);
+		return null;
+	}
 	const ext = path.extname(filePath).toLowerCase();
 	const contentType = MIME[ext] ?? "application/octet-stream";
 	const cacheControl =
@@ -370,70 +411,136 @@ function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse, fi
 				? "no-cache"
 				: "public, max-age=3600"
 			: "no-cache";
+	let brPath: string | null = null;
+	let brSize = 0;
+	let gzPath: string | null = null;
+	let gzSize = 0;
+	if (!DEV_RELOAD && stat.size >= COMPRESS_THRESHOLD && isCompressibleContentType(contentType)) {
+		try {
+			const s = fs.statSync(\`\${filePath}.br\`);
+			if (s.isFile()) { brPath = \`\${filePath}.br\`; brSize = s.size; }
+		} catch {}
+		try {
+			const s = fs.statSync(\`\${filePath}.gz\`);
+			if (s.isFile()) { gzPath = \`\${filePath}.gz\`; gzSize = s.size; }
+		} catch {}
+	}
+	const meta: StaticFileMeta = { size: stat.size, contentType, cacheControl, brPath, brSize, gzPath, gzSize };
+	if (!DEV_RELOAD) staticMetaCache.set(filePath, meta);
+	return meta;
+}
+
+function serveStaticFile(req: http.IncomingMessage, res: http.ServerResponse, filePath: string): boolean {
+	const meta = getStaticMeta(filePath);
+	if (!meta) return false;
 
 	applyInstanceHeader(res);
 
 	if (req.method === "HEAD") {
 		res.writeHead(200, {
-			"content-type": contentType,
-			"content-length": String(stat.size),
-			"cache-control": cacheControl,
+			"content-type": meta.contentType,
+			"content-length": String(meta.size),
+			"cache-control": meta.cacheControl,
 		});
 		res.end();
 		return true;
 	}
 
-	const enc = stat.size >= COMPRESS_THRESHOLD && isCompressibleContentType(contentType) ? pickEncoding(req) : null;
+	const enc = meta.size >= COMPRESS_THRESHOLD && isCompressibleContentType(meta.contentType) ? pickEncoding(req) : null;
+	if (enc === "br" && meta.brPath) {
+		res.writeHead(200, {
+			"content-type": meta.contentType,
+			"content-encoding": "br",
+			"content-length": String(meta.brSize),
+			vary: "accept-encoding",
+			"cache-control": meta.cacheControl,
+		});
+		pipeline(fs.createReadStream(meta.brPath), res, () => {});
+		return true;
+	}
+	if (enc === "gzip" && meta.gzPath) {
+		res.writeHead(200, {
+			"content-type": meta.contentType,
+			"content-encoding": "gzip",
+			"content-length": String(meta.gzSize),
+			vary: "accept-encoding",
+			"cache-control": meta.cacheControl,
+		});
+		pipeline(fs.createReadStream(meta.gzPath), res, () => {});
+		return true;
+	}
 	if (enc) {
 		res.writeHead(200, {
-			"content-type": contentType,
+			"content-type": meta.contentType,
 			"content-encoding": enc,
 			vary: "accept-encoding",
-			"cache-control": cacheControl,
+			"cache-control": meta.cacheControl,
 		});
 		const compressor =
 			enc === "br"
-				? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
-				: zlib.createGzip();
+				? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 } })
+				: zlib.createGzip({ level: 1 });
 		pipeline(fs.createReadStream(filePath), compressor, res, () => {});
 		return true;
 	}
 
 	res.writeHead(200, {
-		"content-type": contentType,
-		"content-length": String(stat.size),
-		"cache-control": cacheControl,
+		"content-type": meta.contentType,
+		"content-length": String(meta.size),
+		"cache-control": meta.cacheControl,
 	});
 	pipeline(fs.createReadStream(filePath), res, () => {});
 	return true;
 }
 
-let bootModsPromise: Promise<{ boot: typeof import("@/src/server/boot"); core: typeof import("@/src/core"); server: typeof import("@/src/server"); seed: typeof import("@/components/session-seed") }> | null = null;
+let bootModsPromise: Promise<{
+	boot: typeof import("@/src/server/boot");
+	resolveSettings: typeof import("@/src/core/settings-resolution").resolveSettings;
+	slotsConfigured: typeof import("@/src/core/settings").slotsConfigured;
+}> | null = null;
 function loadBootMods() {
 	if (!bootModsPromise) {
 		bootModsPromise = Promise.all([
 			import("@/src/server/boot"),
-			import("@/src/core"),
-			import("@/src/server"),
-			import("@/components/session-seed"),
-		]).then(([boot, core, server, seed]) => ({ boot, core, server, seed }));
+			import("@/src/core/settings-resolution"),
+			import("@/src/core/settings"),
+		]).then(([boot, sr, s]) => ({ boot, resolveSettings: sr.resolveSettings, slotsConfigured: s.slotsConfigured }));
 	}
 	return bootModsPromise;
 }
 
+let sessionSeedPromise: Promise<typeof import("@/components/session-seed")> | null = null;
+function loadSessionSeed() {
+	if (!sessionSeedPromise) {
+		sessionSeedPromise = import("@/components/session-seed");
+	}
+	return sessionSeedPromise;
+}
+
+let pluginModsPromise: Promise<{ plugins: typeof import("@/src/server/plugins"); directory: typeof import("@/src/server/directory") }> | null = null;
+function loadPluginBootMods() {
+	if (!pluginModsPromise) {
+		pluginModsPromise = Promise.all([
+			import("@/src/server/plugins"),
+			import("@/src/server/directory"),
+		]).then(([plugins, directory]) => ({ plugins, directory }));
+	}
+	return pluginModsPromise;
+}
+
 async function resolveRouteBoot(rawPath: string) {
-	const { boot, core, server, seed } = await loadBootMods();
+	const { boot, resolveSettings, slotsConfigured } = await loadBootMods();
 	const u = new URL(rawPath, "http://127.0.0.1");
 	const pathname = u.pathname.length > 1 && u.pathname.endsWith("/") ? u.pathname.slice(0, -1) : u.pathname;
 
 	if (pathname === "/") {
 		const record = boot.readSettingsRecord();
-		const rendering = core.resolveSettings(record ?? null).graph.rendering;
+		const rendering = resolveSettings(record ?? null).graph.rendering;
 		return {
 			kind: "home",
 			props: {
 				modelSeed: boot.firstComposerModelBoot(record?.models),
-				initialConfigured: core.slotsConfigured(record?.models),
+				initialConfigured: slotsConfigured(record?.models),
 				rendering,
 			},
 		};
@@ -450,7 +557,7 @@ async function resolveRouteBoot(rawPath: string) {
 			kind: "chat-new",
 			props: {
 				modelSeed: boot.firstComposerModelBoot(record?.models),
-				initialConfigured: core.slotsConfigured(record?.models),
+				initialConfigured: slotsConfigured(record?.models),
 				mode: u.searchParams.get("mode") === "practice" ? "practice" : "teach",
 				folderId: u.searchParams.get("folderId") ?? null,
 			},
@@ -471,6 +578,7 @@ async function resolveRouteBoot(rawPath: string) {
 			boot.recoverOrphanedWidgetsBoot(id, chat.widgets);
 		}
 		const inFlight = boot.isTurnRunning(chat.id);
+		const seed = await loadSessionSeed();
 		const seedJson = seed.serializeSessionSeed({
 			messages: boot.projectNativePoseMessagesBoot(chat, inFlight),
 			jobs: boot.readDispatchJobStatusesBoot(chat.id),
@@ -500,7 +608,7 @@ async function resolveRouteBoot(rawPath: string) {
 				seedJson,
 				initialWidgets: chat.widgets,
 				initialError: boot.turnFailure(chat.id),
-				initialConfigured: core.slotsConfigured(record?.models),
+				initialConfigured: slotsConfigured(record?.models),
 				initialPrompt: u.searchParams.get("prompt") ?? undefined,
 				initiallyInFlight: inFlight,
 				initiallyCompacting: boot.compactionInFlightBoot(chat.id),
@@ -512,10 +620,11 @@ async function resolveRouteBoot(rawPath: string) {
 		let initialItems;
 		let initialActiveFolders;
 		try {
+			const { plugins, directory } = await loadPluginBootMods();
 			try {
-				await server.initializePlugins();
+				await plugins.initializePlugins();
 			} catch {}
-			const archived = server.directoryService.readArchived();
+			const archived = directory.directoryService.readArchived();
 			initialFolders = archived.archivedFolders;
 			initialActiveFolders = archived.activeFolders;
 			initialItems = archived.items.map((entry) => {
@@ -535,8 +644,9 @@ async function resolveRouteBoot(rawPath: string) {
 		let initialWorkspace = null;
 		let initialAvailability: unknown = undefined;
 		try {
-			await server.initializePlugins();
-			const host = await server.getPluginHost();
+			const { plugins } = await loadPluginBootMods();
+			await plugins.initializePlugins();
+			const host = await plugins.getPluginHost();
 			if (host?.getWorkspace) {
 				const result = host.getWorkspace(id);
 				initialWorkspace = result.workspace;
@@ -656,6 +766,9 @@ const server = http.createServer(async (req, res) => {
 
 		const match = matchRoute(url.pathname);
 		if (match) {
+			if (match.route.pattern !== "/healthz") {
+				await ensureAuthEnv();
+			}
 			let modPromise = moduleCache.get(match.route.pattern);
 			if (!modPromise) {
 				modPromise = match.route.load();
@@ -782,6 +895,157 @@ const clientOptions = {
 	logLevel: "warning",
 };
 
+// Build static export map for src/server/index.ts so route handlers import
+// concrete leaf modules directly instead of pulling the entire server barrel.
+function resolveTsModule(fromFile, specifier) {
+	const base = path.resolve(path.dirname(fromFile), specifier);
+	for (const candidate of [
+		base,
+		`${base}.ts`,
+		`${base}.tsx`,
+		`${base}.mjs`,
+		`${base}.cjs`,
+		path.join(base, "index.ts"),
+	]) {
+		if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+	}
+	return null;
+}
+
+function collectModuleExports(filePath, seen = new Set()) {
+	const map = new Map();
+	if (seen.has(filePath) || !fs.existsSync(filePath)) return map;
+	seen.add(filePath);
+	const text = fs.readFileSync(filePath, "utf8");
+	const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+
+	for (const stmt of sf.statements) {
+		if (ts.isExportDeclaration(stmt)) {
+			if (stmt.isTypeOnly) continue;
+			const spec = stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier) ? stmt.moduleSpecifier.text : null;
+			const targetFile = spec ? resolveTsModule(filePath, spec) : filePath;
+			if (!targetFile) continue;
+			if (!stmt.exportClause) {
+				// export * from "./sub"
+				for (const [k, v] of collectModuleExports(targetFile, seen)) {
+					if (!map.has(k)) map.set(k, v);
+				}
+			} else if (ts.isNamedExports(stmt.exportClause)) {
+				for (const el of stmt.exportClause.elements) {
+					if (el.isTypeOnly) continue;
+					const exportedName = el.name.text;
+					const origName = el.propertyName ? el.propertyName.text : exportedName;
+					if (spec) {
+						map.set(exportedName, { file: targetFile, origName });
+					} else {
+						map.set(exportedName, { file: filePath, origName: exportedName });
+					}
+				}
+			}
+		} else if (stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+			if (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) {
+				if (stmt.name) map.set(stmt.name.text, { file: filePath, origName: stmt.name.text });
+			} else if (ts.isVariableStatement(stmt)) {
+				for (const decl of stmt.declarationList.declarations) {
+					if (ts.isIdentifier(decl.name)) {
+						map.set(decl.name.text, { file: filePath, origName: decl.name.text });
+					}
+				}
+			}
+		}
+	}
+	return map;
+}
+
+const BARREL_MAPS = new Map([
+	["@/src/server", collectModuleExports(path.join(REPO, "src", "server", "index.ts"))],
+	["@/src/core", collectModuleExports(path.join(REPO, "src", "core", "index.ts"))],
+]);
+
+function createServerDebarrelPlugin() {
+	const appPrefix = `${APP_DIR}${path.sep}`;
+	return {
+		name: "phantom-server-debarrel",
+		setup(build) {
+			build.onLoad({ filter: /\.ts$/ }, (args) => {
+				if (!args.path.startsWith(appPrefix)) return null;
+				const src = fs.readFileSync(args.path, "utf8");
+				if (!src.includes("@/src/server") && !src.includes("@/src/core")) return null;
+				const sf = ts.createSourceFile(args.path, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+				const replacements = [];
+
+				for (const stmt of sf.statements) {
+					if (!ts.isImportDeclaration(stmt)) continue;
+					if (!ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+					const barrelSpec = stmt.moduleSpecifier.text;
+					const exportMap = BARREL_MAPS.get(barrelSpec);
+					if (!exportMap) continue;
+					const clause = stmt.importClause;
+					if (!clause || clause.isTypeOnly || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
+
+					const byFile = new Map();
+					const fallback = [];
+					for (const el of clause.namedBindings.elements) {
+						if (el.isTypeOnly) continue;
+						const importedName = el.propertyName ? el.propertyName.text : el.name.text;
+						const localName = el.name.text;
+						const resolved = exportMap.get(importedName);
+						if (!resolved) {
+							fallback.push(el.propertyName ? `${importedName} as ${localName}` : localName);
+							continue;
+						}
+						let list = byFile.get(resolved.file);
+						if (!list) {
+							list = [];
+							byFile.set(resolved.file, list);
+						}
+						list.push(resolved.origName === localName ? localName : `${resolved.origName} as ${localName}`);
+					}
+
+					const lines = [];
+					for (const [targetFile, specs] of byFile) {
+						lines.push(`import { ${specs.join(", ")} } from ${JSON.stringify(targetFile)};`);
+					}
+					if (fallback.length > 0) {
+						lines.push(`import { ${fallback.join(", ")} } from ${JSON.stringify(barrelSpec)};`);
+					}
+					replacements.push({ start: stmt.getStart(sf), end: stmt.getEnd(), text: lines.join("\n") });
+				}
+
+				if (replacements.length === 0) return null;
+				let out = src;
+				for (let i = replacements.length - 1; i >= 0; i--) {
+					const r = replacements[i];
+					out = out.slice(0, r.start) + r.text + out.slice(r.end);
+				}
+				return { contents: out, loader: "ts", resolveDir: path.dirname(args.path) };
+			});
+		},
+	};
+}
+
+function precompressStaticAssets() {
+	const tPre = performance.now();
+	const coreNames = new Set(["app.js", "app.css", "tailwind.css"]);
+	let count = 0;
+	for (const entry of fs.readdirSync(PUBLIC_DIST, { withFileTypes: true })) {
+		if (!entry.isFile()) continue;
+		const full = path.join(PUBLIC_DIST, entry.name);
+		const buf = fs.readFileSync(full);
+		const isCore = coreNames.has(entry.name);
+		const isBigChunk = (entry.name.endsWith(".js") || entry.name.endsWith(".css")) && buf.length >= 65536;
+		if (!isCore && !isBigChunk) continue;
+		if (buf.length < 1024) continue;
+		fs.writeFileSync(
+			`${full}.br`,
+			zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+		);
+		fs.writeFileSync(`${full}.gz`, zlib.gzipSync(buf, { level: 6 }));
+		count++;
+	}
+	console.log(`[phantom] Pre-compressed ${count} static assets (.br/.gz) in ${Math.round(performance.now() - tPre)}ms`);
+}
+
 const serverOptions = {
 	entryPoints: { server: path.join(GEN_DIR, "phantom-server.ts") },
 	outdir: DIST_DIR,
@@ -793,6 +1057,7 @@ const serverOptions = {
 	packages: "external",
 	tsconfig: path.join(REPO, "tsconfig.json"),
 	alias: { "@": REPO },
+	plugins: [createServerDebarrelPlugin()],
 	banner: {
 		js: `import { createRequire as __phantomCreateRequire } from "node:module"; const require = __phantomCreateRequire(import.meta.url);`,
 	},
@@ -1041,6 +1306,7 @@ if (WATCH_MODE) {
 	const serverCtx = await esbuild.context({
 		...serverOptions,
 		plugins: [
+			...serverOptions.plugins,
 			{
 				name: "phantom-server-notify",
 				setup(build) {
@@ -1087,6 +1353,7 @@ if (WATCH_MODE) {
 	console.log(
 		`[phantom] Client SPA built in ${Math.round(performance.now() - tClient)}ms (${Object.keys(clientResult.metafile.outputs).length} chunks, ${(clientBytes / 1024).toFixed(1)} KB total)`
 	);
+	precompressStaticAssets();
 
 	const tSrv = performance.now();
 	const srvResult = await esbuild.build(serverOptions);
