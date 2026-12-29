@@ -28,9 +28,9 @@ export const CHECKS = [
 			"QA (linux-x64, a11y)",
 			"QA (linux-x64, chat)",
 			"QA (linux-x64, flows)",
-			"QA (macos-arm64)",
 		],
 	},
+	{ name: "qa-macos", need: "qa-macos", flag: "run_qa_macos", jobs: ["QA (macos-arm64)"] },
 	{ name: "standalone", need: "standalone", flag: "run_standalone", jobs: ["Standalone (mac-arm64)", "Standalone (windows-x64)", "Standalone (linux-x64)"] },
 	{ name: "windows-scripts", need: "windows-scripts", flag: "run_windows", jobs: ["Verify scripts on Windows"] },
 ];

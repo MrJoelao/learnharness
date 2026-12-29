@@ -11,7 +11,6 @@
  * Exit codes: 0 all steps passed, 1 a step failed, 2 bad argument.
  */
 import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -19,10 +18,6 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const NODE = process.execPath;
 const node = (name, script, args = [], env = {}) => ({ name, cmd: NODE, args: [script, ...args], env });
 const npm = (name, script, env = {}) => ({ name, cmd: process.platform === "win32" ? "npm.cmd" : "npm", args: ["run", script], env });
-
-function uiToolingTests() {
-	return fs.readdirSync(path.join(ROOT, "tests")).filter((f) => /^ui-.*\.test\.ts$/.test(f)).sort().map((f) => `tests/${f}`);
-}
 
 const FAST = [node("verify (no tests)", "scripts/verify.mjs", ["--skip=tests"]), node("test:changed", "scripts/test-changed.mjs")];
 
@@ -32,7 +27,6 @@ const STANDARD = [
 	npm("ui:doctor", "ui:doctor"),
 	node("verify --full", "scripts/verify.mjs", ["--full"]),
 	{ ...npm("build", "build"), env: { NODE_OPTIONS: "--max-old-space-size=4096" } },
-	node("UI tooling unit tests", "scripts/run-tests.mjs", [...uiToolingTests(), "tests/provider-test-provider.test.ts"]),
 	npm("test:e2e", "test:e2e"),
 ];
 

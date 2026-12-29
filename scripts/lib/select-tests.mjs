@@ -12,15 +12,13 @@ const SHARED_ROOT = /^(?:package\.json|package-lock\.json|tsconfig[^/]*\.json|es
 const SHARED_PATH = [/^scripts\/lib\//, /^scripts\/run-tests\.mjs$/, /^scripts\/test-changed\.mjs$/, /^src\/(?:.*\/)?lib\//, /^\.github\//, /^tests\/(?!e2e\/)(?:.*\/)?[^/]+$/];
 /** Explicit source-to-test mappings for non-JS assets (e.g. stylesheets) that have no matching test basename. */
 const EXPLICIT_TEST_MAP = new Map([
-	["app/hallmark.css", ["tests/themes.test.ts"]],
-	["app/brutalist.css", ["tests/themes.test.ts"]],
-	["app/glass.css", ["tests/themes.test.ts"]],
+	["app/hallmark.css", ["tests/themes-api.test.tsx"]],
+	["app/brutalist.css", ["tests/themes-api.test.tsx"]],
+	["app/glass.css", ["tests/themes-api.test.tsx"]],
 	[
 		"app/globals.css",
 		[
-			"tests/themes.test.ts",
-			"tests/code-ligatures.test.tsx",
-			"tests/md-nobreak.test.tsx",
+			"tests/themes-api.test.tsx",
 			"tests/plugin-knowledge-picker.test.tsx",
 			"tests/render-graph-chrome.test.tsx",
 			"tests/render-md-blocks.test.tsx",

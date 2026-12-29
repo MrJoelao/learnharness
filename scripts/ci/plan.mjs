@@ -48,6 +48,7 @@ export function planCi({ eventName, draft = false, labels = [], tierInput = "", 
 		run_quality: true,
 		verify_args: changeClass === "docs" ? "--skip=tests" : "",
 		run_qa: heavy && tier !== "fast",
+		run_qa_macos: heavy && tier === "deep",
 		run_standalone: heavy && tier === "deep",
 		run_windows: heavy && tier === "deep",
 	};

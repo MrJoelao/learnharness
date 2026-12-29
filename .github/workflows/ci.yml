@@ -66,6 +66,7 @@ jobs:
       verify_args: ${{ steps.plan.outputs.verify_args }}
       run_quality: ${{ steps.plan.outputs.run_quality }}
       run_qa: ${{ steps.plan.outputs.run_qa }}
+      run_qa_macos: ${{ steps.plan.outputs.run_qa_macos }}
       run_standalone: ${{ steps.plan.outputs.run_standalone }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
       reused: ${{ steps.reuse.outputs.reused }}
@@ -263,12 +264,6 @@ jobs:
           - os: ubuntu-24.04
             label: linux-x64
             shard: flows
-          # macOS stays unsharded: GitHub's per-account macOS runner concurrency
-          # queues extra legs and cancels them after 15 min.
-          - os: macos-15
-            label: macos-arm64
-            e2e_scale: 2
-            run_common: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -331,11 +326,7 @@ jobs:
       - name: Build core plugins and authoring bundle
         if: "!matrix.run_common"
         run: npm run plugins:build-core && npm run plugins:build-authoring
-      # 3. Unit tests (QA area, once per OS)
-      - name: Unit tests (QA tooling)
-        if: matrix.run_common
-        run: node scripts/run-tests.mjs tests/ui-*.test.ts tests/provider-test-provider.test.ts
-      # 4. Lifecycle: start, serve, one scripted chat turn, stop, no lock left (once per OS).
+      # 3. Lifecycle: start, serve, one scripted chat turn, stop, no lock left (once per OS).
       - name: Lifecycle smoke
         if: matrix.run_common
         run: |
@@ -381,6 +372,75 @@ jobs:
       - name: Skill tests
         if: matrix.label == 'linux-x64' && matrix.run_common
         run: python3 -B -m unittest discover -s tests/skills -v
+
+  qa-macos:
+    name: QA (macos-arm64)
+    needs: plan
+    if: needs.plan.outputs.run_qa_macos == 'true' && needs.plan.outputs.reused != 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - id: node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26"
+          cache: npm
+      - id: versions
+        shell: bash
+        run: |
+          echo "electron=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Electron download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+      - run: npm ci
+      - run: npm run plugins:setup
+      - name: Browser (project-local Chrome for Testing)
+        run: npm run ui:browser:setup
+      - name: Doctor
+        run: npm run ui:doctor
+      - name: Restore Next build cache
+        id: next-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.*', 'src/**/*.ts', 'src/**/*.tsx') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-next-${{ hashFiles('package-lock.json') }}-
+      - name: Build
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          LH_SKIP_NEXT_TYPECHECK: "1"
+          LH_NO_STANDALONE: "1"
+      - name: Save Next build cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ steps.next-cache.outputs.cache-primary-key }}
+      - run: npm run test:e2e
+        env:
+          LH_E2E_TIMEOUT_SCALE: 2
+      - name: Upload UI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ui-artifacts-macos-arm64
+          path: artifacts/ui/
+          retention-days: 7
+          if-no-files-found: ignore
 
   standalone:
     name: Standalone (${{ matrix.platform }})
@@ -459,7 +519,7 @@ jobs:
   # The one check to require: it passes only when every check the tier calls for passed. Statuses: docs/ci.md.
   verdict:
     name: CI verdict
-    needs: [plan, quality, windows-scripts, qa-platforms, standalone]
+    needs: [plan, quality, windows-scripts, qa-platforms, qa-macos, standalone]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

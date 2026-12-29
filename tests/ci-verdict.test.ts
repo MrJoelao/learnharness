@@ -115,7 +115,7 @@ test("called runs match job names prefixed with the caller job", () => {
 
 test("a reused push marks the heavy checks REUSED and recomputes only the ratchet", () => {
 	const reused = { ...deep, reused: "true", reused_from: "https://github.com/o/r/actions/runs/1/attempts/2", reuse_reason: "ctx, verdict job success" };
-	const reusedNeeds = { ...needsOk, "qa-platforms": { result: "skipped" }, standalone: { result: "skipped" }, "windows-scripts": { result: "skipped" } };
+	const reusedNeeds = { ...needsOk, "qa-platforms": { result: "skipped" }, "qa-macos": { result: "skipped" }, standalone: { result: "skipped" }, "windows-scripts": { result: "skipped" } };
 	const result = buildVerdict({ plan: reused, needs: reusedNeeds, jobs: [green(at(0))] });
 	assert.equal(result.ok, true);
 	assert.equal(status(result.checks, at(0)), "REUSED");
@@ -131,7 +131,7 @@ test("a reused push marks the heavy checks REUSED and recomputes only the ratche
 test("CLI writes the verdict JSON and exits non-zero on failure", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-verdict-"));
 	const file = path.join(dir, "v.json");
-	const needs = { plan: { result: "success", outputs: deep }, quality: { result: "failure", outputs: { ratchet_base: "origin/dev" } }, "qa-platforms": { result: "success" }, standalone: { result: "success" }, "windows-scripts": { result: "success" } };
+	const needs = { plan: { result: "success", outputs: deep }, quality: { result: "failure", outputs: { ratchet_base: "origin/dev" } }, "qa-platforms": { result: "success" }, "qa-macos": { result: "success" }, standalone: { result: "success" }, "windows-scripts": { result: "success" } };
 	const run = () => execFileSync("node", ["scripts/ci/verdict.mjs"], {
 		env: { ...process.env, NEEDS_JSON: JSON.stringify(needs), SHA: "abc", VERDICT_FILE: file, GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2" },
 		stdio: "pipe",
@@ -148,13 +148,15 @@ test("CLI writes the verdict JSON and exits non-zero on failure", () => {
 
 test("check table matches the workflow", () => {
 	const yml = fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-	const qaBlock = yml.match(/^  qa-platforms:[\s\S]*?^  standalone:/m)?.[0] ?? "";
+	const qaBlock = yml.match(/^  qa-platforms:[\s\S]*?^  qa-macos:/m)?.[0] ?? "";
 	const qaJobs = [...qaBlock.matchAll(/^\s+- os: \S+\n\s+label: (\S+)(?:\n\s+e2e_scale: \S+)?(?:\n\s+shard: (\S+))?/gm)]
 		.map((m) => (m[2] ? `QA (${m[1]}, ${m[2]})` : `QA (${m[1]})`));
+	const qaMacos = yml.match(/^  qa-macos:\n {4}name: (QA \(macos-arm64\))$/m)?.slice(1) ?? [];
 	const platforms = [...yml.matchAll(/^\s+platform: (\S+)$/gm)].map((m) => m[1]);
 	const expected = [
 		...yml.match(/^ {4}name: (Verify \(typecheck.*\))$/m)!.slice(1),
 		...qaJobs,
+		...qaMacos,
 		...platforms.map((platform) => `Standalone (${platform})`),
 		...yml.match(/^ {4}name: (Verify scripts on Windows)$/m)!.slice(1),
 	];
