@@ -81,7 +81,7 @@ function withPayload(test: (fixture: {
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/google.json",
 			// Fork teaching styles: style.md plus numbered fragments per style folder.
 			"src/agent/prompts/teacher/38-session-contract.md",
-			...["socratic/style.md", "socratic/20-teaching.md", "guided-lesson/style.md", "worked-examples/style.md"].map((name) => `src/agent/prompts/styles/${name}`),
+			...["socratic/style.md", "socratic/20-teaching.md", "guided-lesson/style.md", "productive-failure/style.md"].map((name) => `src/agent/prompts/styles/${name}`),
 		]) {
 			write(file);
 			write(path.join(STANDALONE, file));

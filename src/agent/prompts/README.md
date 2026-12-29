@@ -25,7 +25,7 @@ Built-in styles live in `styles/<id>/`:
 |---|---|---|
 | `socratic` | Socratic | The original method: `05-method`, `10-planning`, `20-teaching`, `28-predictions`, `30-question-principles`. The default. |
 | `guided-lesson` | Guided lesson | Explanation and example first, then a check. No predictions. |
-| `worked-examples` | Worked examples | Fully worked example, then faded examples until the learner solves alone. |
+| `productive-failure` | Productive failure | Open problem before theory, learner attempts without hints, explicit comparison with the canonical idea, then transfer check. |
 
 Each directory holds `style.md` and, optionally, numeric fragments. `style.md` starts with frontmatter:
 

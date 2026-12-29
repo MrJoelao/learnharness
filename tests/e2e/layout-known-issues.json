@@ -9,7 +9,7 @@
 			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
 		},
 		{
-			"key": "home @compact | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"key": "home @compact | overlapping-controls | button[teaching-style-actions-productive-failure] x button[teaching-style-productive-failure]",
 			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
 		},
 		{
@@ -21,7 +21,7 @@
 			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
 		},
 		{
-			"key": "home @desktop | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"key": "home @desktop | overlapping-controls | button[teaching-style-actions-productive-failure] x button[teaching-style-productive-failure]",
 			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
 		},
 		{
@@ -33,7 +33,7 @@
 			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
 		},
 		{
-			"key": "home @large | overlapping-controls | button[teaching-style-actions-worked-examples] x button[teaching-style-worked-examples]",
+			"key": "home @large | overlapping-controls | button[teaching-style-actions-productive-failure] x button[teaching-style-productive-failure]",
 			"note": "The style card reserves space for its overlaid Actions button. Both controls are intentionally reachable."
 		},
 		{

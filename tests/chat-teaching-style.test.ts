@@ -54,10 +54,10 @@ const userStyle = (body = "Teach by analogy only.") =>
 
 describe("POST /api/chats styleId", () => {
 	it("records a built-in by id and name only", async () => {
-		const res = await create({ styleId: "worked-examples" });
+		const res = await create({ styleId: "productive-failure" });
 		assert.equal(res.status, 200);
 		const record = chatStore.getChat(await idOf(res))!;
-		assert.deepEqual(record.teachingStyle, { id: "worked-examples", name: resolveBuiltinStyle("worked-examples", {})!.name });
+		assert.deepEqual(record.teachingStyle, { id: "productive-failure", name: resolveBuiltinStyle("productive-failure", {})!.name });
 	});
 
 	it("snapshots a user style with its body", async () => {
@@ -115,16 +115,22 @@ describe("POST /api/chats styleId", () => {
 	it("snapshots an overridden built-in style and rejects a deleted built-in style", async () => {
 		const prevSettings = readSettings();
 		try {
-			updateBuiltinStyle("worked-examples", { name: "Worked Custom", description: "d", icon: "Calculator", base: false, requireQuestion: false, body: "Custom worked body." });
-			const ref = teachingStyleRefFor("worked-examples");
-			assert.deepEqual(ref, { id: "worked-examples", name: "Worked Custom", body: "Custom worked body.", requireQuestion: false });
-			assert.equal(deleteBuiltinStyle("worked-examples"), true);
-			assert.equal(teachingStyleRefFor("worked-examples"), null);
-			assert.equal((await create({ styleId: "worked-examples" })).status, 400);
+			updateBuiltinStyle("productive-failure", { name: "Productive Custom", description: "d", icon: "FlaskConical", base: false, requireQuestion: false, body: "Custom productive body." });
+			const ref = teachingStyleRefFor("productive-failure");
+			assert.deepEqual(ref, { id: "productive-failure", name: "Productive Custom", body: "Custom productive body.", requireQuestion: false });
+			assert.equal(deleteBuiltinStyle("productive-failure"), true);
+			assert.equal(teachingStyleRefFor("productive-failure"), null);
+			assert.equal((await create({ styleId: "productive-failure" })).status, 400);
 		} finally {
-			teachingStyleStore.deleteBuiltinOverride("worked-examples");
+			teachingStyleStore.deleteBuiltinOverride("productive-failure");
 			writeSettings(prevSettings ?? { version: 1 });
 		}
+	});
+
+	it("rejects the retired worked-examples style for new sessions", async () => {
+		assert.equal(resolveTeachingStyle("worked-examples"), null);
+		assert.equal(teachingStyleRefFor("worked-examples"), null);
+		assert.equal((await create({ styleId: "worked-examples" })).status, 400);
 	});
 });
 
@@ -149,6 +155,16 @@ describe("teachingStyleBodyForRecord", () => {
 	it("an unresolvable built-in id falls back to Socratic", () => {
 		const body = teachingStyleBodyForRecord({ teachingStyle: { id: "retired", name: "x" } }, {});
 		assert.equal(body, teachingStyleBodyForRecord({}, {}));
+	});
+
+	it("legacy worked-examples sessions fall back cleanly to Socratic and keep snapshots intact", () => {
+		const legacyRef = { id: "worked-examples", name: "Worked examples" };
+		assert.equal(teachingStyleBodyForRecord({ teachingStyle: legacyRef }, {}), teachingStyleBodyForRecord({}, {}));
+		assert.equal(teachingStyleRequiresQuestion(legacyRef), true);
+
+		const legacySnapshot = { id: "worked-examples", name: "Worked examples", body: "Legacy override body.", requireQuestion: false };
+		assert.equal(teachingStyleBodyForRecord({ teachingStyle: legacySnapshot }, {}), "Legacy override body.");
+		assert.equal(teachingStyleRequiresQuestion(legacySnapshot), false);
 	});
 
 	it("resolves a built-in live from source", () => {
@@ -279,13 +295,13 @@ describe("chat handler wiring", () => {
 	it("ends a miss or an \"I don't know\" that stops on plain text as a retryable error, in any language", async () => {
 		missingCheck(await guidedTurn([fauxAssistantMessage(leaked), fauxAssistantMessage(leaked)], { answer: { dontKnow: true } }), "Nuova verifica");
 		missingCheck(await guidedTurn([fauxAssistantMessage(leaked)], { answer: { correct: false } }));
-		missingCheck(await guidedTurn([fauxAssistantMessage("正解ではありません。もう一度説明します。")], { answer: { correct: false }, style: "worked-examples" }));
+		missingCheck(await guidedTurn([fauxAssistantMessage("正解ではありません。もう一度説明します。")], { answer: { correct: false }, style: "productive-failure" }));
 		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: false }, style: "socratic" }));
 	});
 
 	it("ends a right answer that only confirms while the plan still has unchecked nodes", async () => {
 		missingCheck(await guidedTurn([fauxAssistantMessage("Confirmed. Next is lesson 2.")], { answer: { correct: true }, nodes: 2 }));
-		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: true }, nodes: 2, style: "worked-examples" }));
+		missingCheck(await guidedTurn([fauxAssistantMessage(lesson)], { answer: { correct: true }, nodes: 2, style: "productive-failure" }));
 		missingCheck(await guidedTurn([fauxAssistantMessage("Great.")], { answer: { correct: true }, free: true, nodes: 2 }));
 	});
 
