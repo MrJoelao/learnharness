@@ -134,6 +134,7 @@ export * from "./plugins.ts";
 export * from "./plugin-modes.ts";
 export type { StoreCatalogPlugin, StoreCatalogRepository, StoreCatalogResult, StorePluginMode, StoreRegistryPlugin } from "./plugin-store-catalog.ts";
 export * from "./study-time.ts";
+export * from "./memory.ts";
 export { normalizePluginIcon } from "./plugin-icon.ts";
 export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, COMMUNITY_README_IMAGE_COUNT, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
 export { pluginVersionLabel, type PluginUpdateSettings } from "./plugin-update-settings.ts";

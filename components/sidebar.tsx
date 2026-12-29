@@ -30,7 +30,9 @@ import { useSidebarMenus } from "@/components/use-sidebar-menus";
 import { useSidebarSearch } from "@/components/use-sidebar-search";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { ChatKeepAliveHost, ChatKeepAliveProvider, useChatKeepAliveActions, useChatKeepAliveState } from "@/components/chat-keep-alive";
-import type { ThemeMode } from "@/src/core";
+import type { ThemeMode, ReviewQueueSummary } from "@/src/core";
+import { useCourseReviewCounts } from "@/components/review-today";
+import { SessionStarter } from "@/components/start-session";
 import {
 	PanelLeftOpenIcon,
 } from "lucide-react";
@@ -348,6 +350,9 @@ export function SessionsSidebar({
 		files: File[];
 	} | null>(null);
 	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
+	const courseReviewCounts = useCourseReviewCounts();
+	const courseReviewStarterRef = useRef(new SessionStarter());
+	const courseReviewBusyRef = useRef(false);
 	const [addDocsSetupOpen, setAddDocsSetupOpen] = useState(false);
 	const handleAddDocsModelsNeeded = useCallback(() => setAddDocsSetupOpen(true), []);
 	const handleAddDocsClosed = useCallback(() => setAddDocsState(null), []);
@@ -376,6 +381,33 @@ export function SessionsSidebar({
 	const [unorganizedExpanded, setUnorganizedExpanded] = useState(true);
 	const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
 	const router = useSafeRouter();
+	const handleReviewCourse = useCallback(async (courseId: string, courseName: string) => {
+		if (courseReviewBusyRef.current) return;
+		courseReviewBusyRef.current = true;
+		try {
+			const res = await fetch(`/api/review?courseId=${encodeURIComponent(courseId)}`);
+			if (!res.ok) return;
+			const data = await res.json() as { queue?: ReviewQueueSummary };
+			const batch = data.queue?.batch ?? [];
+			if (batch.length === 0) return;
+			const target = await courseReviewStarterRef.current.start(
+				{
+					title: `Review today (${courseName}): practice due concepts`,
+					kind: "practice",
+					folderId: courseId,
+					graphContext: {
+						propositions: batch.map((item) => ({ id: item.id, name: item.name, statement: item.statement })),
+					},
+				},
+				fetch,
+			);
+			router.push(target);
+		} catch {
+			// Best-effort launch; keep current view on network failure.
+		} finally {
+			courseReviewBusyRef.current = false;
+		}
+	}, [router]);
 	const { open: openSettings } = useSettingsDialog();
 
 	useArchiveFolderFilter(setSelectedFolderId);
@@ -632,6 +664,8 @@ export function SessionsSidebar({
 							onToggleUnorganized={() => setUnorganizedExpanded((v) => !v)}
 							emptyMessage={query.trim() ? "No titles match." : "No items yet."}
 							compact={compact}
+							courseReviewCounts={courseReviewCounts}
+							onReviewCourse={(courseId, courseName) => void handleReviewCourse(courseId, courseName)}
 						/>
 					)}
 				</div>

@@ -413,3 +413,9 @@ export interface TeachingStyleStore {
 	deleteBuiltinOverride(id: string): boolean;
 }
 
+export interface MemoryStore {
+	readObservations(): import("./contracts/memory.ts").MemoryObservation[];
+	upsertObservations(observations: readonly import("./contracts/memory.ts").MemoryObservation[]): boolean;
+	clear(): void;
+}
+

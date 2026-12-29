@@ -866,6 +866,9 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	/** Optional async preflight hook (e.g., refreshing subscription model
 	 *  catalogs) run before readiness validation. */
 	prepareStages?: () => Promise<void> | undefined;
+	/** Optional post-merge callback invoked after chat findings merge into
+	 *  the graph ledgers (e.g., to bind pending Teach memory observations). */
+	onMerged?: (sourceId: string) => void;
 }
 
 export type StartChatExtractionResult =
@@ -1395,6 +1398,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
 								settleGraphLayout(graphStore);
+								deps.onMerged?.(chatId);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
 								);

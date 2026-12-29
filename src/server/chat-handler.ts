@@ -12,6 +12,7 @@ import { deliverJobResult, setJobRespawn, setTurnRunner } from "./jobs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { effectiveSettings, stores } from "./stores.ts";
+import { reconcileMemoryForGraph } from "./memory.ts";
 import { searchProvider } from "./search.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
@@ -73,6 +74,9 @@ const jobRunner = createJobRunner({
  *  (/api/graph/import) hit the same single-flight registry. */
 export const extraction = createExtractionPipeline({
 	...stores,
+	onMerged: () => {
+		try { reconcileMemoryForGraph(); } catch (err) { console.error("[memory] reconcile failed:", err); }
+	},
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {

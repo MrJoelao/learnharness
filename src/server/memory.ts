@@ -1,0 +1,148 @@
+import { emit } from "../core/events.ts";
+import { getGraph, graphSnapshot } from "../core/graph.ts";
+import {
+	buildReviewQueue,
+	DEFAULT_REVIEW_BATCH_SIZE,
+	evaluateGraphMemory,
+	extractChatMemoryObservations,
+	recomputeMemoryRecords,
+	resolveObservationNodeIds,
+} from "../core/memory.ts";
+import type { CourseReviewCount, NodeMemoryView, ReviewQueueSummary } from "../core/contracts/memory.ts";
+import { stores } from "./stores.ts";
+
+function collectCourseSourceIds(courseId: string): Set<string> {
+	const org = stores.organizationV2Store.read();
+	const folder = org.folders.find((f) => f.id === courseId && !f.archivedAt);
+	if (!folder || !folder.course) return new Set();
+
+	const folderIds = new Set<string>([courseId]);
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const candidate of org.folders) {
+			if (candidate.archivedAt) continue;
+			if (candidate.parentId && folderIds.has(candidate.parentId) && !folderIds.has(candidate.id)) {
+				folderIds.add(candidate.id);
+				grew = true;
+			}
+		}
+	}
+
+	const sourceIds = new Set<string>();
+	for (const lesson of folder.course.lessons) {
+		sourceIds.add(lesson.chatId);
+	}
+	for (const source of folder.course.sources) {
+		sourceIds.add(source.sourceId);
+	}
+	for (const [key, placement] of Object.entries(org.placements)) {
+		if (!key.startsWith("chat:") || placement.archivedAt) continue;
+		if (placement.folderId && folderIds.has(placement.folderId)) {
+			sourceIds.add(key.slice("chat:".length));
+		}
+	}
+	return sourceIds;
+}
+
+export function courseNodeIds(courseId: string): Set<string> {
+	const sourceIds = collectCourseSourceIds(courseId);
+	if (sourceIds.size === 0) return new Set();
+	const { nodes } = getGraph(stores.graphStore);
+	const out = new Set<string>();
+	for (const node of nodes) {
+		if (node.provenance.some((pt) => sourceIds.has(pt.chatId))) {
+			out.add(node.id);
+		}
+	}
+	return out;
+}
+
+export function recordChatMemory(chatId: string): boolean {
+	const record = stores.chatStore.getChat(chatId);
+	if (!record) return false;
+	const { nodes } = getGraph(stores.graphStore);
+	const observations = extractChatMemoryObservations(record, nodes);
+	if (observations.length === 0) return false;
+	const changed = stores.memoryStore.upsertObservations(observations);
+	if (changed) emit("memory-changed", {});
+	return changed;
+}
+
+export function reconcileMemoryForGraph(): boolean {
+	const { nodes } = getGraph(stores.graphStore);
+	const observations = stores.memoryStore.readObservations();
+	if (observations.length === 0) return false;
+	const updated = observations.map((obs) => {
+		if (!obs.anchorMessageIds?.length) return obs;
+		const resolved = resolveObservationNodeIds(obs, nodes);
+		return { ...obs, nodeIds: resolved };
+	});
+	const changed = stores.memoryStore.upsertObservations(updated);
+	if (changed) emit("memory-changed", {});
+	return changed;
+}
+
+export function resetMemoryProfile(): void {
+	stores.memoryStore.clear();
+	emit("memory-changed", {});
+}
+
+export function graphMemorySnapshot(nowMs: number = Date.now()): Record<string, NodeMemoryView> {
+	const { nodes, chains } = getGraph(stores.graphStore);
+	const observations = stores.memoryStore.readObservations();
+	const records = recomputeMemoryRecords(observations, nodes, chains);
+	return evaluateGraphMemory(records, nodes, chains, nowMs);
+}
+
+export function reviewQueueSnapshot(options: {
+	courseId?: string;
+	clusterId?: string;
+	nodeIds?: readonly string[];
+	maxItems?: number;
+	nowMs?: number;
+} = {}): ReviewQueueSummary {
+	const nowMs = options.nowMs ?? Date.now();
+	const { nodes, chains } = getGraph(stores.graphStore);
+	const observations = stores.memoryStore.readObservations();
+	const records = recomputeMemoryRecords(observations, nodes, chains);
+	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
+
+	let allowedNodeIds: Set<string> | undefined;
+	if (options.courseId) {
+		allowedNodeIds = courseNodeIds(options.courseId);
+	} else if (options.clusterId) {
+		const snap = graphSnapshot(stores);
+		const cluster = snap.clusters.find((c) => c.id === options.clusterId);
+		allowedNodeIds = new Set(cluster?.members ?? []);
+	} else if (options.nodeIds && options.nodeIds.length > 0) {
+		allowedNodeIds = new Set(options.nodeIds);
+	}
+
+	return buildReviewQueue(nodes, chains, memoryById, {
+		allowedNodeIds,
+		maxItems: options.maxItems ?? DEFAULT_REVIEW_BATCH_SIZE,
+	});
+}
+
+export function courseReviewCounts(nowMs: number = Date.now()): CourseReviewCount[] {
+	const org = stores.organizationV2Store.read();
+	const courses = org.folders.filter((f) => !f.archivedAt && f.course);
+	if (courses.length === 0) return [];
+
+	const { nodes, chains } = getGraph(stores.graphStore);
+	const observations = stores.memoryStore.readObservations();
+	const records = recomputeMemoryRecords(observations, nodes, chains);
+	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
+
+	return courses.map((courseFolder) => {
+		const allowed = courseNodeIds(courseFolder.id);
+		const summary = buildReviewQueue(nodes, chains, memoryById, { allowedNodeIds: allowed });
+		return {
+			courseId: courseFolder.id,
+			totalDue: summary.totalDue,
+			fragileCount: summary.fragileCount,
+			decayingCount: summary.decayingCount,
+		};
+	});
+}

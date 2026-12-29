@@ -19,4 +19,5 @@ export * from "./contracts/topic-split.ts";
 export * from "./contracts/models.ts";
 export * from "./contracts/study.ts";
 export * from "./contracts/sync.ts";
+export * from "./contracts/memory.ts";
 export type * from "./contracts/model-catalog-http.ts";

@@ -373,10 +373,11 @@ export interface GraphSnapshot {
     nodeSessions: Record<string, string[]>;
     clusters: Cluster[];
     positions?: Record<string, Position>;
+    memory?: Record<string, NodeMemoryView>;
 }
 ```
 
-**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [Position](contracts-graph.md#position).
+**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [NodeMemoryView](contracts-memory.md#nodememoryview), [Position](contracts-graph.md#position).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -391,6 +392,7 @@ export interface GraphSnapshot {
 - [nodeSessions](#graphsnapshot-nodesessions)
 - [clusters](#graphsnapshot-clusters)
 - [positions](#graphsnapshot-positions)
+- [memory](#graphsnapshot-memory)
 
 ### GraphSnapshot nodes
 
@@ -500,6 +502,15 @@ the view then falls back to its own one-shot forceAtlas2 pass.
 
 ```ts
 positions?: Record<string, Position>;
+```
+
+### GraphSnapshot memory
+
+Learner memory overlay per proposition id (subjective, derived from
+the separate memory store; never mutates objective graph truth).
+
+```ts
+memory?: Record<string, NodeMemoryView>;
 ```
 
 ## NotesSource
