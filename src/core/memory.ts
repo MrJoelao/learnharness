@@ -46,6 +46,9 @@ export function classifyObservationSignal(obs: MemoryObservation): Exclude<Memor
 			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= 80;
 			return highConfidence ? "high_confidence_error" : "failed";
 		}
+		if (obs.outcome === "solvedWithHints" || obs.rung === "R2") {
+			return "assisted_pass";
+		}
 		return "autonomous_pass";
 	}
 	if (obs.source === "teach_back") {
@@ -536,12 +539,52 @@ export function extractChatMemoryObservations(
 
 	const questionCalls = new Map<
 		string,
-		{ toolName: string; messageId: string; precedingTeacherIds: string[] }
+		{ toolName: string; messageId: string; planNodeId: string | null; precedingTeacherIds: string[] }
 	>();
 	let recentTeacherMessageIds: string[] = [];
 	let activeProblemTargets: string[] = [];
 
-	for (const message of messages) {
+	function inferOutcomeFromNextAssistantTurn(afterIndex: number, planNodeId: string | null): boolean | null {
+		if (!planNodeId) return null;
+		for (let i = afterIndex + 1; i < messages.length; i++) {
+			const next = messages[i]!;
+			if (next.role === "user") return null;
+			if (next.role !== "assistant") continue;
+			if (next.stopReason === "aborted" || next.stopReason === "error") continue;
+
+			const questionArgs: Array<{ type: ReturnType<typeof normalizeQuizType>; nodeId: string | null }> = [];
+			let hasProse = false;
+			for (const block of next.content) {
+				if (block.type === "text" && block.text.trim().length > 0) {
+					hasProse = true;
+				} else if (block.type === "toolCall") {
+					if (block.name === "send_to_user") {
+						hasProse = true;
+					} else if (TEACH_QUESTION_TOOLS.has(block.name)) {
+						const args = asObject(block.arguments);
+						const rawNodeId = typeof args?.nodeId === "string" && args.nodeId.trim().length > 0 ? args.nodeId.trim() : null;
+						questionArgs.push({ type: normalizeQuizType(args?.type), nodeId: rawNodeId });
+					}
+				}
+			}
+
+			if (questionArgs.length > 0) {
+				if (questionArgs.some((q) => q.type !== "predict" && q.nodeId === planNodeId)) {
+					return false;
+				}
+				if (questionArgs.some((q) => q.nodeId !== null && q.nodeId !== planNodeId)) {
+					return true;
+				}
+				return null;
+			}
+			if (hasProse) return true;
+			return null;
+		}
+		return null;
+	}
+
+	for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+		const message = messages[msgIndex]!;
 		if (message.role === "assistant") {
 			if (message.stopReason === "aborted" || message.stopReason === "error") continue;
 			const hasProse = message.content.some(
@@ -562,10 +605,12 @@ export function extractChatMemoryObservations(
 				if (TEACH_QUESTION_TOOLS.has(block.name)) {
 					const args = asObject(block.arguments);
 					if (normalizeQuizType(args?.type) === "predict") continue;
+					const planNodeId = typeof args?.nodeId === "string" && args.nodeId.trim().length > 0 ? args.nodeId.trim() : null;
 					const anchorIds = [...new Set([...recentTeacherMessageIds, message.id])];
 					questionCalls.set(block.id, {
 						toolName: block.name,
 						messageId: message.id,
+						planNodeId,
 						precedingTeacherIds: anchorIds,
 					});
 				} else if (block.name === PRACTICE_PROBLEM_TOOL) {
@@ -642,7 +687,9 @@ export function extractChatMemoryObservations(
 				} else if (typeof details.correct === "boolean") {
 					correct = details.correct;
 				} else {
-					continue;
+					const inferred = inferOutcomeFromNextAssistantTurn(msgIndex, call.planNodeId);
+					if (inferred === null) continue;
+					correct = inferred;
 				}
 			} else {
 				source = "teach_explain";
@@ -651,7 +698,9 @@ export function extractChatMemoryObservations(
 				} else if (typeof details.correct === "boolean") {
 					correct = details.correct;
 				} else {
-					continue;
+					const inferred = inferOutcomeFromNextAssistantTurn(msgIndex, call.planNodeId);
+					if (inferred === null) continue;
+					correct = inferred;
 				}
 			}
 

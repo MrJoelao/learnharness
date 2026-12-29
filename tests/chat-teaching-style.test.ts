@@ -127,10 +127,12 @@ describe("POST /api/chats styleId", () => {
 		}
 	});
 
-	it("rejects the retired worked-examples style for new sessions", async () => {
-		assert.equal(resolveTeachingStyle("worked-examples"), null);
-		assert.equal(teachingStyleRefFor("worked-examples"), null);
-		assert.equal((await create({ styleId: "worked-examples" })).status, 400);
+	it("supports both worked-examples and productive-failure as built-in styles", async () => {
+		assert.ok(resolveTeachingStyle("worked-examples"));
+		assert.ok(resolveTeachingStyle("productive-failure"));
+		const workedRes = await create({ styleId: "worked-examples" });
+		assert.equal(workedRes.status, 200);
+		assert.equal(chatStore.getChat(await idOf(workedRes))?.teachingStyle?.id, "worked-examples");
 	});
 });
 
@@ -157,14 +159,14 @@ describe("teachingStyleBodyForRecord", () => {
 		assert.equal(body, teachingStyleBodyForRecord({}, {}));
 	});
 
-	it("legacy worked-examples sessions fall back cleanly to Socratic and keep snapshots intact", () => {
-		const legacyRef = { id: "worked-examples", name: "Worked examples" };
-		assert.equal(teachingStyleBodyForRecord({ teachingStyle: legacyRef }, {}), teachingStyleBodyForRecord({}, {}));
-		assert.equal(teachingStyleRequiresQuestion(legacyRef), true);
+	it("resolves worked-examples live from source and keeps legacy snapshots intact", () => {
+		const ref = { id: "worked-examples", name: "Worked examples" };
+		assert.equal(teachingStyleBodyForRecord({ teachingStyle: ref }, {}), resolveBuiltinStyle("worked-examples", {})!.body);
+		assert.equal(teachingStyleRequiresQuestion(ref), true);
 
-		const legacySnapshot = { id: "worked-examples", name: "Worked examples", body: "Legacy override body.", requireQuestion: false };
-		assert.equal(teachingStyleBodyForRecord({ teachingStyle: legacySnapshot }, {}), "Legacy override body.");
-		assert.equal(teachingStyleRequiresQuestion(legacySnapshot), false);
+		const snapshot = { id: "worked-examples", name: "Worked examples", body: "Legacy override body.", requireQuestion: false };
+		assert.equal(teachingStyleBodyForRecord({ teachingStyle: snapshot }, {}), "Legacy override body.");
+		assert.equal(teachingStyleRequiresQuestion(snapshot), false);
 	});
 
 	it("resolves a built-in live from source", () => {

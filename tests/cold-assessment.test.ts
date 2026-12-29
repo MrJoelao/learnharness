@@ -310,6 +310,75 @@ describe("Cold Assessment core logic", () => {
 		assert.equal(partsBlindSpot?.status, "open");
 	});
 
+	it("treats partial cold-assessment verdicts as assisted_pass without false blind spots or premise-failure cascade", () => {
+		const nodes: GraphNode[] = [
+			makeNode("n_base", "Base Theorem", "Core theorem"),
+			makeNode("n_dep", "Derived Corollary", "Follows from Base Theorem"),
+		];
+		const chains: GraphChain[] = [
+			{ id: "ch_dep", premises: ["n_base"], conclusion: "n_dep", provenance: [], createdAt: "2026-12-20T00:00:00.000Z" },
+		];
+		const record: ColdAssessmentRecord = {
+			id: "assess_partial_1",
+			title: "Cold assessment: Partial",
+			status: "graded",
+			scope: { kind: "cluster", clusterId: "cl1", label: "Cluster", nodeIds: ["n_base", "n_dep"] },
+			questionCount: 1,
+			createdAt: "2026-12-29T10:00:00.000Z",
+			startedAt: "2026-12-29T10:00:00.000Z",
+			submittedAt: "2026-12-29T10:05:00.000Z",
+			elapsedSeconds: 300,
+			questions: [
+				{
+					id: "q1",
+					index: 0,
+					kind: "open",
+					prompt: "Apply the theorem.",
+					targetNodeIds: ["n_base"],
+					revealedTopic: "Topic",
+					revealedPropositions: [{ id: "n_base", name: "Base Theorem", statement: "Core theorem" }],
+					solutionOutline: "Full steps.",
+				},
+			],
+			responses: {
+				q1: { questionId: "q1", answerText: "Right method, minor slip", thinking: "Used Base Theorem", confidence: 85, dontKnow: false, updatedAt: "2026-12-29T10:04:00.000Z" },
+			},
+			report: null,
+		};
+
+		const report = buildAssessmentReport({
+			questions: record.questions,
+			responses: record.responses,
+			rawGrades: [
+				{ questionId: "q1", verdict: "partial", explanation: "Right method, minor algebraic gap.", correctSolution: "Full steps.", missClass: "execution" },
+			],
+			openBlindSpotNodeIds: new Set(),
+			gradedAt: "2026-12-29T10:05:05.000Z",
+		});
+		record.report = report;
+
+		assert.equal(report.partialCount, 1);
+		assert.equal(report.blindSpotCount, 0);
+		assert.equal(report.grades[0]!.isBlindSpot, false);
+		assert.deepEqual(report.failedNodeIds, ["n_base"]);
+
+		const obs = assessmentToMemoryObservations(record);
+		assert.equal(obs.length, 1);
+		assert.equal(obs[0]?.correct, true);
+		assert.equal(obs[0]?.rung, "R2");
+		assert.equal(obs[0]?.confidence, undefined);
+
+		const memRecords = recomputeMemoryRecords(obs, nodes, chains);
+		const memViews = evaluateGraphMemory(memRecords, nodes, chains, Date.parse("2026-12-29T10:10:00.000Z"));
+		assert.equal(memViews["n_base"]?.lastSignal, "assisted_pass");
+		assert.equal(memViews["n_base"]?.state, "solid");
+		assert.equal(memViews["n_dep"]?.state, "unverified");
+
+		const metacog = summarizeStudyMetacognition({ observations: obs, nodes, inRange: () => true });
+		assert.equal(metacog.autonomy.guidedCount, 1);
+		assert.equal(metacog.blindSpots.openCount, 0);
+	});
+
 	it("persists and reloads graded assessments read-only via assessmentStore", () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-assess-store-"));
 		try {

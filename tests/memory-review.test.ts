@@ -603,4 +603,89 @@ describe("Phase 3: metacognitive radar & hypercorrection loop", () => {
 		});
 		assert.equal(meta.blindSpots.openCount, 0);
 	});
+
+	it("infers teach_explain and open widget_check outcomes from plan nodeId progression", () => {
+		const chat = {
+			id: "chat_explain_flow",
+			updatedAt: isoAt(0),
+			messages: [
+				{
+					id: "m_1",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Let's check chain rule." },
+						{ type: "toolCall", id: "tc_exp_miss", name: "explain", arguments: { type: "check", nodeId: "chain-rule", question: "Explain chain rule" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME,
+				},
+				{
+					id: "m_1_ans",
+					role: "toolResult",
+					toolCallId: "tc_exp_miss",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Wrong attempt", dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 1000,
+				},
+				{
+					id: "m_2",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Not quite — let's repair and re-check chain rule." },
+						{ type: "toolCall", id: "tc_exp_pass", name: "explain", arguments: { type: "check", nodeId: "chain-rule", question: "Try again on a new case" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 2000,
+				},
+				{
+					id: "m_2_ans",
+					role: "toolResult",
+					toolCallId: "tc_exp_pass",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Solid explanation", dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 3000,
+				},
+				{
+					id: "m_3",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Great, moving to product rule." },
+						{ type: "toolCall", id: "tc_widget_open", name: "widget_check", arguments: { type: "check", nodeId: "product-rule", question: "Adjust slider" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 4000,
+				},
+				{
+					id: "m_3_ans",
+					role: "toolResult",
+					toolCallId: "tc_widget_open",
+					toolName: "widget_check",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "widget", widget: { summary: "slope = 2" }, dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 5000,
+				},
+				{
+					id: "m_4",
+					role: "assistant",
+					content: [{ type: "text", text: "Recap: you mastered both rules." }],
+					stopReason: "stop",
+					timestamp: BASE_TIME + 6000,
+				},
+			],
+		} as unknown as ChatRecord;
+
+		const extracted = extractChatMemoryObservations(chat, []);
+		assert.equal(extracted.length, 3);
+		assert.equal(extracted[0]?.source, "teach_explain");
+		assert.equal(extracted[0]?.correct, false);
+		assert.equal(extracted[1]?.source, "teach_explain");
+		assert.equal(extracted[1]?.correct, true);
+		assert.equal(extracted[2]?.source, "teach_widget");
+		assert.equal(extracted[2]?.correct, true);
+	});
 });

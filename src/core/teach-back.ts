@@ -284,7 +284,7 @@ export function teachBackToMemoryObservations(record: TeachBackRecord): MemoryOb
 				nodeIds: [prop.nodeId],
 				correct: false,
 				rung: "R0",
-				...(isInaccurate && confidence !== undefined ? { confidence } : {}),
+				...(confidence !== undefined ? { confidence } : {}),
 				missClass: isInaccurate ? "structural" : "cue",
 			});
 		}
