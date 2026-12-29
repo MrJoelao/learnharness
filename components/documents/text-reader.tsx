@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { DocumentSearch, findMatches, highlightDocumentMatch, type TextMatch } from "./document-search";
 import { ReaderError, ReaderToolbar } from "./reader-chrome";
 import type { LocalDocument } from "./document-tabs";
+import styles from "./text-reader.module.css";
 
 type TextState = { kind: "loading" } | { kind: "ready"; text: string } | { kind: "error" };
 type ReadingMode = "reading" | "source";
@@ -58,7 +59,7 @@ function MarkdownImage({ file, source, alt = "" }: { file: File; source?: string
 		};
 	}, [external, file, source]);
 	const src = external ?? local;
-	if (!src || failed) return <span className="text-muted-foreground">{alt || "Image unavailable"}</span>;
+	if (!src || failed) return <span className={styles.secondary}>{alt || "Image unavailable"}</span>;
 	// eslint-disable-next-line @next/next/no-img-element -- local blob URLs must stay in the selected document's renderer
 	return <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="max-w-full" onError={() => setFailed(true)} />;
 }
@@ -93,8 +94,8 @@ const latexSyntax = /(%[^\r\n]*|\\(?:[a-zA-Z@]+|[^\r\n])|[$&#_^{}])/g;
 function LatexSource({ text }: { text: string }) {
 	return text.split(latexSyntax).map((part, i) => {
 		if (i % 2 === 0) return part;
-		const style = part.startsWith("%") ? "italic text-muted-foreground"
-			: part.startsWith("\\") ? "font-semibold text-(--lh-ink-code)" : "text-muted-foreground";
+		const style = part.startsWith("%") ? cn("italic", styles.secondary)
+			: part.startsWith("\\") ? cn("font-semibold", styles.command) : styles.secondary;
 		return <span key={i} className={style}>{part}</span>;
 	});
 }
@@ -196,7 +197,7 @@ function TextContents({ item, text, active, sidebarToggle }: {
 				}}>
 					<CopyIcon className="size-3.5" /> Copy
 				</Button>
-				{copyStatus && <output className="text-xs text-muted-foreground">{copyStatus}</output>}
+				{copyStatus && <output className="text-xs">{copyStatus}</output>}
 			</>}
 		</ReaderToolbar>
 		{markdown && <div
@@ -206,7 +207,7 @@ function TextContents({ item, text, active, sidebarToggle }: {
 			aria-label="Markdown reading view"
 			className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 py-6 md:px-8"
 		>
-			<article className="mx-auto max-w-3xl">
+			<article className={cn(styles.reading, "mx-auto max-w-3xl")}>
 				<MarkdownReading file={item.file} text={text} />
 			</article>
 		</div>}

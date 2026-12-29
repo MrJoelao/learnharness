@@ -168,7 +168,7 @@ function PdfPage({ pdf, page, zoom, match, active, onPick, onClose }: {
 		<figure className="mx-auto w-max min-w-0">
 			{!rendered && <p role="status" className="p-3 text-center text-sm text-muted-foreground">Loading page…</p>}
 			{rendered && !pageText(rendered.content).trim() && (
-				<figcaption className="max-w-80 pb-3 text-sm text-muted-foreground">
+				<figcaption className="max-w-80 pb-3 text-sm">
 					This page has no selectable text. You can view it, but search and copy are unavailable on this page.
 				</figcaption>
 			)}
@@ -234,7 +234,7 @@ function PdfControls({ pdf, item, active, sidebarToggle, onPick, onClose }: {
 						onBlur={() => setPageDraft(undefined)}
 					/>
 				</form>
-				<span className="text-xs tabular-nums text-muted-foreground">/ {pdf.numPages}</span>
+				<span className="text-xs tabular-nums">/ {pdf.numPages}</span>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label="Next page" title="Next page" disabled={displayedPage >= pdf.numPages} onClick={() => goTo(displayedPage + 1)}><ChevronRightIcon /></Button>
 			</div>
 			<DocumentSearch

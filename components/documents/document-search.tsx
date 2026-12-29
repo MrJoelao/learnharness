@@ -58,7 +58,7 @@ export function DocumentSearch({ input, query, onQuery, current, total, status, 
 				/>
 			</div>
 			{query.trim() && <>
-				<output className="px-1 text-xs tabular-nums text-muted-foreground">
+				<output className="px-1 text-xs tabular-nums">
 					{status ?? (total ? `${current + 1} / ${total}` : "0 matches")}
 				</output>
 				<Button type="button" variant="ghost" size="icon-xs" aria-label="Previous match" title="Previous match" disabled={!total} onClick={() => onMove(-1)}>
