@@ -25,7 +25,7 @@ const fixedKatexCss = katexCss.replace(/url\(fonts\//g, "url(/_phantom/katex-fon
 const cssResult = await postcss([tailwindcss({ base: REPO })]).process(globalsCss, {
 	from: path.join(REPO, "app", "globals.css"),
 });
-fs.writeFileSync(path.join(PUBLIC_DIST, "app.css"), fixedKatexCss + "\n" + cssResult.css);
+fs.writeFileSync(path.join(PUBLIC_DIST, "tailwind.css"), fixedKatexCss + "\n" + cssResult.css);
 fs.symlinkSync(
 	path.join(REPO, "node_modules", "katex", "dist", "fonts"),
 	path.join(PUBLIC_DIST, "katex-fonts"),
@@ -429,6 +429,7 @@ async function renderHtmlShell(reqUrl: URL): Promise<{ status: number; location?
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Learning Harness (Phantom)</title>
+  <link rel="stylesheet" href="/_phantom/tailwind.css" />
   <link rel="stylesheet" href="/_phantom/app.css" />
 </head>
 <body class="min-h-dvh antialiased">
