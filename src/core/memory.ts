@@ -22,14 +22,14 @@ import type {
 } from "./contracts/memory.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL } from "./native-messages/problem-scan.ts";
-import type { QuestionAnswerData } from "./question-core.ts";
+import { normalizeQuizType, type QuestionAnswerData } from "./question-core.ts";
 
 const MS_PER_DAY = 86_400_000;
 
 export const DECAYING_RETRIEVABILITY_THRESHOLD = 0.72;
 export const DEFAULT_REVIEW_BATCH_SIZE = 6;
 export const MAX_FIRE_DEPTH = 4;
-export const HIGH_CONFIDENCE_ERROR_THRESHOLD = 70;
+export const HIGH_CONFIDENCE_ERROR_THRESHOLD = 80;
 export const MIN_CALIBRATION_SAMPLES = 5;
 
 const HEAVY_HINT_RUNGS = new Set<string>(["R3", "R4", "R5"]);
@@ -60,8 +60,7 @@ export function classifyObservationSignal(obs: MemoryObservation): Exclude<Memor
 	}
 	if (wrong) {
 		const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
-		const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
-		return highConfidence || deepMiss ? "high_confidence_error" : "failed";
+		return highConfidence ? "high_confidence_error" : "failed";
 	}
 	if (typeof obs.rung === "string" && HEAVY_HINT_RUNGS.has(obs.rung)) {
 		return "heavy_hints";
@@ -231,6 +230,7 @@ export function applyMemoryObservation(
 	obs: MemoryObservation,
 	chains: readonly GraphChain[],
 	resolvedNodeIds?: readonly string[],
+	chainIndexes?: ReturnType<typeof buildChainIndexes>,
 ): void {
 	const targets = [...new Set(resolvedNodeIds ?? obs.nodeIds)].filter(Boolean);
 	if (targets.length === 0) return;
@@ -238,7 +238,7 @@ export function applyMemoryObservation(
 	const signal = classifyObservationSignal(obs);
 	const atMs = Date.parse(obs.at);
 	const safeAt = Number.isFinite(atMs) ? obs.at : new Date().toISOString();
-	const { premisesByConclusion, chainsByPremise } = buildChainIndexes(chains);
+	const { premisesByConclusion, chainsByPremise } = chainIndexes ?? buildChainIndexes(chains);
 
 	for (const nodeId of targets) {
 		const prev = records.get(nodeId);
@@ -299,20 +299,21 @@ export function applyMemoryObservation(
 			});
 		} else {
 			const highConfidence = signal === "high_confidence_error";
+			const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
 			const nextStability = prevReviews === 0 ? 0.35 : clamp(prevStability * 0.35, 0.25, 2.0);
 			records.set(nodeId, {
 				nodeId,
 				stabilityDays: nextStability,
-				difficulty: clamp(prevDifficulty + (highConfidence ? 0.2 : 0.14), 0.1, 1.0),
+				difficulty: clamp(prevDifficulty + (highConfidence ? 0.2 : deepMiss ? 0.18 : 0.14), 0.1, 1.0),
 				lastReviewedAt: safeAt,
 				directReviews: (prev?.directReviews ?? 0) + 1,
 				implicitReviews: prev?.implicitReviews ?? 0,
 				fragile: true,
-				urgencyBoost: highConfidence ? 1.0 : Math.max(prev?.urgencyBoost ?? 0, 0.7),
+				urgencyBoost: highConfidence ? 1.0 : Math.max(prev?.urgencyBoost ?? 0, deepMiss ? 0.85 : 0.7),
 				lastSignal: signal,
 				destabilizedBy: prev?.destabilizedBy,
 			});
-			propagatePremiseFragility(records, nodeId, safeAt, highConfidence, chainsByPremise);
+			propagatePremiseFragility(records, nodeId, safeAt, highConfidence || deepMiss, chainsByPremise);
 		}
 	}
 }
@@ -355,10 +356,11 @@ export function recomputeMemoryRecords(
 	});
 	const liveIds = new Set(nodes.map((n) => n.id));
 	const liveChains = chains.filter((c) => liveIds.has(c.conclusion) && c.premises.every((p) => liveIds.has(p)));
+	const chainIndexes = buildChainIndexes(liveChains);
 	for (const obs of sorted) {
 		const targets = resolveObservationNodeIds(obs, nodes);
 		if (targets.length === 0) continue;
-		applyMemoryObservation(records, obs, liveChains, targets);
+		applyMemoryObservation(records, obs, liveChains, targets, chainIndexes);
 	}
 	return records;
 }
@@ -558,6 +560,8 @@ export function extractChatMemoryObservations(
 				if (block.type !== "toolCall") continue;
 
 				if (TEACH_QUESTION_TOOLS.has(block.name)) {
+					const args = asObject(block.arguments);
+					if (normalizeQuizType(args?.type) === "predict") continue;
 					const anchorIds = [...new Set([...recentTeacherMessageIds, message.id])];
 					questionCalls.set(block.id, {
 						toolName: block.name,
@@ -618,15 +622,16 @@ export function extractChatMemoryObservations(
 			let correct: boolean;
 			let confidence: number | undefined;
 
+			if (!dontKnow && typeof details.confidence === "number" && Number.isFinite(details.confidence)) {
+				confidence = clamp(details.confidence, 0, 100);
+			}
+
 			if (call.toolName === "quiz") {
 				source = "teach_quiz";
 				if (dontKnow) {
 					correct = false;
 				} else if (typeof details.correct === "boolean") {
 					correct = details.correct;
-					if (typeof details.confidence === "number" && Number.isFinite(details.confidence)) {
-						confidence = clamp(details.confidence, 0, 100);
-					}
 				} else {
 					continue;
 				}
@@ -636,8 +641,6 @@ export function extractChatMemoryObservations(
 					correct = false;
 				} else if (typeof details.correct === "boolean") {
 					correct = details.correct;
-				} else if (details.widget) {
-					correct = true;
 				} else {
 					continue;
 				}
@@ -645,8 +648,8 @@ export function extractChatMemoryObservations(
 				source = "teach_explain";
 				if (dontKnow) {
 					correct = false;
-				} else if (typeof details.text === "string" && details.text.trim().length > 0) {
-					correct = true;
+				} else if (typeof details.correct === "boolean") {
+					correct = details.correct;
 				} else {
 					continue;
 				}
@@ -702,6 +705,7 @@ function summarizeCalibration(inRange: readonly MemoryObservation[]): Calibratio
 	let totalCorrect = 0;
 
 	for (const obs of inRange) {
+		if (obs.source === "teach_back") continue;
 		if (obs.dontKnow === true) {
 			dontKnowExcludedCount++;
 			continue;

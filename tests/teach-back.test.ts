@@ -242,13 +242,16 @@ describe("Teach-Back integration with Phase 2 FIRe memory & Phase 3 metacognitio
 		assert.ok(dueIds.has("n_omit"));
 		assert.ok(dueIds.has("n_wrong"));
 
-		// High self-confidence (90%) with omitted/inaccurate nodes -> blind spots in metacognitive radar
+		// High self-confidence (90%) with inaccurate claims -> blind spot in metacognitive radar,
+		// while session-level confidence does not inflate per-check calibration buckets.
 		const metacog = summarizeStudyMetacognition({
 			observations: obs,
 			nodes,
 			inRange: () => true,
 		});
-		assert.ok(metacog.blindSpots.openCount >= 2);
+		assert.equal(metacog.blindSpots.openCount, 1);
+		assert.equal(metacog.blindSpots.items[0]?.nodeId, "n_wrong");
+		assert.equal(metacog.calibration.sampleCount, 0);
 	});
 });
 

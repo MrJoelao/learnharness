@@ -1200,7 +1200,7 @@ export function Chat({
 							data-icon="start"
 							title="Close notes and explain this lesson from scratch"
 							onClick={() => setTeachBackOpen(true)}
-							className="lh-pill lh-surface-floating pointer-events-auto flex shrink-0 cursor-pointer items-center gap-1.5 border border-border text-xs font-medium text-muted-foreground transition-colors hover:text-foreground [--pill:28px]"
+							className="lh-pill lh-surface-floating pointer-events-auto flex shrink-0 cursor-pointer items-center gap-1.5 border border-border text-xs font-medium text-foreground transition-colors hover:bg-accent/50 [--pill:28px]"
 						>
 							<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />
 							<span>Teach-back</span>

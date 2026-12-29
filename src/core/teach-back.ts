@@ -260,7 +260,6 @@ export function teachBackToMemoryObservations(record: TeachBackRecord): MemoryOb
 				nodeIds: [prop.nodeId],
 				correct: true,
 				rung: "R0",
-				...(confidence !== undefined ? { confidence } : {}),
 				missClass: null,
 			});
 		} else if (prop.outcome === "prompted") {
@@ -273,10 +272,10 @@ export function teachBackToMemoryObservations(record: TeachBackRecord): MemoryOb
 				correct: true,
 				rung: "R2",
 				outcome: "solvedWithHints",
-				...(confidence !== undefined ? { confidence } : {}),
 				missClass: null,
 			});
 		} else {
+			const isInaccurate = prop.outcome === "inaccurate";
 			observations.push({
 				id: `teachback:${record.id}:${prop.nodeId}`,
 				chatId,
@@ -285,8 +284,8 @@ export function teachBackToMemoryObservations(record: TeachBackRecord): MemoryOb
 				nodeIds: [prop.nodeId],
 				correct: false,
 				rung: "R0",
-				...(confidence !== undefined ? { confidence } : {}),
-				missClass: prop.outcome === "inaccurate" ? "structural" : "cue",
+				...(isInaccurate && confidence !== undefined ? { confidence } : {}),
+				missClass: isInaccurate ? "structural" : "cue",
 			});
 		}
 	}

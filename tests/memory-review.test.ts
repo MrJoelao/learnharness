@@ -508,4 +508,99 @@ describe("Phase 3: metacognitive radar & hypercorrection loop", () => {
 		assert.equal(meta.blindSpots.items[1]?.nodeId, "n_a");
 		assert.equal(meta.blindSpots.items[1]?.status, "repaired");
 	});
+
+	it("skips exploratory predict calls, ungraded explain/widget answers, and keeps low-confidence structural misses out of blind spots", () => {
+		const chat = {
+			id: "chat_pf",
+			updatedAt: isoAt(0),
+			messages: [
+				{
+					id: "m_pf_1",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Try this before we formalize." },
+						{ type: "toolCall", id: "tc_predict", name: "explain", arguments: { type: "predict", question: "Guess" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME,
+				},
+				{
+					id: "m_pf_ans_1",
+					role: "toolResult",
+					toolCallId: "tc_predict",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Wrong naive guess", dontKnow: false, confidence: 85, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 1000,
+				},
+				{
+					id: "m_pf_2",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Now explain the rule." },
+						{ type: "toolCall", id: "tc_ungraded_explain", name: "explain", arguments: { type: "check", question: "Explain" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 2000,
+				},
+				{
+					id: "m_pf_ans_2",
+					role: "toolResult",
+					toolCallId: "tc_ungraded_explain",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Completely wrong explanation", dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 3000,
+				},
+				{
+					id: "m_pf_3",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Interactive check." },
+						{ type: "toolCall", id: "tc_graded_widget", name: "widget_check", arguments: { type: "check", question: "Move slider" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 4000,
+				},
+				{
+					id: "m_pf_ans_3",
+					role: "toolResult",
+					toolCallId: "tc_graded_widget",
+					toolName: "widget_check",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "widget_check", correct: false, confidence: 85, dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 5000,
+				},
+			],
+		} as unknown as ChatRecord;
+
+		const extracted = extractChatMemoryObservations(chat, []);
+		assert.equal(extracted.length, 1);
+		assert.equal(extracted[0]?.source, "teach_widget");
+		assert.equal(extracted[0]?.correct, false);
+		assert.equal(extracted[0]?.confidence, 85);
+
+		// Structural miss with low/missing confidence is "failed" (not a high-confidence blind spot)
+		const lowConfStructural: MemoryObservation = {
+			id: "p:struct",
+			chatId: "p",
+			source: "practice_conclude",
+			at: isoAt(0),
+			nodeIds: ["n_a"],
+			correct: false,
+			outcome: "surrendered",
+			missClass: "structural",
+			confidence: 30,
+		};
+		assert.equal(classifyObservationSignal(lowConfStructural), "failed");
+		const meta = summarizeStudyMetacognition({
+			observations: [lowConfStructural],
+			nodes: [makeNode("n_a", "Concept A")],
+			inRange: () => true,
+		});
+		assert.equal(meta.blindSpots.openCount, 0);
+	});
 });
