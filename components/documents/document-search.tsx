@@ -8,7 +8,7 @@ export type TextMatch = { start: number; end: number };
 export function findMatches(text: string, query: string): TextMatch[] {
 	const term = query.trim();
 	if (!term) return [];
-	const pattern = term.split(/\s+/u).map((part) => RegExp.escape(part)).join("\\s+");
+	const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/gu, "\\s+");
 	return Array.from(text.matchAll(new RegExp(pattern, "giu")), (match) => ({
 		start: match.index,
 		end: match.index + match[0].length,
