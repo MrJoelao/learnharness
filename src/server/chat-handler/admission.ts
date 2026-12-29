@@ -9,7 +9,7 @@ import { hasUnresolvedQuestion, topicSeedMarker, type LhMessage } from "../../co
 import { resolveConversationSpec } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
 import { FROM_ZERO_ASSESSMENT, pendingSeedTurn } from "../../core/topic-split.ts";
-import { courseLessonOf } from "../courses.ts";
+import { courseLessonsByChat } from "../courses.ts";
 import { compactionInFlight } from "../compaction.ts";
 import { noteSteersDurable } from "../jobs.ts";
 import { preparePluginProblemSubmission, type PreparedPluginProblemSubmission } from "../plugin-problems.ts";
@@ -138,7 +138,7 @@ function planStartLesson(ctx: TurnCtx): InputPlan {
 			? undefined
 			: record.pendingStart.assessment;
 	const useTeacher = assessment !== undefined;
-	const lesson = courseLessonOf(stores.organizationV2Store.read(), chatId)?.lesson;
+	const lesson = courseLessonsByChat(stores.organizationV2Store.readSnapshot()).get(chatId)?.lesson;
 	const pending = lesson ? {
 		...record.pendingStart, topicTitle: lesson.title, goal: lesson.goal || lesson.title,
 	} : record.pendingStart;

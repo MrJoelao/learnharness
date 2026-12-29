@@ -10,7 +10,7 @@ import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt, type ChatRecord } from "../core/contracts.ts";
 import { graphRevision, pruneTopicOrganization } from "./graph.ts";
-import { courseLessonOf, projectCourseChat } from "./courses.ts";
+import { courseLessonOf, courseLessonsByChat, projectCourseChat } from "./courses.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
@@ -35,7 +35,7 @@ export const { createChat } = stores.chatStore;
 
 export function getChat(id: string) {
 	const record = stores.chatStore.getChat(id);
-	return record && projectCourseChat(record, stores.organizationV2Store.read());
+	return record && projectCourseChat(record, stores.organizationV2Store.readSnapshot());
 }
 
 export function renameSession(id: string, title: string) {
@@ -47,11 +47,9 @@ export function renameSession(id: string, title: string) {
 	return { title };
 }
 export function listChats() {
-	const organization = stores.organizationV2Store.read();
-	const titles = new Map(organization.folders.flatMap(({ course }) =>
-		course?.lessons.map(({ chatId, title }) => [chatId, title] as const) ?? []));
+	const lessons = courseLessonsByChat(stores.organizationV2Store.readSnapshot());
 	return stores.chatStore.listChats(record => projectNativePoseMessages(record)).map((chat) => {
-		const title = titles.get(chat.id);
+		const title = lessons.get(chat.id)?.lesson.title;
 		return title === undefined ? chat : { ...chat, title };
 	});
 }

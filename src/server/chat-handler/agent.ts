@@ -30,7 +30,7 @@ import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type
 import { effectiveMaxTopics } from "../../core/settings.ts";
 import { graphToolsEnabled } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
-import { courseLessonOf, readCourseOrganization } from "../courses.ts";
+import { courseLessonsByChat, readCourseSnapshot } from "../courses.ts";
 import { projectedContextTokens } from "../compaction.ts";
 import { deliverJobResult, noteSteersDurable, restoreUncommittedAutomatic } from "../jobs.ts";
 import { NativeConfirmedInputs } from "../pi/native-confirmed-inputs.ts";
@@ -141,8 +141,8 @@ function teachingOptions(ctx: TurnCtx, teaching: boolean): Pick<AgentBuildOption
  * paths. */
 function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuildOptions {
 	const { record, effective } = ctx;
-	const organization = readCourseOrganization(stores.organizationV2Store, stores.chatStore);
-	const membership = courseLessonOf(organization, ctx.chatId);
+	const organization = readCourseSnapshot(stores.organizationV2Store, stores.chatStore);
+	const membership = courseLessonsByChat(organization).get(ctx.chatId);
 	const { course, lesson } = membership ?? {};
 	const sources = (course?.sources ?? []).flatMap((source) => {
 		const path = materialPathFor(source.sourceId);

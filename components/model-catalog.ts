@@ -102,10 +102,11 @@ export async function refreshRemoteModelCatalog() {
 	return outcome;
 }
 
-export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refreshing: boolean; refresh: () => void } {
+export function useModelCatalog(enabled = true): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refreshing: boolean; refresh: () => void } {
 	// Mounting re-reads after a failure, so an earlier reader's error is not this one's.
 	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: false, refreshing: catalogInflight !== undefined }));
 	useEffect(() => {
+		if (!enabled) return;
 		const first = catalogReaders.size === 0;
 		const read = () => setSnapshot({ catalog: catalogCache, failed: catalogError, refreshing: catalogInflight !== undefined });
 		catalogReaders.add(read);
@@ -120,7 +121,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 		} else fetchCatalog();
 		read();
 		return () => { catalogReaders.delete(read); if (!catalogReaders.size) { stopCatalogSignals?.(); stopCatalogSignals = undefined; } };
-	}, []);
+	}, [enabled]);
 	const refresh = useCallback(() => fetchCatalog(true), []);
 	return { ...snapshot, refresh };
 }

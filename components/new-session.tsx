@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
+import { createTextDraft } from "@/components/text-draft";
 import { SessionCreationComposer } from "@/components/session-creation-composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -80,13 +81,9 @@ export async function startDraftSession(
 
 /** The pure shell (no router) — the render-test seam: the draft view's
  *  visible surface, assembled from the same pieces a fresh chat shows. */
-/* FINISH-FIRST SEND + RUN-END FOCUS live in the shell (it owns the
- * dictation instance); the truth of the text stays in the parent, whose
- * send reads a REF mirror — see NewSession below. */
 export function DraftShell({
 	busy,
-	text,
-	onChange,
+	draft,
 	onSend,
 	startError = false,
 	styleGone = false,
@@ -103,8 +100,7 @@ export function DraftShell({
 	onModelsNeeded,
 }: {
 	busy: boolean;
-	text: string;
-	onChange: (v: string) => void;
+	draft: ReturnType<typeof createTextDraft>;
 	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	startError?: boolean;
 	styleGone?: boolean;
@@ -143,21 +139,9 @@ export function DraftShell({
 	const panelRef = useRef<HTMLElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/chat/new", viewKey: `/chat/new:${mode === "practice" ? "practice" : "teach"}`, bodyRef, frameRef, panelRef, panelView: ["draft", mode === "practice" ? "practice" : "teaching"] });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
-	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
-	// draft text (via the parent's onChange — the truth lives there); the
-	// strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
-		append: (t) => onChange(joinDictation(text, t)),
+		append: (text) => draft.set((current) => joinDictation(current, text)),
 	});
-	// A LIVE dictation keeps the composer sendable ("nothing gets lost"
-	// round, owner 2026-10-01): the spoken text is deferred in the run's
-	// buffer — Enter must reach the finish-first send, not be gated out by
-	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
-	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
-	 * last finals land through onChange, THEN call the parent's send —
-	 * which reads its REF mirror, so the post-await timing of React's
-	 * re-render cannot eat the dictated tail. */
 	const handleSend = (captureImages?: CaptureClipboardSubmission) => {
 		if (dictation.active) {
 			// Failed transcription stays visible in the dictation bar, with the draft intact.
@@ -228,10 +212,9 @@ export function DraftShell({
 								<SessionCreationComposer
 									mode={mode}
 									starting={busy}
-									value={text}
-									onChange={onChange}
+									draft={draft}
 									onSend={handleSend}
-									canSend={canSend}
+									dictating={dictation.active}
 									inputRef={composerInputRef}
 									autoFocus
 									onEscape={dictation.active ? dictation.cancel : undefined}
@@ -267,16 +250,7 @@ export function DraftShell({
 
 export function NewSession({ initialConfigured, mode = "teach", folderId = null }: { initialConfigured: boolean; mode?: "teach" | "practice"; folderId?: string | null }) {
 	const router = useRouter();
-	const [text, setText] = useState("");
-	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
-	 * finish-first send calls THIS send after the dictation flush — which
-	 * landed via setState and may not have re-rendered yet. The send reads
-	 * the mirror; every write keeps it current. */
-	const textRef = useRef("");
-	const applyText = (v: string) => {
-		textRef.current = v;
-		setText(v);
-	};
+	const [draftText] = useState(createTextDraft);
 	const [documents, setDocuments] = useState<File[]>([]);
 	const documentsRef = useRef<File[]>([]);
 	const applyDocuments = useCallback((next: File[]) => {
@@ -340,7 +314,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 
 	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
 		if (startingRef.current) return;
-		const draft = textRef.current.trim();
+		const draft = draftText.get().trim();
 		const files = captureImages?.().files ?? [];
 		const sourceDocuments = mode === "teach" ? documentsRef.current : [];
 		if (!draft && !files.length && !sourceDocuments.length) return;
@@ -373,7 +347,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 					setStartError(true);
 				});
 		});
-	}, [router, passStartGate, mode, folderId, reloadStyles]);
+	}, [router, passStartGate, mode, folderId, reloadStyles, draftText]);
 
 	return (
 		<>
@@ -381,8 +355,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 				busy={busy}
 				startError={startError}
 				styleGone={styleGone}
-				text={text}
-				onChange={applyText}
+				draft={draftText}
 				onSend={send}
 				mode={mode}
 				sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}

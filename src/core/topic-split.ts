@@ -243,10 +243,15 @@ export function materialPageCount(material: readonly MaterialRange[], docs: read
 /** Count total and non-blank lines in converted text (1-based line indexing matches `read`). */
 export function countLines(text: string): { lines: number; nonblankLines: number } {
 	if (text.length === 0) return { lines: 0, nonblankLines: 0 };
-	const split = text.split("\n");
+	let lines = 0;
 	let nonblankLines = 0;
-	for (const line of split) if (line.trim().length > 0) nonblankLines++;
-	return { lines: split.length, nonblankLines };
+	let start = 0;
+	for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+		lines++;
+		if (text.slice(start, end).trim()) nonblankLines++;
+		start = end + 1;
+	}
+	return { lines: lines + 1, nonblankLines: nonblankLines + Number(Boolean(text.slice(start).trim())) };
 }
 
 /** Equivalent pages for split-suggestion threshold: PDF pages directly, or 1 per 40 nonblank MD/TXT lines. */
@@ -293,9 +298,29 @@ export interface PageSlice { page: number; text: string }
 
 const PAGE_MARKER = /^--- Page (\d+) ---$/gm;
 
+export function pageOffsets(markdown: string) {
+	return Array.from(markdown.matchAll(PAGE_MARKER), (match) => ({ page: Number(match[1]), start: match.index }));
+}
+
+const documentOffsets = new WeakMap<TopicDocument, { pages: ReturnType<typeof pageOffsets>; lines?: number[] }>();
+
+function getDocumentOffsets(doc: TopicDocument) {
+	const cached = documentOffsets.get(doc);
+	if (cached) return cached;
+	const offsets: NonNullable<ReturnType<typeof documentOffsets.get>> = { pages: pageOffsets(doc.markdown) };
+	documentOffsets.set(doc, offsets);
+	return offsets;
+}
+
+function lineOffsets(markdown: string): number[] {
+	const offsets = [0];
+	for (let end = markdown.indexOf("\n"); end !== -1; end = markdown.indexOf("\n", end + 1)) offsets.push(end + 1);
+	return offsets;
+}
+
 /** Pages from the `--- Page N ---` markers (only pages with text carry one, so gaps are normal). */
 export function pageIndex(markdown: string): PageSlice[] {
-	const marks = [...markdown.matchAll(PAGE_MARKER)].map((m) => ({ page: Number(m[1]), start: m.index }));
+	const marks = pageOffsets(markdown);
 	return marks.map((mark, i) => ({ page: mark.page, text: markdown.slice(mark.start, marks[i + 1]?.start ?? markdown.length).trimEnd() }));
 }
 
@@ -309,7 +334,7 @@ export function resolvePhysicalPageCount(
 	markdown: string,
 	doc: { pages?: number; textPages?: number; physicalPages?: number },
 ): number | undefined {
-	const index = pageIndex(markdown);
+	const index = pageOffsets(markdown);
 	if (index.length === 0) return undefined;
 	const maxMarker = index.reduce((max, entry) => Math.max(max, entry.page), 0);
 	const isCompatible = (value: number | undefined): value is number =>
@@ -333,8 +358,7 @@ export function resolvePhysicalPageCount(
  *  as long as the range contains extractable text; without it (or when the
  *  count is smaller than the highest marker present), bounds check against the
  *  first and last text marker present. */
-export function slicePages(markdown: string, fromPage: number, toPage: number, pageCount?: number): PageSliceResult {
-	const index = pageIndex(markdown);
+export function slicePages(markdown: string, fromPage: number, toPage: number, pageCount?: number, index = pageOffsets(markdown)): PageSliceResult {
 	if (index.length === 0) return { ok: false, error: "the document has no page markers; use the whole document" };
 	if (!Number.isInteger(fromPage) || !Number.isInteger(toPage) || fromPage > toPage) return { ok: false, error: `invalid page range ${fromPage}-${toPage}` };
 	const maxMarker = index.reduce((max, entry) => Math.max(max, entry.page), 0);
@@ -342,20 +366,21 @@ export function slicePages(markdown: string, fromPage: number, toPage: number, p
 	const first = hasPhysicalBounds ? 1 : index[0]!.page;
 	const last = hasPhysicalBounds ? pageCount : index[index.length - 1]!.page;
 	if (fromPage < first || toPage > last) return { ok: false, error: `pages ${fromPage}-${toPage} are outside the document's pages ${first}-${last}` };
-	const text = index.filter((p) => p.page >= fromPage && p.page <= toPage).map((p) => p.text).join("\n\n");
+	const text = index.flatMap((p, i) => p.page >= fromPage && p.page <= toPage
+		? [markdown.slice(p.start, index[i + 1]?.start ?? markdown.length).trimEnd()] : []).join("\n\n");
 	return text ? { ok: true, text } : { ok: false, error: `pages ${fromPage}-${toPage} have no text` };
 }
 
 /** Lines from..to inclusive (1-based), allowed only on unpaginated MD/TXT documents. */
-export function sliceLines(markdown: string, fromLine: number, toLine: number): PageSliceResult {
-	if (pageIndex(markdown).length > 0) return { ok: false, error: "the document has page markers; use page ranges or the whole document" };
+export function sliceLines(markdown: string, fromLine: number, toLine: number, offsets?: ReturnType<typeof getDocumentOffsets>): PageSliceResult {
+	if ((offsets?.pages ?? pageOffsets(markdown)).length > 0) return { ok: false, error: "the document has page markers; use page ranges or the whole document" };
 	if (!Number.isInteger(fromLine) || !Number.isInteger(toLine) || fromLine < 1 || fromLine > toLine) {
 		return { ok: false, error: `invalid line range ${fromLine}-${toLine}` };
 	}
-	const lines = markdown.split("\n");
+	const lines = offsets ? offsets.lines ??= lineOffsets(markdown) : lineOffsets(markdown);
 	if (lines.length === 0 || markdown.length === 0) return { ok: false, error: "the document is empty" };
 	if (toLine > lines.length) return { ok: false, error: `lines ${fromLine}-${toLine} are outside the document's lines 1-${lines.length}` };
-	const text = lines.slice(fromLine - 1, toLine).join("\n").trimEnd();
+	const text = markdown.slice(lines[fromLine - 1], toLine === lines.length ? undefined : lines[toLine]! - 1).trimEnd();
 	return text.trim() ? { ok: true, text } : { ok: false, error: `lines ${fromLine}-${toLine} have no text` };
 }
 
@@ -365,35 +390,36 @@ function rangeLabel(range: MaterialRange): string {
 	return "";
 }
 
-/** Problems of one range against the available documents (empty = fine). */
-function rangeProblems(range: MaterialRange, docs: TopicDocuments): string[] {
+function sliceMaterialRange(range: MaterialRange, docs: TopicDocuments, includeText: boolean): PageSliceResult {
 	const doc = docs.get(range.sourceId);
-	if (!doc) return [`unknown sourceId "${range.sourceId}"`];
-	if (range.kind === "whole") return [];
-	const sliced = range.kind === "pages"
-		? slicePages(doc.markdown, range.fromPage, range.toPage, doc.pages)
-		: sliceLines(doc.markdown, range.fromLine, range.toLine);
-	return sliced.ok ? [] : [`${doc.name}: ${sliced.error}`];
+	if (!doc) return { ok: false, error: `unknown sourceId "${range.sourceId}"` };
+	const slice = range.kind === "whole"
+		? { ok: true as const, text: includeText ? doc.markdown.trim() : "" }
+		: range.kind === "pages"
+			? slicePages(doc.markdown, range.fromPage, range.toPage, doc.pages, getDocumentOffsets(doc).pages)
+			: sliceLines(doc.markdown, range.fromLine, range.toLine, getDocumentOffsets(doc));
+	if (!slice.ok) return { ok: false, error: `${doc.name}: ${slice.error}` };
+	if (!includeText) return slice;
+	return { ok: true, text: `# ${[doc.name, rangeLabel(range)].filter(Boolean).join(", ")}\n\n${slice.text}` };
 }
 
 export function preparedTopicProblems(topic: Pick<PreparedTopic, "material">, docs: TopicDocuments): string[] {
-	return topic.material.flatMap((range) => rangeProblems(range, docs));
+	return topic.material.flatMap((range) => {
+		const slice = sliceMaterialRange(range, docs, false);
+		return slice.ok ? [] : [slice.error];
+	});
 }
 
 /** The topic's own material file: each range under a heading with its document name and pages/lines. */
-export function topicMaterial(topic: Pick<PreparedTopic, "material">, docs: TopicDocuments): { ok: true; text: string } | { ok: false; error: string } {
-	const problems = preparedTopicProblems(topic, docs);
-	if (problems.length) return { ok: false, error: problems.join("; ") };
-	const pieces = topic.material.map((range) => {
-		const doc = docs.get(range.sourceId)!;
-		const body = range.kind === "whole"
-			? doc.markdown.trim()
-			: range.kind === "pages"
-				? (slicePages(doc.markdown, range.fromPage, range.toPage, doc.pages) as { text: string }).text
-				: (sliceLines(doc.markdown, range.fromLine, range.toLine) as { text: string }).text;
-		return `# ${[doc.name, rangeLabel(range)].filter(Boolean).join(", ")}\n\n${body}`;
-	});
-	return { ok: true, text: pieces.join("\n\n") };
+export function topicMaterial(topic: Pick<PreparedTopic, "material">, docs: TopicDocuments): PageSliceResult {
+	const pieces: string[] = [];
+	const problems: string[] = [];
+	for (const range of topic.material) {
+		const slice = sliceMaterialRange(range, docs, true);
+		if (slice.ok) pieces.push(slice.text);
+		else problems.push(slice.error);
+	}
+	return problems.length ? { ok: false, error: problems.join("; ") } : { ok: true, text: pieces.join("\n\n") };
 }
 
 // ─── record boundary ─────────────────────────────────────────────────────────

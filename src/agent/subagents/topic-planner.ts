@@ -1,3 +1,4 @@
+import { mapInBatches } from "../../core/map-in-batches.ts";
 /**
  * Topic split v3 planner subagent.
  *
@@ -15,7 +16,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 import { planChatContextSchema, planChatReplySchema, topicDraftSchema } from "../../core/contracts/topic-split.ts";
 import {
-	pageIndex,
+	pageOffsets,
 	preparedTopicProblems,
 	resolvePhysicalPageCount,
 	type SplitDraftDocument,
@@ -23,7 +24,7 @@ import {
 	type TopicDraft,
 } from "../../core/topic-split.ts";
 import type { PiEngine } from "../models.ts";
-import { allocateOutlineBudgets, buildDocumentOutline, TOTAL_OUTLINE_BUDGET_CHARS } from "../source-documents.ts";
+import { allocateOutlineBudgets, buildDocumentOutlineFromText, TOTAL_OUTLINE_BUDGET_CHARS } from "../source-documents.ts";
 import { serverExecute, type AnyAgentTool } from "../tool-execute.ts";
 import { readTextSlice } from "../tools/read.ts";
 import { runSubagent } from "./pi-run.ts";
@@ -105,7 +106,7 @@ const submitCoursePlanChatReplyInput = Type.Object({
 
 export async function loadTopicDocuments(documents: readonly TopicPlannerDocument[]): Promise<Map<string, TopicDocument>> {
 	const loaded = new Map<string, TopicDocument>();
-	for (const doc of documents) {
+	await mapInBatches(documents, 2, async (doc) => {
 		try {
 			const markdown = await fsp.readFile(/* turbopackIgnore: true */ doc.path, "utf-8");
 			const physicalPages = resolvePhysicalPageCount(markdown, doc);
@@ -117,12 +118,12 @@ export async function loadTopicDocuments(documents: readonly TopicPlannerDocumen
 		} catch {
 			// Missing or unreadable file surfaces as a range validation error.
 		}
-	}
+	});
 	return loaded;
 }
 
-function buildAllowlist(documents: readonly TopicPlannerDocument[]): Map<string, string> {
-	const allowed = new Map<string, string>();
+function buildAllowlist(documents: readonly TopicPlannerDocument[]): Map<string, TopicPlannerDocument> {
+	const allowed = new Map<string, TopicPlannerDocument>();
 	for (const doc of documents) {
 		const resolved = path.resolve(doc.path);
 		let canonical = resolved;
@@ -131,14 +132,14 @@ function buildAllowlist(documents: readonly TopicPlannerDocument[]): Map<string,
 		} catch {
 			// Keep resolved path; read will fail cleanly if absent.
 		}
-		allowed.set(doc.sourceId, canonical);
-		allowed.set(resolved, canonical);
-		allowed.set(canonical, canonical);
+		allowed.set(doc.sourceId, doc);
+		allowed.set(resolved, doc);
+		allowed.set(canonical, doc);
 	}
 	return allowed;
 }
 
-function createBoundedReadTool(documents: readonly TopicPlannerDocument[]): AnyAgentTool {
+function createBoundedReadTool(documents: readonly TopicPlannerDocument[], docs: ReadonlyMap<string, TopicDocument>): AnyAgentTool {
 	const allowlist = buildAllowlist(documents);
 	return {
 		name: "read",
@@ -149,12 +150,14 @@ function createBoundedReadTool(documents: readonly TopicPlannerDocument[]): AnyA
 		parameters: readDraftInput,
 		execute: serverExecute("read", readDraftInput, async ({ path: target, offset, limit }, { signal }) => {
 			const trimmed = target.trim();
-			const canonical = allowlist.get(trimmed) ?? allowlist.get(path.resolve(trimmed));
-			if (!canonical) {
+			const source = allowlist.get(trimmed) ?? allowlist.get(path.resolve(trimmed));
+			if (!source) {
 				throw new Error(`Access denied: "${trimmed}" is not a staged document in this draft.`);
 			}
-			const text = await fsp.readFile(canonical, { encoding: "utf-8", signal });
-			return readTextSlice(text, offset, limit);
+			signal?.throwIfAborted();
+			const loaded = docs.get(source.sourceId);
+			if (!loaded) throw new Error(`Could not read "${source.name}".`);
+			return readTextSlice(loaded.markdown, offset, limit);
 		}),
 	};
 }
@@ -221,7 +224,7 @@ function docMetadataLine(doc: TopicPlannerDocument, loaded?: TopicDocument): str
 	}
 	if (doc.pages !== undefined) {
 		if (loaded) {
-			const index = pageIndex(loaded.markdown);
+			const index = pageOffsets(loaded.markdown);
 			if (index.length > 0) {
 				const first = index[0]!.page;
 				const last = index[index.length - 1]!.page;
@@ -236,7 +239,7 @@ function docMetadataLine(doc: TopicPlannerDocument, loaded?: TopicDocument): str
 	}
 	if (doc.lines !== undefined) return `Lines 1\u2013${doc.lines}${doc.nonblankLines !== undefined ? ` (${doc.nonblankLines} non-blank)` : ""} (use kind: "lines" with 1-based inclusive fromLine/toLine, or kind: "whole")`;
 	if (loaded) {
-		const pages = pageIndex(loaded.markdown);
+		const pages = pageOffsets(loaded.markdown);
 		return pages.length
 			? `Page markers ${pages[0]!.page}–${pages.at(-1)!.page} (use kind: "pages" or "whole")`
 			: `Lines 1–${loaded.markdown.split(/\r?\n/).length} (use kind: "lines" or "whole")`;
@@ -247,7 +250,8 @@ function docMetadataLine(doc: TopicPlannerDocument, loaded?: TopicDocument): str
 function buildDocumentsSection(documents: readonly TopicPlannerDocument[], docs: Map<string, TopicDocument>): string {
 	const budgets = allocateOutlineBudgets(documents.length, TOTAL_OUTLINE_BUDGET_CHARS);
 	const blocks = documents.map((doc, i) => {
-		const outline = buildDocumentOutline(doc.path, budgets[i]!) ?? "(outline unavailable; use `read` to inspect)";
+		const loaded = docs.get(doc.sourceId);
+		const outline = loaded ? buildDocumentOutlineFromText(loaded.markdown, budgets[i]) : "(outline unavailable; use `read` to inspect)";
 		return [
 			`### ${doc.name} (\`${doc.sourceId}\`)`,
 			`- Path: \`${doc.path}\``,
@@ -291,7 +295,7 @@ async function runPlanner(
 ): Promise<TopicPlannerResult> {
 	const maxTopics = Math.max(1, Math.min(20, opts.maxTopics));
 	let submitted: TopicPlannerResult | null = null;
-	await runToSubmission(opts, buildSystemPrompt(maxTopics, SUBMIT_TOPIC_PLAN_TOOL), userPrompt, {
+	await runToSubmission(opts, docs, buildSystemPrompt(maxTopics, SUBMIT_TOPIC_PLAN_TOOL), userPrompt, {
 		name: SUBMIT_TOPIC_PLAN_TOOL,
 		label: SUBMIT_TOPIC_PLAN_TOOL,
 		description: "Submit the validated ordered topic plan for this draft.",
@@ -309,8 +313,8 @@ async function runPlanner(
 	return submitted;
 }
 
-async function runToSubmission(opts: TopicPlannerOptions, systemPrompt: string, prompt: string, submitTool: AnyAgentTool) {
-	await runSubagent([createBoundedReadTool(opts.documents), submitTool], {
+async function runToSubmission(opts: TopicPlannerOptions, docs: ReadonlyMap<string, TopicDocument>, systemPrompt: string, prompt: string, submitTool: AnyAgentTool) {
+	await runSubagent([createBoundedReadTool(opts.documents, docs), submitTool], {
 		engine: opts.engine,
 		systemPrompt,
 		prompt,
@@ -408,7 +412,7 @@ export async function converseAboutTopicPlan(opts: PlanChatOptions): Promise<Pla
 		opts.instruction,
 	].join("\n");
 	let submitted: PlanChatResult | undefined;
-	await runToSubmission(opts, systemPrompt, prompt, {
+	await runToSubmission(opts, docs, systemPrompt, prompt, {
 		name: SUBMIT_PLAN_CHAT_REPLY_TOOL,
 		label: SUBMIT_PLAN_CHAT_REPLY_TOOL,
 		description: "Answer the learner and optionally update the current outline or global teaching style.",

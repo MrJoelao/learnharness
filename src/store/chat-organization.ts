@@ -30,6 +30,7 @@ import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
 export interface OrganizationV2Store {
 	read(): OrganizationV2;
+	readSnapshot?(): Readonly<OrganizationV2>;
 	readRevision?(): string | undefined;
 	write(state: OrganizationV2): void;
 }
@@ -59,16 +60,24 @@ function parseStoredOrganization(raw: string): OrganizationV2 {
 	);
 }
 
+function organizationSignature(): string {
+	const stat = fs.statSync(CHAT_ORGANIZATION_FILE, { bigint: true });
+	return `${datasetGeneration()}:${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`;
+}
+
 let snapshot: { signature: string; state: OrganizationV2 } | undefined;
 
-export const organizationV2Store: OrganizationV2Store = {
+export const organizationV2Store: OrganizationV2Store & { readSnapshot(): Readonly<OrganizationV2> } = {
 	read(): OrganizationV2 {
+		return structuredClone(this.readSnapshot());
+	},
+
+	readSnapshot() {
 		let signature: string;
 		let raw: string;
 		try {
-			const stat = fs.statSync(CHAT_ORGANIZATION_FILE, { bigint: true });
-			signature = `${datasetGeneration()}:${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`;
-			if (snapshot?.signature === signature) return structuredClone(snapshot.state);
+			signature = organizationSignature();
+			if (snapshot?.signature === signature) return snapshot.state;
 			raw = fs.readFileSync(CHAT_ORGANIZATION_FILE, "utf8");
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -79,7 +88,7 @@ export const organizationV2Store: OrganizationV2Store = {
 		}
 		const state = parseStoredOrganization(raw);
 		snapshot = { signature, state };
-		return structuredClone(state);
+		return state;
 	},
 
 	readRevision() {
@@ -110,7 +119,11 @@ export const organizationV2Store: OrganizationV2Store = {
 		}
 		fs.mkdirSync(path.dirname(CHAT_ORGANIZATION_FILE), { recursive: true });
 		writeFileAtomicSync(CHAT_ORGANIZATION_FILE, JSON.stringify(valid, null, "\t") + "\n");
-		snapshot = undefined;
+		try {
+			snapshot = { signature: organizationSignature(), state: structuredClone(valid) };
+		} catch {
+			snapshot = undefined;
+		}
 		removeLeftoverTemps(CHAT_ORGANIZATION_FILE);
 		emit("chat-organization-changed", {});
 		emit("chats-changed", {});

@@ -19,6 +19,7 @@ import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { useHomeDocuments } from "@/components/session-documents";
+import { createTextDraft } from "@/components/text-draft";
 import { SessionCreationComposer } from "@/components/session-creation-composer";
 import { cn } from "@/lib/utils";
 import { SessionStarter } from "@/components/start-session";
@@ -56,12 +57,7 @@ export function Home({
 	const panelRef = useRef<HTMLElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef, frameRef, panelRef, panelView: ["home"] });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
-	const [topic, setTopic] = useState("");
-	/* The topic MIRROR ("nothing gets lost" round, 2026-10-01 — same
-	 * mechanics as the chat composer, owner's consistency ruling): a
-	 * dictation flush lands via setState, invisible to a closure that
-	 * waited through `await finish()`. Kept current at every write. */
-	const topicRef = useRef("");
+	const [draft] = useState(createTextDraft);
 	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
 	// start until the user has picked all three slots — no defaults for
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
@@ -74,13 +70,7 @@ export function Home({
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
 	const dictation = useDictation({
-		// Ref-first: the join reads the mirror so the send resuming after
-		// `await finish()` sees the dictated tail.
-		append: (t) => {
-			const v = joinDictation(topicRef.current, t);
-			topicRef.current = v;
-			setTopic(v);
-		},
+		append: (text) => draft.set((current) => joinDictation(current, text)),
 	});
 	const [busy, setBusy] = useState(false);
 	const [studyTimeOpen, setStudyTimeOpen] = useState(false);
@@ -154,7 +144,7 @@ export function Home({
 	};
 	const begin = async (captureImages?: CaptureClipboardSubmission) => {
 		if (startingRef.current) return;
-		const t = topicRef.current.trim();
+		const t = draft.get().trim();
 		const files = captureImages?.().files ?? [];
 		if (!t && !files.length) return;
 		const start = new AbortController();
@@ -280,14 +270,10 @@ export function Home({
 					<SessionCreationComposer
 						mode={mode}
 						inputRef={topicInputRef}
-						value={topic}
-						onChange={(value) => {
-							topicRef.current = value;
-							setTopic(value);
-						}}
+						draft={draft}
 						onSend={start}
 						starting={busy}
-						canSend={!!topic.trim() || dictation.active}
+						dictating={dictation.active}
 						sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
 						onRemoveDocuments={removeDocuments}
 						styleId={teachingStyles.startStyleId}

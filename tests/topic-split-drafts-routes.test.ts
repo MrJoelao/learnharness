@@ -780,6 +780,7 @@ describe("topic-split route handlers", () => {
 				engine: {
 					model: fauxAbort.getModel("m")!,
 					streamFn: (m, ctx, opts) => {
+						assert.equal(hasActiveAdmittedWrites(), false);
 						const stream = fauxAbort.stream(m, ctx, opts);
 						queueMicrotask(() => abortController.abort());
 						return stream;

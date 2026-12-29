@@ -21,7 +21,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { sanitizeTopicFields } from "../core/topic-split.ts";
-import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { removeLeftoverTemps, stageAtomicWrite, writeFileAtomicSync } from "./atomic-write.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -390,6 +390,24 @@ function createChatRecord(input: ChatRecord, options?: { silent?: boolean }): { 
 	return { created: true, record: { ...record, version: CURRENT_CHAT_VERSION } };
 }
 
+async function stageChatRecord(input: ChatRecord) {
+	const file = chatFile(input.id);
+	if (fs.existsSync(file)) return undefined;
+	const { record, dropped } = sanitizeTopicFields(input);
+	if (dropped.length) console.error(`[chat ${input.id}] dropped invalid topic fields: ${dropped.join(", ")}`);
+	await fs.promises.mkdir(PATHS.chats, { recursive: true });
+	const staged = await stageAtomicWrite(file, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }));
+	return {
+		publish() {
+			if (fs.existsSync(file)) return;
+			staged.publish();
+			summaryCache.delete(file);
+			chatFilesRevision++;
+		},
+		discard: staged.discard,
+	};
+}
+
 /** Start a dormant chat: its transcript becomes the seed, optional teachingStyle
  *  is persisted, and pendingStart goes, in one atomic write. Silent: the turn
  *  that follows announces itself. */
@@ -606,10 +624,11 @@ function listRevision(): string | undefined {
 	}
 }
 
-export const chatStore: ChatStore & { listRevision: typeof listRevision } = {
+export const chatStore: ChatStore & { listRevision: typeof listRevision; stageChatRecord: typeof stageChatRecord } = {
 	listRevision,
 	createChat,
 	createChatRecord,
+	stageChatRecord,
 	seedPendingChat,
 	markSplitMaterialized,
 	getChat,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDownIcon, SearchIcon } from "lucide-react";
 import { resolveSlot, supportsTopicPlanner, type EffectiveModelSpec, type ModelCatalogEntry } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
@@ -47,16 +47,17 @@ function filterModels(models: readonly ModelCatalogEntry[], query: string): Mode
 const chipClass = "inline-flex h-7 min-w-0 items-center gap-1 rounded-md border border-transparent bg-transparent px-2 font-ui text-[13px] text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground disabled:opacity-50";
 
 function modelKey(model: Pick<ModelCatalogEntry, "provider" | "id">): string {
-	return JSON.stringify([model.provider, model.id]);
+	return `${model.provider}:${model.id}`;
 }
 
-export function PlanModelControl({ selected, onChange, disabled = false, triggerRef }: {
+export const PlanModelControl = memo(function PlanModelControl({ selected, onChange, disabled = false, preview = false, triggerRef }: {
 	selected?: EffectiveModelSpec;
 	onChange?: (selection: EffectiveModelSpec) => void;
 	disabled?: boolean;
+	preview?: boolean;
 	triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
-	const { catalog, failed, refreshing, refresh } = useModelCatalog();
+	const { catalog, failed, refreshing, refresh } = useModelCatalog(!preview);
 	const [menu, setMenu] = useState<"model" | "thinking" | null>(null);
 	const localModelAnchor = useRef<HTMLButtonElement>(null);
 	const modelAnchor = triggerRef ?? localModelAnchor;
@@ -163,7 +164,7 @@ export function PlanModelControl({ selected, onChange, disabled = false, trigger
 							<button type="button" role="option" tabIndex={-1} aria-selected={isSelected(model)} data-active={model === active}
 								id={`plan-model-option-${encodeURIComponent(modelKey(model))}`} key={modelKey(model)}
 								className="flex h-8 shrink-0 items-center justify-between gap-3 rounded-md px-2 text-left text-muted-foreground transition-colors data-[active=true]:bg-accent data-[active=true]:text-foreground aria-selected:text-foreground"
-								onPointerMove={() => setActiveKey(modelKey(model))} onClick={() => chooseModel(model)}>
+								onPointerEnter={() => setActiveKey(modelKey(model))} onClick={() => chooseModel(model)}>
 								<span className="min-w-0 truncate">
 									{model.name || model.id}
 									{isSelected(model) && <span aria-hidden="true" className="ml-2 inline-block size-1 rounded-full bg-(--lh-success) align-middle" />}
@@ -207,4 +208,4 @@ export function PlanModelControl({ selected, onChange, disabled = false, trigger
 			)}
 		</div>
 	);
-}
+});

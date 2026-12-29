@@ -1,7 +1,7 @@
 "use client";
 
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIconSwap } from "@/components/use-icon-swap";
@@ -172,6 +172,7 @@ export function Composer({
 	disabled = false,
 	sourceDocuments,
 	documentSummarySlot,
+	captureBeforeDocumentChange,
 	documentActionSlot,
 }: {
 	busy: boolean;
@@ -217,6 +218,7 @@ export function Composer({
 	sourceDocuments?: SourceDocumentsConfig;
 	/** Compact attachment summary rendered in the bottom row when documents are attached. */
 	documentSummarySlot?: ReactNode;
+	captureBeforeDocumentChange?: RefObject<(() => void) | null>;
 	/** Optional volume label + Split into topics action rendered before Send when documents are attached. */
 	documentActionSlot?: ReactNode;
 }) {
@@ -261,11 +263,10 @@ export function Composer({
 			if (activeAnimsRef.current.length === 0) prevLayoutRef.current = captureLayout(surface, form);
 		};
 		capture();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(capture);
-		observer.observe(surface, { box: "border-box" });
-		return () => observer.disconnect();
-	}, [supportsDocumentLayout, captureLayout]);
+		if (!captureBeforeDocumentChange) return;
+		captureBeforeDocumentChange.current = capture;
+		return () => { captureBeforeDocumentChange.current = null; };
+	}, [supportsDocumentLayout, captureLayout, captureBeforeDocumentChange]);
 
 	useLayoutEffect(() => {
 		const form = formRef.current;

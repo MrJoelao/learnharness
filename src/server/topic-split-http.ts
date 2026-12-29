@@ -1,3 +1,4 @@
+import { mapInBatches } from "../core/map-in-batches.ts";
 /**
  * HTTP handlers for topic-split v3 `/plan`, `/refine`, and draft cancel.
  * Kept in `src/server/` so routes stay thin and tests can inject a faux
@@ -7,7 +8,7 @@
 import { Value } from "typebox/value";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "../../lib/notes-import-limits.ts";
 import { planChatContextSchema, planChatModelSchema } from "../core/contracts/topic-split.ts";
-import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
+import { datasetGeneration, tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { effectiveMaxTopics, modelsNotConfigured, providerKeyMissing } from "../core/settings.ts";
 import { resolveConversationSpec, resolveSettings, type EffectiveModelSpec } from "../core/settings-resolution.ts";
 import { countLines, supportsTopicPlanner, type SplitDraft } from "../core/topic-split.ts";
@@ -294,225 +295,231 @@ function validateTargetGroup(targetGroupId: string): { ok: true; groupId: string
 }
 
 export async function handleTopicSplitPlan(req: Request, deps?: TopicSplitRouteDeps): Promise<Response> {
-	const release = tryEnterAdmittedWrite();
-	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	const restoring = assertNotRestoring();
+	if (restoring) return restoring;
+	const generation = datasetGeneration();
 
+	if (!(req.headers.get("content-type") ?? "").includes("multipart/form-data")) {
+		return Response.json({ error: "Expected multipart/form-data request." }, { status: 400 });
+	}
+
+	let form: FormData;
 	try {
-		if (!(req.headers.get("content-type") ?? "").includes("multipart/form-data")) {
-			return Response.json({ error: "Expected multipart/form-data request." }, { status: 400 });
-		}
+		form = await readBoundedForm(req, MAX_IMPORT_BODY_BYTES);
+	} catch (error) {
+		const oversized = error instanceof FormBodyLimitError;
+		return Response.json(
+			{ error: oversized ? "Session documents are too large. Attach fewer or smaller files." : "Could not read the request. Try sending again." },
+			{ status: oversized ? 413 : 400 },
+		);
+	}
 
-		let form: FormData;
+	let meta: { targetGroupId?: unknown; instructions?: unknown } = {};
+	const rawRequest = form.get("request");
+	if (typeof rawRequest === "string" && rawRequest.trim()) {
 		try {
-			form = await readBoundedForm(req, MAX_IMPORT_BODY_BYTES);
-		} catch (error) {
-			const oversized = error instanceof FormBodyLimitError;
-			return Response.json(
-				{ error: oversized ? "Session documents are too large. Attach fewer or smaller files." : "Could not read the request. Try sending again." },
-				{ status: oversized ? 413 : 400 },
-			);
-		}
-
-		let meta: { targetGroupId?: unknown; instructions?: unknown } = {};
-		const rawRequest = form.get("request");
-		if (typeof rawRequest === "string" && rawRequest.trim()) {
-			try {
-				const parsed = JSON.parse(rawRequest);
-				if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-					return Response.json({ error: "Invalid topic-split request." }, { status: 400 });
-				}
-				meta = parsed as typeof meta;
-			} catch {
+			const parsed = JSON.parse(rawRequest);
+			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 				return Response.json({ error: "Invalid topic-split request." }, { status: 400 });
 			}
+			meta = parsed as typeof meta;
+		} catch {
+			return Response.json({ error: "Invalid topic-split request." }, { status: 400 });
 		}
-
-		if (meta.targetGroupId !== undefined && meta.targetGroupId !== null && typeof meta.targetGroupId !== "string") {
-			return Response.json({ error: "Invalid target group ID." }, { status: 400 });
-		}
-		if (meta.instructions !== undefined && meta.instructions !== null && typeof meta.instructions !== "string") {
-			return Response.json({ error: "Invalid instructions." }, { status: 400 });
-		}
-		const targetGroupId = typeof meta.targetGroupId === "string" && meta.targetGroupId.trim() ? meta.targetGroupId.trim() : undefined;
-		const instructions = typeof meta.instructions === "string" && meta.instructions.trim()
-			? meta.instructions.trim().slice(0, MAX_INSTRUCTION_CHARS)
-			: undefined;
-
-		const files = form.getAll("files").filter((file): file is File => file instanceof File);
-		if (!files.length) return Response.json({ error: "Attach at least one document." }, { status: 400 });
-		if (files.reduce((total, file) => total + file.size, 0) > MAX_IMPORT_BYTES) {
-			return Response.json({ error: "Session documents are too large. Max 25 MB in total." }, { status: 413 });
-		}
-
-		const engineCheck = resolvePlannerEngine(deps);
-		if (!engineCheck.ok) return engineCheck.response;
-
-		let existingTopicTitles: string[] | undefined;
-		let courseInstructions: string | undefined;
-		if (targetGroupId) {
-			const groupCheck = validateTargetGroup(targetGroupId);
-			if (!groupCheck.ok) return groupCheck.response;
-			existingTopicTitles = groupCheck.existingTopicTitles;
-			courseInstructions = groupCheck.courseInstructions;
-		}
-
-		const staged = await createTopicSplitDraft(files, { targetGroupId });
-		if (!staged.ok) return Response.json({ error: staged.error }, { status: 400 });
-
-		const leased = await withDraftLease(staged.draft.draftId, req.signal, async (draft, signal) => {
-			try {
-				const plan = await planTopics({
-					engine: engineCheck.engine,
-					documents: draft.documents,
-					maxTopics: engineCheck.maxTopics,
-					instructions: [courseInstructions, instructions].filter(Boolean).join("\n"),
-					existingTopicTitles,
-					abortSignal: signal,
-				});
-				const responseDraft: SplitDraft = {
-					draftId: draft.draftId,
-					subject: plan.subject,
-					topics: plan.topics,
-					documents: toPublicDraftDocuments(draft.documents),
-				};
-				return Response.json({ draft: responseDraft });
-			} catch (error) {
-				const aborted = isAbortError(error, signal);
-				cancelTopicSplitDraft(draft.draftId);
-				if (aborted) {
-					return Response.json({ error: "Planning cancelled." }, { status: 499 });
-				}
-				return formatAndLogPlannerError(error, "plan", {
-					draftId: draft.draftId,
-					provider: engineCheck.provider,
-					model: engineCheck.model,
-				});
-			}
-		});
-
-		if (!leased.ok) {
-			cancelTopicSplitDraft(staged.draft.draftId);
-			return Response.json({ error: "Draft is no longer available." }, { status: 409 });
-		}
-		return leased.value;
-	} finally {
-		release();
 	}
+
+	if (meta.targetGroupId !== undefined && meta.targetGroupId !== null && typeof meta.targetGroupId !== "string") {
+		return Response.json({ error: "Invalid target group ID." }, { status: 400 });
+	}
+	if (meta.instructions !== undefined && meta.instructions !== null && typeof meta.instructions !== "string") {
+		return Response.json({ error: "Invalid instructions." }, { status: 400 });
+	}
+	const targetGroupId = typeof meta.targetGroupId === "string" && meta.targetGroupId.trim() ? meta.targetGroupId.trim() : undefined;
+	const instructions = typeof meta.instructions === "string" && meta.instructions.trim()
+		? meta.instructions.trim().slice(0, MAX_INSTRUCTION_CHARS)
+		: undefined;
+
+	const files = form.getAll("files").filter((file): file is File => file instanceof File);
+	if (!files.length) return Response.json({ error: "Attach at least one document." }, { status: 400 });
+	if (files.reduce((total, file) => total + file.size, 0) > MAX_IMPORT_BYTES) {
+		return Response.json({ error: "Session documents are too large. Max 25 MB in total." }, { status: 413 });
+	}
+
+	const engineCheck = resolvePlannerEngine(deps);
+	if (!engineCheck.ok) return engineCheck.response;
+
+	let existingTopicTitles: string[] | undefined;
+	let courseInstructions: string | undefined;
+	if (targetGroupId) {
+		const groupCheck = validateTargetGroup(targetGroupId);
+		if (!groupCheck.ok) return groupCheck.response;
+		existingTopicTitles = groupCheck.existingTopicTitles;
+		courseInstructions = groupCheck.courseInstructions;
+	}
+
+	if (generation !== datasetGeneration()) return Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	const staged = await createTopicSplitDraft(files, { targetGroupId });
+	if (generation !== datasetGeneration() || assertNotRestoring()) return Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	if (!staged.ok) return Response.json({ error: staged.error }, { status: 400 });
+
+	const cancelDraft = () => {
+		const release = generation === datasetGeneration() ? tryEnterAdmittedWrite() : null;
+		if (!release) return;
+		try { cancelTopicSplitDraft(staged.draft.draftId); } finally { release(); }
+	};
+	const leased = await withDraftLease(staged.draft.draftId, req.signal, async (draft, signal) => {
+		try {
+			const plan = await planTopics({
+				engine: engineCheck.engine,
+				documents: draft.documents,
+				maxTopics: engineCheck.maxTopics,
+				instructions: [courseInstructions, instructions].filter(Boolean).join("\n"),
+				existingTopicTitles,
+				abortSignal: signal,
+			});
+			signal.throwIfAborted();
+			if (generation !== datasetGeneration()) return Response.json({ error: "Planning cancelled." }, { status: 499 });
+			const responseDraft: SplitDraft = {
+				draftId: draft.draftId,
+				subject: plan.subject,
+				topics: plan.topics,
+				documents: toPublicDraftDocuments(draft.documents),
+			};
+			return Response.json({ draft: responseDraft });
+		} catch (error) {
+			const aborted = isAbortError(error, signal);
+			cancelDraft();
+			if (aborted) {
+				return Response.json({ error: "Planning cancelled." }, { status: 499 });
+			}
+			return formatAndLogPlannerError(error, "plan", {
+				draftId: draft.draftId,
+				provider: engineCheck.provider,
+				model: engineCheck.model,
+			});
+		}
+	});
+
+	if (!leased.ok) {
+		cancelDraft();
+		return Response.json({ error: "Draft is no longer available." }, { status: 409 });
+	}
+	return leased.value;
 }
 
 export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRouteDeps): Promise<Response> {
-	const release = tryEnterAdmittedWrite();
-	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	const restoring = assertNotRestoring();
+	if (restoring) return restoring;
+	const generation = datasetGeneration();
 
-	try {
-		const raw = await req.json().catch(() => null) as {
-			draftId?: unknown;
-			subject?: unknown;
-			topics?: unknown;
-			instruction?: unknown;
-			conversation?: unknown;
-			model?: unknown;
-		} | null;
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-			return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+	const raw = await req.json().catch(() => null) as {
+		draftId?: unknown;
+		subject?: unknown;
+		topics?: unknown;
+		instruction?: unknown;
+		conversation?: unknown;
+		model?: unknown;
+	} | null;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+	}
+	if (!isValidDraftId(raw.draftId)) {
+		return Response.json({ error: "Invalid draftId." }, { status: 400 });
+	}
+	if (typeof raw.instruction !== "string" || !raw.instruction.trim()) {
+		return Response.json({ error: "Provide a refinement instruction." }, { status: 400 });
+	}
+	const instruction = raw.instruction.trim();
+	if (instruction.length > MAX_INSTRUCTION_CHARS) {
+		return Response.json({ error: `Refinement instruction must be at most ${MAX_INSTRUCTION_CHARS} characters.` }, { status: 400 });
+	}
+	const conversation = raw.conversation;
+	if (conversation !== undefined && !Value.Check(planChatContextSchema, conversation)) {
+		return Response.json({ error: "Invalid plan chat context." }, { status: 400 });
+	}
+
+	const model = raw.model;
+	if (model !== undefined && !Value.Check(planChatModelSchema, model)) {
+		return Response.json({ error: "Invalid plan chat model." }, { status: 400 });
+	}
+
+	const engineCheck = resolvePlannerEngine(deps, model);
+	if (!engineCheck.ok) return engineCheck.response;
+
+	if (generation !== datasetGeneration()) return Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	const restored = assertNotRestoring();
+	if (restored) return restored;
+	const leased = await withDraftLease(raw.draftId, req.signal, async (draft, signal) => {
+		const documents = await loadTopicDocuments(draft.documents);
+		if (hasTopicSplitCommit(draft.draftId)) {
+			return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
 		}
-		if (!isValidDraftId(raw.draftId)) {
-			return Response.json({ error: "Invalid draftId." }, { status: 400 });
-		}
-		if (typeof raw.instruction !== "string" || !raw.instruction.trim()) {
-			return Response.json({ error: "Provide a refinement instruction." }, { status: 400 });
-		}
-		const instruction = raw.instruction.trim();
-		if (instruction.length > MAX_INSTRUCTION_CHARS) {
-			return Response.json({ error: `Refinement instruction must be at most ${MAX_INSTRUCTION_CHARS} characters.` }, { status: 400 });
-		}
-		const conversation = raw.conversation;
-		if (conversation !== undefined && !Value.Check(planChatContextSchema, conversation)) {
-			return Response.json({ error: "Invalid plan chat context." }, { status: 400 });
+		if (signal.aborted) return Response.json({ error: "Refinement cancelled." }, { status: 499 });
+		const validated = validateDraftTopics({ subject: raw.subject, topics: raw.topics }, documents);
+		if (!validated.ok) return Response.json({ error: validated.error }, { status: 400 });
+
+		let existingTopicTitles: string[] | undefined;
+		if (draft.targetGroupId) {
+			const groupCheck = validateTargetGroup(draft.targetGroupId);
+			if (!groupCheck.ok) return groupCheck.response;
+			existingTopicTitles = groupCheck.existingTopicTitles;
 		}
 
-		const model = raw.model;
-		if (model !== undefined && !Value.Check(planChatModelSchema, model)) {
-			return Response.json({ error: "Invalid plan chat model." }, { status: 400 });
-		}
-
-		const engineCheck = resolvePlannerEngine(deps, model);
-		if (!engineCheck.ok) return engineCheck.response;
-
-		const leased = await withDraftLease(raw.draftId, req.signal, async (draft, signal) => {
-			const documents = await loadTopicDocuments(draft.documents);
+		try {
+			const options = {
+				engine: engineCheck.engine,
+				documents: draft.documents,
+				loadedDocuments: documents,
+				maxTopics: engineCheck.maxTopics,
+				existingTopicTitles,
+				current: { subject: validated.subject, topics: validated.topics },
+				instruction,
+				abortSignal: signal,
+			};
+			const chatReply = conversation && await converseAboutTopicPlan({
+				...options,
+				conversation,
+				styles: [...listEffectiveBuiltinStyles().active, ...stores.teachingStyleStore.listStyles().styles]
+					.map(({ id, name, description }) => ({ id, name, description })),
+			});
+			const refined = chatReply ? chatReply.plan : await refineTopics(options);
 			if (hasTopicSplitCommit(draft.draftId)) {
 				return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
 			}
-			if (signal.aborted) return Response.json({ error: "Refinement cancelled." }, { status: 499 });
-			const validated = validateDraftTopics({ subject: raw.subject, topics: raw.topics }, documents);
-			if (!validated.ok) return Response.json({ error: validated.error }, { status: 400 });
-
-			let existingTopicTitles: string[] | undefined;
-			if (draft.targetGroupId) {
-				const groupCheck = validateTargetGroup(draft.targetGroupId);
-				if (!groupCheck.ok) return groupCheck.response;
-				existingTopicTitles = groupCheck.existingTopicTitles;
+			if (signal.aborted || req.signal.aborted || generation !== datasetGeneration()) {
+				return Response.json({ error: "Refinement cancelled." }, { status: 499 });
 			}
-
-			try {
-				const options = {
-					engine: engineCheck.engine,
-					documents: draft.documents,
-					loadedDocuments: documents,
-					maxTopics: engineCheck.maxTopics,
-					existingTopicTitles,
-					current: { subject: validated.subject, topics: validated.topics },
-					instruction,
-					abortSignal: signal,
-				};
-				const chatReply = conversation && await converseAboutTopicPlan({
-					...options,
-					conversation,
-					styles: [...listEffectiveBuiltinStyles().active, ...stores.teachingStyleStore.listStyles().styles]
-						.map(({ id, name, description }) => ({ id, name, description })),
-				});
-				const refined = chatReply ? chatReply.plan : await refineTopics(options);
-				if (hasTopicSplitCommit(draft.draftId)) {
-					return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
-				}
-				if (signal.aborted || req.signal.aborted) {
-					return Response.json({ error: "Refinement cancelled." }, { status: 499 });
-				}
-				const responseDraft: SplitDraft | undefined = refined && {
-					draftId: draft.draftId,
-					subject: refined.subject,
-					topics: refined.topics,
-					documents: toPublicDraftDocuments(draft.documents),
-				};
-				return Response.json(chatReply
-					? { reply: chatReply.reply, draft: responseDraft, styleId: chatReply.styleId }
-					: { draft: responseDraft });
-			} catch (error) {
-				if (hasTopicSplitCommit(draft.draftId)) {
-					return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
-				}
-				if (isAbortError(error, signal) || req.signal.aborted) {
-					return Response.json({ error: "Refinement cancelled." }, { status: 499 });
-				}
-				return formatAndLogPlannerError(error, "refine", {
-					draftId: draft.draftId,
-					provider: engineCheck.provider,
-					model: engineCheck.model,
-				});
-			}
-		});
-
-		if (!leased.ok) {
-			if (leased.reason === "committed") {
+			const responseDraft: SplitDraft | undefined = refined && {
+				draftId: draft.draftId,
+				subject: refined.subject,
+				topics: refined.topics,
+				documents: toPublicDraftDocuments(draft.documents),
+			};
+			return Response.json(chatReply
+				? { reply: chatReply.reply, draft: responseDraft, styleId: chatReply.styleId }
+				: { draft: responseDraft });
+		} catch (error) {
+			if (hasTopicSplitCommit(draft.draftId)) {
 				return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
 			}
-			return Response.json({ error: "Draft not found or expired." }, { status: 404 });
+			if (isAbortError(error, signal) || req.signal.aborted) {
+				return Response.json({ error: "Refinement cancelled." }, { status: 499 });
+			}
+			return formatAndLogPlannerError(error, "refine", {
+				draftId: draft.draftId,
+				provider: engineCheck.provider,
+				model: engineCheck.model,
+			});
 		}
-		return leased.value;
-	} finally {
-		release();
+	});
+
+	if (!leased.ok) {
+		if (leased.reason === "committed") {
+			return Response.json({ error: "This draft has already been committed.", code: "commit_conflict" }, { status: 409 });
+		}
+		return Response.json({ error: "Draft not found or expired." }, { status: 404 });
 	}
+	return leased.value;
 }
 
 export async function handleTopicSplitCancel(draftId: string): Promise<Response> {
@@ -589,8 +596,7 @@ export async function handleTopicSplitMeasure(req: Request): Promise<Response> {
 		return Response.json({ error: "Session documents are too large. Max 25 MB in total." }, { status: 413 });
 	}
 	try {
-		const documents: Array<{ name: string; pages?: number; lines?: number; nonblankLines?: number }> = [];
-		for (const file of files) {
+		const documents = await mapInBatches(files, 2, async (file) => {
 			req.signal.throwIfAborted();
 			const bytes = new Uint8Array(await file.arrayBuffer());
 			req.signal.throwIfAborted();
@@ -600,21 +606,18 @@ export async function handleTopicSplitMeasure(req: Request): Promise<Response> {
 				try {
 					opened = await openPdfBytes(bytes, req.signal);
 					const pages = opened.doc.numPages;
-					documents.push(Number.isInteger(pages) && pages > 0 ? { name: file.name, pages } : { name: file.name });
+					return Number.isInteger(pages) && pages > 0 ? { name: file.name, pages } : { name: file.name };
 				} catch (error) {
-					if (isAbortError(error, req.signal)) {
-						return Response.json({ error: "Measurement cancelled." }, { status: 499 });
-					}
-					documents.push({ name: file.name });
+					if (isAbortError(error, req.signal)) throw error;
+					return { name: file.name };
 				} finally {
 					await opened?.task.destroy().catch(() => {});
 				}
-				continue;
 			}
 			const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 			const counts = countLines(text);
-			documents.push({ name: file.name, lines: counts.lines, nonblankLines: counts.nonblankLines });
-		}
+			return { name: file.name, ...counts };
+		});
 		if (req.signal.aborted) {
 			return Response.json({ error: "Measurement cancelled." }, { status: 499 });
 		}

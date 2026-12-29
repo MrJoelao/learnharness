@@ -1640,6 +1640,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// the file actually chunked.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			let movedPreparing = false;
+			let needsPurge = durable && coveredTags !== undefined;
 			for (const [chunkIndex, chunk] of chunks.entries()) {
 				throwIfStale(generation, "Notes import cancelled by restore");
 				const chunkFp = chunkFps?.[chunkIndex];
@@ -1671,8 +1672,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							setPhase(jobKey, "extracting", "notes", input.filePath, part);
 							chunkSignal = runningExtractions.get(jobKey)?.controller.signal;
 							throwIfStale(generation, "Notes import cancelled by restore");
-							if (durable && coveredTags) {
+							if (needsPurge && coveredTags) {
 								purgeUncommittedNotesChunks(graphStore, id, coveredTags);
+								needsPurge = false;
 							}
 							const findings = await notesExtract(jobKey, { ...input, text: chunk, part });
 							chunkSignal?.throwIfAborted();
@@ -1689,9 +1691,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								chunkSignal?.throwIfAborted();
 								throwIfStale(generation, "Notes import cancelled by restore");
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
-								if (durable && coveredTags) {
-									purgeUncommittedNotesChunks(graphStore, id, coveredTags);
-								}
 								const mergeSource = chunkFp
 									? {
 										foldedAt: input.importedAt,
@@ -1704,6 +1703,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 										provenanceMessageId: chunkTag,
 									}
 									: { foldedAt: input.importedAt };
+								needsPurge = durable && coveredTags !== undefined;
 								const merged = mergeFindings(
 									id,
 									findings,
@@ -1715,6 +1715,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									coveredFps.add(chunkFp);
 									coveredTags.add(chunkTag);
 								}
+								needsPurge = false;
 								// Capture the committed merge BEFORE layout/usage can fail.
 								mergedStats.nodes += merged.nodes;
 								mergedStats.chains! += merged.chains ?? 0;

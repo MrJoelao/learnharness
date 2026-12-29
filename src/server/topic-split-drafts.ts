@@ -21,7 +21,7 @@ import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, validNotesPath } from "../../lib/n
 import { topicDraftSchema } from "../core/contracts/topic-split.ts";
 import {
 	countLines,
-	pageIndex,
+	pageOffsets,
 	preparedTopicProblems,
 	type SplitDraftDocument,
 	type TopicDocuments,
@@ -226,13 +226,13 @@ export function validateDraftTopics(
 	return { ok: true, subject, topics };
 }
 
-function removeDraftDir(draftId: string): boolean {
+async function removeDraftDir(draftId: string): Promise<void> {
 	try {
-		fs.rmSync(draftDirFor(draftId), { recursive: true });
-		return true;
+		const retired = path.join(topicSplitDraftsRoot(), `.expired-${draftId}`);
+		fs.renameSync(draftDirFor(draftId), retired);
+		await fsp.rm(retired, { recursive: true, force: true });
 	} catch {
 		// Best effort cleanup; next sweep retries.
-		return false;
 	}
 }
 
@@ -342,7 +342,7 @@ export async function createTopicSplitDraft(
 			const docPath = path.join(/* turbopackIgnore: true */ matDir, `${sourceId}.md`);
 			await writeFileAtomic(docPath, item.text, checkGeneration);
 
-			const textPages = pageIndex(item.text);
+			const textPages = pageOffsets(item.text);
 			if (item.pageCount !== undefined && item.pageCount > 0) {
 				documents.push({
 					sourceId,
@@ -416,10 +416,11 @@ export async function withDraftLease<T>(
 	if (draft.status === "committed") return { ok: false, reason: "committed" };
 	if (draft.status === "cancelled") return { ok: false, reason: "cancelled" };
 	if (isExpired(draft, now)) {
-		if (!hasActiveLease(draftId) && !hasTopicSplitCommit(draftId)) removeDraftDir(draftId);
+		if (!hasActiveLease(draftId) && !hasTopicSplitCommit(draftId)) await removeDraftDir(draftId);
 		return { ok: false, reason: "expired" };
 	}
 
+	const generation = datasetGeneration();
 	const controller = new AbortController();
 	const onCallerAbort = () => controller.abort(callerSignal?.reason);
 	if (callerSignal?.aborted) controller.abort(callerSignal.reason);
@@ -440,9 +441,9 @@ export async function withDraftLease<T>(
 		entry.controllers.delete(controller);
 		if (entry.activeCount === 0) {
 			table.delete(draftId);
-			if (!hasTopicSplitCommit(draftId)) {
+			if (generation === datasetGeneration() && !isRestoreBlocked() && !hasTopicSplitCommit(draftId)) {
 				const latest = readTopicSplitDraft(draftId);
-				if (latest && latest.status === "cancelled") removeDraftDir(draftId);
+				if (latest && latest.status === "cancelled") await removeDraftDir(draftId);
 			}
 		}
 	}
@@ -500,7 +501,7 @@ export function cancelTopicSplitDraft(draftId: string): CancelDraftResult {
 		for (const controller of entry.controllers) controller.abort(new Error("Draft cancelled"));
 		return { ok: true, cancelled: draft.status === "active", deferred: true };
 	}
-	removeDraftDir(draftId);
+	void removeDraftDir(draftId);
 	return { ok: true, cancelled: draft.status === "active", deferred: false };
 }
 
@@ -522,6 +523,6 @@ export function markTopicSplitDraftCommitted(draftId: string): StoredTopicSplitD
  *  Never removes the separate durable commit receipt. */
 export function deleteTopicSplitDraft(draftId: string): boolean {
 	if (!isValidDraftId(draftId) || hasActiveLease(draftId)) return false;
-	removeDraftDir(draftId);
+	void removeDraftDir(draftId);
 	return true;
 }

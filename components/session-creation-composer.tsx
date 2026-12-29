@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import type { createTextDraft } from "@/components/text-draft";
 import { Composer } from "@/components/composer";
 import { ChosenDocumentsSummary, useDocumentMeasurements } from "@/components/session-documents";
 import { LazyTopicSplitOverlay } from "@/components/topic-split-overlay-lazy";
@@ -13,11 +14,10 @@ const NOOP = () => {};
 
 export interface SessionCreationComposerProps {
 	mode: "teach" | "practice";
-	value: string;
-	onChange: (value: string) => void;
+	draft: ReturnType<typeof createTextDraft>;
 	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	starting: boolean;
-	canSend: boolean;
+	dictating: boolean;
 	inputRef: RefObject<HTMLDivElement | null>;
 	onEscape?: () => void;
 	sourceDocuments?: SourceDocumentsConfig;
@@ -34,11 +34,10 @@ export interface SessionCreationComposerProps {
  */
 export function SessionCreationComposer({
 	mode,
-	value,
-	onChange,
+	draft,
 	onSend,
 	starting,
-	canSend,
+	dictating,
 	inputRef,
 	onEscape,
 	sourceDocuments,
@@ -47,12 +46,23 @@ export function SessionCreationComposer({
 	onModelsNeeded,
 	autoFocus = true,
 }: SessionCreationComposerProps) {
+	const value = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
+	const splitInstructions = useRef("");
 	const activeDocs = mode === "teach" && sourceDocuments ? sourceDocuments.documents : NO_DOCUMENTS;
 	const docMeasurements = useDocumentMeasurements(activeDocs);
 	const latestDocsRef = useRef<readonly File[]>(activeDocs);
 	useEffect(() => {
 		latestDocsRef.current = activeDocs;
 	}, [activeDocs]);
+
+	const captureBeforeDocumentChange = useRef<(() => void) | null>(null);
+	const captureIfLayoutChanges = useCallback((nextCount: number) => {
+		if (Boolean(latestDocsRef.current.length) !== Boolean(nextCount)) captureBeforeDocumentChange.current?.();
+	}, []);
+	const changeFiles = (files: File[]) => {
+		captureIfLayoutChanges(files.length);
+		sourceDocuments?.onFiles(files);
+	};
 
 	const composerShellRef = useRef<HTMLDivElement>(null);
 	const splitButtonRef = useRef<HTMLButtonElement>(null);
@@ -68,11 +78,12 @@ export function SessionCreationComposer({
 	const openTopicSplit = useCallback((source: "inline" | "menu") => {
 		if (latestDocsRef.current.length === 0 || splitOpen) return;
 		splitOpenerRef.current = source;
+		splitInstructions.current = draft.get();
 		splitFilesRef.current = latestDocsRef.current.slice();
 		setSplitOrigin(measureComposerOrigin(composerShellRef.current));
 		setSplitMounted(false);
 		setSplitOpen(true);
-	}, [splitOpen]);
+	}, [draft, splitOpen]);
 
 	const handleTopicSplitClosed = useCallback((committed: boolean) => {
 		const committedFiles = splitFilesRef.current;
@@ -80,17 +91,16 @@ export function SessionCreationComposer({
 		if (committed) {
 			restoreSplitFocusRef.current = false;
 			setSplitOpen(false);
-			if (onRemoveDocuments) {
-				onRemoveDocuments(committedFiles);
-			} else if (sourceDocuments && committedFiles.length > 0) {
-				const committedSet = new Set(committedFiles);
-				sourceDocuments.onFiles(sourceDocuments.documents.filter((file) => !committedSet.has(file)));
-			}
+			const committedSet = new Set(committedFiles);
+			const remaining = latestDocsRef.current.filter((file) => !committedSet.has(file));
+			captureIfLayoutChanges(remaining.length);
+			if (onRemoveDocuments) onRemoveDocuments(committedFiles);
+			else if (committedFiles.length > 0) sourceDocuments?.onFiles(remaining);
 			return;
 		}
 		restoreSplitFocusRef.current = true;
 		setSplitOpen(false);
-	}, [onRemoveDocuments, sourceDocuments]);
+	}, [captureIfLayoutChanges, onRemoveDocuments, sourceDocuments]);
 
 	useEffect(() => {
 		if (splitOpen || !restoreSplitFocusRef.current) return;
@@ -116,18 +126,19 @@ export function SessionCreationComposer({
 				<Composer
 					inputRef={inputRef}
 					value={value}
-					onChange={onChange}
+					onChange={draft.set}
 					onSend={onSend}
 					onStop={NOOP}
 					busy={false}
 					starting={starting}
-					canSend={canSend}
+					canSend={Boolean(value.trim()) || dictating}
 					submitLabel="Start session"
-					sourceDocuments={mode === "teach" ? sourceDocuments : undefined}
+					sourceDocuments={mode === "teach" && sourceDocuments ? { ...sourceDocuments, onFiles: changeFiles } : undefined}
+					captureBeforeDocumentChange={captureBeforeDocumentChange}
 					documentSummarySlot={mode === "teach" && sourceDocuments && sourceDocuments.documents.length > 0 ? (
 						<ChosenDocumentsSummary
 							documents={sourceDocuments.documents}
-							onRemove={(file) => sourceDocuments.onFiles(sourceDocuments.documents.filter((candidate) => candidate !== file))}
+							onRemove={(file) => changeFiles(sourceDocuments.documents.filter((candidate) => candidate !== file))}
 							buttonRef={summaryButtonRef}
 							fallbackFocusRef={inputRef}
 							disabled={starting || splitOpen}
@@ -167,7 +178,7 @@ export function SessionCreationComposer({
 					onMounted={handleSplitMounted}
 					rememberPlan
 					files={sourceDocuments.documents}
-					instructions={value}
+					instructions={splitInstructions.current}
 					styleId={styleId}
 					originVolumeLabel={docMeasurements.suggested ? docMeasurements.volumeLabel : undefined}
 					origin={splitOrigin}

@@ -47,10 +47,13 @@ export function buildDocumentOutline(filePath: string, maxChars = OUTLINE_MAX_CH
 	} catch {
 		return null;
 	}
+	return buildDocumentOutlineFromText(text, maxChars);
+}
+
+export function buildDocumentOutlineFromText(text: string, maxChars = OUTLINE_MAX_CHARS): string {
 	const lines = text.split("\n");
 	const totalLines = lines.length;
-	const hasPages = lines.some((line) => PAGE_MARKER_RE.test(line.trim()));
-	if (text.length <= SHORT_DOC_CHARS && !hasPages) {
+	if (text.length <= SHORT_DOC_CHARS && !lines.some((line) => PAGE_MARKER_RE.test(line.trim()))) {
 		return `Short unpaginated document (Lines 1\u2013${totalLines}, ${text.length} chars) — can be read in one \`read\` call.`;
 	}
 	if (text.length <= SHORT_DOC_CHARS) {

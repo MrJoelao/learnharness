@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { DEFAULT_COURSE_ICON, type ChatFolder, type CourseIconId } from "@/src/core";
-import { CourseIcon, CourseIconPicker } from "@/components/sidebar/course-icon";
+import { CourseIcon } from "@/components/sidebar/course-icon";
+import { CourseIconPicker } from "@/components/sidebar/course-icon-picker";
 
 const CourseOutlineChat = dynamic(() => import("@/components/sidebar/course-outline-chat").then((entry) => entry.CourseOutlineChat));
 

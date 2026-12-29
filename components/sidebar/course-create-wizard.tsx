@@ -4,7 +4,8 @@ import { useId, useLayoutEffect, useRef, useState, type FormEvent, type Keyboard
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, FileTextIcon, PencilIcon, UploadIcon, XIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { CourseDetailsFields, courseDetails, saveCourse, type CourseDetails } from "@/components/sidebar/course-form";
-import { CourseIcon, CourseIconPicker } from "@/components/sidebar/course-icon";
+import { CourseIcon } from "@/components/sidebar/course-icon";
+import { CourseIconPicker } from "@/components/sidebar/course-icon-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { IMPORT_ACCEPT, IMPORT_EXTENSIONS, MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
@@ -173,7 +174,7 @@ export function CourseCreateWizard({ requestId, onChanged, onClose }: {
 		<HostDialog open aria-labelledby={`${id}-title`} initialFocusRef={nameInput} headingRef={stepHeading}
 			onClose={requestClose}
 			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-3 sm:p-6" }}
-			frame={<div onKeyDown={cycleWizardFocus} className={`relative flex max-h-full w-full flex-col overflow-hidden rounded-xl border lh-surface-raised font-sans shadow-lg [interpolate-size:allow-keywords] transition-[height,max-width] duration-(--lh-duration-300) ease-(--lh-ease) motion-reduce:transition-none ${guided ? "h-[min(38rem,100%)] max-w-[52rem]" : "h-auto max-w-lg"}`} />}
+			frame={<div onKeyDown={cycleWizardFocus} className={`relative flex max-h-full w-full flex-col overflow-hidden rounded-xl border lh-surface-raised font-sans shadow-lg ${guided ? "h-[min(38rem,100%)] max-w-[52rem]" : "h-auto max-w-lg"}`} />}
 		>
 			<Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={busy} onClick={requestClose}
 				className="absolute right-2 top-2 z-10 sm:right-3 sm:top-3">
@@ -238,7 +239,7 @@ export function CourseCreateWizard({ requestId, onChanged, onClose }: {
 										<span>Additional details <span className="font-normal text-foreground/80">(optional)</span></span>
 									</button>
 									<div id={`${id}-details`} inert={!detailsOpen}
-										className={`grid transition-[grid-template-rows] duration-(--lh-duration-300) ease-(--lh-ease) motion-reduce:transition-none ${detailsOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+										className={`grid ${detailsOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
 										<div className="min-h-0 overflow-clip">
 											<div className="px-1 pt-3 pb-1">
 												<CourseDetailsFields guided={guided} course={details} onChange={(field, value) => setDetails((draft) => ({ ...draft, [field]: value }))} />
@@ -251,7 +252,7 @@ export function CourseCreateWizard({ requestId, onChanged, onClose }: {
 
 						{step === 1 && (
 							<fieldset disabled={busy} className="grid min-w-0 gap-3">
-								<div className={`grid content-center justify-items-center gap-2 rounded-lg border border-dashed border-foreground/45 lh-surface-subtle p-4 text-center transition-[height] duration-(--lh-duration-300) ease-(--lh-ease) motion-reduce:transition-none ${materials.length ? "h-40" : "h-[max(9rem,calc(100cqh-6rem))]"}`}
+								<div className={`grid content-center justify-items-center gap-2 rounded-lg border border-dashed border-foreground/45 lh-surface-subtle p-4 text-center ${materials.length ? "h-40" : "h-[max(9rem,calc(100cqh-6rem))]"}`}
 									onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
 									onDrop={(event) => {
 										if (!event.dataTransfer.types.includes("Files")) return;

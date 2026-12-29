@@ -12,7 +12,8 @@ import { HostContentRootContext } from "@/components/host-content-root";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer } from "@/components/interaction-layers";
 import { PlanModelControl, usePlanModelDefault } from "@/components/plan-model-control";
-import { createPlannerInstruction, PlanChatComposer } from "@/components/topic-split-chat/composer";
+import { createTextDraft } from "@/components/text-draft";
+import { PlanChatComposer } from "@/components/topic-split-chat/composer";
 import { PlanChatTurnView } from "@/components/topic-split-chat/turn";
 import { TopicSplitOutline, type OutlineTopicItem } from "@/components/topic-split-outline";
 import { useTeachingStyles } from "@/components/teaching-style-picker";
@@ -137,14 +138,19 @@ function TopicSplitOverlayInner({
 
 	const [phase, setPhase] = useState<OverlayPhase>(initialPlan ? "ready" : "intro");
 	const [draft, setDraft] = useState<SplitDraft | null>(initialPlan?.draft ?? null);
-	const [subject, setSubject] = useState(initialPlan?.subject ?? "");
+	const [subject, setSubjectState] = useState(initialPlan?.subject ?? "");
+	const subjectRef = useRef(subject);
+	const setSubject = useCallback((value: string) => {
+		subjectRef.current = value;
+		setSubjectState(value);
+	}, []);
 	const [topics, setTopics] = useState<OutlineTopicItem[]>(initialPlan?.topics ?? []);
 	const [error, setError] = useState<string | null>(null);
 	const [planCanSwitchModel, setPlanCanSwitchModel] = useState(false);
 	const [commitError, setCommitError] = useState<string | null>(null);
 	const [commitConflict, setCommitConflict] = useState(false);
 	const [commitLocked, setCommitLocked] = useState(false);
-	const [instructionDraft] = useState(() => createPlannerInstruction(initialPlan?.instruction ?? ""));
+	const [instructionDraft] = useState(() => createTextDraft(initialPlan?.instruction ?? ""));
 	const hasInstruction = useSyncExternalStore(instructionDraft.subscribe, instructionDraft.hasText, instructionDraft.hasText);
 	const [hasSentMessage, setHasSentMessage] = useState(initialPlan?.hasSentMessage ?? false);
 	const chatExpanded = hasSentMessage || hasInstruction;
@@ -159,14 +165,14 @@ function TopicSplitOverlayInner({
 	const composerRef = useRef<HTMLTextAreaElement>(null);
 	const [refineError, setRefineError] = useState<string | null>(null);
 	const [refineCanSwitchModel, setRefineCanSwitchModel] = useState(false);
-	const { startStyleId } = useTeachingStyles(true, styleId);
+	const { startStyleId } = useTeachingStyles(!styleId, styleId);
 	const planStyleId = selectedPlanStyleId ?? startStyleId ?? styleId;
 	const reduceMotion = useReducedMotion();
 	const [layoutDuration] = useState(() => morphDurationMs() / 1000);
 	const ready = phase === "ready" || phase === "committing";
 	const { frameRef, motionRef, closeButtonRef, composerChromeRef, composerMetaRef, composerDividerRef, originGhostRef, scrimRef, scrimCardRef,
 		setFrameElement, setContentElement, scrollbarOffset, animateClose, cancelActiveAnimations } = useTopicSplitMotion({
-		open, origin, contentRoot, phase, closingRef, getOriginRect, onCloseComplete,
+		open, origin, contentRoot, closingRef, getOriginRect, onCloseComplete,
 	});
 
 	useLayoutEffect(() => {
@@ -280,7 +286,7 @@ function TopicSplitOverlayInner({
 			setPlanCanSwitchModel(false);
 			setPhase("error");
 		}
-	}, [instructionDraft, deleteDraftBestEffort, cancelInFlightRefine]);
+	}, [instructionDraft, deleteDraftBestEffort, cancelInFlightRefine, setSubject]);
 
 
 	useEffect(() => {
@@ -340,7 +346,7 @@ function TopicSplitOverlayInner({
 		if (!instruction) return;
 		const attempt = ++refineAttemptRef.current;
 		const sentVersion = draftVersionRef.current;
-		const sentSubject = subject;
+		const sentSubject = subjectRef.current;
 		const sentTopics = topicsRef.current.map((topic) => {
 			const editor = Array.from(document.querySelectorAll<HTMLElement>("[data-testid^=topic-split-editor-]")).find((element) => element.dataset.testid === `topic-split-editor-${topic.id}`);
 			if (!editor) return topic;
@@ -423,7 +429,7 @@ function TopicSplitOverlayInner({
 				setPendingTurn(null);
 			}
 		}
-	}, [instructionDraft, draft, phase, commitLocked, commitConflict, subject, conversation, planStyleId, planModel]);
+	}, [instructionDraft, draft, phase, commitLocked, commitConflict, setSubject, conversation, planStyleId, planModel]);
 
 	const executeCommit = useCallback(async (payload: CanonicalCommitPayload) => {
 		if (closingRef.current || committingRef.current) return;
@@ -502,7 +508,7 @@ function TopicSplitOverlayInner({
 		const selected = topics
 			.filter((topic) => topic.selected)
 			.map(({ id, title, goal, material }) => ({ id, title: title.trim(), goal: goal.trim(), material }));
-		const cleanSubject = subject.trim();
+		const cleanSubject = subjectRef.current.trim();
 		if (selected.length === 0 || !cleanSubject) return;
 		const payload: CanonicalCommitPayload = {
 			draftId: draft.draftId,
@@ -511,13 +517,13 @@ function TopicSplitOverlayInner({
 			...(planStyleId ? { styleId: planStyleId } : {}),
 		};
 		void executeCommit(payload);
-	}, [draft, phase, commitConflict, topics, subject, planStyleId, executeCommit]);
+	}, [draft, phase, commitConflict, topics, planStyleId, executeCommit]);
 
 	const handleSubjectChange = useCallback((next: string) => {
 		if (closingRef.current) return;
 		markLocalDraftChange();
 		setSubject(next);
-	}, [markLocalDraftChange]);
+	}, [markLocalDraftChange, setSubject]);
 
 	const handleToggle = useCallback((id: string) => {
 		if (closingRef.current) return;
@@ -642,7 +648,6 @@ function TopicSplitOverlayInner({
 							data-chat-expanded={chatExpanded}
 							className={cn(
 								"flex min-h-0 w-full flex-1 flex-col @min-[52rem]:grid @min-[52rem]:grid-rows-[auto_minmax(0,1fr)_auto] @min-[52rem]:px-5",
-								"@min-[52rem]:transition-[grid-template-columns] @min-[52rem]:duration-(--lh-duration-300) @min-[52rem]:ease-(--lh-ease) motion-reduce:transition-none",
 								chatExpanded
 									? "@min-[52rem]:grid-cols-[minmax(0,1fr)_min(21rem,32cqw)_minmax(0,0fr)]"
 									: "@min-[52rem]:grid-cols-[minmax(0,1fr)_min(44rem,100%)_minmax(0,1fr)]",
@@ -688,7 +693,7 @@ function TopicSplitOverlayInner({
 							>
 								<TopicSplitOutline
 									mode={mode}
-									subject={subject}
+									hasSubject={subject.trim().length > 0}
 									topics={topics}
 									documents={draft.documents}
 									onToggle={handleToggle}
@@ -756,7 +761,7 @@ function TopicSplitOverlayInner({
 				) : (
 					<div className="relative flex h-full min-h-full w-full flex-col overflow-hidden">
 						{/* Blurred preview of Screen #2 (full-screen outline) */}
-						<div aria-hidden="true" className="pointer-events-none flex flex-1 flex-col pt-14 opacity-70 blur-[3px] select-none">
+						<div aria-hidden="true" className="pointer-events-none flex flex-1 flex-col pt-14 opacity-70 select-none">
 							<div className="mx-auto flex w-full max-w-[46rem] flex-1 flex-col px-4 pt-3 pb-5">
 								<div className="flex items-end justify-between pb-4">
 									<div>
@@ -809,7 +814,7 @@ function TopicSplitOverlayInner({
 						</div>
 						<div className="relative flex h-10 items-center">
 							<div ref={composerMetaRef} className="flex flex-wrap items-center gap-1">
-								<PlanModelControl selected={strongModel} disabled />
+								<PlanModelControl selected={strongModel} disabled preview />
 							</div>
 							{/* Ghost of the originating Home composer action row during morph transitions
 							    so attach/files/volume/Split-into-topics/send glide out and back in smoothly. */}

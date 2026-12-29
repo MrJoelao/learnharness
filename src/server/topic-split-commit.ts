@@ -229,6 +229,32 @@ function writeReceipt(receipt: TopicSplitCommitReceipt): void {
 	writeFileAtomicSync(topicSplitCommitPath(receipt.draftId), JSON.stringify(receipt, null, 2));
 }
 
+async function checkpointReceipt(
+	draftId: string,
+	progress: Pick<TopicSplitCommitReceipt, "slicesWrittenAt" | "chatsCreatedAt" | "organizationWrittenAt" | "completedAt">
+		& Partial<Pick<TopicSplitCommitReceipt, "createdChatIds">>,
+	generation: number,
+): Promise<TopicSplitCommitReceipt> {
+	const file = topicSplitCommitPath(draftId);
+	const superseded = new Error("Commit receipt changed while staging a checkpoint.");
+	for (;;) {
+		const previous = await fsp.readFile(/* turbopackIgnore: true */ file, "utf8");
+		const current = parseReceipt(previous, draftId);
+		if (!current) throw new Error("Invalid topic-split commit receipt.");
+		const next = { ...current, ...progress };
+		try {
+			await writeFileAtomic(file, JSON.stringify(next, null, 2), () => {
+				if (isGenerationStale(generation)) throw new Error("Restore from sync is in progress.");
+				// Cancellation and background extraction can update the receipt during fsync.
+				if (fs.readFileSync(file, "utf8") !== previous) throw superseded;
+			});
+			return next;
+		} catch (error) {
+			if (error !== superseded) throw error;
+		}
+	}
+}
+
 function parseReceipt(raw: string, draftId: string): TopicSplitCommitReceipt | null {
 	const parsed = JSON.parse(raw) as TopicSplitCommitReceipt;
 	return parsed?.version === 1 && parsed.draftId === draftId && Array.isArray(parsed.chatIds)
@@ -472,108 +498,110 @@ async function settleUnsettledExtractions(
 	// A running extraction can settle or be cancelled while a snapshot is read.
 	let receipt = readTopicSplitCommit(initial.draftId) ?? initial;
 
-	for (let i = 0; i < receipt.extractions.length; i++) {
-		if (isGenerationStale(generation)) return { ok: true, receipt };
-		const entry = receipt.extractions[i]!;
-		if (isTopicSplitExtractionTerminal(entry)) continue;
-		if (entry.status === "failed" && !retryNonPermanentFailures) continue;
+	const beforeEnqueue = receipt;
+	try {
+		for (let i = 0; i < receipt.extractions.length; i++) {
+			if (isGenerationStale(generation)) return { ok: true, receipt };
+			const entry = receipt.extractions[i]!;
+			if (isTopicSplitExtractionTerminal(entry)) continue;
+			if (entry.status === "failed" && !retryNonPermanentFailures) continue;
 
-		const key = extractionKey(receipt.draftId, entry.draftSourceId);
-		const running = active.get(key);
-		if (running && running.generation === generation) {
-			// Already active in this process: deduplicate concurrent recovery/API calls.
-			continue;
-		}
-
-		const snapshot = snapshots.get(entry.draftSourceId);
-		if (!snapshot) continue;
-		if ("error" in snapshot) {
-			const message = `Could not read approved material for "${entry.name}": ${snapshot.error}`;
-			if (alreadyCompleted) {
-				const next = receipt.extractions.slice();
-				next[i] = { ...entry, status: "failed", permanent: true, finishedAt: new Date(now()).toISOString(), error: message };
-				receipt = { ...receipt, extractions: next };
-				writeReceipt(receipt);
+			const key = extractionKey(receipt.draftId, entry.draftSourceId);
+			const running = active.get(key);
+			if (running && running.generation === generation) {
+				// Already active in this process: deduplicate concurrent recovery/API calls.
 				continue;
 			}
-			return { ok: false, status: 500, code: "commit_failed", error: message };
-		}
-		const { text } = snapshot;
-		if (snapshot.contentSha256 !== entry.contentSha256) {
-			const message = `Approved material for "${entry.name}" changed before extraction could start.`;
-			if (alreadyCompleted) {
-				const next = receipt.extractions.slice();
-				next[i] = { ...entry, status: "failed", permanent: true, finishedAt: new Date(now()).toISOString(), error: message };
-				receipt = { ...receipt, extractions: next };
-				writeReceipt(receipt);
-				continue;
-			}
-			return { ok: false, status: 500, code: "commit_failed", error: message };
-		}
 
-		let jobPromise: Promise<unknown>;
-		try {
-			jobPromise = Promise.resolve(enqueue(
-				{
-					draftId: receipt.draftId,
-					draftSourceId: entry.draftSourceId,
-					sourceId: entry.sourceId,
-					filePath: entry.name,
-					text,
-					contentSha256: entry.contentSha256,
-					...(entry.chunkTokens !== undefined ? { chunkTokens: entry.chunkTokens } : {}),
-				},
+			const snapshot = snapshots.get(entry.draftSourceId);
+			if (!snapshot) continue;
+			if ("error" in snapshot) {
+				const message = `Could not read approved material for "${entry.name}": ${snapshot.error}`;
+				if (alreadyCompleted) {
+					const next = receipt.extractions.slice();
+					next[i] = { ...entry, status: "failed", permanent: true, finishedAt: new Date(now()).toISOString(), error: message };
+					receipt = { ...receipt, extractions: next };
+					continue;
+				}
+				return { ok: false, status: 500, code: "commit_failed", error: message };
+			}
+			const { text } = snapshot;
+			if (snapshot.contentSha256 !== entry.contentSha256) {
+				const message = `Approved material for "${entry.name}" changed before extraction could start.`;
+				if (alreadyCompleted) {
+					const next = receipt.extractions.slice();
+					next[i] = { ...entry, status: "failed", permanent: true, finishedAt: new Date(now()).toISOString(), error: message };
+					receipt = { ...receipt, extractions: next };
+					continue;
+				}
+				return { ok: false, status: 500, code: "commit_failed", error: message };
+			}
+
+			let jobPromise: Promise<unknown>;
+			try {
+				jobPromise = Promise.resolve(enqueue(
+					{
+						draftId: receipt.draftId,
+						draftSourceId: entry.draftSourceId,
+						sourceId: entry.sourceId,
+						filePath: entry.name,
+						text,
+						contentSha256: entry.contentSha256,
+						...(entry.chunkTokens !== undefined ? { chunkTokens: entry.chunkTokens } : {}),
+					},
+					() => {
+						// Admission hook runs before upsertSource; caller guards stale generations.
+					},
+				));
+			} catch (error) {
+				return {
+					ok: false,
+					status: 500,
+					code: "commit_failed",
+					error: `Could not enqueue extraction for "${entry.name}": ${error instanceof Error ? error.message : String(error)}`,
+				};
+			}
+
+			const next = receipt.extractions.slice();
+			const { finishedAt: _finishedAt, permanent: _permanent, error: _error, ...rest } = entry;
+			next[i] = { ...rest, status: "enqueued", enqueuedAt: new Date(now()).toISOString() };
+			receipt = { ...receipt, extractions: next };
+
+			active.set(key, { sourceId: entry.sourceId, generation, promise: jobPromise });
+			void jobPromise.then(
 				() => {
-					// Admission hook runs before upsertSource; caller guards stale generations.
+					if (active.get(key)?.promise === jobPromise) active.delete(key);
+					if (isGenerationStale(generation)) return;
+					try {
+						recordExtractionSettlement(receipt.draftId, entry.draftSourceId, { status: "completed" }, now(), generation);
+					} catch (error) {
+						console.error(`[topic-split ${receipt.draftId}] failed to record extraction completion for ${entry.sourceId}:`, error);
+					}
 				},
-			));
-		} catch (error) {
-			return {
-				ok: false,
-				status: 500,
-				code: "commit_failed",
-				error: `Could not enqueue extraction for "${entry.name}": ${error instanceof Error ? error.message : String(error)}`,
-			};
+				(error: unknown) => {
+					if (active.get(key)?.promise === jobPromise) active.delete(key);
+					if (isGenerationStale(generation)) return;
+					const message = error instanceof Error ? error.message : String(error);
+					const retryableInterruption = error instanceof NotesImportError && (error.outcome === "aborted" || error.outcome === "busy");
+					console.error(`[topic-split ${receipt.draftId}] background extraction failed for ${entry.sourceId}:`, message);
+					try {
+						recordExtractionSettlement(
+							receipt.draftId,
+							entry.draftSourceId,
+							retryableInterruption
+								? { status: "enqueued", error: message }
+								: { status: "failed", error: message },
+							now(),
+							generation,
+						);
+					} catch (recordError) {
+						console.error(`[topic-split ${receipt.draftId}] failed to record extraction failure for ${entry.sourceId}:`, recordError);
+					}
+				},
+			);
 		}
-
-		const next = receipt.extractions.slice();
-		const { finishedAt: _finishedAt, permanent: _permanent, error: _error, ...rest } = entry;
-		next[i] = { ...rest, status: "enqueued", enqueuedAt: new Date(now()).toISOString() };
-		receipt = { ...receipt, extractions: next };
-		writeReceipt(receipt);
-
-		active.set(key, { sourceId: entry.sourceId, generation, promise: jobPromise });
-		void jobPromise.then(
-			() => {
-				if (active.get(key)?.promise === jobPromise) active.delete(key);
-				if (isGenerationStale(generation)) return;
-				try {
-					recordExtractionSettlement(receipt.draftId, entry.draftSourceId, { status: "completed" }, now(), generation);
-				} catch (error) {
-					console.error(`[topic-split ${receipt.draftId}] failed to record extraction completion for ${entry.sourceId}:`, error);
-				}
-			},
-			(error: unknown) => {
-				if (active.get(key)?.promise === jobPromise) active.delete(key);
-				if (isGenerationStale(generation)) return;
-				const message = error instanceof Error ? error.message : String(error);
-				const retryableInterruption = error instanceof NotesImportError && (error.outcome === "aborted" || error.outcome === "busy");
-				console.error(`[topic-split ${receipt.draftId}] background extraction failed for ${entry.sourceId}:`, message);
-				try {
-					recordExtractionSettlement(
-						receipt.draftId,
-						entry.draftSourceId,
-						retryableInterruption
-							? { status: "enqueued", error: message }
-							: { status: "failed", error: message },
-						now(),
-						generation,
-					);
-				} catch (recordError) {
-					console.error(`[topic-split ${receipt.draftId}] failed to record extraction failure for ${entry.sourceId}:`, recordError);
-				}
-			},
-		);
+	} finally {
+		if (receipt !== beforeEnqueue && !isGenerationStale(generation)) writeReceipt(receipt);
 	}
 
 	return { ok: true, receipt };
@@ -717,8 +745,7 @@ async function advanceReceipt(
 		if (isGenerationStale(generation)) {
 			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
 		}
-		receipt = { ...(readTopicSplitCommit(receipt.draftId) ?? receipt), slicesWrittenAt: new Date(now()).toISOString() };
-		writeReceipt(receipt);
+		receipt = await checkpointReceipt(receipt.draftId, { slicesWrittenAt: new Date(now()).toISOString() }, generation);
 	}
 
 	// 2. Dormant topic chats (silent until organization lands).
@@ -728,13 +755,12 @@ async function advanceReceipt(
 		const newlyCreated = !replayed;
 
 		try {
-			for (let i = 0; i < receipt.intent.topics.length; i++) {
+			await mapInBatches(receipt.intent.topics, 4, async (topic, i) => {
 				if (isGenerationStale(generation)) {
-					return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
+					return;
 				}
-				const topic = receipt.intent.topics[i]!;
 				const chatId = receipt.chatIds[i]!;
-				if (createdSet.has(chatId)) continue;
+				if (createdSet.has(chatId)) return;
 
 				const materialId = topicMaterialIdFor(receipt.draftId, topic.id);
 				const originNames = [...new Set(topic.material.map((range) => docById.get(range.sourceId)?.name ?? range.sourceId))];
@@ -747,7 +773,7 @@ async function advanceReceipt(
 				}];
 				const stamp = new Date((Number.isFinite(baseMs) ? baseMs : now()) + i).toISOString();
 
-				stores.chatStore.createChatRecord(
+				const staged = await stores.chatStore.stageChatRecord(
 					{
 						id: chatId,
 						title: topic.title,
@@ -760,13 +786,21 @@ async function advanceReceipt(
 						pendingStart: { topicTitle: topic.title, goal: topic.goal },
 						studyGroup: { groupId: receipt.groupId },
 					},
-					{ silent: true },
 				);
-				createdSet.add(chatId);
+				try {
+					if (isGenerationStale(generation)) return;
+					staged?.publish();
+					createdSet.add(chatId);
+				} finally {
+					staged?.discard();
+				}
+			});
+			if (isGenerationStale(generation)) {
+				return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
 			}
 		} catch (error) {
-			if (createdSet.size !== receipt.createdChatIds.length) {
-				writeReceipt({ ...receipt, createdChatIds: [...createdSet] });
+			if (!isGenerationStale(generation) && createdSet.size !== receipt.createdChatIds.length) {
+				writeReceipt({ ...(readTopicSplitCommit(receipt.draftId) ?? receipt), createdChatIds: receipt.chatIds.filter((id) => createdSet.has(id)) });
 			}
 			throw error;
 		}
@@ -779,8 +813,10 @@ async function advanceReceipt(
 			}
 		}
 
-		receipt = { ...receipt, createdChatIds: [...createdSet], chatsCreatedAt: new Date(now()).toISOString() };
-		writeReceipt(receipt);
+		receipt = await checkpointReceipt(receipt.draftId, {
+			createdChatIds: receipt.chatIds.filter((id) => createdSet.has(id)),
+			chatsCreatedAt: new Date(now()).toISOString(),
+		}, generation);
 	}
 
 	// 3. Atomic organization append (or new subject folder even when topics.length === 1).
@@ -802,8 +838,7 @@ async function advanceReceipt(
 		}
 		const placed = placeCommittedTopics(receipt, docs);
 		if (!placed.ok) return placed;
-		receipt = { ...(readTopicSplitCommit(receipt.draftId) ?? receipt), organizationWrittenAt: new Date(now()).toISOString() };
-		writeReceipt(receipt);
+		receipt = await checkpointReceipt(receipt.draftId, { organizationWrittenAt: new Date(now()).toISOString() }, generation);
 	}
 
 	// 4. Durable deduplicated enqueue of original-source extraction using immutable snapshots.
@@ -815,8 +850,7 @@ async function advanceReceipt(
 		return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
 	}
 
-	receipt = { ...receipt, completedAt: new Date(now()).toISOString() };
-	writeReceipt(receipt);
+	receipt = await checkpointReceipt(receipt.draftId, { completedAt: new Date(now()).toISOString() }, generation);
 	maybeCleanupSettledDraft(receipt.draftId, generation);
 
 	return {

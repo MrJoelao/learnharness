@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
 import { FileTextIcon, XIcon } from "lucide-react";
 import { AnchoredPopover } from "@/components/anchored-popover";
-import { countLines, equivalentPages, shouldSuggestTopicSplit, type SourceDocumentRef } from "@/src/core";
+import { equivalentPages, shouldSuggestTopicSplit, type SourceDocumentRef } from "@/src/core";
 
 export interface DocumentMeasurement {
 	name: string;
@@ -91,12 +91,38 @@ const PDF_EXT_RE = /\.pdf$/i;
 const measurementCache = new WeakMap<File, DocumentMeasurement>();
 const pendingMeasurements = new WeakMap<File, Promise<DocumentMeasurement>>();
 
+async function measureText(file: File) {
+	const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
+	let lines = 0;
+	let nonblankLines = 0;
+	let hasText = false;
+	let nonblank = false;
+	try {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			hasText ||= value.length > 0;
+			let start = 0;
+			for (let end = value.indexOf("\n"); end !== -1; end = value.indexOf("\n", start)) {
+				lines++;
+				nonblankLines += Number(nonblank || Boolean(value.slice(start, end).trim()));
+				nonblank = false;
+				start = end + 1;
+			}
+			nonblank ||= Boolean(value.slice(start).trim());
+		}
+		return { lines: lines + Number(hasText), nonblankLines: nonblankLines + Number(nonblank) };
+	} finally {
+		reader.releaseLock();
+	}
+}
+
 function measureDocument(file: File): Promise<DocumentMeasurement> {
 	const ongoing = pendingMeasurements.get(file);
 	if (ongoing) return ongoing;
 	const measured = (async (): Promise<DocumentMeasurement> => {
 		try {
-			if (!PDF_EXT_RE.test(file.name)) return { name: file.name, ...countLines(await file.text()) };
+			if (!PDF_EXT_RE.test(file.name)) return { name: file.name, ...await measureText(file) };
 			const { countPdfPages } = await import("./pdf-page-count");
 			return { name: file.name, pages: await countPdfPages(file) };
 		} catch {

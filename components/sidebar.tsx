@@ -7,7 +7,8 @@ import { SidebarArchiveNavigation } from "@/components/sidebar-archive-navigatio
 import { SidebarContextMenus } from "@/components/sidebar-context-menus";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { ArchiveHeader, ItemsHeader, SidebarTopBar } from "@/components/sidebar/sidebar-header";
-import { CourseDialog, type CourseDialogSelection } from "@/components/sidebar/course-dialog";
+import dynamic from "next/dynamic";
+import type { CourseDialogSelection } from "@/components/sidebar/course-dialog";
 import { SidebarDialogs } from "@/components/sidebar/sidebar-dialogs";
 export { timeAgo, SessionStatusMeta, SessionRow, RenameRow, type SessionRowItem } from "@/components/sidebar/session-row";
 import { pluginPagePath } from "@/components/sidebar/paths";
@@ -89,6 +90,8 @@ import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/sr
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
+
+const CourseDialog = dynamic(() => import("@/components/sidebar/course-dialog").then((module) => module.CourseDialog));
 export const SIDEBAR_AUTOCLOSE = 928;
 
 // Module scope, guarded for SSR (the server has no navigator).
@@ -333,8 +336,6 @@ export function SessionsSidebar({
 	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const asideRef = useRef<HTMLElement>(null);
 	const { activities: activitiesEnabled } = useGeneralSettings();
-	const { feed: activityFeed } = useActivity();
-	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
 	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [folders, setFolders] = useState<ChatFolder[]>(initialFolders ?? []);
 	const [chats, setChats] = useState<SidebarItem[] | null>(initialChats ?? null);
@@ -670,10 +671,9 @@ export function SessionsSidebar({
 					onDismiss={() => setFeedback(null)}
 				/>
 
-				<SidebarFooter
+				<ActivitySidebarFooter
 					newSessionMenu={newSessionMenu}
 					activitiesEnabled={activitiesEnabled}
-					hasActiveJobs={hasActiveJobs}
 					pathname={pathname}
 					isArchiveMode={isArchiveMode}
 					onNewSession={newSession}
@@ -843,4 +843,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>
 	);
+}
+
+function ActivitySidebarFooter(props: Omit<React.ComponentProps<typeof SidebarFooter>, "hasActiveJobs">) {
+	const { feed: activityFeed } = useActivity();
+	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
+	return <SidebarFooter {...props} hasActiveJobs={hasActiveJobs} />;
 }

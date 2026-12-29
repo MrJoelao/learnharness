@@ -31,7 +31,27 @@ export function loadLineIcons() {
 	}).catch((error: unknown) => { lucideCatalog = undefined; throw error; });
 }
 
-export async function loadCourseIcon(icon: CourseIconId): Promise<LucideIcon | undefined> {
+const resolvedIcons = new Map<CourseIconId, LucideIcon>();
+const pendingIcons = new Map<CourseIconId, Promise<LucideIcon | undefined>>();
+
+export function getCachedCourseIcon(icon: CourseIconId) {
+	return resolvedIcons.get(icon);
+}
+
+export function loadCourseIcon(icon: CourseIconId): Promise<LucideIcon | undefined> {
+	const cached = getCachedCourseIcon(icon);
+	if (cached) return Promise.resolve(cached);
+	const pending = pendingIcons.get(icon);
+	if (pending) return pending;
+	const loading = loadIcon(icon).then((image) => {
+		if (image) resolvedIcons.set(icon, image);
+		return image;
+	}).finally(() => pendingIcons.delete(icon));
+	pendingIcons.set(icon, loading);
+	return loading;
+}
+
+async function loadIcon(icon: CourseIconId): Promise<LucideIcon | undefined> {
 	iconLoaders ??= import("lucide-react/dynamic").then(({ dynamicIconImports }) =>
 		new Map(Object.entries(dynamicIconImports).map(([name, load]) => [name.replaceAll("-", ""), load])),
 	).catch((error: unknown) => { iconLoaders = undefined; throw error; });

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -16,7 +16,7 @@ export interface OutlineTopicItem extends TopicDraft {
 export interface TopicSplitOutlineProps {
 	/** Destination wording hook: "create" for Home split, "add" for T-4b folder append. */
 	mode: "create" | "add";
-	subject: string;
+	hasSubject: boolean;
 	topics: readonly OutlineTopicItem[];
 	documents: readonly SplitDraftDocument[];
 	onToggle: (id: string) => void;
@@ -36,7 +36,7 @@ export interface TopicSplitOutlineProps {
 
 export const TopicSplitOutline = memo(function TopicSplitOutline({
 	mode,
-	subject,
+	hasSubject,
 	topics,
 	documents,
 	onToggle,
@@ -56,7 +56,8 @@ export const TopicSplitOutline = memo(function TopicSplitOutline({
 	const selectedCount = topics.filter((topic) => topic.selected).length;
 	const noun = selectedCount === 1 ? "topic" : "topics";
 	const confirmLabel = mode === "add" ? `Add ${selectedCount} ${noun}` : "Create course";
-	const canSubmit = selectedCount > 0 && subject.trim().length > 0 && !committing && !conflict;
+	const documentById = useMemo(() => new Map(documents.map((doc) => [doc.sourceId, doc])), [documents]);
+	const canSubmit = selectedCount > 0 && hasSubject && !committing && !conflict;
 	const rowRefs = useRef(new Map<string, HTMLLIElement>());
 	const reduceMotion = useReducedMotion();
 
@@ -95,7 +96,7 @@ export const TopicSplitOutline = memo(function TopicSplitOutline({
 							isFirst={index === 0}
 							isLast={index === topics.length - 1}
 							rangeLabel={topic.material.map((range) => {
-								const doc = documents.find(({ sourceId }) => sourceId === range.sourceId);
+								const doc = documentById.get(range.sourceId);
 								return [doc?.name, materialRangeLabel([range], documents)].filter(Boolean).join(" · ");
 							}).join(" / ")}
 							editing={editingId === topic.id && !editDisabled}

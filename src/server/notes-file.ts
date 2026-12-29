@@ -67,6 +67,7 @@ export async function readBoundedForm(request: Request, maxBytes: number): Promi
 			body.set(chunk, offset);
 			offset += chunk.byteLength;
 		}
+		chunks.length = 0;
 		return await new Response(body, { headers: { "Content-Type": request.headers.get("content-type") ?? "" } }).formData();
 	} finally {
 		// Do not wait for a tee's other consumer to finish before refusing an upload.

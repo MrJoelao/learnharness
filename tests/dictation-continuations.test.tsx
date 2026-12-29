@@ -1,3 +1,4 @@
+import { createTextDraft } from "../components/text-draft.ts";
 import React, { act, useState } from "react";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -120,7 +121,7 @@ test("Home aborts pending session creation and retains the typed draft on failed
 
 test("DraftShell aborts pending send on provider failure and allows an explicit new send", async () => {
 	const sent: string[] = [];
-	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }
+	function Draft() { const [draft] = useState(() => createTextDraft("typed topic")); return <DraftShell busy={false} draft={draft} onSend={() => { sent.push(draft.get()); }} />; }
 	const f = await fixture("/chat/new", <Draft />);
 	try {
 		await f.dictate(); const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Start session"]')!;
@@ -132,7 +133,7 @@ test("DraftShell aborts pending send on provider failure and allows an explicit 
 
 test("DraftShell retains salvaged speech without implicitly sending an incomplete recording", async () => {
 	const sent: string[] = [];
-	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }
+	function Draft() { const [draft] = useState(() => createTextDraft("typed topic")); return <DraftShell busy={false} draft={draft} onSend={() => { sent.push(draft.get()); }} />; }
 	const f = await fixture("/chat/new", <Draft />);
 	try {
 		await f.dictate();

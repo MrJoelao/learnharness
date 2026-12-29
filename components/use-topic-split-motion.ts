@@ -28,12 +28,11 @@ type ActiveMorphState =
 	};
 
 export function useTopicSplitMotion({
-	open, origin, contentRoot, phase, closingRef, getOriginRect, onCloseComplete,
+	open, origin, contentRoot, closingRef, getOriginRect, onCloseComplete,
 }: {
 	open: boolean;
 	origin: ComposerOriginRect | null;
 	contentRoot: HTMLElement | null;
-	phase: string;
 	closingRef: RefObject<boolean>;
 	getOriginRect: () => ComposerOriginRect | null;
 	onCloseComplete: (committed: boolean) => void;
@@ -108,7 +107,7 @@ export function useTopicSplitMotion({
 		const scrimEl = scrimRef.current;
 		const scrimCardEl = scrimCardRef.current;
 		const endTransform = "translate3d(0px, 0px, 0px) scale(1)";
-		applyFrameBounds(frame, targetPane);
+		if (isRetarget) applyFrameBounds(frame, targetPane);
 		frame.style.willChange = "transform";
 		const track = frame.animate(
 			[frameTransform(startRect, targetPane), frameTransform(targetPane, targetPane)],
@@ -405,6 +404,7 @@ export function useTopicSplitMotion({
 	// changes, and shift the pinned top-right X clear of any layout scrollbar.
 	useEffect(() => {
 		if (!open || !frameNode || !contentNode) return;
+		let lastIdleBounds: ReturnType<typeof measureMainPaneBounds> | undefined;
 		const syncGeometry = () => {
 			const nextScrollbar = Math.max(0, contentNode.offsetWidth - contentNode.clientWidth);
 			setScrollbarOffset((prev) => (prev === nextScrollbar ? prev : nextScrollbar));
@@ -413,12 +413,14 @@ export function useTopicSplitMotion({
 			const activeMorph = morphStateRef.current;
 
 			if (!activeMorph || animationsRef.current.length === 0) {
-				if (!closingRef.current && hasPositiveRect(freshPane)) {
+				if (!closingRef.current && hasPositiveRect(freshPane) && (!lastIdleBounds || !sameBounds(freshPane, lastIdleBounds))) {
 					applyFrameBounds(frameNode, freshPane);
+					lastIdleBounds = freshPane;
 				}
 				return;
 			}
 
+			lastIdleBounds = undefined;
 			if (prefersReducedMotion()) {
 				cancelActiveAnimations();
 				if (activeMorph.kind === "open") {
@@ -513,7 +515,7 @@ export function useTopicSplitMotion({
 			observer?.disconnect();
 			window.removeEventListener("resize", scheduleGeometry);
 		};
-	}, [open, frameNode, contentNode, contentRoot, phase, closingRef, cancelActiveAnimations, startOpenFrameMorph, startCloseFrameMorph]);
+	}, [open, frameNode, contentNode, contentRoot, closingRef, cancelActiveAnimations, startOpenFrameMorph, startCloseFrameMorph]);
 
 	// Organic expand from the measured Home composer bubble to the main content
 	// pane (excluding any visible docked sidebar). Uses real panel bounds/radius

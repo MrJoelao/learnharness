@@ -118,8 +118,9 @@ export function createUserMessage(initialText: string, deps: UserMessageDeps): U
 
   function autoGrow(input: HTMLTextAreaElement): void {
     input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, MAX_EDIT_HEIGHT_PX)}px`;
-    input.style.overflowY = input.scrollHeight > MAX_EDIT_HEIGHT_PX ? "auto" : "hidden";
+    const height = input.scrollHeight;
+    input.style.height = `${Math.min(height, MAX_EDIT_HEIGHT_PX)}px`;
+    input.style.overflowY = height > MAX_EDIT_HEIGHT_PX ? "auto" : "hidden";
   }
 
   function syncEditor(): void {

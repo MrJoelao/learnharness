@@ -31,7 +31,7 @@ export function readSettingsRecord() {
 
 export function getChatBoot(id: string): StoredChatRecord | null {
 	const chat = chatStore.getChat(id);
-	return chat && projectCourseChat(chat, organizationV2Store.read());
+	return chat && projectCourseChat(chat, organizationV2Store.readSnapshot());
 }
 
 export function isChatArchivedBoot(id: string): boolean {
@@ -39,7 +39,7 @@ export function isChatArchivedBoot(id: string): boolean {
 }
 
 export function replacementForBoot(chatId: string): string | null {
-	const org = organizationV2Store.read();
+	const org = organizationV2Store.readSnapshot();
 	const candidates = chatStore.listChats()
 		.filter((chat) => chat.replacesChatId === chatId && !org.placements[chatKey(chat.id)]?.archivedAt);
 	const order = (id: string) => org.placements[chatKey(id)]?.order ?? Number.MAX_SAFE_INTEGER;

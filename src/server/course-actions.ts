@@ -186,7 +186,8 @@ async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSpli
 	const documents = courseDocuments(course);
 	const savedTopics = courseTopics(course);
 	const topics = raw.base ? raw.topics ?? savedTopics : savedTopics;
-	const startedTopicIds = course.lessons.filter((lesson) => !!stores.chatStore.getChat(lesson.chatId)?.messages.length)
+	const startedChats = new Set(stores.chatStore.listChats().filter((chat) => chat.messageCount > 0).map((chat) => chat.id));
+	const startedTopicIds = course.lessons.filter((lesson) => startedChats.has(lesson.chatId))
 		.map((lesson) => lesson.chatId);
 	try {
 		const result = await converseAboutTopicPlan({
@@ -214,63 +215,72 @@ async function applyOutline(raw: unknown, generation: number) {
 	if (raw.base !== courseVersion(initial.name, initial.course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
 	const documents = await loadTopicDocuments(courseDocuments(initial.course));
 
-	const release = admitCourseWrite(generation);
+	const oldTopics = new Map(courseTopics(initial.course).map((topic) => [topic.id, topic]));
+	const checked = validateSubmittedPlan(
+		{ subject: initial.name, topics: raw.topics }, documents,
+		Math.max(initial.course.lessons.length, 20), [...oldTopics.values()],
+	);
+	if (!checked.ok) throw new CourseInputError(checked.error);
+	const chatIdFor = (topicId: string) => `chat_${createHash("sha256").update(raw.requestId).update("\0").update(topicId).digest("hex").slice(0, 24)}`;
+	const staged: NonNullable<Awaited<ReturnType<typeof stores.chatStore.stageChatRecord>>>[] = [];
 	try {
-		const organization = readOrganization();
-		const folder = findCourse(organization);
-		const course = folder?.course;
-		if (!folder || !course) throw new CourseInputError("This course is unavailable.");
-		if (course.lastOutlineRequest === raw.requestId) return { id: folder.id };
-		if (raw.base !== courseVersion(folder.name, course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
-		const prior = new Map(course.lessons.map((lesson) => [lesson.chatId, lesson]));
-		const oldTopics = new Map(courseTopics(course).map((topic) => [topic.id, topic]));
-		const checked = validateSubmittedPlan(
-			{ subject: folder.name, topics: raw.topics }, documents,
-			Math.max(course.lessons.length, 20), [...oldTopics.values()],
-		);
-		if (!checked.ok) throw new CourseInputError(checked.error);
-		const edited = new Set(checked.plan.topics.map((topic) => topic.id));
-		const dropped = course.lessons.filter((lesson) => !edited.has(lesson.chatId));
-		const decisions = new Map(raw.removed.map((decision) => [decision.chatId, decision.keepInCourse]));
-		if (dropped.some((lesson) => !decisions.has(lesson.chatId))) {
-			throw new CourseInputError("Choose where to keep each chat removed from the outline.");
-		}
 		const now = new Date().toISOString();
-		const updated = checked.plan.topics.map((topic): Course["lessons"][number] => {
-			const existing = prior.get(topic.id);
-			const chatId = existing?.chatId ?? `chat_${createHash("sha256").update(raw.requestId).update("\0").update(topic.id).digest("hex").slice(0, 24)}`;
-			if (!existing) {
-				stores.chatStore.createChatRecord({
-					id: chatId, title: topic.title, createdAt: now, updatedAt: now, messages: [],
-					pendingStart: { topicTitle: topic.title, goal: topic.goal || topic.title },
-				}, { silent: true });
-			}
-			const changedMaterial = JSON.stringify(oldTopics.get(topic.id)?.material ?? []) !== JSON.stringify(topic.material);
-			return {
-				...existing, chatId, title: topic.title, goal: topic.goal,
-				...(changedMaterial ? {
-					material: topic.material,
-					materialEdited: true,
-				} : {}),
-			};
+		await mapInBatches(checked.plan.topics.filter((topic) => !oldTopics.has(topic.id)), 4, async (topic) => {
+			if (generation !== datasetGeneration() || isRestoreBlocked()) throw new CourseRestoreConflict();
+			const write = await stores.chatStore.stageChatRecord({
+				id: chatIdFor(topic.id), title: topic.title, createdAt: now, updatedAt: now, messages: [],
+				pendingStart: { topicTitle: topic.title, goal: topic.goal || topic.title },
+			});
+			if (write) staged.push(write);
 		});
-		for (const lesson of dropped) {
-			if (decisions.get(lesson.chatId)) updated.push(lesson);
-			else {
-				preserveCourseLessonTitle(stores.chatStore, lesson);
-				organization.placements[chatKey(lesson.chatId)] = { ...organization.placements[chatKey(lesson.chatId)], folderId: null };
+		const release = admitCourseWrite(generation);
+		try {
+			const organization = readOrganization();
+			const folder = findCourse(organization);
+			const course = folder?.course;
+			if (!folder || !course) throw new CourseInputError("This course is unavailable.");
+			if (course.lastOutlineRequest === raw.requestId) return { id: folder.id };
+			if (raw.base !== courseVersion(folder.name, course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
+			const prior = new Map(course.lessons.map((lesson) => [lesson.chatId, lesson]));
+			const edited = new Set(checked.plan.topics.map((topic) => topic.id));
+			const dropped = course.lessons.filter((lesson) => !edited.has(lesson.chatId));
+			const decisions = new Map(raw.removed.map((decision) => [decision.chatId, decision.keepInCourse]));
+			if (dropped.some((lesson) => !decisions.has(lesson.chatId))) {
+				throw new CourseInputError("Choose where to keep each chat removed from the outline.");
 			}
+			const updated = checked.plan.topics.map((topic): Course["lessons"][number] => {
+				const existing = prior.get(topic.id);
+				const chatId = existing?.chatId ?? chatIdFor(topic.id);
+				const changedMaterial = JSON.stringify(oldTopics.get(topic.id)?.material ?? []) !== JSON.stringify(topic.material);
+				return {
+					...existing, chatId, title: topic.title, goal: topic.goal,
+					...(changedMaterial ? {
+						material: topic.material,
+						materialEdited: true,
+					} : {}),
+				};
+			});
+			for (const write of staged) write.publish();
+			for (const lesson of dropped) {
+				if (decisions.get(lesson.chatId)) updated.push(lesson);
+				else {
+					preserveCourseLessonTitle(stores.chatStore, lesson);
+					organization.placements[chatKey(lesson.chatId)] = { ...organization.placements[chatKey(lesson.chatId)], folderId: null };
+				}
+			}
+			updated.forEach((lesson, order) => {
+				const key = chatKey(lesson.chatId);
+				organization.placements[key] = { ...organization.placements[key], folderId: folder.id, order };
+			});
+			course.lessons = updated;
+			course.lastOutlineRequest = raw.requestId;
+			stores.organizationV2Store.write(organization);
+			return { id: folder.id };
+		} finally {
+			release();
 		}
-		updated.forEach((lesson, order) => {
-			const key = chatKey(lesson.chatId);
-			organization.placements[key] = { ...organization.placements[key], folderId: folder.id, order };
-		});
-		course.lessons = updated;
-		course.lastOutlineRequest = raw.requestId;
-		stores.organizationV2Store.write(organization);
-		return { id: folder.id };
 	} finally {
-		release();
+		for (const write of staged) write.discard();
 	}
 }
 

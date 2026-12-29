@@ -430,12 +430,10 @@ describe("POST /api/topic-split/commit", () => {
 		mock.restoreAll();
 
 		// 2. Retry passes slices, fail during chat 2 create.
-		const realCreate = stores.chatStore.createChatRecord;
-		let createCalls = 0;
-		mock.method(stores.chatStore, "createChatRecord", (record: Parameters<typeof realCreate>[0], opts?: Parameters<typeof realCreate>[1]) => {
-			createCalls++;
-			if (createCalls === 2) throw new Error("boom on chat 2");
-			return realCreate(record, opts);
+		const realStage = stores.chatStore.stageChatRecord;
+		mock.method(stores.chatStore, "stageChatRecord", async (record: Parameters<typeof realStage>[0]) => {
+			if (record.id === topicChatIdFor(draftId, "t2")) throw new Error("boom on chat 2");
+			return realStage(record);
 		});
 		const r2 = await commitTopicSplit(payload);
 		assert.equal(r2.ok, false);
