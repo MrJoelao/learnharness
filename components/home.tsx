@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import { ClipboardCheckIcon, DumbbellIcon } from "lucide-react";
+import { BookOpenCheckIcon, ClipboardCheckIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -29,6 +29,7 @@ import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/co
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
 import { ReviewTodayBanner, type ReviewTarget } from "@/components/review-today";
 import { ColdAssessmentLaunchDialog, type ColdAssessmentTarget } from "@/components/cold-assessment-launcher";
+import { TeachBackLaunchDialog, type TeachBackTarget } from "@/components/teach-back-launcher";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
@@ -128,6 +129,7 @@ export function Home({
 	const { documents, documentsRef, setDocuments: applyDocuments, removeDocuments } = useHomeDocuments();
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [coldAssessmentTarget, setColdAssessmentTarget] = useState<ColdAssessmentTarget | null>(null);
+	const [teachBackTarget, setTeachBackTarget] = useState<TeachBackTarget | null>(null);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
@@ -256,6 +258,7 @@ export function Home({
 						onOpenStudyTime={() => setStudyTimeOpen(true)}
 						onStartPractice={(targets, title) => void startTargetedPractice(targets, title)}
 						onStartColdAssessment={(target) => setColdAssessmentTarget(target)}
+						onStartTeachBack={(target) => setTeachBackTarget(target)}
 					/>
 				) : (
 					<MinimalHome
@@ -312,6 +315,26 @@ export function Home({
 										>
 											<ClipboardCheckIcon aria-hidden="true" className="text-muted-foreground" />
 											<span>Cold assessment</span>
+										</button>
+									)}
+									{practiceProps.length >= 1 && (
+										<button
+											type="button"
+											data-testid="selected-nodes-teach-back-btn"
+											data-icon="start"
+											onClick={() =>
+												setTeachBackTarget({
+													kind: "nodes",
+													nodeIds: practiceProps.map((p) => p.id),
+													label: practiceProps.length === 1
+														? practiceProps[0]!.name
+														: `${practiceProps.length} selected concepts`,
+												})
+											}
+											className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent"
+										>
+											<BookOpenCheckIcon aria-hidden="true" className="text-muted-foreground" />
+											<span>Teach-back</span>
 										</button>
 									)}
 								</div>
@@ -413,6 +436,12 @@ export function Home({
 				<ColdAssessmentLaunchDialog
 					target={coldAssessmentTarget}
 					onClose={() => setColdAssessmentTarget(null)}
+				/>
+			)}
+			{teachBackTarget && (
+				<TeachBackLaunchDialog
+					target={teachBackTarget}
+					onClose={() => setTeachBackTarget(null)}
 				/>
 			)}
 		</div>

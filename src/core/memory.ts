@@ -48,6 +48,16 @@ export function classifyObservationSignal(obs: MemoryObservation): Exclude<Memor
 		}
 		return "autonomous_pass";
 	}
+	if (obs.source === "teach_back") {
+		if (wrong) {
+			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= 80;
+			return highConfidence ? "high_confidence_error" : "failed";
+		}
+		if (obs.outcome === "solvedWithHints" || obs.rung === "R2") {
+			return "assisted_pass";
+		}
+		return "autonomous_pass";
+	}
 	if (wrong) {
 		const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
 		const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
@@ -238,7 +248,7 @@ export function applyMemoryObservation(
 		const prevRetrievability = prev && Number.isFinite(atMs) ? computeRetrievability(prev, atMs) : 1;
 
 		if (signal === "autonomous_pass") {
-			const coldBonus = obs.source === "cold_assessment" ? 1.2 : 1.0;
+			const coldBonus = obs.source === "cold_assessment" || obs.source === "teach_back" ? 1.2 : 1.0;
 			const highConfBonus = (typeof obs.confidence === "number" && obs.confidence >= 90) || obs.rung === "R0" || obs.rung === null ? 1.15 : 1.0;
 			const spacingBonus = prev ? clamp(1.15 + (1 - prevRetrievability) * 0.9, 1.15, 2.0) : 1.0;
 			const growth = clamp((2.1 - 0.7 * prevDifficulty) * spacingBonus * highConfBonus * coldBonus, 1.35, 3.4);
@@ -257,7 +267,7 @@ export function applyMemoryObservation(
 				lastSignal: "autonomous_pass",
 			});
 			removeDestabilizer(records, nodeId);
-			propagateImplicitCredit(records, nodeId, safeAt, obs.source === "cold_assessment" ? 1.15 : 1.0, premisesByConclusion);
+			propagateImplicitCredit(records, nodeId, safeAt, obs.source === "cold_assessment" || obs.source === "teach_back" ? 1.15 : 1.0, premisesByConclusion);
 		} else if (signal === "assisted_pass") {
 			const nextStability = prevReviews === 0 ? 1.75 : clamp(prevStability * 1.25, 1.5, 180);
 			records.set(nodeId, {

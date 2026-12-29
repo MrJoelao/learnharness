@@ -5,6 +5,7 @@ import { useMemo, useState, useRef, useEffect, useLayoutEffect, type ReactNode }
 import {
 	ArchiveIcon,
 	ArrowLeftIcon,
+	BookOpenCheckIcon,
 	ChevronRightIcon,
 	ClipboardCheckIcon,
 	FolderIcon,
@@ -94,6 +95,7 @@ export interface ChatFolderTreeProps {
 	courseReviewCounts?: ReadonlyMap<string, { totalDue: number; fragileCount: number; decayingCount: number }>;
 	onReviewCourse?: (courseId: string, courseName: string) => void;
 	onColdAssessmentCourse?: (courseId: string, courseName: string) => void;
+	onTeachBackCourse?: (courseId: string, courseName: string, lessons: { chatId: string; title: string }[]) => void;
 }
 
 function groupByFolder<T>(entries: readonly T[], keyFor: (entry: T) => string | null): Map<string | null, T[]> {
@@ -556,6 +558,7 @@ export function ChatFolderTree({
 	courseReviewCounts,
 	onReviewCourse,
 	onColdAssessmentCourse,
+	onTeachBackCourse,
 }: ChatFolderTreeProps) {
 	const query = isSearchActive ? searchQuery.trim() : "";
 	const isSearch = query !== "";
@@ -1092,10 +1095,25 @@ export function ChatFolderTree({
 								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
 								className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 							>
-								<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0} active={false} />
+								<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0 && !onTeachBackCourse} active={false} />
 								<span className="flex min-w-0 items-center gap-1.5">
 									<ClipboardCheckIcon className="size-3 shrink-0" aria-hidden="true" />
 									<span className="truncate font-medium">Cold assessment</span>
+								</span>
+							</button>
+						)}
+						{folder.course && onTeachBackCourse && (
+							<button
+								type="button"
+								data-testid={`course-sidebar-teach-back-${folder.id}`}
+								onClick={() => onTeachBackCourse(folder.id, folder.name, folder.course?.lessons.map((l) => ({ chatId: l.chatId, title: l.title })) ?? [])}
+								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
+								className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+							>
+								<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0} active={false} />
+								<span className="flex min-w-0 items-center gap-1.5">
+									<BookOpenCheckIcon className="size-3 shrink-0" aria-hidden="true" />
+									<span className="truncate font-medium">Teach-back</span>
 								</span>
 							</button>
 						)}

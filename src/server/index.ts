@@ -149,6 +149,18 @@ export {
 	submitColdAssessment,
 	clarifyAssessmentQuestion,
 } from "./assessments.ts";
+export {
+	checkTeachBackEligibility,
+	listTeachBacks,
+	getTeachBackForClient,
+	deleteTeachBack,
+	createTeachBack,
+	saveTeachBackDraft,
+	submitTeachBackMonologue,
+	replyTeachBackProbe,
+	finishTeachBackProbing,
+	evaluateTeachBack,
+} from "./teach-back.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";

@@ -33,6 +33,7 @@ import { ChatKeepAliveHost, ChatKeepAliveProvider, useChatKeepAliveActions, useC
 import type { ThemeMode, ReviewQueueSummary } from "@/src/core";
 import { useCourseReviewCounts } from "@/components/review-today";
 import { ColdAssessmentLaunchDialog, type ColdAssessmentTarget } from "@/components/cold-assessment-launcher";
+import { TeachBackLaunchDialog, type TeachBackTarget } from "@/components/teach-back-launcher";
 import { SessionStarter } from "@/components/start-session";
 import {
 	PanelLeftOpenIcon,
@@ -352,6 +353,7 @@ export function SessionsSidebar({
 	} | null>(null);
 	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
 	const [coldAssessmentTarget, setColdAssessmentTarget] = useState<ColdAssessmentTarget | null>(null);
+	const [teachBackTarget, setTeachBackTarget] = useState<TeachBackTarget | null>(null);
 	const courseReviewCounts = useCourseReviewCounts();
 	const courseReviewStarterRef = useRef(new SessionStarter());
 	const courseReviewBusyRef = useRef(false);
@@ -669,6 +671,7 @@ export function SessionsSidebar({
 							courseReviewCounts={courseReviewCounts}
 							onReviewCourse={(courseId, courseName) => void handleReviewCourse(courseId, courseName)}
 							onColdAssessmentCourse={(courseId, courseName) => setColdAssessmentTarget({ kind: "course", courseId, label: courseName })}
+							onTeachBackCourse={(courseId, courseName, lessons) => setTeachBackTarget({ kind: "course", courseId, label: courseName, lessons })}
 						/>
 					)}
 				</div>
@@ -731,6 +734,12 @@ export function SessionsSidebar({
 				<ColdAssessmentLaunchDialog
 					target={coldAssessmentTarget}
 					onClose={() => setColdAssessmentTarget(null)}
+				/>
+			)}
+			{teachBackTarget && (
+				<TeachBackLaunchDialog
+					target={teachBackTarget}
+					onClose={() => setTeachBackTarget(null)}
 				/>
 			)}
 

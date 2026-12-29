@@ -426,3 +426,10 @@ export interface AssessmentStore {
 	delete(id: string): boolean;
 }
 
+export interface TeachBackStore {
+	list(): import("./contracts/teach-back.ts").TeachBackSummary[];
+	get(id: string): import("./contracts/teach-back.ts").TeachBackRecord | null;
+	save(record: import("./contracts/teach-back.ts").TeachBackRecord): void;
+	delete(id: string): boolean;
+}
+
