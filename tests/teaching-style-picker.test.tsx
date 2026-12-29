@@ -15,7 +15,7 @@ type Call = { method: string; url: string; body?: any };
 const BUILTINS: Style[] = [
 	{ id: "socratic", name: "Socratic", description: "Questions first", icon: "Brain", builtin: true },
 	{ id: "guided-lesson", name: "Guided lesson", description: "Structured walkthrough", icon: "BookOpen", builtin: true },
-	{ id: "worked-examples", name: "Worked examples", description: "Examples first", icon: "Calculator", builtin: true },
+	{ id: "productive-failure", name: "Productive failure", description: "Problem first", icon: "FlaskConical", builtin: true },
 ];
 const MINE: Style = { id: "user-mine-0001", name: "Mine", description: "My style", icon: "Puzzle", builtin: false };
 
@@ -106,7 +106,7 @@ async function withNewSession(s: ReturnType<typeof server>, run: (f: Awaited<Ret
 it("renders the cards from the API, preselects socratic, and the new-style card is last", async () => {
 	const s = server({ users: [MINE] });
 	await withNewSession(s, async () => {
-		assert.deepEqual(radios().map((r) => r.dataset.testid), ["teaching-style-socratic", "teaching-style-guided-lesson", "teaching-style-worked-examples", "teaching-style-user-mine-0001"]);
+		assert.deepEqual(radios().map((r) => r.dataset.testid), ["teaching-style-socratic", "teaching-style-guided-lesson", "teaching-style-productive-failure", "teaching-style-user-mine-0001"]);
 		assert.deepEqual(checked(), ["teaching-style-socratic"]);
 		assert.equal(q('[data-testid="teaching-style-picker"]')!.lastElementChild, tid("teaching-style-new"));
 		assert.equal(tid("teaching-style-guided-lesson").getAttribute("title"), "Structured walkthrough", "the full description stays in the tooltip, not on the card");
@@ -116,21 +116,22 @@ it("renders the cards from the API, preselects socratic, and the new-style card 
 it("preselects lastStyleId when listed, falls back to socratic when not", async () => {
 	await withNewSession(server({ last: "guided-lesson" }), async () => assert.deepEqual(checked(), ["teaching-style-guided-lesson"]));
 	await withNewSession(server({ last: "user-gone-0001" }), async () => assert.deepEqual(checked(), ["teaching-style-socratic"]));
+	await withNewSession(server({ last: "worked-examples" }), async () => assert.deepEqual(checked(), ["teaching-style-socratic"]));
 });
 
 
 it("selecting a card (click or arrow key) changes the styleId sent on creation", async () => {
 	const s = server();
 	await withNewSession(s, async (f) => {
-		await click(tid("teaching-style-worked-examples"));
-		assert.deepEqual(checked(), ["teaching-style-worked-examples"]);
+		await click(tid("teaching-style-productive-failure"));
+		assert.deepEqual(checked(), ["teaching-style-productive-failure"]);
 		const group = q('[role="radiogroup"][aria-label="Teaching style"]')!;
 		const key = (k: string) => act(async () => {
 			const e = new window.Event("keydown", { bubbles: true });
 			Object.defineProperty(e, "key", { value: k });
-			(document.activeElement ?? tid("teaching-style-worked-examples")).dispatchEvent(e);
+			(document.activeElement ?? tid("teaching-style-productive-failure")).dispatchEvent(e);
 		});
-		tid("teaching-style-worked-examples").focus();
+		tid("teaching-style-productive-failure").focus();
 		await key("ArrowLeft");
 		assert.deepEqual(checked(), ["teaching-style-guided-lesson"]);
 		assert.ok(group.contains(document.activeElement), "focus follows the arrow key");
@@ -232,7 +233,7 @@ it("deleting socratic falls back to next style, Start from recovers it, and 0 ca
 		await click(tid("teaching-style-cancel")); await settle();
 
 		// Delete remaining styles -> + New style still visible
-		for (const id of ["guided-lesson", "worked-examples"]) {
+		for (const id of ["guided-lesson", "productive-failure"]) {
 			await click(tid(`teaching-style-actions-${id}`)); await settle();
 			await click(tid("teaching-style-delete")); await settle();
 			await click(tid("teaching-style-delete-confirm")); await settle();
@@ -281,20 +282,20 @@ it("Delete confirms, deletes, and a deleted selected style falls back to socrati
 });
 
 it("home: cards show in Teach, hide in Practice, and the selection rides the creation", async () => {
-	const s = server({ last: "worked-examples" });
+	const s = server({ last: "productive-failure" });
 	const f = await mountPluginChrome({ activate() {} }, <Home initialConfigured rendering={false} />, { pathname: "/", fetch: s.f });
 	try {
 		await settle();
-		assert.deepEqual(checked(), ["teaching-style-worked-examples"]);
+		assert.deepEqual(checked(), ["teaching-style-productive-failure"]);
 		await click(tid("home-mode-practice"));
 		assert.equal(q('[data-testid="teaching-style-picker"]'), null);
 		await click(tid("home-mode-teach"));
-		assert.deepEqual(checked(), ["teaching-style-worked-examples"]);
+		assert.deepEqual(checked(), ["teaching-style-productive-failure"]);
 		await typeTopic("orbits");
 		await act(async () => { q("[data-attachment-composer] form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		await settle();
 		const create = s.calls.find((c) => c.method === "POST" && c.url === "/api/chats")!;
-		assert.deepEqual(create.body, { title: "orbits", styleId: "worked-examples" });
+		assert.deepEqual(create.body, { title: "orbits", styleId: "productive-failure" });
 	} finally { await f.close(); }
 });
 
@@ -344,15 +345,15 @@ it("Start from asks before replacing edited instructions, and keeps them on canc
 		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of guided-lesson");
 
 		await type(tid("teaching-style-body") as HTMLTextAreaElement, "my own words");
-		await pick("worked-examples"); await settle();
+		await pick("productive-failure"); await settle();
 		assert.ok(tid("teaching-style-confirm-dialog"));
 		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "my own words");
 		await click(tid("teaching-style-confirm-cancel"));
 		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "my own words");
 
-		await pick("worked-examples"); await settle();
+		await pick("productive-failure"); await settle();
 		await click(tid("teaching-style-confirm-accept")); await settle();
-		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of worked-examples");
+		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of productive-failure");
 	});
 });
 

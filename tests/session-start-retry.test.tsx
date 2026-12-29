@@ -16,7 +16,7 @@ import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
 
 type Read = "styles" | "settings" | "models";
-const STYLES = ["socratic", "guided-lesson", "worked-examples"].map((id) => ({ id, name: id, description: id, icon: "Brain", builtin: true }));
+const STYLES = ["socratic", "guided-lesson", "productive-failure"].map((id) => ({ id, name: id, description: id, icon: "Brain", builtin: true }));
 
 /** In-memory server whose three start reads can be held back or made to fail. */
 function server(opts: { hold?: Read[]; fail?: Read[] } = {}) {
@@ -154,7 +154,7 @@ for (const surface of ["home", "new teach"] as const) {
 			storage.refuse = true;
 			await typeTopic("orbits");
 			await submit();
-			await click(tid("teaching-style-worked-examples"));
+			await click(tid("teaching-style-productive-failure"));
 			await submit();
 			assert.equal(s.creations.length, 2);
 			s.state.strong = "n";
@@ -321,7 +321,7 @@ for (const surface of ["home", "new teach"] as const) {
 		});
 	}
 
-	for (const pick of [undefined, "worked-examples"]) {
+	for (const pick of [undefined, "productive-failure"]) {
 		it(`${surface}: the last used style still unread at the deadline sends ${pick ? "the clicked style" : "no style"}`, async () => {
 			const s = server({ hold: ["settings"] });
 			await withSurface(surface, s, async () => {

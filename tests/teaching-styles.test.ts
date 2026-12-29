@@ -141,7 +141,7 @@ describe("teaching styles store", () => {
 		assert.deepEqual(listBuiltinStyles().map((s) => [s.id, s.requireQuestion]), [
 			["socratic", true],
 			["guided-lesson", true],
-			["worked-examples", true],
+			["productive-failure", true],
 		]);
 	});
 
@@ -174,7 +174,7 @@ describe("/api/styles routes", () => {
 			[
 				{ id: "socratic", builtin: true },
 				{ id: "guided-lesson", builtin: true },
-				{ id: "worked-examples", builtin: true },
+				{ id: "productive-failure", builtin: true },
 			],
 		);
 		assert.deepEqual(
