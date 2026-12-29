@@ -378,7 +378,14 @@ export function Home({
 					// Save only saves: the draft waits in the composer.
 				}}
 				/>
-			<StudyTimeOverlay open={studyTimeOpen} onClose={() => setStudyTimeOpen(false)} />
+			<StudyTimeOverlay
+				open={studyTimeOpen}
+				onClose={() => setStudyTimeOpen(false)}
+				onStartReview={(targets, title) => {
+					setStudyTimeOpen(false);
+					void startTargetedPractice(targets, title);
+				}}
+			/>
 		</div>
 	);
 }

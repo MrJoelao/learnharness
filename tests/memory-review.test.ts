@@ -6,11 +6,16 @@ import { describe, it } from "node:test";
 import type { ChatRecord, GraphChain, GraphNode, MemoryObservation } from "../src/core/contracts.ts";
 import {
 	buildReviewQueue,
+	classifyObservationSignal,
 	DEFAULT_REVIEW_BATCH_SIZE,
 	evaluateGraphMemory,
 	extractChatMemoryObservations,
+	MIN_CALIBRATION_SAMPLES,
 	recomputeMemoryRecords,
+	summarizeStudyMetacognition,
 } from "../src/core/memory.ts";
+import { newGraphContextMessage } from "../src/core/native-messages.ts";
+import { createStudyRangeMatcher } from "../src/core/study-time.ts";
 import { createMemoryStore } from "../src/store/memory.ts";
 
 const BASE_TIME = Date.parse("2026-10-01T12:00:00.000Z");
@@ -359,5 +364,148 @@ describe("implicit learner memory & FIRe review engine", () => {
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("Phase 3: metacognitive radar & hypercorrection loop", () => {
+	it("computes calibration buckets, excludes dontKnow from overconfidence, and handles insufficient data", () => {
+		const nodes = [makeNode("n_1", "Concept 1")];
+		const inRange = () => true;
+
+		// Insufficient data (< MIN_CALIBRATION_SAMPLES)
+		const fewObs: MemoryObservation[] = [
+			{ id: "c:1", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: true, confidence: 90 },
+			{ id: "c:2", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: false, dontKnow: true, confidence: 95 },
+		];
+		assert.equal(classifyObservationSignal(fewObs[1]!), "failed", "dontKnow is never classified as high_confidence_error");
+		const lowMeta = summarizeStudyMetacognition({ observations: fewObs, nodes, inRange });
+		assert.equal(lowMeta.calibration.verdict, "insufficient_data");
+		assert.equal(lowMeta.calibration.sampleCount, 1);
+		assert.equal(lowMeta.calibration.dontKnowExcludedCount, 1);
+		assert.ok(lowMeta.calibration.summaryText.includes(`${MIN_CALIBRATION_SAMPLES - 1} more`));
+
+		// Overconfident learner (rates 90% sure, gets 50% right) + 2 dontKnow excluded
+		const overObs: MemoryObservation[] = [
+			{ id: "o:1", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: true, confidence: 90 },
+			{ id: "o:2", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: true, confidence: 90 },
+			{ id: "o:3", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: false, confidence: 90 },
+			{ id: "o:4", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: false, confidence: 90 },
+			{ id: "o:5", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: false, confidence: 75 },
+			{ id: "o:6", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_1"], correct: false, dontKnow: true },
+		];
+		const overMeta = summarizeStudyMetacognition({ observations: overObs, nodes, inRange });
+		assert.equal(overMeta.calibration.verdict, "overconfident");
+		assert.equal(overMeta.calibration.sampleCount, 5);
+		assert.equal(overMeta.calibration.dontKnowExcludedCount, 1);
+		assert.ok(overMeta.calibration.calibrationBias !== null && overMeta.calibration.calibrationBias > 30);
+		assert.ok(overMeta.calibration.summaryText.includes("80–100%"));
+		assert.ok(overMeta.calibration.summaryText.includes("50%"));
+
+		// Underconfident learner (rates 40% sure, gets 100% right)
+		const underObs: MemoryObservation[] = Array.from({ length: 5 }, (_, i) => ({
+			id: `u:${i}`,
+			chatId: "c",
+			source: "teach_quiz",
+			at: isoAt(0),
+			nodeIds: ["n_1"],
+			correct: true,
+			confidence: 40,
+		}));
+		const underMeta = summarizeStudyMetacognition({ observations: underObs, nodes, inRange });
+		assert.equal(underMeta.calibration.verdict, "underconfident");
+		assert.ok(underMeta.calibration.calibrationBias !== null && underMeta.calibration.calibrationBias < -50);
+	});
+
+	it("computes autonomy breakdown (R0-R1 autonomous, R2 guided, R3-R5/missed hint-dependent) and empty state", () => {
+		const nodes = [makeNode("n_1", "Concept 1")];
+		const inRange = () => true;
+
+		const emptyMeta = summarizeStudyMetacognition({ observations: [], nodes, inRange });
+		assert.equal(emptyMeta.autonomy.totalChecks, 0);
+		assert.equal(emptyMeta.autonomy.autonomousRate, null);
+
+		const obs: MemoryObservation[] = [
+			{ id: "a:1", chatId: "p", source: "practice_conclude", at: isoAt(0), nodeIds: ["n_1"], correct: true, outcome: "solved", rung: "R0" },
+			{ id: "a:2", chatId: "p", source: "practice_conclude", at: isoAt(0), nodeIds: ["n_1"], correct: true, outcome: "solved", rung: "R1" },
+			{ id: "a:3", chatId: "p", source: "practice_conclude", at: isoAt(0), nodeIds: ["n_1"], correct: true, outcome: "solvedWithHints", rung: "R2" },
+			{ id: "a:4", chatId: "p", source: "practice_conclude", at: isoAt(0), nodeIds: ["n_1"], correct: true, outcome: "solvedWithHints", rung: "R4" },
+			{ id: "a:5", chatId: "p", source: "practice_conclude", at: isoAt(0), nodeIds: ["n_1"], correct: false, outcome: "surrendered", rung: "R5" },
+		];
+		const meta = summarizeStudyMetacognition({ observations: obs, nodes, inRange });
+		assert.equal(meta.autonomy.totalChecks, 5);
+		assert.equal(meta.autonomy.autonomousCount, 2);
+		assert.equal(meta.autonomy.guidedCount, 1);
+		assert.equal(meta.autonomy.hintDependentCount, 2);
+		assert.equal(meta.autonomy.autonomousRate, 40);
+		assert.equal(meta.autonomy.guidedRate, 20);
+		assert.equal(meta.autonomy.hintDependentRate, 40);
+	});
+
+	it("tracks open vs repaired blind spots across the selected range and annotates hypercorrection retests", () => {
+		const nodes = [makeNode("n_a", "Chain Rule"), makeNode("n_b", "Bayes Rule")];
+		const chains: GraphChain[] = [];
+
+		// Day 0: high-confidence miss on both nodes
+		const misses: MemoryObservation[] = [
+			{ id: "m:1", chatId: "c1", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_a"], correct: false, confidence: 90 },
+			{ id: "m:2", chatId: "c1", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_b"], correct: false, confidence: 85 },
+		];
+
+		// Day 1 (~24h later): review queue flags both as hypercorrectionRetest
+		const day1Memory = evaluateGraphMemory(
+			recomputeMemoryRecords(misses, nodes, chains),
+			nodes,
+			chains,
+			BASE_TIME + 1 * DAY_MS,
+		);
+		const queue = buildReviewQueue(nodes, chains, day1Memory);
+		assert.equal(queue.batch.length, 2);
+		assert.equal(queue.batch[0]?.hypercorrectionRetest, true);
+		assert.equal(queue.batch[1]?.hypercorrectionRetest, true);
+
+		// Graph context message instructs the practice agent to test on a fresh surface
+		const ctxMsg = newGraphContextMessage(
+			[{ id: "n_a", name: "Chain Rule", statement: "Chain Rule statement", retestKind: "hypercorrection" }],
+			[],
+		);
+		assert.ok(ctxMsg.content.includes("[hypercorrection retest"));
+		assert.ok(ctxMsg.content.includes("fresh surface"));
+
+		// Day 1: learner solves n_a autonomously on fresh surface -> n_a repaired, n_b still open
+		const repair: MemoryObservation = {
+			id: "p:1",
+			chatId: "p1",
+			source: "practice_conclude",
+			at: isoAt(1),
+			nodeIds: ["n_a"],
+			correct: true,
+			outcome: "solved",
+			rung: "R0",
+			retest: true,
+		};
+		const allObs = [...misses, repair];
+		const afterRepairMem = evaluateGraphMemory(
+			recomputeMemoryRecords(allObs, nodes, chains),
+			nodes,
+			chains,
+			BASE_TIME + 1 * DAY_MS,
+		);
+		assert.equal(afterRepairMem.n_a?.state, "solid");
+		assert.equal(afterRepairMem.n_b?.state, "fragile");
+
+		const inRange = createStudyRangeMatcher({
+			tz: "UTC",
+			weekStart: "monday",
+			range: "last7",
+			now: new Date(BASE_TIME + 2 * DAY_MS),
+		});
+		const meta = summarizeStudyMetacognition({ observations: allObs, nodes, inRange });
+		assert.equal(meta.blindSpots.totalCount, 2);
+		assert.equal(meta.blindSpots.repairedCount, 1);
+		assert.equal(meta.blindSpots.openCount, 1);
+		assert.equal(meta.blindSpots.items[0]?.nodeId, "n_b");
+		assert.equal(meta.blindSpots.items[0]?.status, "open");
+		assert.equal(meta.blindSpots.items[1]?.nodeId, "n_a");
+		assert.equal(meta.blindSpots.items[1]?.status, "repaired");
 	});
 });

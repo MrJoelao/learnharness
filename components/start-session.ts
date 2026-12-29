@@ -6,7 +6,14 @@ interface SessionCreation {
 	kind?: "practice";
 	folderId?: string;
 	styleId?: string;
-	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
+	graphContext?: {
+		propositions: readonly {
+			id: string;
+			name: string;
+			statement: string;
+			retestKind?: "hypercorrection";
+		}[];
+	};
 }
 
 /** Per source-composer instance. Retain a successful creation if storage

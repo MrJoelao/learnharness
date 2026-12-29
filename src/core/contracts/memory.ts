@@ -80,6 +80,7 @@ export interface ReviewQueueItem {
 	priority: number;
 	lastSignal: MemorySignalKind | null;
 	isPrerequisite: boolean;
+	hypercorrectionRetest?: boolean;
 }
 
 export interface ReviewQueueSummary {
@@ -95,4 +96,66 @@ export interface CourseReviewCount {
 	totalDue: number;
 	fragileCount: number;
 	decayingCount: number;
+}
+
+export type CalibrationBucketId = "low" | "medium" | "high" | "certain";
+
+export interface CalibrationBucket {
+	id: CalibrationBucketId;
+	label: string;
+	minConfidence: number;
+	maxConfidence: number;
+	count: number;
+	avgConfidence: number | null;
+	accuracy: number | null;
+}
+
+export type CalibrationVerdict =
+	| "insufficient_data"
+	| "well_calibrated"
+	| "overconfident"
+	| "underconfident";
+
+export interface CalibrationSummary {
+	sampleCount: number;
+	minSamplesRequired: number;
+	dontKnowExcludedCount: number;
+	calibrationBias: number | null;
+	expectedCalibrationError: number | null;
+	verdict: CalibrationVerdict;
+	summaryText: string;
+	buckets: CalibrationBucket[];
+}
+
+export interface AutonomySummary {
+	totalChecks: number;
+	autonomousCount: number;
+	guidedCount: number;
+	hintDependentCount: number;
+	autonomousRate: number | null;
+	guidedRate: number | null;
+	hintDependentRate: number | null;
+}
+
+export interface BlindSpotItem {
+	nodeId: string;
+	name: string;
+	statement: string;
+	occurredAt: string;
+	confidence: number | null;
+	status: "open" | "repaired";
+	repairedAt: string | null;
+}
+
+export interface BlindSpotsSummary {
+	totalCount: number;
+	repairedCount: number;
+	openCount: number;
+	items: BlindSpotItem[];
+}
+
+export interface StudyMetacognitionSummary {
+	calibration: CalibrationSummary;
+	autonomy: AutonomySummary;
+	blindSpots: BlindSpotsSummary;
 }

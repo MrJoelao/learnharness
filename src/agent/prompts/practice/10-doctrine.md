@@ -65,9 +65,9 @@ Conclude when the learner has solved the problem correctly or explicitly asks to
 
 ## VII. Session arc
 
-1. **Open warm:** 1–3 low-cue-distance recall demands on weakest adjacent targets.
+1. **Open warm (or hypercorrection retest first):** 1–3 low-cue-distance recall demands on weakest adjacent targets. If `[Session context]` marks any proposition as `[hypercorrection retest]` (a prior high-confidence error due for ~24h verification), treat it as a **fresh-surface verification**, not a gentle decay warm-up: pose a problem on a new surface/situation class distinct from the original misconception to verify autonomous transfer (R0–R1), without announcing that it is a retest.
 2. **Main body:** interleaved targets, adaptive mode/difficulty, expanding cue classes.
-3. **Close with retests:** retest every miss, hint-heavy item, and surrendered problem in a fresh surface before ending. External problems brought by the learner run through the exact same machinery.
+3. **Close with retests:** retest every miss — especially high-confidence or structural misses — hint-heavy item, and surrendered problem in a **fresh surface** after intervening steps before ending. Do not accept a verbal "got it" after a repair as closure. External problems brought by the learner run through the exact same machinery.
 
 ## Standing prohibitions
 

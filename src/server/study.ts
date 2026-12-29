@@ -12,8 +12,10 @@ import {
 	closeAllOpen,
 	closeAtLastPing,
 	closeStale,
+	createStudyRangeMatcher,
 	summarizeStudy,
 } from "../core/study-time.ts";
+import { summarizeStudyMetacognition } from "../core/memory.ts";
 import type { OpenStudyTimers, StudyInput, StudyInterval, StudyRangeKey, StudyResult, StudySummary } from "../core/contracts/study.ts";
 import { isRestoreBlocked } from "../core/restore-gate.ts";
 import { effectiveSettings, stores } from "./stores.ts";
@@ -80,7 +82,14 @@ export function studyHistory(tz: string, range: StudyRangeKey, now = new Date())
 	const original = studyStore.readOpen();
 	const stale = closeStale(original, now, idleMinutes * 60_000);
 	if (!isRestoreBlocked()) persist(original, stale.open, stale.closed);
-	return summarizeStudy({ intervals: studyStore.readIntervals(), tz, weekStart, range, now, idleMinutes });
+	const summary = summarizeStudy({ intervals: studyStore.readIntervals(), tz, weekStart, range, now, idleMinutes });
+	const inRange = createStudyRangeMatcher({ tz, weekStart, range, now });
+	const metacognition = summarizeStudyMetacognition({
+		observations: stores.memoryStore.readObservations(),
+		nodes: stores.graphStore.readNodes(),
+		inRange,
+	});
+	return { ...summary, metacognition };
 }
 
 /** SIGTERM/SIGINT: close every open timer at shutdown time. Never throws. */

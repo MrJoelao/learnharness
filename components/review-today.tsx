@@ -7,7 +7,12 @@ import type { CourseReviewCount, ReviewQueueSummary } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { SessionStarter } from "@/components/start-session";
 
-export type ReviewTarget = { id: string; name: string; statement: string };
+export type ReviewTarget = {
+	id: string;
+	name: string;
+	statement: string;
+	retestKind?: "hypercorrection";
+};
 
 export function useReviewQueue(courseId?: string) {
 	const [queue, setQueue] = useState<ReviewQueueSummary | null>(null);
@@ -105,6 +110,7 @@ export function ReviewTodayBanner({
 						id: item.id,
 						name: item.name,
 						statement: item.statement,
+						...(item.hypercorrectionRetest ? { retestKind: "hypercorrection" as const } : {}),
 					}));
 					onStartReview(targets, "Review today: interleaved practice on due concepts");
 				}}

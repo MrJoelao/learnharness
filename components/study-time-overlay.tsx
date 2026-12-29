@@ -10,10 +10,21 @@
  * root (the drag-area DOM-order law, same as ChainTableOverlay).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { XIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, XIcon } from "lucide-react";
+import type { ReviewTarget } from "@/components/review-today";
 import { TopBar } from "@/components/top-bar";
 import { cn } from "@/lib/utils";
-import { formatStudyDuration, type ChatSummary, type StudyRangeKey, type StudySummary } from "@/src/core";
+import {
+	DEFAULT_REVIEW_BATCH_SIZE,
+	formatStudyDuration,
+	type AutonomySummary,
+	type BlindSpotsSummary,
+	type CalibrationSummary,
+	type ChatSummary,
+	type StudyMetacognitionSummary,
+	type StudyRangeKey,
+	type StudySummary,
+} from "@/src/core";
 
 const RANGES: { key: StudyRangeKey; label: string }[] = [
 	{ key: "week", label: "This week" },
@@ -121,18 +132,280 @@ function ContributionGrid({ grid }: { grid: StudySummary["grid"] }) {
 	);
 }
 
+function calibrationVerdictMeta(verdict: CalibrationSummary["verdict"]): { label: string; color: string } {
+	switch (verdict) {
+		case "well_calibrated":
+			return { label: "Well calibrated", color: "var(--lh-success)" };
+		case "overconfident":
+			return { label: "Overconfident", color: "var(--lh-error)" };
+		case "underconfident":
+			return { label: "Underconfident", color: "var(--lh-warning)" };
+		case "insufficient_data":
+			return { label: "Needs more data", color: "var(--muted-foreground)" };
+	}
+}
+
+function CalibrationSection({ calibration }: { calibration: CalibrationSummary }) {
+	const meta = calibrationVerdictMeta(calibration.verdict);
+	return (
+		<section data-testid="study-calibration" className="rounded-xl border border-border bg-card p-4">
+			<div className="flex items-baseline justify-between gap-3">
+				<h3 className="text-xs font-medium text-muted-foreground/80">Calibration</h3>
+				<span className="text-xs font-medium" style={{ color: meta.color }}>
+					{meta.label}
+				</span>
+			</div>
+			<p data-testid="study-calibration-summary" className="mt-1.5 text-sm text-foreground">
+				{calibration.summaryText}
+			</p>
+			{calibration.verdict !== "insufficient_data" && (
+				<div className="mt-4 flex flex-col gap-2">
+					{calibration.buckets.map((bucket) => {
+						const hasData = bucket.count > 0 && bucket.accuracy !== null && bucket.avgConfidence !== null;
+						const accuracyPct = bucket.accuracy ?? 0;
+						const idealPct = bucket.avgConfidence ?? Math.round((bucket.minConfidence + bucket.maxConfidence) / 2);
+						return (
+							<div key={bucket.id} data-testid={`study-cal-bucket-${bucket.id}`} className="flex items-center gap-3 text-xs">
+								<span className="w-36 shrink-0 text-muted-foreground">
+									{bucket.label}
+									<span className="ml-1.5 font-mono tabular-nums text-[11px] opacity-70">n={bucket.count}</span>
+								</span>
+								<div className="relative h-3 min-w-0 flex-1 rounded-sm bg-muted">
+									{hasData && (
+										<>
+											<div
+												className="h-full rounded-sm bg-primary"
+												style={{ width: `${Math.max(0, Math.min(100, accuracyPct))}%` }}
+											/>
+											<div
+												aria-hidden="true"
+												title={`Stated confidence: ${Math.round(idealPct)}%`}
+												className="absolute top-0 bottom-0 w-0.5 bg-foreground/80"
+												style={{ left: `${Math.max(0, Math.min(100, idealPct))}%` }}
+											/>
+										</>
+									)}
+								</div>
+								<span className="w-28 shrink-0 text-right font-mono tabular-nums text-muted-foreground">
+									{hasData ? `${Math.round(accuracyPct)}% vs ${Math.round(idealPct)}%` : "—"}
+								</span>
+							</div>
+						);
+					})}
+					<p className="mt-1 text-[11px] text-muted-foreground">
+						Bar = actual accuracy; vertical tick = stated confidence (ideal diagonal).
+					</p>
+				</div>
+			)}
+			{calibration.dontKnowExcludedCount > 0 && (
+				<p data-testid="study-calibration-dontknow-note" className="mt-2 text-[11px] text-muted-foreground">
+					Excludes {calibration.dontKnowExcludedCount}{" "}
+					{calibration.dontKnowExcludedCount === 1 ? '"I don\'t know" response' : '"I don\'t know" responses'} (counted as honest gaps, not overconfidence).
+				</p>
+			)}
+		</section>
+	);
+}
+
+function AutonomySection({ autonomy }: { autonomy: AutonomySummary }) {
+	const hasChecks = autonomy.totalChecks > 0;
+	const rows = [
+		{
+			key: "autonomous",
+			label: "Autonomous",
+			detail: "No hints or R0–R1",
+			count: autonomy.autonomousCount,
+			rate: autonomy.autonomousRate ?? 0,
+			color: "var(--lh-success)",
+		},
+		{
+			key: "guided",
+			label: "Guided",
+			detail: "Light hints (R2)",
+			count: autonomy.guidedCount,
+			rate: autonomy.guidedRate ?? 0,
+			color: "var(--lh-warning)",
+		},
+		{
+			key: "dependent",
+			label: "Hint-dependent",
+			detail: "R3–R5 or missed",
+			count: autonomy.hintDependentCount,
+			rate: autonomy.hintDependentRate ?? 0,
+			color: "var(--lh-error)",
+		},
+	];
+
+	return (
+		<section data-testid="study-autonomy" className="rounded-xl border border-border bg-card p-4">
+			<div className="flex items-baseline justify-between gap-3">
+				<h3 className="text-xs font-medium text-muted-foreground/80">Autonomy</h3>
+				{hasChecks && (
+					<span data-testid="study-autonomy-rate" className="font-mono text-xs tabular-nums text-foreground">
+						{autonomy.autonomousRate}% autonomous · {autonomy.totalChecks}{" "}
+						{autonomy.totalChecks === 1 ? "check" : "checks"}
+					</span>
+				)}
+			</div>
+			{!hasChecks ? (
+				<p data-testid="study-autonomy-empty" className="mt-1.5 text-sm text-muted-foreground">
+					No graded checks or practice outcomes in this period yet.
+				</p>
+			) : (
+				<div className="mt-3 flex flex-col gap-3">
+					<div className="flex h-2.5 w-full overflow-hidden rounded-sm bg-muted">
+						{rows.map((row) =>
+							row.count > 0 ? (
+								<div
+									key={row.key}
+									title={`${row.label}: ${row.count} (${row.rate}%)`}
+									style={{
+										width: `${(row.count / autonomy.totalChecks) * 100}%`,
+										backgroundColor: row.color,
+									}}
+								/>
+							) : null,
+						)}
+					</div>
+					<div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+						{rows.map((row) => (
+							<div key={row.key} data-testid={`study-autonomy-${row.key}`} className="flex flex-col gap-0.5 rounded-lg border border-border lh-surface-subtle px-3 py-2">
+								<div className="flex items-center justify-between gap-2 text-xs">
+									<span className="flex items-center gap-1.5 font-medium text-foreground">
+										<span
+											aria-hidden="true"
+											className="inline-block size-2 shrink-0 rounded-full"
+											style={{ backgroundColor: row.color }}
+										/>
+										{row.label}
+									</span>
+									<span className="font-mono tabular-nums text-foreground">{row.rate}%</span>
+								</div>
+								<div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+									<span>{row.detail}</span>
+									<span className="font-mono tabular-nums">{row.count}</span>
+								</div>
+							</div>
+						))}
+					</div>
+				</div>
+			)}
+		</section>
+	);
+}
+
+function BlindSpotsSection({
+	blindSpots,
+	onStartReview,
+}: {
+	blindSpots: BlindSpotsSummary;
+	onStartReview?: (targets: ReviewTarget[], title: string) => void;
+}) {
+	const openItems = blindSpots.items.filter((item) => item.status === "open");
+	const visibleItems = blindSpots.items.slice(0, 6);
+
+	return (
+		<section data-testid="study-blind-spots" className="rounded-xl border border-border bg-card p-4">
+			<div className="flex flex-wrap items-baseline justify-between gap-2">
+				<h3 className="text-xs font-medium text-muted-foreground/80">High-confidence misses</h3>
+				{blindSpots.totalCount > 0 && (
+					<span data-testid="study-blind-spots-counts" className="font-mono text-xs tabular-nums text-muted-foreground">
+						{blindSpots.totalCount} total · {blindSpots.repairedCount} repaired · {blindSpots.openCount} open
+					</span>
+				)}
+			</div>
+			{blindSpots.totalCount === 0 ? (
+				<p data-testid="study-blind-spots-empty" className="mt-1.5 text-sm text-muted-foreground">
+					No high-confidence misses recorded in this period.
+				</p>
+			) : (
+				<div className="mt-3 flex flex-col gap-2">
+					{visibleItems.length > 0 && (
+						<div className="flex flex-col gap-1.5">
+							{visibleItems.map((item) => (
+								<div
+									key={item.nodeId}
+									data-testid={`study-blind-spot-${item.nodeId}`}
+									className="flex items-center justify-between gap-3 rounded-lg border border-border lh-surface-subtle px-3 py-1.5 text-xs"
+								>
+									<span className="min-w-0 flex-1 truncate font-medium text-foreground" title={item.statement}>
+										{item.name}
+									</span>
+									<div className="flex shrink-0 items-center gap-2.5 font-mono tabular-nums">
+										{item.confidence !== null && (
+											<span className="text-[11px] text-muted-foreground">{item.confidence}% sure</span>
+										)}
+										<span
+											className="text-[11px] font-medium"
+											style={{
+												color: item.status === "repaired" ? "var(--lh-success)" : "var(--lh-error)",
+											}}
+										>
+											{item.status === "repaired" ? "Repaired" : "Open"}
+										</span>
+									</div>
+								</div>
+							))}
+						</div>
+					)}
+					{openItems.length > 0 && onStartReview && (
+						<div className="mt-1 flex justify-end">
+							<button
+								type="button"
+								data-testid="study-blind-spots-practice"
+								onClick={() => {
+									const targets: ReviewTarget[] = openItems.slice(0, DEFAULT_REVIEW_BATCH_SIZE).map((item) => ({
+										id: item.nodeId,
+										name: item.name,
+										statement: item.statement,
+										retestKind: "hypercorrection",
+									}));
+									onStartReview(targets, "Hypercorrection retest: open high-confidence misses");
+								}}
+								className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+							>
+								<DumbbellIcon className="size-3.5" aria-hidden="true" />
+								<span>Practice open blind spots</span>
+								<ArrowRightIcon className="size-3" aria-hidden="true" />
+							</button>
+						</div>
+					)}
+				</div>
+			)}
+		</section>
+	);
+}
+
+function MetacognitionPanels({
+	metacognition,
+	onStartReview,
+}: {
+	metacognition: StudyMetacognitionSummary;
+	onStartReview?: (targets: ReviewTarget[], title: string) => void;
+}) {
+	return (
+		<div data-testid="study-metacognition" className="flex flex-col gap-4">
+			<CalibrationSection calibration={metacognition.calibration} />
+			<AutonomySection autonomy={metacognition.autonomy} />
+			<BlindSpotsSection blindSpots={metacognition.blindSpots} onStartReview={onStartReview} />
+		</div>
+	);
+}
+
 export function StudyTimeBody({
 	summary,
 	titles,
 	range,
 	onRange,
 	state,
+	onStartReview,
 }: {
 	summary: StudySummary | null;
 	titles: ReadonlyMap<string, string>;
 	range: StudyRangeKey;
 	onRange: (key: StudyRangeKey) => void;
 	state: StudyTimeState;
+	onStartReview?: (targets: ReviewTarget[], title: string) => void;
 }) {
 	const idle = summary ? minutesLabel(summary.idleMinutes) : "N minutes";
 	const explanation = `Counts time in a chat while its window is focused and you are typing, clicking, scrolling, moving the mouse, or dictating. Pauses after ${idle} without input.`;
@@ -143,10 +416,20 @@ export function StudyTimeBody({
 	} else if (!summary) {
 		content = <p className="text-sm text-muted-foreground">Loading…</p>;
 	} else if (summary.cards.totalMs === 0) {
+		const hasMeta =
+			summary.metacognition &&
+			(summary.metacognition.calibration.sampleCount > 0 ||
+				summary.metacognition.autonomy.totalChecks > 0 ||
+				summary.metacognition.blindSpots.totalCount > 0);
 		content = (
-			<p data-testid="study-empty" className="text-sm text-muted-foreground">
-				No study time yet. Time spent in a chat appears here after you leave the chat, switch windows, or go {idle} without input.
-			</p>
+			<div className="flex flex-col gap-6">
+				<p data-testid="study-empty" className="text-sm text-muted-foreground">
+					No study time yet. Time spent in a chat appears here after you leave the chat, switch windows, or go {idle} without input.
+				</p>
+				{hasMeta && summary.metacognition && (
+					<MetacognitionPanels metacognition={summary.metacognition} onStartReview={onStartReview} />
+				)}
+			</div>
 		);
 	} else {
 		const perChat = groupPerChat(summary.range.perChat, titles);
@@ -188,6 +471,10 @@ export function StudyTimeBody({
 						</button>
 					))}
 				</div>
+
+				{summary.metacognition && (
+					<MetacognitionPanels metacognition={summary.metacognition} onStartReview={onStartReview} />
+				)}
 
 				<section>
 					<h3 className="mb-2 text-xs font-medium text-muted-foreground/70">By chat</h3>
@@ -258,7 +545,15 @@ export function StudyTimeBody({
 	);
 }
 
-export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function StudyTimeOverlay({
+	open,
+	onClose,
+	onStartReview,
+}: {
+	open: boolean;
+	onClose: () => void;
+	onStartReview?: (targets: ReviewTarget[], title: string) => void;
+}) {
 	const [range, setRange] = useState<StudyRangeKey>("week");
 	const rangeRef = useRef<StudyRangeKey>("week");
 	const [summary, setSummary] = useState<StudySummary | null>(null);
@@ -346,7 +641,14 @@ export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: ()
 				</button>
 			</TopBar>
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<StudyTimeBody summary={summary} titles={titles} range={range} onRange={onRange} state={state} />
+				<StudyTimeBody
+					summary={summary}
+					titles={titles}
+					range={range}
+					onRange={onRange}
+					state={state}
+					onStartReview={onStartReview}
+				/>
 			</div>
 		</div>
 	);
