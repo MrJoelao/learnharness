@@ -19,6 +19,7 @@
 // ─── Knowledge graph (vision §1 — global, cross-session) ────────────────────
 
 import type { CallUsage, ExtractionRunUsage } from "./chat.ts";
+import type { NodeMemoryView } from "./memory.ts";
 
 /** Directed relation derived from stored reasoning chains, not an independent
  * ledger record. Canvas edges connect a single premise directly to its
@@ -323,6 +324,9 @@ export interface GraphSnapshot {
 	 *  exists (core/layout.ts settle writes it). Absent on a fresh graph —
 	 *  the view then falls back to its own one-shot forceAtlas2 pass. */
 	positions?: Record<string, Position>;
+	/** Learner memory overlay per proposition id (subjective, derived from
+	 *  the separate memory store; never mutates objective graph truth). */
+	memory?: Record<string, NodeMemoryView>;
 }
 
 /** A node's resting position in layout space (the positions ledger). */

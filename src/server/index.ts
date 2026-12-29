@@ -130,6 +130,15 @@ export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveRespons
 export { fileAccessConfigurationError } from "./file-access.ts";
 export { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
 export { recordStudy, studyHistory } from "./study.ts";
+export {
+	recordChatMemory,
+	reconcileMemoryForGraph,
+	resetMemoryProfile,
+	graphMemorySnapshot,
+	reviewQueueSnapshot,
+	courseReviewCounts,
+	courseNodeIds,
+} from "./memory.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";

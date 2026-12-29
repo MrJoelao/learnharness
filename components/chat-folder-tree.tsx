@@ -90,6 +90,8 @@ export interface ChatFolderTreeProps {
 	onToggleUnorganized?: () => void;
 	emptyMessage?: string;
 	compact?: boolean;
+	courseReviewCounts?: ReadonlyMap<string, { totalDue: number; fragileCount: number; decayingCount: number }>;
+	onReviewCourse?: (courseId: string, courseName: string) => void;
 }
 
 function groupByFolder<T>(entries: readonly T[], keyFor: (entry: T) => string | null): Map<string | null, T[]> {
@@ -549,6 +551,8 @@ export function ChatFolderTree({
 	onToggleUnorganized,
 	emptyMessage = "No items match.",
 	compact = false,
+	courseReviewCounts,
+	onReviewCourse,
 }: ChatFolderTreeProps) {
 	const query = isSearchActive ? searchQuery.trim() : "";
 	const isSearch = query !== "";
@@ -1054,6 +1058,29 @@ export function ChatFolderTree({
 
 				<CollapsibleFolderContent open={open} outline>
 					<div className="relative flex flex-col">
+						{folder.course && onReviewCourse && (() => {
+							const due = courseReviewCounts?.get(folder.id);
+							if (!due || due.totalDue <= 0) return null;
+							const dotColor = due.fragileCount > 0 ? "var(--lh-error)" : "var(--lh-warning)";
+							return (
+								<button
+									type="button"
+									data-testid={`course-sidebar-review-${folder.id}`}
+									onClick={() => onReviewCourse(folder.id, folder.name)}
+									style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
+									className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+								>
+									<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0} active={false} />
+									<span className="flex min-w-0 items-center gap-1.5">
+										<span aria-hidden="true" className="inline-block size-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
+										<span className="truncate font-medium">Review today</span>
+									</span>
+									<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+										{due.totalDue}
+									</span>
+								</button>
+							);
+						})()}
 						{childFolders.map((child, index) => renderFolderContent(child, depth + 1, childItems.length === 0 && index === childFolders.length - 1))}
 
 						{childItems.map((item, index) => renderItemRow(item, depth, index === childItems.length - 1))}

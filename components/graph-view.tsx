@@ -75,8 +75,8 @@ import {
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { Clock3Icon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { Clock3Icon, DumbbellIcon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { buildReviewQueue, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot, type MemoryState } from "@/src/core";
 import { incrementalLayout } from "@/src/core/layout";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
@@ -995,6 +995,7 @@ export function GraphView({
 	onPracticeSelectionChange,
 	onChainSelectClose,
 	onOpenStudyTime,
+	onStartPractice,
 }: {
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
@@ -1006,6 +1007,7 @@ export function GraphView({
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
 	onOpenStudyTime?: () => void;
+	onStartPractice?: (targets: { id: string; name: string; statement: string }[], title: string) => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
@@ -1203,6 +1205,9 @@ export function GraphView({
 		setRefreshTick((t) => t + 1);
 	});
 	useServerEvent("chats-changed", () => {
+		setRefreshTick((t) => t + 1);
+	});
+	useServerEvent("memory-changed", () => {
 		setRefreshTick((t) => t + 1);
 	});
 	useEffect(() => {
@@ -1474,6 +1479,7 @@ export function GraphView({
 				x: positions.get(n.id)?.x ?? 0,
 				y: positions.get(n.id)?.y ?? 0,
 				label: n.name,
+				memoryState: snapshot.memory?.[n.id]?.state ?? "unverified",
 			})),
 			edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
 			logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
@@ -1481,6 +1487,12 @@ export function GraphView({
 			clusters: snapshot.clusters.map((c) => ({ id: c.id, label: c.label, members: c.members })),
 			colors: {
 				node: tokenHex(NODE_COLOR_TOKEN),
+				nodeStates: {
+					unverified: tokenHex("--muted-foreground"),
+					solid: tokenHex("--lh-success"),
+					decaying: tokenHex("--lh-warning"),
+					fragile: tokenHex("--lh-error"),
+				},
 				edge: tokenHex("--muted-foreground"),
 				label: tokenHex("--muted-foreground"),
 				hoverText: tokenHex("--foreground"),
@@ -1578,6 +1590,22 @@ export function GraphView({
 					preferredSide="down"
 					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
+					{onStartPractice && (
+						<button
+							type="button"
+							data-testid="ctx-node-practice"
+							onClick={() => {
+								const full = snapshot?.propositions.find((p) => p.id === ctxNode.id);
+								if (full) {
+									onStartPractice([{ id: full.id, name: full.name, statement: full.statement }], `Practice: ${full.name}`);
+								}
+								setCtxNode(null);
+							}}
+							className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+						>
+							Practice concept
+						</button>
+					)}
 					<button
 						type="button"
 						data-testid="ctx-node-assign-topic"
@@ -1722,6 +1750,74 @@ export function GraphView({
 					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					{(() => {
+						const mem = snapshot?.memory?.[selected.node.id];
+						const state: MemoryState = mem?.state ?? "unverified";
+						const meta: Record<MemoryState, { label: string; color: string }> = {
+							unverified: { label: "Unverified", color: "var(--muted-foreground)" },
+							solid: { label: "Solid", color: "var(--lh-success)" },
+							decaying: { label: "Decaying", color: "var(--lh-warning)" },
+							fragile: { label: "Fragile", color: "var(--lh-error)" },
+						};
+						const info = meta[state];
+						const cluster = snapshot?.clusters.find((c) => c.members.includes(selected.node.id));
+						const clusterQueue = cluster && snapshot?.memory
+							? buildReviewQueue(snapshot.propositions, snapshot.chains, snapshot.memory, {
+								allowedNodeIds: new Set(cluster.members),
+							})
+							: null;
+						return (
+							<>
+								<div data-testid="node-memory-status" className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs">
+									<div className="flex items-center gap-1.5">
+										<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: info.color }} />
+										<span className="font-medium text-foreground">{info.label}</span>
+									</div>
+									{mem?.retrievability != null && (
+										<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+											{Math.round(mem.retrievability * 100)}% recall
+										</span>
+									)}
+								</div>
+								{onStartPractice && (
+									<div className="mt-2 flex flex-wrap gap-1.5">
+										<button
+											type="button"
+											data-testid="node-practice-btn"
+											onClick={() => {
+												onStartPractice(
+													[{ id: selected.node.id, name: selected.node.name, statement: selected.node.statement }],
+													`Practice: ${selected.node.name}`,
+												);
+												setSelected(null);
+											}}
+											className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+										>
+											<DumbbellIcon className="size-3" aria-hidden="true" />
+											<span>Practice</span>
+										</button>
+										{cluster && clusterQueue && clusterQueue.totalDue > 0 && (
+											<button
+												type="button"
+												data-testid="cluster-practice-btn"
+												onClick={() => {
+													onStartPractice(
+														clusterQueue.batch.map((item) => ({ id: item.id, name: item.name, statement: item.statement })),
+														`Review weak concepts: ${cluster.label ?? "Cluster"}`,
+													);
+													setSelected(null);
+												}}
+												className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+											>
+												<DumbbellIcon className="size-3" aria-hidden="true" />
+												<span>Practice weak in topic ({clusterQueue.totalDue})</span>
+											</button>
+										)}
+									</div>
+								)}
+							</>
+						);
+					})()}
 					{(() => {
 						const cluster = snapshot?.clusters.find((c) => c.members.includes(selected.node.id));
 						return (

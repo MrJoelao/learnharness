@@ -64,6 +64,7 @@ import {
 	type PhysicsTuning,
 	type RegionTuning,
 	type GraphRenderSettings,
+	type MemoryState,
 	type Position,
 } from "@/src/core";
 import {
@@ -86,6 +87,7 @@ export interface CanvasNode {
 	x: number;
 	y: number;
 	label: string;
+	memoryState?: MemoryState;
 }
 
 /** One directed edge of the DERIVED view (chains-primary, 2026-09-30):
@@ -132,6 +134,7 @@ export const CLUSTER_LIGHTNESS: Record<ThemeMode, ClusterLightness> = {
  *  and the renderer must not read CSS itself). */
 export interface CanvasColors {
 	node: string;
+	nodeStates?: Record<MemoryState, string>;
 	edge: string;
 	label: string;
 	hoverText: string;
@@ -725,7 +728,7 @@ export class GraphCanvasRenderer {
 	private regionBufA: Float32Array | null = null;
 	private regionBufB: Float32Array | null = null;
 	private regionBufTmp: Float32Array | null = null;
-	private nodesPath: Path2D | null = null;
+	private nodesPaths: Record<MemoryState, Path2D> | null = null;
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
 	private regionCanvas: HTMLCanvasElement | null = null;
@@ -1390,13 +1393,19 @@ export class GraphCanvasRenderer {
 
 		// Node discs: one Path2D, one fill() per frame. Implication nodes
 		// are pure geometry — never a disc, never a label, never picked.
-		const nodesPath = new Path2D();
+		const nodesPaths: Record<MemoryState, Path2D> = {
+			unverified: new Path2D(),
+			solid: new Path2D(),
+			decaying: new Path2D(),
+			fragile: new Path2D(),
+		};
 		for (const n of data.nodes) {
 			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
-			nodesPath.moveTo(n.x + nodeR, n.y);
-			nodesPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
+			const bucket = nodesPaths[n.memoryState ?? "unverified"];
+			bucket.moveTo(n.x + nodeR, n.y);
+			bucket.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
 		}
-		this.nodesPath = nodesPath;
+		this.nodesPaths = nodesPaths;
 
 		// Edge shafts + arrowheads (rendering arc, owner 2026-09-30): all
 		// arrows are PLAIN single shafts — the old double-shaft glyph is
@@ -1788,7 +1797,7 @@ export class GraphCanvasRenderer {
 			this.regionBuiltVersion = this.geoVersion;
 		}
 		if (this.builtVersion !== this.geoVersion) this.buildGeometry();
-		if (!this.nodesPath) return;
+		if (!this.nodesPaths) return;
 
 		const { x: tx, y: ty, k } = this.transform;
 		// THE camera: one transform, then everything is world coordinates.
@@ -1825,9 +1834,12 @@ export class GraphCanvasRenderer {
 			ctx.fill(this.headsPath);
 		}
 
-		// 4. Nodes: one cached Path2D, one fill.
-		ctx.fillStyle = data.colors.node;
-		ctx.fill(this.nodesPath);
+		// 4. Nodes: four cached Path2Ds (one per memory state), four fills.
+		const states: readonly MemoryState[] = ["unverified", "solid", "decaying", "fragile"];
+		for (const state of states) {
+			ctx.fillStyle = data.colors.nodeStates?.[state] ?? data.colors.node;
+			ctx.fill(this.nodesPaths[state]);
+		}
 
 		// 6. Node labels — one global gate, faded together. World-scaled
 		// with the graph (they grow as you zoom in, Obsidian-style).
@@ -1863,9 +1875,10 @@ export class GraphCanvasRenderer {
 				? null // filtered out by search — no glow on hidden nodes
 				: this.hoverNode;
 			if (n) {
+				const hoverColor = (n.memoryState ? data.colors.nodeStates?.[n.memoryState] : undefined) ?? data.colors.node;
 				const glow = ctx.createRadialGradient(n.x, n.y, nodeR, n.x, n.y, glowOuter);
-				glow.addColorStop(0, rgbaFromHex(data.colors.node, GLOW_ALPHA * this.hoverFade));
-				glow.addColorStop(1, rgbaFromHex(data.colors.node, 0));
+				glow.addColorStop(0, rgbaFromHex(hoverColor, GLOW_ALPHA * this.hoverFade));
+				glow.addColorStop(1, rgbaFromHex(hoverColor, 0));
 				ctx.fillStyle = glow;
 				ctx.beginPath();
 				ctx.arc(n.x, n.y, glowOuter, 0, Math.PI * 2);

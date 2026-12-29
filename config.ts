@@ -36,6 +36,8 @@ export const PATHS = {
 	graph: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph"),
 	materials: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph", "materials"),
 	study: path.join(/* turbopackIgnore: true */ DATA_ROOT, "study"),
+	/** Subjective learner memory profile (isolated from objective graph ledgers). */
+	memory: path.join(/* turbopackIgnore: true */ DATA_ROOT, "memory"),
 	/** User-created teaching styles (<id>.md). */
 	styles: path.join(/* turbopackIgnore: true */ DATA_ROOT, "styles"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
@@ -46,6 +48,10 @@ export const PATHS = {
 export const STUDY_FILES = {
 	intervals: path.join(/* turbopackIgnore: true */ PATHS.study, "intervals.jsonl"),
 	open: path.join(/* turbopackIgnore: true */ PATHS.study, "open.json"),
+} as const;
+
+export const MEMORY_FILES = {
+	observations: path.join(/* turbopackIgnore: true */ PATHS.memory, "observations.json"),
 } as const;
 
 // ─── Models ────────────────────────────────────────────────────────────────

@@ -27,6 +27,7 @@ import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { TurnUsage } from "@/src/core";
 import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
+import { ReviewTodayBanner, type ReviewTarget } from "@/components/review-today";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
@@ -185,6 +186,41 @@ export function Home({
 		}
 	};
 
+	const startTargetedPractice = useCallback(async (targets: ReviewTarget[], title: string) => {
+		if (startingRef.current || targets.length === 0) return;
+		const startCtrl = new AbortController();
+		startingRef.current = startCtrl;
+		setBusy(true);
+		setStartError(false);
+		setStyleGone(false);
+		const ready = await passStartGate(false, startCtrl.signal, () => setBusy(false));
+		if (!ready) {
+			startingRef.current = null;
+			setBusy(false);
+			return;
+		}
+		try {
+			const target = await starterRef.current.start(
+				{
+					title,
+					kind: "practice",
+					graphContext: { propositions: targets },
+				},
+				fetch,
+				JSON.stringify(ready.strong),
+				[],
+				startCtrl.signal,
+			);
+			startCtrl.signal.throwIfAborted();
+			router.push(target);
+		} catch {
+			startingRef.current = null;
+			setBusy(false);
+			if (startCtrl.signal.aborted) return;
+			setStartError(true);
+		}
+	}, [passStartGate, router]);
+
 	return (
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
 			<div className="relative min-w-0 flex-1">
@@ -216,6 +252,7 @@ export function Home({
 						onPracticeSelectionChange={setPracticeProps}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 						onOpenStudyTime={() => setStudyTimeOpen(true)}
+						onStartPractice={(targets, title) => void startTargetedPractice(targets, title)}
 					/>
 				) : (
 					<MinimalHome
@@ -247,6 +284,10 @@ export function Home({
 							<button type="button" data-testid="setup-cta" onClick={() => setSetupOpen(true)} className="mt-2 cursor-pointer text-sm font-medium underline underline-offset-2">Set up your models</button>
 						</div>
 					)}
+					<ReviewTodayBanner
+						onStartReview={(targets, title) => void startTargetedPractice(targets, title)}
+						disabled={busy}
+					/>
 					<ComposerActions
 						picker={
 							practiceProps.length > 0 || mode === "practice" ? (

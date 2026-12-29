@@ -53,6 +53,7 @@ export interface ServerEvents {
     "chat-organization-changed": Record<string, never>;
     "sources-changed": Record<string, never>;
     "topics-changed": Record<string, never>;
+    "memory-changed": Record<string, never>;
     "subscriptions-changed": Record<string, never>;
     "record-changed": {
         chatId: string;
@@ -99,6 +100,7 @@ export interface ServerEvents {
 - ["chat-organization-changed"](#serverevents-chat-organization-changed)
 - ["sources-changed"](#serverevents-sources-changed)
 - ["topics-changed"](#serverevents-topics-changed)
+- ["memory-changed"](#serverevents-memory-changed)
 - ["subscriptions-changed"](#serverevents-subscriptions-changed)
 - ["record-changed"](#serverevents-record-changed)
 - ["record-changed".chatId](#serverevents-record-changedchatid)
@@ -212,6 +214,14 @@ Semantic topic groupings or assignments changed.
 
 ```ts
 "topics-changed": Record<string, never>;
+```
+
+### ServerEvents "memory-changed"
+
+Learner memory profile or review queue changed.
+
+```ts
+"memory-changed": Record<string, never>;
 ```
 
 ### ServerEvents "subscriptions-changed"

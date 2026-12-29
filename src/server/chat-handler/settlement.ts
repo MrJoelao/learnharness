@@ -9,6 +9,7 @@ import { applyParkedDismissal } from "../dismissal-park.ts";
 import { noteSteersDurable, reconcileUserSteers, settleSteers, unregisterLiveAgent } from "../jobs.ts";
 import { runPiTurn } from "../pi/ui-stream.ts";
 import { stores } from "../stores.ts";
+import { recordChatMemory } from "../memory.ts";
 import { rememberTurnFailure } from "../turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "../turn-service.ts";
 import { endsInCommittedSplit } from "../../core/topic-split.ts";
@@ -113,6 +114,7 @@ function settleTurn(ctx: TurnCtx, run: TurnRun, turnMessages: TurnMessages, isAb
 	// Retry's saved record still includes its earlier failed attempts.
 	const stamped = persistTurn(stores.chatStore, chatId, run.persistBaseCount, admittedMessages(ctx, run, turnMessages), isAborted, ctx.writeOptions);
 	run.stamped = stamped;
+	try { recordChatMemory(chatId); } catch (err) { console.error(`[chat ${chatId}] memory update failed:`, err); }
 	noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 	appendUsage(ctx, run, stamped);
 	// A saved split ends this chat: nothing downstream of the turn is worth running on it.

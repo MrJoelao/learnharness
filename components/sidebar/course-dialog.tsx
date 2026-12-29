@@ -11,6 +11,7 @@ import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { DEFAULT_COURSE_ICON, type ChatFolder, type CourseIconId } from "@/src/core";
 import { CourseIcon } from "@/components/sidebar/course-icon";
 import { CourseIconPicker } from "@/components/sidebar/course-icon-picker";
+import { CourseReviewBanner } from "@/components/review-today";
 
 const CourseOutlineChat = dynamic(() => import("@/components/sidebar/course-outline-chat").then((entry) => entry.CourseOutlineChat));
 
@@ -133,6 +134,7 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 			{error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
 			{course && folder && (
 				<div className="grid gap-4">
+					<CourseReviewBanner courseId={folder.id} courseName={folder.name} onLaunched={onClose} />
 					<div role="tablist" aria-label="Course management" className="grid grid-cols-3 gap-1 rounded-lg border p-1"
 						onKeyDown={(event) => {
 							const index = courseTabs.findIndex((entry) => entry.id === tab);
