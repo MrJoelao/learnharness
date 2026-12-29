@@ -22,14 +22,18 @@ async function readDocumentImage(documentPath, source) {
 		const image = await fs.promises.realpath(path.resolve(directory, relative));
 		const inside = path.relative(directory, image);
 		if (!inside || path.isAbsolute(inside) || inside === ".." || inside.startsWith(`..${path.sep}`)) return null;
-		if (!(await fs.promises.stat(image)).isFile()) return null;
+		const expected = await fs.promises.stat(image, { bigint: true });
+		if (!expected.isFile()) return null;
 
 		const handle = await fs.promises.open(image, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
 		try {
-			const stats = await handle.stat();
-			if (!stats.isFile() || stats.size > MAX_IMAGE_BYTES) return null;
-			const buffer = Buffer.alloc(stats.size);
-			const { bytesRead } = await handle.read(buffer, 0, stats.size, 0);
+			const stats = await handle.stat({ bigint: true });
+			if (!stats.isFile() || stats.dev !== expected.dev || stats.ino !== expected.ino
+				|| stats.size > MAX_IMAGE_BYTES || await fs.promises.realpath(image) !== image) return null;
+			const current = await fs.promises.stat(image, { bigint: true });
+			if (stats.dev !== current.dev || stats.ino !== current.ino) return null;
+			const buffer = Buffer.alloc(Number(stats.size));
+			const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
 			const bytes = buffer.subarray(0, bytesRead);
 			const [mime, verify] = type;
 			return verify(bytes) ? { mime, bytes: Uint8Array.from(bytes) } : null;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
-import { pressMod, scaled, settle, withEvidence, type E2EContext } from "./harness.ts";
+import { MOD_KEY, pressMod, scaled, settle, withEvidence, type E2EContext } from "./harness.ts";
 import { startDemoSuite } from "./shared-demo.ts";
 
 const reader = "[data-document-pane]:not([hidden])";
@@ -81,16 +81,27 @@ describe("local document tabs", { timeout: scaled(360_000) }, () => {
 			await page.mouse.move(points.right - 1, points.y, { steps: 10 });
 			await page.mouse.up();
 			assert.equal(await page.evaluate(() => getSelection()?.toString()), "Chlorophyll");
-			await pressMod(page, "c");
-			assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Chlorophyll");
+			if (process.platform === "darwin") {
+				// Chromium headless has no native key binding translator on macOS.
+				await page.keyboard.down(MOD_KEY);
+				await page.keyboard.press("c", { commands: ["Copy"] });
+				await page.keyboard.up(MOD_KEY);
+			} else {
+				await pressMod(page, "c");
+			}
+			await page.waitForFunction(async () => await navigator.clipboard.readText() === "Chlorophyll");
 			await page.click(`${reader} [aria-label="Zoom in"]`);
+			const scroller = `${reader} [aria-label="PDF page"]`;
+			await page.waitForSelector(`${reader} .textLayer span`, { visible: true });
+			await page.$eval(scroller, (element) => { element.scrollTop = 100; });
+			await page.click(`${reader} [aria-label="Zoom in"]`);
+			await page.waitForFunction((selector) => (document.querySelector(selector)?.scrollTop ?? 0) >= 110, {}, scroller);
 			await page.click(lesson);
 			await page.waitForSelector(reader, { hidden: true });
 			await page.click('[data-document-row] button[title="Field guide.pdf"]');
 			assert.equal(await page.$eval(`${reader} [aria-label="Go to page"]`, (input) => (input instanceof HTMLInputElement ? input.value : "")), "2");
-			await page.waitForSelector(`${reader} [aria-label^="Zoom 125%"]`);
-			await openFile(page, file);
-			assert.equal((await page.$$("[data-document-row]")).length, 1);
+			await page.waitForSelector(`${reader} [aria-label^="Zoom 150%"]`);
+
 			await page.click(`${reader} [aria-label="Next page"]`);
 			await page.waitForFunction(() => document.body.innerText.includes("This page has no selectable text"));
 			await page.click('[aria-label="Close Field guide.pdf"]');
@@ -132,6 +143,28 @@ describe("local document tabs", { timeout: scaled(360_000) }, () => {
 			await page.waitForFunction((scope) => document.querySelector(`${scope} h1`)?.textContent === "Notes.txt", {}, reader);
 			await page.click('[data-document-row] button[title="Notes.markdown"]');
 			await page.waitForSelector(`${reader} [aria-label="Document text"] pre`, { visible: true });
+			await pressMod(page, "g");
+			await page.waitForSelector(reader, { hidden: true });
+		});
+	});
+
+	it("keeps browser selections with the same name and metadata in distinct tabs", async () => {
+		const folder = join(ctx.scratch, "other");
+		await mkdir(folder, { recursive: true });
+		const files = [join(ctx.scratch, "Duplicate.txt"), join(folder, "Duplicate.txt")];
+		const date = new Date("2025-01-01T12:00:00Z");
+		await Promise.all(files.map(async (file, index) => {
+			await writeFile(file, index === 0 ? "alpha" : "bravo");
+			await utimes(file, date, date);
+		}));
+		await withEvidence(ctx, "browser file identity", async (page) => {
+			await page.goto(ctx.baseUrl);
+			await settle(page, scaled(30_000));
+			for (const [index, file] of files.entries()) {
+				await openFile(page, file);
+				await page.waitForFunction((scope, content) => document.querySelector(`${scope} pre`)?.textContent === content, {}, reader, index === 0 ? "alpha" : "bravo");
+			}
+			assert.equal((await page.$$('[data-document-row] button[title="Duplicate.txt"]')).length, 2);
 		});
 	});
 });

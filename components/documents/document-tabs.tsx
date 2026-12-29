@@ -61,8 +61,8 @@ export function DocumentTabsProvider({ children }: { children: ReactNode }) {
 	if (tabs.route !== route) setTabs({ ...tabs, route, history: [] });
 
 	function open(file: File) {
-		const path = window.lh?.getPathForFile?.(file) || file.webkitRelativePath;
-		const id = path || JSON.stringify([file.name, file.size, file.lastModified]);
+		const path = window.lh?.getPathForFile?.(file) ?? "";
+		const id = path || crypto.randomUUID();
 		setTabs((current) => ({
 			...current,
 			documents: current.documents.some((item) => item.id === id)

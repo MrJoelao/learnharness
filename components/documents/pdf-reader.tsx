@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { getDocument, PermissionFlag, TextLayer } from "@/components/pdf-client";
@@ -84,11 +84,12 @@ function usePdfIndex(pdf: PDFDocumentProxy, requested: boolean) {
 	return index;
 }
 
-function PdfPage({ pdf, page, zoom, match, active, onPick, onClose }: {
+function PdfPage({ pdf, page, zoom, match, active, onPick, onClose, onRendered }: {
 	pdf: PDFDocumentProxy;
 	page: number;
 	zoom: number;
 	match: PdfMatch | undefined;
+	onRendered: () => void;
 	active: boolean;
 	onPick: () => void;
 	onClose: () => void;
@@ -163,6 +164,8 @@ function PdfPage({ pdf, page, zoom, match, active, onPick, onClose }: {
 		return highlightDocumentMatch(ranges);
 	}, [active, match, page, rendered]);
 
+	useLayoutEffect(() => { if (rendered && active) onRendered(); }, [rendered, active, onRendered]);
+
 	if (failed) return <ReaderError message="Could not display this PDF page." onPick={onPick} onClose={onClose} />;
 	return (
 		<figure className="mx-auto w-max min-w-0">
@@ -198,6 +201,7 @@ function PdfControls({ pdf, item, active, sidebarToggle, onPick, onClose }: {
 	const [matched, setMatched] = useState(false);
 	const search = useRef<HTMLInputElement>(null);
 	const scroll = useRef<HTMLDivElement>(null);
+	const zoomAnchor = useRef<{ page: number; left: number; top: number }>(undefined);
 	const index = usePdfIndex(pdf, indexRequested);
 	const matches = useMemo(() => index?.pages.flatMap((text, i) =>
 		findMatches(text, query).map((match) => ({ ...match, page: i + 1 })),
@@ -206,8 +210,23 @@ function PdfControls({ pdf, item, active, sidebarToggle, onPick, onClose }: {
 	const displayedPage = matched && selected ? selected.page : page;
 
 	useLayoutEffect(() => {
+		zoomAnchor.current = undefined;
 		scroll.current?.scrollTo(0, 0);
 	}, [displayedPage]);
+
+	const restoreZoomAnchor = useCallback(() => {
+		const anchor = zoomAnchor.current;
+		if (!anchor || anchor.page !== displayedPage) return;
+		scroll.current?.scrollTo(anchor.left * zoom, anchor.top * zoom);
+		zoomAnchor.current = undefined;
+	}, [displayedPage, zoom]);
+
+	function changeZoom(next: number) {
+		const viewport = scroll.current;
+		if (next === zoom || !viewport) return;
+		zoomAnchor.current ??= { page: displayedPage, top: viewport.scrollTop / zoom, left: viewport.scrollLeft / zoom };
+		setZoom(next);
+	}
 
 	function goTo(next: number) {
 		setPage(Math.max(1, Math.min(pdf.numPages, next)));
@@ -254,13 +273,13 @@ function PdfControls({ pdf, item, active, sidebarToggle, onPick, onClose }: {
 				}}
 			/>
 			<div role="group" aria-label="Zoom" className="flex items-center gap-1">
-				<Button type="button" size="icon-xs" variant="ghost" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 50} onClick={() => setZoom(zoom - 25)}><MinusIcon /></Button>
-				<Button type="button" size="sm" variant="ghost" className="h-8 px-1 tabular-nums" aria-label={`Zoom ${zoom}%, reset to 100%`} onClick={() => setZoom(100)}>{zoom}%</Button>
-				<Button type="button" size="icon-xs" variant="ghost" aria-label="Zoom in" title="Zoom in" disabled={zoom >= 250} onClick={() => setZoom(zoom + 25)}><PlusIcon /></Button>
+				<Button type="button" size="icon-xs" variant="ghost" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 50} onClick={() => changeZoom(zoom - 25)}><MinusIcon /></Button>
+				<Button type="button" size="sm" variant="ghost" className="h-8 px-1 tabular-nums" aria-label={`Zoom ${zoom}%, reset to 100%`} onClick={() => changeZoom(100)}>{zoom}%</Button>
+				<Button type="button" size="icon-xs" variant="ghost" aria-label="Zoom in" title="Zoom in" disabled={zoom >= 250} onClick={() => changeZoom(zoom + 25)}><PlusIcon /></Button>
 			</div>
 		</ReaderToolbar>
 		<div ref={scroll} tabIndex={0} aria-label="PDF page" className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted/40 p-4 md:p-6">
-			<PdfPage key={`${displayedPage}:${zoom}`} pdf={pdf} page={displayedPage} zoom={zoom} match={matched ? selected : undefined} active={active} onPick={onPick} onClose={onClose} />
+			<PdfPage key={`${displayedPage}:${zoom}`} pdf={pdf} page={displayedPage} zoom={zoom} onRendered={restoreZoomAnchor} match={matched ? selected : undefined} active={active} onPick={onPick} onClose={onClose} />
 		</div>
 	</>;
 }
