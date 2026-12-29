@@ -12,7 +12,8 @@ import { SessionRow } from "../components/sidebar.tsx";
 import { TopicStartDock } from "../components/topic-start.tsx";
 import { TopicSplitOutline } from "../components/topic-split-outline.tsx";
 import { applyRefineDraftResult, buildRefineRequestBody, TopicSplitOverlay } from "../components/topic-split-overlay.tsx";
-import { isEligibleSubjectFolder } from "../components/sidebar-context-menus.tsx";
+import { MoveDestinationBody } from "../components/chat-organization-interactions.tsx";
+import { emptyCourse } from "../src/core/courses.ts";
 import { formatTopicSplitToast } from "../components/topic-split-toast.tsx";
 import { ChosenDocumentsSummary, formatMeasuredVolumeLabel, HomeDocumentsProvider, useHomeDocuments } from "../components/session-documents.tsx";
 import { studyGroupLabel, studyGroupView, type StudyDirectory } from "../components/study-group.ts";
@@ -550,7 +551,7 @@ test("interrupted accepted seed offers Resume lesson and sends start-lesson with
 	}
 });
 
-describe("topic-split v3 AI refine helpers and subject eligibility", () => {
+describe("topic-split v3 AI refine helpers and course destinations", () => {
 	const range = (fromPage: number, toPage: number) => [{ kind: "pages" as const, sourceId: "d1", fromPage, toPage }];
 
 	it("builds refine payload with visible order, current trimmed text, and all rows including unchecked", () => {
@@ -622,15 +623,15 @@ describe("topic-split v3 AI refine helpers and subject eligibility", () => {
 		assert.deepEqual(result, { applied: false });
 	});
 
-	it("detects eligible subject folders from studyGroupId chats only", () => {
-		const rows: Array<Parameters<typeof isEligibleSubjectFolder>[1] extends ReadonlyArray<infer T> | null ? T : never> = [
-			{ kind: "teach", id: "c1", title: "Limits", createdAt: "", updatedAt: "", folderId: "sub", archivedAt: null, messageCount: 0, pendingQuestion: false, pendingProblem: false, busy: false, compacting: false, studyGroupId: "sub" },
-			{ kind: "workspace", id: "w1", title: "Lab", pluginId: "p", modeId: "m", createdAt: "", updatedAt: "", folderId: "plain", archivedAt: null, availability: "available" },
-		];
-		assert.equal(isEligibleSubjectFolder("sub", rows), true);
-		assert.equal(isEligibleSubjectFolder("plain", rows), false);
-		assert.equal(isEligibleSubjectFolder("empty", rows), false);
-		assert.equal(isEligibleSubjectFolder("sub", null), false);
+	it("shows courses as destinations for chats", () => {
+		const course = { id: "course", name: "Analysis", parentId: null, createdAt: "", course: emptyCourse() };
+		const dialog = (kind: "chat" | "folder") => renderToStaticMarkup(
+			<MoveDestinationBody item={{ kind, id: "moving", title: "Limits", parentId: null }}
+				folders={[course]} organization={null} onClose={() => {}} onMove={() => {}} />,
+		);
+		assert.match(dialog("chat"), /Analysis/);
+		assert.match(dialog("chat"), /Uses course instructions and sources/);
+		assert.doesNotMatch(dialog("folder"), /Analysis/);
 	});
 });
 

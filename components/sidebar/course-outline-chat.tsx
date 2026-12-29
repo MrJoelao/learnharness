@@ -1,9 +1,10 @@
+import { PlanModelControl, usePlanModelDefault } from "@/components/plan-model-control";
 import "../topic-split-chat/styles.css";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { PlanChatTurnView } from "@/components/topic-split-chat/turn";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import type { Course, CourseOutlineTopic } from "@/src/core";
+import type { Course, CourseOutlineTopic, EffectiveModelSpec } from "@/src/core";
 
 interface OutlineDraft {
 	base: string;
@@ -18,13 +19,15 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 	onClose: () => void;
 }) {
 	const field = useId();
+	const defaultModel = usePlanModelDefault();
+	const [model, setModel] = useState<EffectiveModelSpec>();
 	const request = useRef<AbortController>(null);
 	const requestId = useRef<string>(null);
 	const [history, setHistory] = useState<{ instruction: string; reply: string }[]>([]);
 	const [draft, setDraft] = useState<OutlineDraft>();
 	const [base, setBase] = useState<string>();
 	const [choices, setChoices] = useState<Record<string, boolean>>({});
-	const [instruction, setInstruction] = useState(suggest ? "Propose a study outline from the course materials. Use the official syllabus to define the scope when available." : "");
+	const [instruction, setInstruction] = useState(suggest ? "Propose a study outline from the course materials." : "");
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	useEffect(() => () => request.current?.abort(), []);
@@ -45,7 +48,7 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 				headers: { "Content-Type": "application/json" },
 				signal: controller.signal,
 				body: JSON.stringify({
-					action: "revise-outline", courseId, base, topics: draft?.topics,
+					action: "revise-outline", courseId, base, topics: draft?.topics, model,
 					instruction: text, conversation: { history: history.slice(-12), selectedTopicIds: [] },
 				}),
 			});
@@ -81,6 +84,7 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 				<label htmlFor={field} className="text-sm">Ask about the outline or request a change</label>
 				<Textarea id={field} value={instruction} maxLength={2000} disabled={pending}
 					onChange={(event) => setInstruction(event.currentTarget.value)} />
+				<PlanModelControl selected={model ?? defaultModel} onChange={setModel} disabled={pending} />
 				<Button type="submit" size="sm" variant="outline" disabled={pending || !instruction.trim()} className="justify-self-start">
 					{pending ? "Waiting for reply…" : "Send"}
 				</Button>

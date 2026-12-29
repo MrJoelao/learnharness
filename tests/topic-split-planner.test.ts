@@ -10,7 +10,7 @@ import { after, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
 import { allocateOutlineBudgets, buildDocumentOutline } from "../src/agent/source-documents.ts";
-import { planTopics, refineTopics, SUBMIT_TOPIC_PLAN_TOOL } from "../src/agent/subagents/topic-planner.ts";
+import { planTopics, refineTopics, validateSubmittedPlan, SUBMIT_TOPIC_PLAN_TOOL } from "../src/agent/subagents/topic-planner.ts";
 
 assert.equal(process.env.NODE_ENV, "test", "Run with NODE_ENV=test; these tests must not invoke real providers.");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-topic-planner-"));
@@ -184,4 +184,14 @@ describe("topic planner subagent", () => {
 			(err: unknown) => err instanceof Error && err.name === "AbortError",
 		);
 	});
+});
+
+it("reports the course goal limit when validating a long outline goal", () => {
+	const result = validateSubmittedPlan({
+		subject: "Analysis",
+		topics: [{ id: "limits", title: "Limits", goal: "x".repeat(4001), material: [] }],
+	}, new Map(), 100, []);
+	assert.equal(result.ok, false);
+	if (result.ok) return;
+	assert.match(result.error, /goal exceeds 4000 characters/);
 });

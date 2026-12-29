@@ -22,8 +22,7 @@ const courseTabs = [
 
 export type CourseDialogSelection =
 	| { kind: "create"; requestId: string }
-	| { kind: "manage"; courseId: string }
-	| { kind: "move"; chatId: string; title: string };
+	| { kind: "manage"; courseId: string };
 
 interface CourseDialogProps {
 	selection: CourseDialogSelection;
@@ -56,19 +55,18 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 	const [documentsStep, setDocumentsStep] = useState<"list" | "pick" | "use">("list");
 	const [addingTopic, setAddingTopic] = useState(false);
 	const [outlineOpen, setOutlineOpen] = useState(false);
-	const [syllabusIndex, setSyllabusIndex] = useState("");
-	const [busy, setBusy] = useState(false);
+	const [pendingWrite, setPendingWrite] = useState<"save" | "remove-source" | null>(null);
+	const busy = pendingWrite !== null;
 	const [error, setError] = useState("");
 	const [pendingSourceId, setPendingSourceId] = useState<string>();
 	const [files, setFiles] = useState<File[]>([]);
-	const folder = selection.kind === "manage" ? folders.find((entry) => entry.id === selection.courseId) : undefined;
+	const folder = folders.find((entry) => entry.id === selection.courseId);
 	const course = folder?.course;
 	const icon = iconDraft ?? course?.icon ?? DEFAULT_COURSE_ICON;
 	const affected = pendingSourceId ? course?.lessons.filter((lesson) => lesson.material?.some((range) => range.sourceId === pendingSourceId)) ?? [] : [];
-	const active = folders.filter((entry) => entry.course && !entry.archivedAt);
 
 	async function save(body: object | FormData) {
-		setBusy(true);
+		setPendingWrite("action" in body && body.action === "remove-source" ? "remove-source" : "save");
 		setError("");
 		try {
 			const courseId = await saveCourse(body);
@@ -78,7 +76,7 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 			setError(cause instanceof Error ? cause.message : "Could not save the course.");
 			return undefined;
 		} finally {
-			setBusy(false);
+			setPendingWrite(null);
 		}
 	}
 
@@ -90,11 +88,9 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 		const form = new FormData();
 		form.append("courseId", courseId);
 		for (const file of files) form.append("files", file);
-		if (syllabusIndex) form.append("syllabusIndex", syllabusIndex);
 		void submit(form).then((ok) => {
 			if (!ok) return;
 			setFiles([]);
-			setSyllabusIndex("");
 			setDocumentsStep("list");
 		});
 	}
@@ -120,33 +116,21 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 	return (
 		<HostDialog open aria-labelledby={heading} initialFocusRef={focus}
 			onClose={() => {
-				if (busy) return "blocked";
+				if (pendingWrite === "remove-source") return "blocked";
 				onClose();
 				return "closed";
 			}}
 			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-4" }}
 			frame={<div className="relative w-full max-w-lg max-h-[85dvh] overflow-y-auto overscroll-contain rounded-xl border lh-surface-raised p-5 shadow-lg" />}
 		>
-			<Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={busy} onClick={onClose} className="absolute right-2 top-2 size-8">
+			<Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={pendingWrite === "remove-source"} onClick={onClose} className="absolute right-2 top-2 size-8">
 				<XIcon className="size-4" />
 			</Button>
 			<h2 id={heading} ref={focus} tabIndex={-1} className="mb-4 flex items-center gap-2 pr-8 font-title text-xl font-semibold">
 				{course && <CourseIcon icon={course.icon} className="size-4 shrink-0" />}
-				{selection.kind === "move" ? "Move to course" : folder?.name ?? "Manage course"}
+				{folder?.name ?? "Manage course"}
 			</h2>
 			{error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
-			{selection.kind === "move" && (
-				<div className="grid gap-2">
-					<p className="text-sm text-muted-foreground">{selection.title} will keep its history and use the course’s instructions and sources.</p>
-					{active.length === 0 && <p className="text-sm">Create a course first.</p>}
-					{active.map((entry) => (
-						<Button key={entry.id} type="button" variant="outline" disabled={busy || entry.course?.lessons.some((lesson) => lesson.chatId === selection.chatId)}
-							onClick={() => void submit({ action: "move-chat", courseId: entry.id, chatId: selection.chatId }).then((ok) => { if (ok) onClose(); })}>
-							{entry.name}
-						</Button>
-					))}
-				</div>
-			)}
 			{course && folder && (
 				<div className="grid gap-4">
 					<div role="tablist" aria-label="Course management" className="grid grid-cols-3 gap-1 rounded-lg border p-1"
@@ -227,7 +211,7 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 								{course.sources.length === 0 && <p className="text-sm text-muted-foreground">No shared documents yet.</p>}
 								{course.sources.map((source) => (
 									<div key={source.sourceId} className="flex items-center justify-between gap-2 text-sm">
-										<span className="min-w-0 break-words">{source.name}{course.syllabusSourceId === source.sourceId && <span className="ml-2 text-xs text-muted-foreground">Syllabus</span>}</span>
+										<span className="min-w-0 break-words">{source.name}</span>
 										<Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${source.name}`} onClick={() => setPendingSourceId(source.sourceId)}>Remove</Button>
 									</div>
 								))}
@@ -252,7 +236,7 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 									<div hidden={documentsStep !== "pick"}>
 										<label htmlFor={fileId} className="mb-2 block text-sm font-medium">Choose course documents</label>
 										<Input id={fileId} type="file" accept={IMPORT_ACCEPT} multiple disabled={busy}
-											onChange={(event) => { setFiles(Array.from(event.currentTarget.files ?? [])); setSyllabusIndex(""); }} />
+											onChange={(event) => setFiles(Array.from(event.currentTarget.files ?? []))} />
 									</div>
 									{documentsStep === "use" && (
 										<>
@@ -260,27 +244,19 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 											<ul className="grid gap-1 text-sm text-muted-foreground">
 												{files.map((file, index) => <li key={index} className="break-all">{file.name}</li>)}
 											</ul>
-											<label className="grid gap-1 text-sm font-medium">
-												Official syllabus (optional)
-												<select className="lh-field rounded-md border px-2 py-2" value={syllabusIndex}
-													onChange={(event) => setSyllabusIndex(event.currentTarget.value)}>
-													<option value="">{course.syllabusSourceId ? "Keep current syllabus" : "None selected"}</option>
-													{files.map((file, index) => <option key={index} value={index}>{file.name}</option>)}
-												</select>
-											</label>
 											<div className="flex flex-wrap gap-2">
 												<Button type="button" size="sm" disabled={busy} onClick={() => shareDocuments(folder.id)}>
 													Share with lessons
 												</Button>
-												{!syllabusIndex && <Button type="button" variant="outline" size="sm" disabled={busy}
-													onClick={() => { onClose(); onProposeTopics(folder, files); }}>Propose topics</Button>}
+												<Button type="button" variant="outline" size="sm" disabled={busy}
+													onClick={() => { onClose(); onProposeTopics(folder, files); }}>Propose topics</Button>
 											</div>
 										</>
 									)}
 									<div className="flex justify-between gap-2">
 										<Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => {
 											if (documentsStep === "use") setDocumentsStep("pick");
-											else { setFiles([]); setSyllabusIndex(""); setDocumentsStep("list"); }
+											else { setFiles([]); setDocumentsStep("list"); }
 										}}>Back</Button>
 										{documentsStep === "pick" && <Button type="button" size="sm" disabled={busy || files.length === 0}
 											onClick={() => setDocumentsStep("use")}>Continue</Button>}

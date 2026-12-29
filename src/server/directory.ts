@@ -41,7 +41,7 @@ import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.t
 import type { WorkspaceAvailability, WorkspaceRecord } from "../core/workspaces.ts";
 import type { PluginPageAvailability, PluginPageRecord } from "../core/plugin-pages.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
-import { changeCoursePlacement, forgetCourseLesson, readCourseOrganization } from "./courses.ts";
+import { changeCoursePlacement, forgetCourseLesson } from "./courses.ts";
 import { stores } from "./stores.ts";
 
 /** Resolve the availability of a workspace given the current plugin state. */
@@ -87,11 +87,11 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		createdAt: new Date().toISOString(),
 	});
 
-	function readOrganization(summaries?: ReturnType<ChatStore["listChats"]>): OrganizationV2 {
+	function readOrganization(): OrganizationV2 {
 		// Parse failures propagate: a corrupt organization file is a hard
 		// failure (the same strategy as every other store) and is never
 		// silently rewritten from an empty state.
-		return readCourseOrganization(deps.organizationStore, deps.chatStore, summaries);
+		return deps.organizationStore.read();
 	}
 
 	function buildItems(
@@ -223,7 +223,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 
 	function read(options?: { includeArchived?: boolean; includeIssues?: boolean }): SharedDirectory {
 		const summaries = deps.chatStore.listChats();
-		const org = readOrganization(summaries);
+		const org = readOrganization();
 		const wsDir = deps.workspaceStore.list();
 		const plugin = readPluginPagesTolerant(deps.pluginPageStore);
 		const items = buildItems(org, wsDir, plugin.pages, summaries, options);
@@ -236,7 +236,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 
 	function readArchived(): ArchivedSharedDirectory {
 		const summaries = deps.chatStore.listChats();
-		const org = readOrganization(summaries);
+		const org = readOrganization();
 		const wsDir = deps.workspaceStore.list();
 		const allItems = buildItems(org, wsDir, readPluginPagesTolerant(deps.pluginPageStore).pages, summaries, { includeArchived: true });
 		return {
@@ -376,8 +376,8 @@ export async function readBoundedActionJson(
 	request: Request,
 	label: string,
 	InputError: new (message: string) => Error,
+	limit = 64 * 1024,
 ): Promise<unknown> {
-	const limit = 64 * 1024;
 	const noun = label.toLowerCase();
 	if (Number(request.headers.get("content-length")) > limit) {
 		void request.body?.cancel().catch(() => undefined);

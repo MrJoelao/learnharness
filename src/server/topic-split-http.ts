@@ -1,3 +1,4 @@
+import { plannerUsageRecorder } from "./topic-planner-usage.ts";
 import { mapInBatches } from "../core/map-in-batches.ts";
 /**
  * HTTP handlers for topic-split v3 `/plan`, `/refine`, and draft cancel.
@@ -373,6 +374,7 @@ export async function handleTopicSplitPlan(req: Request, deps?: TopicSplitRouteD
 				engine: engineCheck.engine,
 				documents: draft.documents,
 				maxTopics: engineCheck.maxTopics,
+				onUsage: plannerUsageRecorder(engineCheck.engine.model, "plan", generation),
 				instructions: [courseInstructions, instructions].filter(Boolean).join("\n"),
 				existingTopicTitles,
 				abortSignal: signal,
@@ -471,6 +473,7 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 				documents: draft.documents,
 				loadedDocuments: documents,
 				maxTopics: engineCheck.maxTopics,
+				onUsage: plannerUsageRecorder(engineCheck.engine.model, "refine", generation),
 				existingTopicTitles,
 				current: { subject: validated.subject, topics: validated.topics },
 				instruction,

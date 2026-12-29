@@ -38,7 +38,6 @@ import { MAX_TOPICS_HARD, topicMaterial, type MaterialRange, type TopicDocuments
 import { writeFileAtomic, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 import { PATHS } from "../../config.ts";
-import { readCourseOrganization } from "./courses.ts";
 import { extraction } from "./chat-handler.ts";
 import { materialPathFor } from "./session-documents.ts";
 import { sourceDirectory } from "./source-organization.ts";
@@ -616,7 +615,7 @@ function placeCommittedTopics(
 	docs: TopicDocuments,
 ): { ok: true } | { ok: false; status: 409; code: "destination_unavailable"; error: string } {
 	const store = stores.organizationV2Store;
-	const org = readCourseOrganization(store, stores.chatStore);
+	const org = store.read();
 	let next: OrganizationV2 = org;
 	if (org.folders.some((folder) => folder.id === receipt.groupId && folder.course?.appliedSplits?.includes(receipt.draftId))) {
 		return { ok: true };
@@ -825,7 +824,7 @@ async function advanceReceipt(
 			return { ok: false, status: 409, code: "commit_conflict", error: "Restore from sync is in progress." };
 		}
 		const destination = receipt.intent.targetGroupId
-			? readCourseOrganization(stores.organizationV2Store, stores.chatStore).folders.find((folder) => folder.id === receipt.groupId)
+			? stores.organizationV2Store.read().folders.find((folder) => folder.id === receipt.groupId)
 			: undefined;
 		if (!receipt.intent.targetGroupId || (destination?.course && !destination.archivedAt)) {
 			await mapInBatches(receipt.extractions, 2, async (source) => {

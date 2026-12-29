@@ -62,6 +62,8 @@ The learner has finite mental effort per session. Optimize its **proportion**, n
 
 The point is *not* to reduce the learner's effort — struggle with the material is how it locks in. The point is that all of it goes into the material. The system absorbs the logistics; the learner never does.
 
+LearnHarness can draft an optional course outline from shared material so the learner can review the scope and order. The probe normally establishes the learner's starting point. **Start from zero** lets the learner explicitly choose a foundations-first starting point for that lesson.
+
 ### 7b. The minimal tree — the smallest dependency graph from current to goal
 
 The lesson traverses a dependency structure: facts that require other facts. Optimization: **the minimal tree** — the smallest set of propositions, in the smallest derivation depth, that leads from the current understanding to the goal.

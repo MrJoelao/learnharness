@@ -63,7 +63,6 @@ import { PluginWidgets } from "@/components/plugins";
 import { SetupDialog } from "@/components/setup-dialog";
 import { HomeDocumentsProvider } from "@/components/session-documents";
 import { LazyTopicSplitOverlay } from "@/components/topic-split-overlay-lazy";
-import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayer } from "@/components/interaction-layers";
 
@@ -341,45 +340,17 @@ export function SessionsSidebar({
 	const [chats, setChats] = useState<SidebarItem[] | null>(initialChats ?? null);
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialArchivedFolders ?? []);
 	const [archivedChats, setArchivedChats] = useState<SidebarItem[]>(initialArchivedChats ?? []);
-	const addDocsInputRef = useRef<HTMLInputElement>(null);
-	const pendingAddFolderRef = useRef<{ id: string; name: string; anchor: HTMLElement | null } | null>(null);
+
+
 	const [addDocsState, setAddDocsState] = useState<{
 		targetGroupId: string;
 		targetGroupName: string;
 		files: File[];
-		returnFocusEl: HTMLElement | null;
 	} | null>(null);
 	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
 	const [addDocsSetupOpen, setAddDocsSetupOpen] = useState(false);
 	const handleAddDocsModelsNeeded = useCallback(() => setAddDocsSetupOpen(true), []);
-	const handleAddDocumentsToSubject = useCallback((folder: ChatFolder, anchor: HTMLElement | null) => {
-		pendingAddFolderRef.current = { id: folder.id, name: folder.name, anchor };
-		addDocsInputRef.current?.click();
-	}, []);
-	const handleAddDocumentsPicked = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-		const picked = Array.from(event.currentTarget.files ?? []);
-		event.currentTarget.value = "";
-		const pending = pendingAddFolderRef.current;
-		pendingAddFolderRef.current = null;
-		if (!pending || picked.length === 0) return;
-		setAddDocsState({
-			targetGroupId: pending.id,
-			targetGroupName: pending.name,
-			files: picked,
-			returnFocusEl: pending.anchor,
-		});
-	}, []);
-	const handleAddDocsClosed = useCallback((committed: boolean) => {
-		setAddDocsState((current) => {
-			if (!committed && current?.returnFocusEl?.isConnected) {
-				const target = current.returnFocusEl;
-				queueMicrotask(() => {
-					if (target.isConnected) target.focus({ preventScroll: true });
-				});
-			}
-			return null;
-		});
-	}, []);
+	const handleAddDocsClosed = useCallback(() => setAddDocsState(null), []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 	const keepAliveActions = useChatKeepAliveActions();
@@ -695,9 +666,7 @@ export function SessionsSidebar({
 				onOpenWorkspace={(id, target) => {
 					router.push(target?.kind === "plugin-page" ? pluginPagePath(target) : `/workspaces/${id}`);
 				}}
-				onAddDocumentsToSubject={handleAddDocumentsToSubject}
 				onManageCourse={(courseId) => setCourseDialog({ kind: "manage", courseId })}
-				onMoveToCourse={(chatId, title) => setCourseDialog({ kind: "move", chatId, title })}
 				setRenamingId={setRenamingId}
 				setRenamingFolderId={setRenamingFolderId}
 				setMovingTarget={setMovingTarget}
@@ -716,7 +685,7 @@ export function SessionsSidebar({
 						if (courseDialog.kind === "create") setFeedback({ type: "success", message: "Course created." });
 					}}
 					onProposeTopics={(folder, files) => setAddDocsState({
-						targetGroupId: folder.id, targetGroupName: folder.name, files, returnFocusEl: null,
+						targetGroupId: folder.id, targetGroupName: folder.name, files,
 					})}
 				/>
 			)}
@@ -743,16 +712,6 @@ export function SessionsSidebar({
 				setDeletingPluginPage={setDeletingPluginPage}
 				deletingWorkspace={deletingWorkspace}
 				setDeletingWorkspace={setDeletingWorkspace}
-			/>
-
-			<input
-				ref={addDocsInputRef}
-				type="file"
-				multiple
-				accept={IMPORT_ACCEPT}
-				className="hidden"
-				data-testid="add-subject-documents-input"
-				onChange={handleAddDocumentsPicked}
 			/>
 
 			{addDocsState && (

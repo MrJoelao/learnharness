@@ -30,7 +30,7 @@ import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type
 import { effectiveMaxTopics } from "../../core/settings.ts";
 import { graphToolsEnabled } from "../../core/settings-resolution.ts";
 import { sideConversationEntries } from "../../core/side-chat.ts";
-import { courseLessonsByChat, readCourseSnapshot } from "../courses.ts";
+import { courseLessonsByChat } from "../courses.ts";
 import { projectedContextTokens } from "../compaction.ts";
 import { deliverJobResult, noteSteersDurable, restoreUncommittedAutomatic } from "../jobs.ts";
 import { NativeConfirmedInputs } from "../pi/native-confirmed-inputs.ts";
@@ -141,7 +141,7 @@ function teachingOptions(ctx: TurnCtx, teaching: boolean): Pick<AgentBuildOption
  * paths. */
 function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuildOptions {
 	const { record, effective } = ctx;
-	const organization = readCourseSnapshot(stores.organizationV2Store, stores.chatStore);
+	const organization = stores.organizationV2Store.readSnapshot();
 	const membership = courseLessonsByChat(organization).get(ctx.chatId);
 	const { course, lesson } = membership ?? {};
 	const sources = (course?.sources ?? []).flatMap((source) => {
@@ -149,9 +149,6 @@ function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuild
 		const ranges = lesson?.material?.filter((range) => range.sourceId === source.sourceId) ?? [];
 		return fs.existsSync(path) ? [{ name: source.name, path, ranges }] : [];
 	});
-	const keepSplitMaterial = !lesson?.materialEdited && !lesson?.material?.some(
-		(range) => !course?.sources.some((source) => source.sourceId === range.sourceId),
-	);
 	return {
 		pluginContributions: ctx.pluginContributions,
 		engine: ctx.conversationEngine,
@@ -160,7 +157,7 @@ function agentOptions(ctx: TurnCtx, run: TurnRun, teaching: boolean): AgentBuild
 		...nativeOptions(ctx, run),
 		messages: asAgentMessages(run.agentMessages),
 		references: record.references ?? [],
-		sourceDocuments: sourceDocuments(ctx, keepSplitMaterial),
+		sourceDocuments: sourceDocuments(ctx, !membership),
 		...(course && lesson ? { courseLesson: { title: lesson.title, goal: lesson.goal, instructions: course.instructions, sources } } : {}),
 		maxTopics: effectiveMaxTopics(stores.settingsStore.readSettings() ?? undefined),
 		validateContext: (messages) => validateContext(ctx, run, messages),

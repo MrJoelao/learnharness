@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CourseIcon } from "@/components/sidebar/course-icon";
 import { createPortal } from "react-dom";
 import {
 	FolderIcon,
@@ -378,7 +379,7 @@ export function MoveDestinationBody({
 	onClose: () => void;
 	onMove: (targetParentId: string | null) => void;
 }) {
-	const activeFolders = folders.filter((f) => !f.archivedAt);
+	const activeFolders = folders.filter((f) => !f.archivedAt && (!f.course || item.kind === "chat"));
 
 	const getFolderDepth = (folderId: string): number => {
 		let depth = 0;
@@ -478,10 +479,11 @@ export function MoveDestinationBody({
 							)}
 						>
 							<span className="flex size-4 items-center justify-center text-muted-foreground">
-								<FolderOpenIcon className="size-3.5" />
+								{folder.course ? <CourseIcon icon={folder.course.icon} className="size-3.5" /> : <FolderOpenIcon className="size-3.5" />}
 							</span>
 							<span className="min-w-0 flex-1 truncate font-medium">
 								{folder.name}
+								{folder.course && <span className="block text-muted-foreground">Uses course instructions and sources</span>}
 							</span>
 							{current && (
 								<span className="text-[10px] text-muted-foreground/70">

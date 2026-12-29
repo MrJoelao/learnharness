@@ -2,6 +2,8 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { materialRangeSchema } from "./contracts/topic-split.ts";
 
+export const MAX_COURSE_OUTLINE_TOPICS = 100;
+
 const id = Type.String({ minLength: 1 });
 export const courseOutlineTopicSchema = Type.Object({
 	id: Type.String({ minLength: 1, maxLength: 256 }),
@@ -42,6 +44,7 @@ const courseSchema = Type.Object({
 	icon: Type.Optional(courseIconSchema),
 	appliedSplits: Type.Optional(Type.Array(id)),
 	lastOutlineRequest: Type.Optional(id),
+	// Accepted when reading courses saved before documents shared a single role.
 	syllabusSourceId: Type.Optional(id),
 	lessons: Type.Array(Type.Object({
 		chatId: id,

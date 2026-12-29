@@ -624,7 +624,8 @@ describe("topic-split route handlers", () => {
 			submit("invalid-plan", { reply: "Changed the lesson.", editScope: { subject: false, structure: false, topics: [{ id: "limits", fields: ["material"] }] }, plan: { subject: "Calculus", topics: [{
 				...nextTopics[0], material: [{ kind: "whole", sourceId: "foreign-draft" }],
 			}] } }),
-			submit("update", { reply: "I clarified the title and applied Guided lesson.", styleId: "guided-lesson", editScope: { subject: false, structure: false, topics: [{ id: "limits", fields: ["title"] }] }, plan: { subject: "Unwanted subject", topics: [{ ...nextTopics[0], goal: "Unwanted goal" }] } }),
+			submit("undeclared-edit", { reply: "I clarified the title and applied Guided lesson.", styleId: "guided-lesson", editScope: { subject: false, structure: false, topics: [{ id: "limits", fields: ["title"] }] }, plan: { subject: "Unwanted subject", topics: [{ ...nextTopics[0], goal: "Unwanted goal" }] } }),
+			submit("update", { reply: "I clarified the title and applied Guided lesson.", styleId: "guided-lesson", editScope: { subject: false, structure: false, topics: [{ id: "limits", fields: ["title"] }] }, plan: { subject: "Calculus", topics: nextTopics } }),
 		], (context) => seen.push(context)));
 		assert.equal(edit.status, 200);
 		assert.deepEqual(await edit.json(), {
@@ -633,7 +634,7 @@ describe("topic-split route handlers", () => {
 			draft: { draftId, subject: "Calculus", topics: nextTopics, documents: [{ sourceId: documents[0]!.sourceId, name: "notes.md", lines: 1, nonblankLines: 1 }] },
 		});
 		assert.ok(seen[0]?.includes(question) && seen[0].includes(reply));
-		assert.equal(seen.length, 3);
+		assert.equal(seen.length, 4);
 		assert.equal(readTopicSplitDraft(draftId)?.draftId, draftId);
 	});
 
@@ -1127,7 +1128,6 @@ it("creates a course with materials only after validating the upload and keeps r
 		form.set("creation", JSON.stringify(creation));
 		form.append("files", new File(["# Taking notes"], "notes.md"));
 		form.append("files", new File(["# Study skills syllabus"], syllabusName));
-		form.set("syllabusIndex", "1");
 		return courseRequest(form);
 	}
 
@@ -1148,11 +1148,9 @@ it("creates a course with materials only after validating the upload and keeps r
 	const course = folders[0]?.course;
 	assert.equal(course?.instructor, "Ada");
 	assert.deepEqual(course?.sources.map(({ name }) => name), ["notes.md", "syllabus.md"]);
-	assert.equal(course?.syllabusSourceId, course?.sources[1]?.sourceId);
 
 	const pdfs = new FormData();
 	pdfs.set("courseId", id);
-	pdfs.set("syllabusIndex", "0");
 	const page = { runs: [{ text: "Course materials", x: 72, y: 700 }] };
 	const firstPdf = new File([tinyPdf([page])], "readings.pdf");
 	const secondPdf = new File([tinyPdf([page, { runs: [] }])], "readings.pdf");
@@ -1173,7 +1171,6 @@ it("creates a course with materials only after validating the upload and keeps r
 	assert.deepEqual(readings?.map((source) => source.physicalPages), [1, 2]);
 	assert.equal(readings?.[0]?.sourceId, legacySourceId);
 	assert.notEqual(readings?.[1]?.sourceId, legacySourceId);
-	assert.equal(after?.syllabusSourceId, legacySourceId);
 });
 
 it("creates empty courses, moves existing chats, and restores course state with its contents", async () => {
@@ -1208,7 +1205,6 @@ it("creates empty courses, moves existing chats, and restores course state with 
 	const upload = new FormData();
 	upload.set("courseId", id);
 	upload.append("files", new File(["# Derivatives"], "notes.md"));
-	upload.set("syllabusIndex", "0");
 	assert.equal((await handleCourseAction(courseRequest(upload))).status, 200);
 	assert.equal(saved()?.course?.sources.length, 1);
 
@@ -1222,13 +1218,18 @@ it("creates empty courses, moves existing chats, and restores course state with 
 	assert.equal(saved()?.course?.academicYear, "2026–2027");
 	assert.equal(saved()?.course?.sources.length, 1);
 	assert.equal(saved()?.course?.examFormat, "Written and oral");
-	const syllabus = saved()?.course?.sources[0];
-	assert.ok(syllabus);
-	assert.equal(saved()?.course?.syllabusSourceId, syllabus.sourceId);
+	const source = saved()?.course?.sources[0];
+	assert.ok(source);
+	const organization = stores.organizationV2Store.read();
+	const legacyCourse = organization.folders.find((folder) => folder.id === id)?.course;
+	assert.ok(legacyCourse);
+	legacyCourse.syllabusSourceId = source.sourceId;
+	legacyCourse.lessons[0]!.materialEdited = true;
+	stores.organizationV2Store.write(organization);
 	assert.equal((await handleCourseAction(courseRequest({
-		action: "remove-source", courseId: id, sourceId: syllabus.sourceId, affectedChatIds: [],
+		action: "remove-source", courseId: id, sourceId: source.sourceId, affectedChatIds: [],
 	}))).status, 200);
-	assert.equal(saved()?.course?.syllabusSourceId, undefined);
+	assert.deepEqual(saved()?.course?.sources, []);
 
 	assert.equal((await handleCourseAction(courseRequest({ action: "remove-chat", courseId: id, chatId: chat.id }))).status, 200);
 	assert.equal(getChatBoot(chat.id)?.title, "Review product derivatives");
@@ -1237,7 +1238,7 @@ it("creates empty courses, moves existing chats, and restores course state with 
 	assert.deepEqual(saved()?.course?.lessons.map((lesson) => lesson.chatId), [chatId]);
 });
 
-it("converts only unambiguous linked study groups in place", () => {
+it("reads legacy groups without converting them into courses", async () => {
 	const stamp = "2026-01-01T00:00:00.000Z";
 	const group = { id: "folder_grp_existing", name: "Analysis", parentId: "folder_parent", createdAt: stamp, order: 4 };
 	const mixed = { ...group, id: "folder_grp_mixed" };
@@ -1254,25 +1255,9 @@ it("converts only unambiguous linked study groups in place", () => {
 	stores.organizationV2Store.write({
 		version: 2, folders: [{ ...group, id: "folder_parent", parentId: null }, group, mixed], placements,
 	});
-	const migrated = directoryService.read().organization;
-	const course = migrated.folders.find((folder) => folder.id === group.id);
-	assert.deepEqual(course?.course?.lessons.map((lesson) => lesson.chatId), ["chat_b", "chat_a"]);
-	assert.equal(course?.parentId, group.parentId);
-	assert.equal(course?.order, group.order);
-	assert.deepEqual(migrated.placements, placements);
-	assert.equal(migrated.folders.find((folder) => folder.id === mixed.id)?.course, undefined);
-	assert.deepEqual(directoryService.read().organization, migrated);
-	// Removing an unplaced group member can unblock migration without an organization write.
-	const unplacedId = "chat_unplaced";
-	stores.chatStore.createChatRecord({
-		id: unplacedId, title: "Unplaced", createdAt: stamp, updatedAt: stamp, messages: [], studyGroup: { groupId: mixed.id },
-	});
-	const updated = stores.organizationV2Store.read();
-	delete updated.placements[chatKey(ordinary.id)];
-	stores.organizationV2Store.write(updated);
-	assert.equal(directoryService.read().folders.find((folder) => folder.id === mixed.id)?.course, undefined);
-	assert.equal(stores.chatStore.deleteChat(unplacedId), true);
-	assert.deepEqual(directoryService.read().folders.find((folder) => folder.id === mixed.id)?.course?.lessons.map((lesson) => lesson.chatId), ["chat_c"]);
+	const original = stores.organizationV2Store.read();
+	assert.deepEqual(directoryService.read().organization, original);
+	assert.deepEqual(stores.organizationV2Store.read(), original);
 });
 
 it("uses the outline curator to propose edits and applies them only on confirmation", async () => {
@@ -1283,6 +1268,8 @@ it("uses the outline curator to propose edits and applies them only on confirmat
 	const { id } = await created.json() as { id: string };
 	const lesson = stores.chatStore.createChat("Limits");
 	await handleCourseAction(courseRequest({ action: "move-chat", courseId: id, chatId: lesson.id }));
+	const messages = [{ id: "started-limits", role: "user" as const, content: "Explain limits.", timestamp: 10 }];
+	stores.chatStore.saveMessages(lesson.id, messages);
 	const send = (instruction: string, args: ToolCall["arguments"]) => handleCourseAction(courseRequest({
 		action: "revise-outline", courseId: id, instruction, conversation: { history: [], selectedTopicIds: [] },
 	}), { engine: makeFauxEngine([fauxAssistantMessage([
@@ -1303,13 +1290,25 @@ it("uses the outline curator to propose edits and applies them only on confirmat
 	const question = await send("Why start with limits?", { reply: "Limits establish continuity." });
 	assert.equal(question.status, 200);
 	assert.equal((await question.json()).topics, undefined);
-	const proposal = await send("Rename Limits to One-sided limits", {
-		reply: "The draft now says One-sided limits.",
-		plan: { subject: "Analysis", topics: [{ id: lesson.id, title: "One-sided limits", goal: "", material: [] }] },
-		editScope: { subject: false, structure: false, topics: [{ id: lesson.id, fields: ["title"] }] },
+	const proposedTopics = [
+		{ id: lesson.id, title: "One-sided limits", goal: "", material: [] },
+		...Array.from({ length: 20 }, (_, index) => ({ id: `new-${index}`, title: `Lesson ${index + 2}`, goal: "", material: [] })),
+	];
+	const proposal = await send("Rename the first lesson and add 20 lessons", {
+		reply: "The draft now starts with One-sided limits and has 20 additional lessons.",
+		plan: { subject: "Analysis", topics: proposedTopics },
+		editScope: { subject: false, structure: true, topics: [{ id: lesson.id, fields: ["title"] }] },
 	});
 	assert.equal(proposal.status, 200);
 	const draft = await proposal.json() as { topics: unknown[]; base: string };
+	assert.deepEqual(draft.topics, proposedTopics);
+	assert.match(fs.readFileSync(path.join(PATHS.data, "topic-planner-usage.jsonl"), "utf8"), /"operation":"course-outline"/);
+	const removalWithoutConfirmation = await handleCourseAction(courseRequest({
+		action: "apply-outline", courseId: id, requestId: randomUUID(), base: draft.base,
+		topics: proposedTopics.slice(1), removed: [],
+	}));
+	assert.equal(removalWithoutConfirmation.status, 400);
+	assert.deepEqual(stores.chatStore.getChat(lesson.id)?.messages, messages);
 	const title = () => directoryService.read().items.find((item) => item.id === lesson.id)?.title;
 	assert.equal(title(), "Limits");
 	const confirmation = await handleCourseAction(courseRequest({

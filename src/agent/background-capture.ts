@@ -17,10 +17,12 @@ interface Timing {
 	responseStatus?: number;
 	finishedAt?: number;
 }
+export type BackgroundCaptureRole = ModelRole | "topicPlanner";
+
 interface CaptureRecord {
 	version: 1;
 	runId: string;
-	role: ModelRole;
+	role: BackgroundCaptureRole;
 	sourceId?: string;
 	startedAt: number;
 	finishedAt?: number;
@@ -40,7 +42,7 @@ interface CaptureRecord {
 /** Test seam; production always follows the configured app data root. */
 export const backgroundCaptureDir = { current: path.join(/* turbopackIgnore: true */ PATHS.debug, "background-captures") };
 
-export function backgroundCaptureEnabled(role: ModelRole): boolean {
+export function backgroundCaptureEnabled(role: BackgroundCaptureRole): boolean {
 	const selected = process.env.LH_BACKGROUND_CAPTURE?.split(",").map((value) => value.trim());
 	return selected?.includes("all") === true || selected?.includes(role) === true;
 }
@@ -67,7 +69,7 @@ function describeError(value: unknown, depth = 0): unknown {
 	};
 }
 
-export function createBackgroundCapture(input: { role: ModelRole; runId: string; sourceId?: string }) {
+export function createBackgroundCapture(input: { role: BackgroundCaptureRole; runId: string; sourceId?: string }) {
 	if (!backgroundCaptureEnabled(input.role)) return undefined;
 	const safe = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_");
 	const file = path.join(/* turbopackIgnore: true */ backgroundCaptureDir.current, `${safe(input.role)}-${safe(input.runId)}.json`);

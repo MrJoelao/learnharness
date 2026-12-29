@@ -1,3 +1,4 @@
+import { plannerUsageRecorder } from "./topic-planner-usage.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -5,15 +6,15 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { PATHS } from "../../config.ts";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, validNotesPath } from "../../lib/notes-import-limits.ts";
-import { courseDetailsFields, courseIconSchema, courseOutlineTopicSchema, emptyCourse, type Course, type CourseOutlineTopic } from "../core/courses.ts";
-import { planChatContextSchema, planChatInstructionSchema } from "../core/contracts/topic-split.ts";
+import { MAX_COURSE_OUTLINE_TOPICS, courseDetailsFields, courseIconSchema, courseOutlineTopicSchema, emptyCourse, type Course, type CourseOutlineTopic } from "../core/courses.ts";
+import { planChatContextSchema, planChatModelSchema, planChatInstructionSchema } from "../core/contracts/topic-split.ts";
 import { converseAboutTopicPlan, loadTopicDocuments, validateSubmittedPlan } from "../agent/subagents/topic-planner.ts";
 import { formatAndLogPlannerError, resolvePlannerEngine, type TopicSplitRouteDeps } from "./topic-split-http.ts";
 import { applyOrganizationAction, chatKey, type OrganizationV2 } from "../core/organization.ts";
 import { mapInBatches } from "../core/map-in-batches.ts";
 import { datasetGeneration, isRestoreBlocked, tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { writeFileAtomic } from "../store/atomic-write.ts";
-import { forgetCourseLesson, lessonGoal, preserveCourseLessonTitle, readCourseOrganization } from "./courses.ts";
+import { forgetCourseLesson, lessonGoal, preserveCourseLessonTitle } from "./courses.ts";
 import { readBoundedActionJson } from "./directory.ts";
 import { readBoundedForm, readNotesFile } from "./notes-file.ts";
 import { materialPathFor } from "./session-documents.ts";
@@ -34,7 +35,8 @@ const token = Type.String({ pattern: "^[a-f0-9-]{36}$" });
 const key = Type.String({ minLength: 1, maxLength: 256 });
 const title = Type.String({ minLength: 1, maxLength: 200, pattern: "\\S" });
 const goal = Type.String({ maxLength: 4000 });
-const outlineTopics = Type.Array(courseOutlineTopicSchema, { maxItems: 100 });
+const MAX_COURSE_ACTION_BYTES = 4 * 1024 * 1024;
+const outlineTopics = Type.Array(courseOutlineTopicSchema, { maxItems: MAX_COURSE_OUTLINE_TOPICS });
 const reviseShape = Type.Object({
 	action: Type.Literal("revise-outline"),
 	courseId: key,
@@ -42,6 +44,7 @@ const reviseShape = Type.Object({
 	topics: Type.Optional(outlineTopics),
 	instruction: planChatInstructionSchema,
 	conversation: planChatContextSchema,
+	model: Type.Optional(planChatModelSchema),
 });
 const applyOutlineShape = Type.Object({
 	action: Type.Literal("apply-outline"),
@@ -82,11 +85,10 @@ function courseTopics(course: Course): CourseOutlineTopic[] {
 	}));
 }
 
-const readOrganization = () => readCourseOrganization(stores.organizationV2Store, stores.chatStore);
+const readOrganization = () => stores.organizationV2Store.read();
 
 type CourseUpload = {
 	documents: (Course["sources"][number] & { text: string; legacySourceId?: string })[];
-	syllabusIndex: number;
 };
 
 function createCourse(raw: Static<typeof createCourseShape>, upload?: CourseUpload) {
@@ -136,7 +138,6 @@ function changeCourse(raw: unknown) {
 				throw new CourseInputError("The affected lessons have changed. Review them before removing this source.");
 			}
 			course.sources = course.sources.filter((source) => source.sourceId !== raw.sourceId);
-			if (course.syllabusSourceId === raw.sourceId) delete course.syllabusSourceId;
 			break;
 		}
 		case "remove-chat": {
@@ -174,14 +175,14 @@ function changeCourse(raw: unknown) {
 	return { id: folder.id };
 }
 
-async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSplitRouteDeps): Promise<Response> {
+async function reviseOutline(raw: unknown, signal: AbortSignal, generation: number, deps?: TopicSplitRouteDeps): Promise<Response> {
 	if (!Value.Check(reviseShape, raw)) throw new CourseInputError("Invalid outline request.");
 	const folder = readOrganization().folders.find((entry) => entry.id === raw.courseId && !entry.archivedAt);
 	const course = folder?.course;
 	if (!folder || !course) throw new CourseInputError("This course is unavailable.");
 	const base = courseVersion(folder.name, course);
 	if (raw.base && raw.base !== base) throw new CourseInputError("The course changed. Reopen the outline before continuing.");
-	const engine = resolvePlannerEngine(deps);
+	const engine = resolvePlannerEngine(deps, raw.model);
 	if (!engine.ok) return engine.response;
 	const documents = courseDocuments(course);
 	const savedTopics = courseTopics(course);
@@ -192,11 +193,12 @@ async function reviseOutline(raw: unknown, signal: AbortSignal, deps?: TopicSpli
 	try {
 		const result = await converseAboutTopicPlan({
 			engine: engine.engine, maxTopics: engine.maxTopics, documents,
+			onUsage: plannerUsageRecorder(engine.engine.model, "course-outline", generation),
 			current: { subject: folder.name, topics },
 			instruction: raw.instruction,
 			conversation: raw.conversation,
 			styles: [],
-			course: { instructions: course.instructions, startedTopicIds, syllabusSourceId: course.syllabusSourceId, examFormat: course.examFormat, savedTopics },
+			course: { instructions: course.instructions, startedTopicIds, examFormat: course.examFormat, savedTopics },
 			abortSignal: signal,
 		});
 		return Response.json({ reply: result.reply, topics: result.plan?.topics, base });
@@ -218,9 +220,19 @@ async function applyOutline(raw: unknown, generation: number) {
 	const oldTopics = new Map(courseTopics(initial.course).map((topic) => [topic.id, topic]));
 	const checked = validateSubmittedPlan(
 		{ subject: initial.name, topics: raw.topics }, documents,
-		Math.max(initial.course.lessons.length, 20), [...oldTopics.values()],
+		MAX_COURSE_OUTLINE_TOPICS, [...oldTopics.values()],
 	);
 	if (!checked.ok) throw new CourseInputError(checked.error);
+	const edited = new Set(checked.plan.topics.map((topic) => topic.id));
+	const dropped = initial.course.lessons.filter((lesson) => !edited.has(lesson.chatId));
+	const decisions = new Map(raw.removed.map((decision) => [decision.chatId, decision.keepInCourse]));
+	if (dropped.some((lesson) => !decisions.has(lesson.chatId))) {
+		throw new CourseInputError("Choose where to keep each chat removed from the outline.");
+	}
+	const retained = dropped.filter((lesson) => decisions.get(lesson.chatId)).length;
+	if (checked.plan.topics.length + retained > MAX_COURSE_OUTLINE_TOPICS) {
+		throw new CourseInputError(`The outline and retained lessons may contain at most ${MAX_COURSE_OUTLINE_TOPICS} lessons.`);
+	}
 	const chatIdFor = (topicId: string) => `chat_${createHash("sha256").update(raw.requestId).update("\0").update(topicId).digest("hex").slice(0, 24)}`;
 	const staged: NonNullable<Awaited<ReturnType<typeof stores.chatStore.stageChatRecord>>>[] = [];
 	try {
@@ -242,12 +254,6 @@ async function applyOutline(raw: unknown, generation: number) {
 			if (course.lastOutlineRequest === raw.requestId) return { id: folder.id };
 			if (raw.base !== courseVersion(folder.name, course)) throw new CourseInputError("The course changed. Reopen the outline before confirming.");
 			const prior = new Map(course.lessons.map((lesson) => [lesson.chatId, lesson]));
-			const edited = new Set(checked.plan.topics.map((topic) => topic.id));
-			const dropped = course.lessons.filter((lesson) => !edited.has(lesson.chatId));
-			const decisions = new Map(raw.removed.map((decision) => [decision.chatId, decision.keepInCourse]));
-			if (dropped.some((lesson) => !decisions.has(lesson.chatId))) {
-				throw new CourseInputError("Choose where to keep each chat removed from the outline.");
-			}
 			const updated = checked.plan.topics.map((topic): Course["lessons"][number] => {
 				const existing = prior.get(topic.id);
 				const chatId = existing?.chatId ?? chatIdFor(topic.id);
@@ -256,7 +262,6 @@ async function applyOutline(raw: unknown, generation: number) {
 					...existing, chatId, title: topic.title, goal: topic.goal,
 					...(changedMaterial ? {
 						material: topic.material,
-						materialEdited: true,
 					} : {}),
 				};
 			});
@@ -290,11 +295,6 @@ async function stageSources(form: FormData): Promise<CourseUpload> {
 		throw new CourseInputError("Choose course documents to upload.");
 	}
 	if (files.reduce((size, file) => size + file.size, 0) > MAX_IMPORT_BYTES) throw new CourseInputError("The maximum is 25 MB.");
-	const syllabus = form.get("syllabusIndex");
-	const syllabusIndex = typeof syllabus === "string" && /^\d+$/.test(syllabus) ? Number(syllabus) : -1;
-	if (syllabus !== null && (syllabusIndex < 0 || syllabusIndex >= files.length)) {
-		throw new CourseInputError("Choose a syllabus from the uploaded documents.");
-	}
 	for (const file of files) {
 		if (!validNotesPath(file.name, file.name) || !IMPORT_EXTENSIONS.test(file.name)) {
 			throw new CourseInputError(`"${file.name}" is not a supported document.`);
@@ -313,7 +313,7 @@ async function stageSources(form: FormData): Promise<CourseUpload> {
 			...(physicalPages !== undefined ? { physicalPages, legacySourceId } : {}),
 		};
 	});
-	return { documents, syllabusIndex };
+	return { documents };
 }
 
 function existingSource(course: Course, source: CourseUpload["documents"][number]) {
@@ -322,13 +322,12 @@ function existingSource(course: Course, source: CourseUpload["documents"][number
 			&& (entry.physicalPages === undefined || entry.physicalPages === source.physicalPages));
 }
 
-function applySources(course: Course, { documents, syllabusIndex }: CourseUpload) {
-	for (const [index, document] of documents.entries()) {
+function applySources(course: Course, { documents }: CourseUpload) {
+	for (const document of documents) {
 		const { text: _text, legacySourceId: _legacySourceId, ...source } = document;
 		const existing = existingSource(course, document);
 		if (!existing) course.sources.push(source);
 		else if (source.physicalPages !== undefined) existing.physicalPages = source.physicalPages;
-		if (index === syllabusIndex) course.syllabusSourceId = existing?.sourceId ?? source.sourceId;
 	}
 }
 
@@ -396,11 +395,11 @@ export async function handleCourseAction(request: Request, deps?: TopicSplitRout
 		if (request.headers.get("content-type")?.startsWith("multipart/form-data")) {
 			return Response.json(await uploadCourseDocuments(request, generation));
 		}
-		const raw = await readBoundedActionJson(request, "Course", CourseInputError);
+		const raw = await readBoundedActionJson(request, "Course", CourseInputError, MAX_COURSE_ACTION_BYTES);
 		if (generation !== datasetGeneration() || isRestoreBlocked()) throw new CourseRestoreConflict();
 		if (raw && typeof raw === "object" && "action" in raw) {
 			if (raw.action === "revise-outline") {
-				const response = await reviseOutline(raw, request.signal, deps);
+				const response = await reviseOutline(raw, request.signal, generation, deps);
 				if (generation !== datasetGeneration() || isRestoreBlocked()) throw new CourseRestoreConflict();
 				return response;
 			}

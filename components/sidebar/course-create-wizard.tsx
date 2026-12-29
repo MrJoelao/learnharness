@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRightIcon, CheckIcon, ChevronRightIcon, FileTextIcon, PencilIcon, UploadIcon, XIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { CourseDetailsFields, courseDetails, saveCourse, type CourseDetails } from "@/components/sidebar/course-form";
@@ -21,17 +21,6 @@ type Step = 0 | 1 | 2;
 type Material = { id: string; file: File };
 const fileSize = (bytes: number) => bytes < 1024 ? `${bytes} B` :
 	bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-
-function cycleWizardFocus(event: KeyboardEvent<HTMLDivElement>) {
-	if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
-	const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button, input, textarea, select, summary"))
-		.filter((element) => !element.matches(":disabled, [tabindex='-1']") && !element.closest("[inert]") && element.getClientRects().length > 0);
-	const index = controls.findIndex((element) => element === document.activeElement);
-	const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index + 1) % controls.length;
-	event.preventDefault();
-	event.stopPropagation();
-	controls[next]?.focus();
-}
 
 export function CourseCreateWizard({ requestId, onChanged, onClose }: {
 	requestId: string;
@@ -174,7 +163,7 @@ export function CourseCreateWizard({ requestId, onChanged, onClose }: {
 		<HostDialog open aria-labelledby={`${id}-title`} initialFocusRef={nameInput} headingRef={stepHeading}
 			onClose={requestClose}
 			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-3 sm:p-6" }}
-			frame={<div onKeyDown={cycleWizardFocus} className={`relative flex max-h-full w-full flex-col overflow-hidden rounded-xl border lh-surface-raised font-sans shadow-lg ${guided ? "h-[min(38rem,100%)] max-w-[52rem]" : "h-auto max-w-lg"}`} />}
+			frame={<div className={`relative flex max-h-full w-full flex-col overflow-hidden rounded-xl border lh-surface-raised font-sans shadow-lg ${guided ? "h-[min(38rem,100%)] max-w-[52rem]" : "h-auto max-w-lg"}`} />}
 		>
 			<Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={busy} onClick={requestClose}
 				className="absolute right-2 top-2 z-10 sm:right-3 sm:top-3">
