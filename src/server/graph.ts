@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { LEDGER_FILES, PATHS, POSITIONS_FILE, TOPIC_ORGANIZATION_FILE } from "../../config.ts";
 import type { ChatRecord, GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
@@ -34,6 +35,11 @@ export function graphView(): GraphSnapshot {
  *  (notes-front-door runs), and the naming ledger (graph-global runs);
  *  dollars are inferred by the pure core fold (core/cost-summary.ts +
  *  prices.ts) — nothing here stores or caches money. */
+const extractionCostCache = new Map<
+	string,
+	{ mtimeMs: number; size: number; title: string; extractions: NonNullable<ChatRecord["extractions"]> | null }
+>();
+
 export function graphCosts(): GraphCostSummary {
 	let files: string[];
 	try {
@@ -41,19 +47,45 @@ export function graphCosts(): GraphCostSummary {
 	} catch {
 		files = [];
 	}
+	const seenPaths = new Set<string>();
 	const chats: { title: string; extractions: NonNullable<ChatRecord["extractions"]> }[] = [];
 	for (const f of files) {
 		if (!f.endsWith(".json")) continue;
 		const id = f.slice(0, -5);
+		const filePath = path.join(/* turbopackIgnore: true */ PATHS.chats, f);
+		seenPaths.add(filePath);
+		let stat: fs.Stats;
+		try {
+			stat = fs.statSync(/* turbopackIgnore: true */ filePath);
+		} catch {
+			extractionCostCache.delete(filePath);
+			continue;
+		}
+		const cached = extractionCostCache.get(filePath);
+		if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+			if (cached.extractions) chats.push({ title: cached.title, extractions: cached.extractions });
+			continue;
+		}
 		let record: ChatRecord | null;
 		try {
 			record = stores.chatStore.getChat(id);
 		} catch {
+			extractionCostCache.delete(filePath);
 			continue;
 		}
-		if (record?.extractions?.length) {
-			chats.push({ title: record.title ?? id, extractions: record.extractions });
+		if (!record) {
+			extractionCostCache.delete(filePath);
+			continue;
 		}
+		const title = record.title ?? id;
+		const extractions = record.extractions?.length ? record.extractions : null;
+		extractionCostCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, title, extractions });
+		if (extractions) {
+			chats.push({ title, extractions });
+		}
+	}
+	for (const key of extractionCostCache.keys()) {
+		if (!seenPaths.has(key)) extractionCostCache.delete(key);
 	}
 	const sources = stores.graphStore
 		.readSources()

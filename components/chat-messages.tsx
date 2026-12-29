@@ -171,6 +171,7 @@ export const ChatMessages = memo(function ChatMessages({
 }) {
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 	const transcriptIds = useMemo(() => transcriptEntryIdentity(canonicalMessages), [canonicalMessages]);
+	const preparedTopicsCount = useMemo(() => countPreparedTopics(messages), [messages]);
 	const describeEntry = (source: LhViewMessage | LhViewPart, kind: PluginTranscriptEntry["kind"], facet: string,
 		streaming = false, author?: PluginTranscriptEntry["author"]): TranscriptEntryDescriptor | undefined => {
 		const id = pluginActions && transcriptIds.entry(source, facet);
@@ -222,7 +223,7 @@ export const ChatMessages = memo(function ChatMessages({
 			case "tool-prepare_topic":
 				return entry(<PrepareTopicCard part={part} />, "block", "tool");
 			case "tool-split_into_topics":
-				return entry(<SplitTopicsCard part={part} prepared={countPreparedTopics(messages)} />, "block", "tool");
+				return entry(<SplitTopicsCard part={part} prepared={preparedTopicsCount} />, "block", "tool");
 			case "tool-quiz":
 			case "tool-probe":
 			case "tool-ask_user_question":

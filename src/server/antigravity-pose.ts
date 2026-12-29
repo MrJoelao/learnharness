@@ -38,6 +38,11 @@ function blockedPoseMessages(record: StoredChatRecord, failures: readonly Native
 	return terminal.length ? [...record.messages, ...terminal] : record.messages;
 }
 
+/** Fast O(1) gate so listChats() only projects records with a live native failure. */
+export function hasLiveNativePoseFailure(chatId: string): boolean {
+	return !isTurnRunning(chatId) && Boolean(nativeTurnFailure(chatId)?.length);
+}
+
 /** Pure read. A missing, cold or incompatible native hint is not a failed
  * response. Only known live settlement failures supplement durable history. */
 export function projectNativePoseMessages(record: StoredChatRecord, busy = isTurnRunning(record.id)): LhMessage[] {

@@ -238,11 +238,59 @@ function isProcessingOutcome(outcome: unknown): boolean {
   return Object.keys(outcome).length === 1 && (Object.hasOwn(outcome, "result") || (Object.hasOwn(outcome, "error") && typeof (outcome as { error: unknown }).error === "string"));
 }
 
+export function pluginProblemIndex(messages: readonly LhMessage[]): Map<string, PluginProblemSnapshot> {
+  const out = new Map<string, PluginProblemSnapshot>();
+  for (let mi = 0; mi < messages.length; mi++) {
+    const message = messages[mi]!;
+    if (message.role !== "assistant") continue;
+    let calls: Map<string, string> | undefined;
+    for (const block of message.content) {
+      if (block.type !== "toolCall") continue;
+      if (!calls) calls = new Map();
+      calls.set(block.id, block.name);
+    }
+    if (!calls) continue;
+    for (let index = mi + 1; index < messages.length; index++) {
+      const result = messages[index] as LhMessage & { toolCallId?: string; toolName?: string; isError?: boolean; details?: { pluginProblem?: unknown } };
+      if (result.role === "assistant") break;
+      if (result.role !== "toolResult" || !result.toolCallId || !result.toolName) continue;
+      if (calls.get(result.toolCallId) !== result.toolName) continue;
+      const key = `${mi}\u0000${result.toolCallId}\u0000${result.toolName}`;
+      if (out.has(key)) continue;
+      if (!result.isError && result.details?.pluginProblem !== undefined) {
+        const snapshot = readPluginProblemSnapshot(result.details.pluginProblem);
+        if (snapshot) out.set(key, snapshot);
+      }
+      calls.delete(result.toolCallId);
+      if (calls.size === 0) break;
+    }
+  }
+  return out;
+}
+
 export function pluginProblemById(messages: readonly LhMessage[], problemId: string): PluginProblemSnapshot | null {
-  for (const message of messages) if (message.role === "assistant") for (const [contentIndex, call] of message.content.entries()) {
-    if (call.type !== "toolCall") continue;
-    const snapshot = pluginProblemForCall(messages, { messageId: message.id, contentIndex, toolCallId: call.id, toolName: call.name });
-    if (snapshot?.problemId === problemId) return snapshot;
+  for (let mi = 0; mi < messages.length; mi++) {
+    const message = messages[mi]!;
+    if (message.role !== "assistant") continue;
+    let calls: Map<string, string> | undefined;
+    for (const block of message.content) {
+      if (block.type !== "toolCall") continue;
+      if (!calls) calls = new Map();
+      calls.set(block.id, block.name);
+    }
+    if (!calls) continue;
+    for (let index = mi + 1; index < messages.length; index++) {
+      const result = messages[index] as LhMessage & { toolCallId?: string; toolName?: string; isError?: boolean; details?: { pluginProblem?: unknown } };
+      if (result.role === "assistant") break;
+      if (result.role !== "toolResult" || !result.toolCallId || !result.toolName) continue;
+      if (calls.get(result.toolCallId) !== result.toolName) continue;
+      if (!result.isError && result.details?.pluginProblem !== undefined) {
+        const snapshot = readPluginProblemSnapshot(result.details.pluginProblem);
+        if (snapshot?.problemId === problemId) return snapshot;
+      }
+      calls.delete(result.toolCallId);
+      if (calls.size === 0) break;
+    }
   }
   return null;
 }

@@ -32,37 +32,56 @@ export interface OrganizationV2Store {
 	write(state: OrganizationV2): void;
 }
 
+let orgCache: { file: string; mtimeMs: number; size: number; state: OrganizationV2 } | null = null;
+
 export const organizationV2Store: OrganizationV2Store = {
 	read(): OrganizationV2 {
+		let stat: fs.Stats;
+		try {
+			stat = fs.statSync(CHAT_ORGANIZATION_FILE);
+		} catch (error) {
+			orgCache = null;
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyOrganizationV2();
+			throw error;
+		}
+		if (orgCache && orgCache.file === CHAT_ORGANIZATION_FILE && orgCache.mtimeMs === stat.mtimeMs && orgCache.size === stat.size) {
+			return structuredClone(orgCache.state);
+		}
 		let raw: string;
 		try {
 			raw = fs.readFileSync(CHAT_ORGANIZATION_FILE, "utf8");
 		} catch (error) {
+			orgCache = null;
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyOrganizationV2();
 			throw error;
 		}
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			orgCache = null;
 			throw new Error(
 				"Could not read organization. Its data is invalid or newer than this app. (not an object)",
 			);
 		}
 		const obj = parsed as Record<string, unknown>;
+		let state: OrganizationV2;
 		if (obj["version"] === 2) {
-			return parseOrganizationV2(parsed);
-		}
-		if (obj["version"] === 1) {
+			state = parseOrganizationV2(parsed);
+		} else if (obj["version"] === 1) {
 			// Migrate v1 → v2 in memory; will be written on next mutation.
 			const v1 = parseChatOrganization(parsed);
-			return migrateV1toV2(v1 as {
+			state = migrateV1toV2(v1 as {
 				version: 1;
 				folders: ChatOrganization["folders"];
 				placements: Record<string, unknown>;
 			});
+		} else {
+			orgCache = null;
+			throw new Error(
+				"Could not read organization. Its data is invalid or newer than this app. (unknown version)",
+			);
 		}
-		throw new Error(
-			"Could not read organization. Its data is invalid or newer than this app. (unknown version)",
-		);
+		orgCache = { file: CHAT_ORGANIZATION_FILE, mtimeMs: stat.mtimeMs, size: stat.size, state };
+		return structuredClone(state);
 	},
 
 	write(state: OrganizationV2): void {
@@ -87,6 +106,7 @@ export const organizationV2Store: OrganizationV2Store = {
 				}
 			}
 		}
+		orgCache = null;
 		fs.mkdirSync(path.dirname(CHAT_ORGANIZATION_FILE), { recursive: true });
 		writeFileAtomicSync(CHAT_ORGANIZATION_FILE, JSON.stringify(valid, null, "\t") + "\n");
 		removeLeftoverTemps(CHAT_ORGANIZATION_FILE);

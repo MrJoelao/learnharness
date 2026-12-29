@@ -197,6 +197,7 @@ export const graphStore: GraphStore = {
 		let removed = 0;
 		for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
 		if (removed === 0) return 0;
+		sourcesCache = null;
 		writeFileAtomicSync(SOURCES_FILE, JSON.stringify(all, null, "\t"));
 		removeLeftoverTemps(SOURCES_FILE); // crash leftovers would still hold the deleted sources
 		return removed;
@@ -255,12 +256,31 @@ export const graphStore: GraphStore = {
  *  whole map. The updatedAt stamp exists for future live-physics conflict
  *  handling (a browser commit must be able to detect "the graph changed
  *  underneath me"); reads just return the map. */
+let positionsCache: { file: string; mtimeMs: number; size: number; map: Record<string, Position> } | null = null;
+
+function clonePositionMap(map: Record<string, Position>): Record<string, Position> {
+	const out: Record<string, Position> = {};
+	for (const [id, pos] of Object.entries(map)) out[id] = { x: pos.x, y: pos.y };
+	return out;
+}
+
 function readPositionMap(): Record<string, Position> {
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(POSITIONS_FILE);
+	} catch {
+		positionsCache = null;
+		return {}; // no ledger yet — nothing has ever settled
+	}
+	if (positionsCache && positionsCache.file === POSITIONS_FILE && positionsCache.mtimeMs === stat.mtimeMs && positionsCache.size === stat.size) {
+		return clonePositionMap(positionsCache.map);
+	}
 	let raw: string;
 	try {
 		raw = fs.readFileSync(POSITIONS_FILE, "utf-8");
 	} catch {
-		return {}; // no ledger yet — nothing has ever settled
+		positionsCache = null;
+		return {};
 	}
 	try {
 		const parsed: unknown = JSON.parse(raw);
@@ -269,13 +289,16 @@ function readPositionMap(): Record<string, Position> {
 		for (const [id, value] of Object.entries(parsed.positions)) {
 			if (isPosition(value)) out[id] = { x: value.x, y: value.y };
 		}
-		return out;
+		positionsCache = { file: POSITIONS_FILE, mtimeMs: stat.mtimeMs, size: stat.size, map: out };
+		return clonePositionMap(out);
 	} catch {
+		positionsCache = null;
 		return {};
 	}
 }
 
 function writePositionMap(positions: Record<string, Position>): void {
+	positionsCache = null;
 	fs.mkdirSync(path.dirname(POSITIONS_FILE), { recursive: true });
 	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
 }
@@ -283,14 +306,27 @@ function writePositionMap(positions: Record<string, Position>): void {
 const isPosition = (v: unknown): v is Position =>
 	isRecord(v) && typeof v.x === "number" && Number.isFinite(v.x) && typeof v.y === "number" && Number.isFinite(v.y);
 
+let sourcesCache: { file: string; mtimeMs: number; size: number; map: Record<string, NotesSource> } | null = null;
+
 /** sources.json — { id: NotesSource }. Read-modify-write, NOT append-only:
  *  the usage log lives inside the record (like a chat's JSON file). */
 function readSourceMap(): Record<string, NotesSource> {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(SOURCES_FILE);
+	} catch {
+		sourcesCache = null;
+		return {};
+	}
+	if (sourcesCache && sourcesCache.file === SOURCES_FILE && sourcesCache.mtimeMs === stat.mtimeMs && sourcesCache.size === stat.size) {
+		return structuredClone(sourcesCache.map);
+	}
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
 	} catch {
+		sourcesCache = null;
 		return {};
 	}
 	try {
@@ -300,13 +336,16 @@ function readSourceMap(): Record<string, NotesSource> {
 		for (const [id, value] of Object.entries(parsed)) {
 			if (isNotesSource(value)) out[id] = value;
 		}
-		return out;
+		sourcesCache = { file: SOURCES_FILE, mtimeMs: stat.mtimeMs, size: stat.size, map: out };
+		return structuredClone(out);
 	} catch {
+		sourcesCache = null;
 		return {};
 	}
 }
 
 function writeSourceMap(map: Record<string, NotesSource>): void {
+	sourcesCache = null;
 	fs.mkdirSync(path.dirname(SOURCES_FILE), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
 	writeFileAtomicSync(SOURCES_FILE, JSON.stringify(map, null, "\t"), { allowInPlaceFallback: true });

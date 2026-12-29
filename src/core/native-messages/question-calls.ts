@@ -12,7 +12,6 @@ import { parseQuestionInput } from "../tool-parts.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, type PluginQuestionAnnotationRead, type PluginQuestionOccurrence, type PluginQuestionSnapshot } from "../plugin-questions.ts";
 import type { PluginSubmissionOccurrence } from "../plugin-submissions.ts";
 import type { LhMessage } from "../native-messages.ts";
-import { resultIdsFrom } from "./record-primitives.ts";
 
 /** Match host results to the exact occurrence. Neither a reused native id,
  * a temporary ack nor an arbitrary result grants answer authority. */
@@ -44,11 +43,23 @@ export function nativePoseErrorSnapshot(entry: LhMessage): boolean {
 	return entry.role === "assistant" && entry.provider === ANTIGRAVITY_PROVIDER && entry.stopReason === "error" && (entry.errorMessage === ANTIGRAVITY_POSE_UNSYNCHRONIZED || entry.errorMessage === ANTIGRAVITY_POSE_METADATA_UNAVAILABLE);
 }
 export function nativePoseBlocked(message: LhMessage, tail: readonly LhMessage[]): boolean {
-	return message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER && tail.some(entry => nativePoseErrorSnapshot(entry) && entry.id === antigravityPoseErrorId(message.id));
+	if (message.role !== "assistant" || message.provider !== ANTIGRAVITY_PROVIDER) return false;
+	const errorId = antigravityPoseErrorId(message.id);
+	return tail.some(entry => nativePoseErrorSnapshot(entry) && entry.id === errorId);
 }
 
-function pluginCallStatus(message: LhMessage & AssistantMessage, annotation: PluginQuestionCall["annotation"], tail: readonly LhMessage[]): PluginQuestionCall["status"] {
-	if (nativePoseBlocked(message, tail)) return "failed";
+function nativePoseBlockedAfter(message: LhMessage, messages: readonly LhMessage[], startIndex: number): boolean {
+	if (message.role !== "assistant" || message.provider !== ANTIGRAVITY_PROVIDER) return false;
+	const errorId = antigravityPoseErrorId(message.id);
+	for (let i = startIndex; i < messages.length; i++) {
+		const entry = messages[i]!;
+		if (entry.id === errorId && nativePoseErrorSnapshot(entry)) return true;
+	}
+	return false;
+}
+
+function pluginCallStatus(message: LhMessage & AssistantMessage, annotation: PluginQuestionCall["annotation"], blocked: boolean): PluginQuestionCall["status"] {
+	if (blocked) return "failed";
 	if (annotation.status === "posed") return "answerable";
 	if (annotation.status === "unreadable") return "unreadable";
 	if (message.stopReason === "error" || message.stopReason === "aborted") return "failed";
@@ -57,14 +68,22 @@ function pluginCallStatus(message: LhMessage & AssistantMessage, annotation: Plu
 
 function pluginQuestionCallsOfMessage(messages: readonly LhMessage[], index: number, message: LhMessage & AssistantMessage): PluginQuestionCall[] {
 	const calls: PluginQuestionCall[] = [];
+	let blocked: boolean | undefined;
 	for (const [contentIndex, block] of message.content.entries()) {
 		if (block.type !== "toolCall") continue;
 		const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
 		if (annotation.status === "absent") continue;
 		const occurrence = { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name };
-		const tail = messages.slice(index + 1);
-		if (tail.some(result => pluginQuestionResultMatches(result, occurrence, annotation))) continue;
-		calls.push({ occurrence, annotation, status: pluginCallStatus(message, annotation, tail), ...(annotation.status === "posed" ? { snapshot: annotation.snapshot } : {}) });
+		let matched = false;
+		for (let j = index + 1; j < messages.length; j++) {
+			if (pluginQuestionResultMatches(messages[j]!, occurrence, annotation)) {
+				matched = true;
+				break;
+			}
+		}
+		if (matched) continue;
+		blocked ??= nativePoseBlockedAfter(message, messages, index + 1);
+		calls.push({ occurrence, annotation, status: pluginCallStatus(message, annotation, blocked), ...(annotation.status === "posed" ? { snapshot: annotation.snapshot } : {}) });
 	}
 	return calls;
 }
@@ -147,21 +166,26 @@ export interface QuestionCall extends Omit<PendingQuestion, "key"> {
 	status: "streaming" | "answerable" | "malformed" | "failed";
 }
 
-function questionCallStatus(assistant: LhMessage & AssistantMessage, block: ToolCall, tail: readonly LhMessage[]): QuestionCall["status"] {
-	if (nativePoseBlocked(assistant, tail) || assistant.stopReason === "error" || assistant.stopReason === "aborted") return "failed";
+function questionCallStatus(assistant: LhMessage & AssistantMessage, block: ToolCall, blocked: boolean): QuestionCall["status"] {
+	if (blocked || assistant.stopReason === "error" || assistant.stopReason === "aborted") return "failed";
 	if (assistant.stopReason === "pending") return "streaming";
 	return assistant.stopReason === "length" || block.argumentsError || !parseQuestionInput(block.name, block.arguments) ? "malformed" : "answerable";
 }
 
 function unansweredQuestionCalls(messages: readonly LhMessage[], index: number, assistant: LhMessage & AssistantMessage): QuestionCall[] {
-	const tail = messages.slice(index + 1);
-	const answered = resultIdsFrom(tail);
+	const answered = new Set<string>();
+	for (let j = index + 1; j < messages.length; j++) {
+		const m = messages[j]!;
+		if (m.role === "toolResult") answered.add(m.toolCallId);
+	}
 	const calls: QuestionCall[] = [];
+	let blocked: boolean | undefined;
 	for (const [contentIndex, block] of assistant.content.entries()) {
 		if (block.type !== "toolCall" || !(QUESTION_TOOLS as readonly string[]).includes(block.name) || answered.has(block.id)) continue;
 		if (readPluginQuestionMessageAnnotation(assistant, contentIndex).status !== "absent") continue;
+		blocked ??= nativePoseBlockedAfter(assistant, messages, index + 1);
 		calls.push({ toolCallId: block.id, tool: block.name, input: block.arguments,
-			messageId: assistant.id, contentIndex, status: questionCallStatus(assistant, block, tail) });
+			messageId: assistant.id, contentIndex, status: questionCallStatus(assistant, block, blocked) });
 	}
 	return calls;
 }
@@ -175,7 +199,17 @@ export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] 
 		if (assistant.role !== "assistant") continue;
 		// A host error closes only the historical native pose it names. It
 		// must not suppress an unrelated newer assistant's question.
-		if (nativePoseErrorSnapshot(assistant) && messages.slice(0, mi).some(owner => nativePoseBlocked(owner, [assistant]))) continue;
+		if (nativePoseErrorSnapshot(assistant)) {
+			let closesEarlierPose = false;
+			for (let j = 0; j < mi; j++) {
+				const owner = messages[j]!;
+				if (owner.role === "assistant" && owner.provider === ANTIGRAVITY_PROVIDER && antigravityPoseErrorId(owner.id) === assistant.id) {
+					closesEarlierPose = true;
+					break;
+				}
+			}
+			if (closesEarlierPose) continue;
+		}
 		return unansweredQuestionCalls(messages, mi, assistant); // never revive older calls, even when this message has none
 	}
 	return [];

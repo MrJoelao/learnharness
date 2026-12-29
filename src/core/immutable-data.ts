@@ -16,16 +16,22 @@ export function copyImmutableData<T>(value: T): T {
 		if (item === null || typeof item !== "object" || immutable.has(item) || !container(item)) return item;
 		const previous = copies.get(item);
 		if (previous) return previous;
-		const result = Array.isArray(item) ? [] : Object.create(Object.getPrototypeOf(item));
+		const isArray = Array.isArray(item);
+		const result = isArray ? new Array(item.length) : Object.create(Object.getPrototypeOf(item));
 		copies.set(item, result);
 		let eligible = true;
 		const descriptors = Object.getOwnPropertyDescriptors(item);
 		for (const key of Reflect.ownKeys(descriptors)) {
+			if (isArray && key === "length") continue;
 			const descriptor = Reflect.get(descriptors, key) as PropertyDescriptor;
 			if ("value" in descriptor) {
 				const child = copy(descriptor.value);
 				if (!immutableValue(child)) eligible = false;
-				Object.defineProperty(result, key, { ...descriptor, value: child });
+				if (descriptor.enumerable && descriptor.writable && descriptor.configurable && key !== "__proto__") {
+					(result as Record<PropertyKey, unknown>)[key] = child;
+				} else {
+					Object.defineProperty(result, key, { ...descriptor, value: child });
+				}
 			} else {
 				eligible = false;
 				Object.defineProperty(result, key, descriptor);

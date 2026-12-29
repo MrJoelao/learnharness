@@ -416,6 +416,14 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
+	private projectedViewCache?: {
+		messages: LhMessage[];
+		base: LhMessage[];
+		inFlight: boolean;
+		executions: ReadonlyMap<string, LiveExecution>;
+		streamingIds: ReadonlySet<string>;
+		view: LhViewMessage[];
+	};
 	private pendingRafId: number | null = null;
 	private changePending = false;
 
@@ -468,8 +476,29 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
-		bindStoredReadContents(view, this.base);
+		const inFlight = live !== undefined;
+		let view: LhViewMessage[];
+		const cached = this.projectedViewCache;
+		if (
+			cached &&
+			cached.messages === messages &&
+			cached.base === this.base &&
+			cached.inFlight === inFlight &&
+			(!inFlight || (cached.executions === this.executions && cached.streamingIds === this.streamingIds))
+		) {
+			view = cached.view;
+		} else {
+			view = projectView(messages, live);
+			bindStoredReadContents(view, this.base);
+			this.projectedViewCache = {
+				messages,
+				base: this.base,
+				inFlight,
+				executions: this.executions,
+				streamingIds: this.streamingIds,
+				view,
+			};
+		}
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
@@ -841,7 +870,11 @@ export class SessionModel {
 				if (agent.type === "message_end") this.streamingMessageId = null;
 				if (agent.type === "message_start") {
 					this.streamingMessageId = id;
-					this.streamingIds.add(id);
+					if (!this.streamingIds.has(id)) {
+						const next = new Set(this.streamingIds);
+						next.add(id);
+						this.streamingIds = next;
+					}
 					this.mutate(() => {
 						this.tail = [...this.tail, withId];
 					});
