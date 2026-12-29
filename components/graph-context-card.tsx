@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 /** The graph-context marker's details (native-messages.ts). */
 export interface GraphContextData {
-	propositions: { id: string; name: string; statement: string }[];
+	propositions: { id: string; name: string; statement: string; retestKind?: "hypercorrection" }[];
 	chains: string[];
 }
 
@@ -44,6 +44,11 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 					{propositions.map((p) => (
 						<div key={p.id} data-testid={`graph-context-prop-${p.id}`} className="leading-relaxed">
 							<span className="font-medium text-foreground/80">{p.name}</span>
+							{p.retestKind === "hypercorrection" && (
+								<span className="ml-1.5 font-mono text-[11px]" style={{ color: "var(--lh-error)" }}>
+									hypercorrection retest
+								</span>
+							)}
 							<span className="text-muted-foreground"> — {p.statement}</span>
 						</div>
 					))}

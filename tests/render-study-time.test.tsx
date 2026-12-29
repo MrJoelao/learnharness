@@ -106,4 +106,94 @@ describe("StudyTimeBody", () => {
 		assert.ok(html.includes("var(--muted)"));
 		assert.ok(html.includes("1h 0m"), "a cell title carries the duration");
 	});
+
+	it("renders calibration, autonomy, and blind spots with practice CTA when metacognition is present", () => {
+		const html = render({
+			summary: summary({
+				metacognition: {
+					calibration: {
+						sampleCount: 6,
+						minSamplesRequired: 5,
+						dontKnowExcludedCount: 1,
+						calibrationBias: 20,
+						expectedCalibrationError: 20,
+						verdict: "overconfident",
+						summaryText: "Overestimating certainty: when you rate 80–100% sure, you answer right 68% of the time.",
+						buckets: [
+							{ id: "low", label: "Low (0–49%)", minConfidence: 0, maxConfidence: 49, count: 1, avgConfidence: 30, accuracy: 100 },
+							{ id: "medium", label: "Medium (50–69%)", minConfidence: 50, maxConfidence: 69, count: 1, avgConfidence: 60, accuracy: 100 },
+							{ id: "high", label: "High (70–79%)", minConfidence: 70, maxConfidence: 79, count: 1, avgConfidence: 75, accuracy: 100 },
+							{ id: "certain", label: "Very sure (80–100%)", minConfidence: 80, maxConfidence: 100, count: 3, avgConfidence: 90, accuracy: 66.7 },
+						],
+					},
+					autonomy: {
+						totalChecks: 5,
+						autonomousCount: 3,
+						guidedCount: 1,
+						hintDependentCount: 1,
+						autonomousRate: 60,
+						guidedRate: 20,
+						hintDependentRate: 20,
+					},
+					blindSpots: {
+						totalCount: 2,
+						repairedCount: 1,
+						openCount: 1,
+						items: [
+							{ nodeId: "n_1", name: "Chain Rule", statement: "d/dx f(g(x))", occurredAt: "2026-10-01T12:00:00Z", confidence: 90, status: "open", repairedAt: null },
+							{ nodeId: "n_2", name: "Product Rule", statement: "d/dx (fg)", occurredAt: "2026-10-01T10:00:00Z", confidence: 85, status: "repaired", repairedAt: "2026-10-02T10:00:00Z" },
+						],
+					},
+				},
+			}),
+			onStartReview: () => {},
+		});
+		assert.ok(html.includes('data-testid="study-calibration"'));
+		assert.ok(html.includes("68% of the time"));
+		assert.ok(html.includes('data-testid="study-calibration-dontknow-note"'));
+		assert.ok(html.includes('data-testid="study-autonomy"'));
+		assert.ok(html.includes("60% autonomous"));
+		assert.ok(html.includes('data-testid="study-blind-spots"'));
+		assert.ok(html.includes("Chain Rule"));
+		assert.ok(html.includes("Product Rule"));
+		assert.ok(html.includes('data-testid="study-blind-spots-practice"'));
+	});
+
+	it("renders sober low-data calibration and empty autonomy states without misleading charts", () => {
+		const html = render({
+			summary: summary({
+				metacognition: {
+					calibration: {
+						sampleCount: 2,
+						minSamplesRequired: 5,
+						dontKnowExcludedCount: 0,
+						calibrationBias: null,
+						expectedCalibrationError: null,
+						verdict: "insufficient_data",
+						summaryText: "Answer 3 more confidence-rated checks in this period to see your calibration curve.",
+						buckets: [],
+					},
+					autonomy: {
+						totalChecks: 0,
+						autonomousCount: 0,
+						guidedCount: 0,
+						hintDependentCount: 0,
+						autonomousRate: null,
+						guidedRate: null,
+						hintDependentRate: null,
+					},
+					blindSpots: {
+						totalCount: 0,
+						repairedCount: 0,
+						openCount: 0,
+						items: [],
+					},
+				},
+			}),
+		});
+		assert.ok(html.includes("Answer 3 more confidence-rated checks"));
+		assert.ok(!html.includes("study-cal-bucket-"));
+		assert.ok(html.includes('data-testid="study-autonomy-empty"'));
+		assert.ok(html.includes('data-testid="study-blind-spots-empty"'));
+	});
 });
