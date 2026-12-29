@@ -3,7 +3,7 @@ import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
-import { MOD_KEY, pressMod, scaled, settle, withEvidence, type E2EContext } from "./harness.ts";
+import { activateUntilVisible, MOD_KEY, pressMod, scaled, settle, withEvidence, type E2EContext } from "./harness.ts";
 import { startDemoSuite } from "./shared-demo.ts";
 
 const reader = "[data-document-pane]:not([hidden])";
@@ -12,13 +12,16 @@ const lesson = "[data-session-id]";
 async function openFile(page: Page, path: string, keyboard = false) {
 	const trigger = '[data-testid="new-menu-trigger"]';
 	const option = '[data-testid="open-local-file"]';
-	if (keyboard) {
-		await page.focus(trigger);
-		await page.keyboard.press("Enter");
-	} else {
-		await page.click(trigger);
-	}
-	await page.waitForSelector(option, { visible: true });
+	await activateUntilVisible(page, option, async () => {
+		const button = await page.waitForSelector(trigger, { visible: true });
+		if (!button || await button.evaluate((element) => element.getAttribute("aria-expanded") === "true")) return;
+		if (keyboard) {
+			await button.focus();
+			await page.keyboard.press("Enter");
+		} else {
+			await button.click();
+		}
+	});
 	const choosing = page.waitForFileChooser();
 	if (keyboard) {
 		await page.keyboard.press("End");
