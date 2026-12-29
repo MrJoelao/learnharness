@@ -29,6 +29,8 @@ export interface ServerEvents {
 	"topics-changed": Record<string, never>;
 	/** Learner memory profile or review queue changed. */
 	"memory-changed": Record<string, never>;
+	/** Cold assessments changed (created, graded, deleted). */
+	"assessments-changed": { assessmentId?: string };
 	/** Web subscription state changed. No account or credential data on the bus. */
 	"subscriptions-changed": Record<string, never>;
 	/** A chat's record changed WITHOUT a turn (the silent dismissal write).
@@ -75,6 +77,7 @@ export const SERVER_EVENT_TYPES = [
 	"sources-changed",
 	"topics-changed",
 	"memory-changed",
+	"assessments-changed",
 	"subscriptions-changed",
 	"record-changed",
 	"chat-replaced",

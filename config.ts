@@ -38,6 +38,8 @@ export const PATHS = {
 	study: path.join(/* turbopackIgnore: true */ DATA_ROOT, "study"),
 	/** Subjective learner memory profile (isolated from objective graph ledgers). */
 	memory: path.join(/* turbopackIgnore: true */ DATA_ROOT, "memory"),
+	/** Cold assessment blocks and graded diagnostic reports. */
+	assessments: path.join(/* turbopackIgnore: true */ DATA_ROOT, "assessments"),
 	/** User-created teaching styles (<id>.md). */
 	styles: path.join(/* turbopackIgnore: true */ DATA_ROOT, "styles"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl

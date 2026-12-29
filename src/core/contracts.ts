@@ -20,4 +20,5 @@ export * from "./contracts/models.ts";
 export * from "./contracts/study.ts";
 export * from "./contracts/sync.ts";
 export * from "./contracts/memory.ts";
+export * from "./contracts/assessment.ts";
 export type * from "./contracts/model-catalog-http.ts";
