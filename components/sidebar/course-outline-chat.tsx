@@ -29,6 +29,7 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 	const [choices, setChoices] = useState<Record<string, boolean>>({});
 	const [instruction, setInstruction] = useState(suggest ? "Propose a study outline from the course materials." : "");
 	const [pending, setPending] = useState(false);
+	const [applying, setApplying] = useState(false);
 	const [error, setError] = useState("");
 	useEffect(() => () => request.current?.abort(), []);
 
@@ -82,10 +83,10 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 			{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 			<form className="grid gap-2" onSubmit={(event) => void message(event)}>
 				<label htmlFor={field} className="text-sm">Ask about the outline or request a change</label>
-				<Textarea id={field} value={instruction} maxLength={2000} disabled={pending}
+				<Textarea id={field} value={instruction} maxLength={2000} disabled={pending || applying}
 					onChange={(event) => setInstruction(event.currentTarget.value)} />
-				<PlanModelControl selected={model ?? defaultModel} onChange={setModel} disabled={pending} />
-				<Button type="submit" size="sm" variant="outline" disabled={pending || !instruction.trim()} className="justify-self-start">
+				<PlanModelControl selected={model ?? defaultModel} onChange={setModel} disabled={pending || applying} />
+				<Button type="submit" size="sm" variant="outline" disabled={pending || applying || !instruction.trim()} className="justify-self-start">
 					{pending ? "Waiting for reply…" : "Send"}
 				</Button>
 			</form>
@@ -100,7 +101,7 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 					{removed.map((lesson) => (
 						<label key={lesson.chatId} className="grid gap-1">
 							{lesson.title}
-							<select className="lh-field rounded-md border px-2 py-1" value={choices[lesson.chatId] === undefined ? "" : choices[lesson.chatId] ? "keep" : "move"}
+							<select className="lh-field rounded-md border px-2 py-1" disabled={pending || applying} value={choices[lesson.chatId] === undefined ? "" : choices[lesson.chatId] ? "keep" : "move"}
 								onChange={(event) => {
 									const value = event.currentTarget.value;
 									setChoices((previous) => {
@@ -116,13 +117,15 @@ export function CourseOutlineChat({ courseId, course, suggest, onApply, onClose 
 							</select>
 						</label>
 					))}
-					<Button type="button" size="sm" disabled={pending || removed.some((lesson) => choices[lesson.chatId] === undefined)} onClick={() => {
+					<Button type="button" size="sm" disabled={pending || applying || removed.some((lesson) => choices[lesson.chatId] === undefined)} onClick={() => {
+						if (applying) return;
+						setApplying(true);
 						requestId.current ??= crypto.randomUUID();
 						void onApply({
 							action: "apply-outline", courseId, requestId: requestId.current, ...draft,
 							removed: removed.map((lesson) => ({ chatId: lesson.chatId, keepInCourse: choices[lesson.chatId] })),
-						}).then((ok) => { if (ok) onClose(); });
-					}}>Apply outline</Button>
+						}).then((ok) => { if (ok) onClose(); }).finally(() => setApplying(false));
+					}}>{applying ? "Applying outline…" : "Apply outline"}</Button>
 				</div>
 			)}
 			<Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={onClose}>Close outline chat</Button>

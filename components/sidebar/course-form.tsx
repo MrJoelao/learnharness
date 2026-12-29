@@ -13,9 +13,10 @@ export const courseDetails = [
 type DetailName = typeof courseDetails[number]["name"];
 export type CourseDetails = Pick<Course, DetailName>;
 
-export function CourseDetailsFields({ course, onChange, guided }: {
+export function CourseDetailsFields({ course, onChange, guided, disabled }: {
 	course?: CourseDetails;
 	guided?: boolean;
+	disabled?: boolean;
 	onChange?: (name: DetailName, value: string) => void;
 }) {
 	const examOptions = useId();
@@ -29,7 +30,7 @@ export function CourseDetailsFields({ course, onChange, guided }: {
 		<div className={guided ? "grid gap-3 sm:grid-cols-3" : onChange ? "grid gap-3" : "grid gap-3 sm:grid-cols-2"}>
 			{courseDetails.map(({ name, label, maxLength, ...options }) => {
 				const props = {
-					name, maxLength, ...options,
+					name, maxLength, disabled, ...options,
 					...(onChange ? {
 						value: course?.[name] ?? "",
 						onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(name, event.currentTarget.value),
@@ -39,7 +40,7 @@ export function CourseDetailsFields({ course, onChange, guided }: {
 					<label key={name} className={`grid min-w-0 gap-2 text-sm font-medium ${name === "description" || (!onChange && name === "examFormat") ? "sm:col-span-full" : ""}`}>
 						{label}
 						{name === "academicYear" && onChange ? (
-							<select name={name} value={course?.academicYear ?? ""} onChange={(event) => onChange(name, event.currentTarget.value)}
+							<select name={name} disabled={disabled} value={course?.academicYear ?? ""} onChange={(event) => onChange(name, event.currentTarget.value)}
 								className="lh-field h-9 w-full min-w-0 rounded-md border px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
 								<option value="">Select academic year</option>
 								{years.map((year) => <option key={year} value={year}>{year}</option>)}

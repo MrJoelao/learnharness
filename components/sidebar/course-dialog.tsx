@@ -163,7 +163,7 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 								<CourseIconPicker value={icon} onChange={setIconDraft} disabled={busy} />
 								<span className="text-sm font-medium">Course icon</span>
 							</div>
-							<CourseDetailsFields course={course} />
+							<CourseDetailsFields course={course} disabled={busy} />
 							<label htmlFor={instructionId} className="text-sm font-medium">Tutor instructions (optional)</label>
 							<p id={`${instructionId}-hint`} className="text-sm text-muted-foreground">These instructions apply across the course. In each chat, the tutor stays on that chat’s topic.</p>
 							<Textarea id={instructionId} aria-describedby={`${instructionId}-hint`} placeholder="e.g. During review, ask me one question at a time." name="instructions" defaultValue={course.instructions} maxLength={12000} disabled={busy} />

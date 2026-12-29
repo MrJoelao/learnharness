@@ -19,6 +19,7 @@ import { openPdfBytes } from "../agent/subagents/pdf-ops.ts";
 import { converseAboutTopicPlan, loadTopicDocuments, planTopics, refineTopics } from "../agent/subagents/topic-planner.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 import { providerKeyPresent } from "./keys.ts";
+import { readBoundedActionJson } from "./directory.ts";
 import { FormBodyLimitError, readBoundedForm } from "./notes-file.ts";
 import { stores } from "./stores.ts";
 import { assertNotRestoring } from "./sync/active-work.ts";
@@ -35,6 +36,20 @@ import {
 import { commitTopicSplit, type TopicSplitCommitDeps } from "./topic-split-commit.ts";
 
 const MAX_INSTRUCTION_CHARS = 2_000;
+const MAX_TOPIC_SPLIT_JSON_BYTES = 4 * 1024 * 1024;
+
+class TopicSplitJsonError extends Error {}
+
+async function readBoundedTopicSplitJson(req: Request): Promise<{ ok: true; value: unknown } | { ok: false; status: 400 | 413; error: string }> {
+	try {
+		return { ok: true, value: await readBoundedActionJson(req, "Topic split", TopicSplitJsonError, MAX_TOPIC_SPLIT_JSON_BYTES) };
+	} catch (error) {
+		if (error instanceof TopicSplitJsonError && error.message.endsWith("too large.")) {
+			return { ok: false, status: 413, error: error.message };
+		}
+		return { ok: false, status: 400, error: "Invalid JSON body." };
+	}
+}
 
 export interface TopicSplitRouteDeps {
 	/** Off-network test seam for the `strong` slot engine. */
@@ -414,7 +429,11 @@ export async function handleTopicSplitRefine(req: Request, deps?: TopicSplitRout
 	if (restoring) return restoring;
 	const generation = datasetGeneration();
 
-	const raw = await req.json().catch(() => null) as {
+	const parsedBody = await readBoundedTopicSplitJson(req);
+	if (!parsedBody.ok) {
+		return Response.json({ error: parsedBody.error }, { status: parsedBody.status });
+	}
+	const raw = parsedBody.value as {
 		draftId?: unknown;
 		subject?: unknown;
 		topics?: unknown;
@@ -548,7 +567,11 @@ export async function handleTopicSplitCommit(req: Request, deps?: TopicSplitComm
 	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
 
 	try {
-		const raw = await req.json().catch(() => null) as {
+		const parsedBody = await readBoundedTopicSplitJson(req);
+		if (!parsedBody.ok) {
+			return Response.json({ error: parsedBody.error, code: "invalid_request" }, { status: parsedBody.status });
+		}
+		const raw = parsedBody.value as {
 			draftId?: unknown;
 			subject?: unknown;
 			topics?: unknown;

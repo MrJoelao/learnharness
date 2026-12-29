@@ -60,12 +60,14 @@ export function CourseCreateWizard({ requestId, onChanged, onClose }: {
 				if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
 					const style = getComputedStyle(content);
 					const duration = Number.parseFloat(style.transitionDuration) * (style.transitionDuration.endsWith("ms") ? 1 : 1000);
-					const animation = content.animate(
-						[{ opacity: 0.6, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }],
-						{ duration, easing: style.transitionTimingFunction },
-					);
-					stepHeading.current?.focus({ preventScroll: true });
-					return () => animation.cancel();
+					if (Number.isFinite(duration) && duration > 0) {
+						const animation = content.animate(
+							[{ opacity: 0.6, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }],
+							{ duration, easing: style.transitionTimingFunction },
+						);
+						stepHeading.current?.focus({ preventScroll: true });
+						return () => animation.cancel();
+					}
 				}
 			}
 			stepHeading.current?.focus({ preventScroll: true });
