@@ -688,4 +688,23 @@ describe("Phase 3: metacognitive radar & hypercorrection loop", () => {
 		assert.equal(extracted[2]?.source, "teach_widget");
 		assert.equal(extracted[2]?.correct, true);
 	});
+
+	it("preserves fragile state on a directly failed premise even after downstream implicit credit", () => {
+		const nodes = [makeNode("n_pre", "Premise"), makeNode("n_con", "Conclusion")];
+		const chains = [makeChain("ch_1", ["n_pre"], "n_con")];
+		const obs: MemoryObservation[] = [
+			{ id: "c:1", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_pre"], correct: false, confidence: 60 },
+			{ id: "c:2", chatId: "c", source: "practice_conclude", at: isoAt(1), nodeIds: ["n_con"], correct: true, rung: "R0", outcome: "solved" },
+		];
+
+		const memory = evaluateGraphMemory(
+			recomputeMemoryRecords(obs, nodes, chains),
+			nodes,
+			chains,
+			BASE_TIME + 1 * DAY_MS,
+		);
+		assert.equal(memory.n_pre?.state, "fragile");
+		assert.equal(memory.n_pre?.lastSignal, "failed");
+		assert.equal(memory.n_con?.state, "solid");
+	});
 });

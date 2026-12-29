@@ -359,6 +359,8 @@ describe("Cold Assessment core logic", () => {
 
 		assert.equal(report.partialCount, 1);
 		assert.equal(report.blindSpotCount, 0);
+		assert.equal(report.avgConfidencePct, null);
+		assert.equal(report.calibrationGapPct, null);
 		assert.equal(report.grades[0]!.isBlindSpot, false);
 		assert.deepEqual(report.failedNodeIds, ["n_base"]);
 

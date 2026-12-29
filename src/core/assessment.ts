@@ -308,7 +308,7 @@ export function buildAssessmentReport(args: {
 		else if (verdict === "dont_know") dontKnowCount++;
 		else incorrectCount++;
 
-		const confidence = !dontKnow && typeof resp?.confidence === "number" && Number.isFinite(resp.confidence)
+		const confidence = !dontKnow && verdict !== "partial" && typeof resp?.confidence === "number" && Number.isFinite(resp.confidence)
 			? Math.max(0, Math.min(100, resp.confidence))
 			: null;
 

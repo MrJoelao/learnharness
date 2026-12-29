@@ -8,11 +8,38 @@ import {
 	recomputeMemoryRecords,
 	resolveObservationNodeIds,
 } from "../core/memory.ts";
-import type { CourseReviewCount, NodeMemoryView, ReviewQueueSummary } from "../core/contracts/memory.ts";
+import type { GraphChain, GraphNode } from "../core/contracts/graph.ts";
+import type { CourseReviewCount, MemoryObservation, NodeMemoryRecord, NodeMemoryView, ReviewQueueSummary } from "../core/contracts/memory.ts";
 import { stores } from "./stores.ts";
 
-function collectCourseSourceIds(courseId: string): Set<string> {
-	const org = stores.organizationV2Store.read();
+type OrganizationData = ReturnType<typeof stores.organizationV2Store.read>;
+
+let cachedRecords: {
+	observations: readonly MemoryObservation[];
+	nodes: readonly GraphNode[];
+	chains: readonly GraphChain[];
+	records: Map<string, NodeMemoryRecord>;
+} | null = null;
+
+function getMemoryRecords(
+	observations: readonly MemoryObservation[],
+	nodes: readonly GraphNode[],
+	chains: readonly GraphChain[],
+): Map<string, NodeMemoryRecord> {
+	if (
+		cachedRecords &&
+		cachedRecords.observations === observations &&
+		cachedRecords.nodes === nodes &&
+		cachedRecords.chains === chains
+	) {
+		return cachedRecords.records;
+	}
+	const records = recomputeMemoryRecords(observations, nodes, chains);
+	cachedRecords = { observations, nodes, chains, records };
+	return records;
+}
+
+function collectCourseSourceIdsFromOrg(org: OrganizationData, courseId: string): Set<string> {
 	const folder = org.folders.find((f) => f.id === courseId && !f.archivedAt);
 	if (!folder || !folder.course) return new Set();
 
@@ -45,10 +72,9 @@ function collectCourseSourceIds(courseId: string): Set<string> {
 	return sourceIds;
 }
 
-export function courseNodeIds(courseId: string): Set<string> {
-	const sourceIds = collectCourseSourceIds(courseId);
+function courseNodeIdsFromData(org: OrganizationData, nodes: readonly GraphNode[], courseId: string): Set<string> {
+	const sourceIds = collectCourseSourceIdsFromOrg(org, courseId);
 	if (sourceIds.size === 0) return new Set();
-	const { nodes } = getGraph(stores.graphStore);
 	const out = new Set<string>();
 	for (const node of nodes) {
 		if (node.provenance.some((pt) => sourceIds.has(pt.chatId))) {
@@ -56,6 +82,12 @@ export function courseNodeIds(courseId: string): Set<string> {
 		}
 	}
 	return out;
+}
+
+export function courseNodeIds(courseId: string): Set<string> {
+	const org = stores.organizationV2Store.read();
+	const { nodes } = getGraph(stores.graphStore);
+	return courseNodeIdsFromData(org, nodes, courseId);
 }
 
 export function recordChatMemory(chatId: string): boolean {
@@ -84,6 +116,7 @@ export function reconcileMemoryForGraph(): boolean {
 }
 
 export function resetMemoryProfile(): void {
+	cachedRecords = null;
 	stores.memoryStore.clear();
 	emit("memory-changed", {});
 }
@@ -91,7 +124,7 @@ export function resetMemoryProfile(): void {
 export function graphMemorySnapshot(nowMs: number = Date.now()): Record<string, NodeMemoryView> {
 	const { nodes, chains } = getGraph(stores.graphStore);
 	const observations = stores.memoryStore.readObservations();
-	const records = recomputeMemoryRecords(observations, nodes, chains);
+	const records = getMemoryRecords(observations, nodes, chains);
 	return evaluateGraphMemory(records, nodes, chains, nowMs);
 }
 
@@ -105,12 +138,13 @@ export function reviewQueueSnapshot(options: {
 	const nowMs = options.nowMs ?? Date.now();
 	const { nodes, chains } = getGraph(stores.graphStore);
 	const observations = stores.memoryStore.readObservations();
-	const records = recomputeMemoryRecords(observations, nodes, chains);
+	const records = getMemoryRecords(observations, nodes, chains);
 	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
 
 	let allowedNodeIds: Set<string> | undefined;
 	if (options.courseId) {
-		allowedNodeIds = courseNodeIds(options.courseId);
+		const org = stores.organizationV2Store.read();
+		allowedNodeIds = courseNodeIdsFromData(org, nodes, options.courseId);
 	} else if (options.clusterId) {
 		const snap = graphSnapshot(stores);
 		const cluster = snap.clusters.find((c) => c.id === options.clusterId);
@@ -132,11 +166,11 @@ export function courseReviewCounts(nowMs: number = Date.now()): CourseReviewCoun
 
 	const { nodes, chains } = getGraph(stores.graphStore);
 	const observations = stores.memoryStore.readObservations();
-	const records = recomputeMemoryRecords(observations, nodes, chains);
+	const records = getMemoryRecords(observations, nodes, chains);
 	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
 
 	return courses.map((courseFolder) => {
-		const allowed = courseNodeIds(courseFolder.id);
+		const allowed = courseNodeIdsFromData(org, nodes, courseFolder.id);
 		const summary = buildReviewQueue(nodes, chains, memoryById, { allowedNodeIds: allowed });
 		return {
 			courseId: courseFolder.id,

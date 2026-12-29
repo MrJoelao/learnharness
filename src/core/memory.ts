@@ -159,18 +159,20 @@ function propagateImplicitCredit(
 						lastSignal: "implicit_credit",
 					});
 				} else {
-					const hasSevereDirectError = existing.fragile && existing.lastSignal === "high_confidence_error";
+					const hasDirectFailure =
+						existing.fragile &&
+						(existing.lastSignal === "high_confidence_error" || existing.lastSignal === "failed");
 					const nextStability = clamp(existing.stabilityDays * (1 + nextWeight * 0.85), 0.5, 365);
-					const nextUrgency = hasSevereDirectError ? existing.urgencyBoost * 0.75 : Math.max(0, existing.urgencyBoost * (1 - nextWeight));
+					const nextUrgency = hasDirectFailure ? existing.urgencyBoost * 0.75 : Math.max(0, existing.urgencyBoost * (1 - nextWeight));
 					records.set(premiseId, {
 						...existing,
 						stabilityDays: nextStability,
 						lastReviewedAt: at,
 						implicitReviews: existing.implicitReviews + 1,
-						fragile: hasSevereDirectError ? true : false,
+						fragile: hasDirectFailure ? true : false,
 						urgencyBoost: nextUrgency,
-						lastSignal: hasSevereDirectError ? existing.lastSignal : "implicit_credit",
-						destabilizedBy: hasSevereDirectError ? existing.destabilizedBy : undefined,
+						lastSignal: hasDirectFailure ? existing.lastSignal : "implicit_credit",
+						destabilizedBy: hasDirectFailure ? existing.destabilizedBy : undefined,
 					});
 				}
 				queue.push({ id: premiseId, depth: current.depth + 1, weight: nextWeight });
