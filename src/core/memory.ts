@@ -43,8 +43,11 @@ export function classifyObservationSignal(obs: MemoryObservation): Exclude<Memor
 	const wrong = !obs.correct || obs.dontKnow === true || obs.outcome === "surrendered" || obs.outcome === "movedOn";
 	if (obs.source === "cold_assessment") {
 		if (wrong) {
-			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= 80;
+			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
 			return highConfidence ? "high_confidence_error" : "failed";
+		}
+		if (typeof obs.confidence === "number" && obs.confidence < 50) {
+			return "low_confidence";
 		}
 		if (obs.outcome === "solvedWithHints" || obs.rung === "R2") {
 			return "assisted_pass";
@@ -53,7 +56,7 @@ export function classifyObservationSignal(obs: MemoryObservation): Exclude<Memor
 	}
 	if (obs.source === "teach_back") {
 		if (wrong) {
-			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= 80;
+			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
 			return highConfidence ? "high_confidence_error" : "failed";
 		}
 		if (obs.outcome === "solvedWithHints" || obs.rung === "R2") {

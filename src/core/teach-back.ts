@@ -16,6 +16,7 @@ import type {
 
 export const TEACH_BACK_MAX_PROBING_TURNS = 4;
 export const TEACH_BACK_BLIND_SPOT_CONFIDENCE_THRESHOLD = 80;
+export const TEACH_BACK_OVERCONFIDENCE_GAP_THRESHOLD = 20;
 export const TEACH_BACK_MIN_PROPOSITIONS = 1;
 
 export function buildTeachBackPrompt(scopeLabel: string): string {
@@ -206,7 +207,10 @@ export function buildTeachBackReport(args: {
 	const isOverconfidentBlindSpot =
 		selfConfidencePct !== null &&
 		selfConfidencePct >= TEACH_BACK_BLIND_SPOT_CONFIDENCE_THRESHOLD &&
-		gapNodeIds.length > 0;
+		(inaccurateCount > 0 ||
+			(omittedCount > 0 &&
+				calibrationGapPct !== null &&
+				calibrationGapPct >= TEACH_BACK_OVERCONFIDENCE_GAP_THRESHOLD));
 
 	return {
 		evaluatedAt: args.evaluatedAt,
@@ -276,6 +280,10 @@ export function teachBackToMemoryObservations(record: TeachBackRecord): MemoryOb
 			});
 		} else {
 			const isInaccurate = prop.outcome === "inaccurate";
+			const omitShowsOverconfidence =
+				record.report.calibrationGapPct !== null &&
+				record.report.calibrationGapPct >= TEACH_BACK_OVERCONFIDENCE_GAP_THRESHOLD;
+			const attachConfidence = confidence !== undefined && (isInaccurate || omitShowsOverconfidence);
 			observations.push({
 				id: `teachback:${record.id}:${prop.nodeId}`,
 				chatId,
@@ -284,7 +292,7 @@ export function teachBackToMemoryObservations(record: TeachBackRecord): MemoryOb
 				nodeIds: [prop.nodeId],
 				correct: false,
 				rung: "R0",
-				...(confidence !== undefined ? { confidence } : {}),
+				...(attachConfidence ? { confidence } : {}),
 				missClass: isInaccurate ? "structural" : "cue",
 			});
 		}

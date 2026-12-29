@@ -379,6 +379,61 @@ describe("Cold Assessment core logic", () => {
 		assert.equal(metacog.blindSpots.openCount, 0);
 	});
 
+	it("treats a correct cold answer at low confidence (<50%) as fragile without implicit FIRe credit", () => {
+		const nodes: GraphNode[] = [
+			makeNode("n_base", "Base Theorem", "Core theorem"),
+			makeNode("n_dep", "Derived Rule", "Follows from Base Theorem"),
+		];
+		const chains: GraphChain[] = [
+			{ id: "ch1", premises: ["n_base"], conclusion: "n_dep", provenance: [], createdAt: "2026-12-20T00:00:00.000Z" },
+		];
+
+		const record: ColdAssessmentRecord = {
+			id: "assess_low_conf",
+			title: "Cold assessment: Calculus",
+			status: "graded",
+			scope: { kind: "course", courseId: "course-1", label: "Calculus", nodeIds: ["n_base", "n_dep"] },
+			questionCount: 1,
+			createdAt: "2026-12-29T10:00:00.000Z",
+			startedAt: "2026-12-29T10:00:00.000Z",
+			submittedAt: "2026-12-29T10:05:00.000Z",
+			elapsedSeconds: 300,
+			questions: [
+				{
+					id: "q1",
+					index: 0,
+					kind: "open",
+					prompt: "Apply the derived rule.",
+					targetNodeIds: ["n_dep"],
+					revealedTopic: "Topic",
+					revealedPropositions: [{ id: "n_dep", name: "Derived Rule", statement: "Follows from Base Theorem" }],
+					solutionOutline: "Full steps.",
+				},
+			],
+			responses: {
+				q1: { questionId: "q1", answerText: "Lucky guess", thinking: "Not really sure", confidence: 35, dontKnow: false, updatedAt: "2026-12-29T10:04:00.000Z" },
+			},
+			report: null,
+		};
+
+		record.report = buildAssessmentReport({
+			questions: record.questions,
+			responses: record.responses,
+			rawGrades: [
+				{ questionId: "q1", verdict: "correct", explanation: "Answer is right.", correctSolution: "Full steps.", missClass: null },
+			],
+			openBlindSpotNodeIds: new Set(),
+			gradedAt: "2026-12-29T10:05:05.000Z",
+		});
+
+		const obs = assessmentToMemoryObservations(record);
+		const memRecords = recomputeMemoryRecords(obs, nodes, chains);
+		const memViews = evaluateGraphMemory(memRecords, nodes, chains, Date.parse("2026-12-29T10:10:00.000Z"));
+		assert.equal(memViews["n_dep"]?.lastSignal, "low_confidence");
+		assert.equal(memViews["n_dep"]?.state, "fragile");
+		assert.equal(memViews["n_base"]?.state, "unverified");
+	});
+
 	it("persists and reloads graded assessments read-only via assessmentStore", () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-assess-store-"));
 		try {

@@ -253,6 +253,56 @@ describe("Teach-Back integration with Phase 2 FIRe memory & Phase 3 metacognitio
 		assert.deepEqual(metacog.blindSpots.items.map((b) => b.nodeId).sort(), ["n_omit", "n_wrong"]);
 		assert.equal(metacog.calibration.sampleCount, 0);
 	});
+
+	it("does not flag minor omissions as high-confidence blind spots when session calibration is accurate", () => {
+		const nodes: GraphNode[] = [
+			makeNode("n1", "Concept 1", "First concept."),
+			makeNode("n2", "Concept 2", "Second concept."),
+			makeNode("n3", "Concept 3", "Third concept."),
+			makeNode("n4", "Concept 4", "Fourth concept."),
+			makeNode("n5", "Concept 5", "Minor omitted detail."),
+		];
+		const targetPropositions = nodes.map((n) => ({ id: n.id, name: n.name, statement: n.statement }));
+		const report = buildTeachBackReport({
+			targetPropositions,
+			targetChains: [],
+			rawPropositions: [
+				{ nodeId: "n1", outcome: "autonomous", evidence: "Explained clearly." },
+				{ nodeId: "n2", outcome: "autonomous", evidence: "Explained clearly." },
+				{ nodeId: "n3", outcome: "autonomous", evidence: "Explained clearly." },
+				{ nodeId: "n4", outcome: "autonomous", evidence: "Explained clearly." },
+				{ nodeId: "n5", outcome: "omitted", evidence: "Not mentioned." },
+			],
+			rawChains: [],
+			solidPoint: "Core concepts explained autonomously.",
+			mainGap: "Concept 5 was omitted.",
+			summary: "Strong explanation overall with one minor omission.",
+			selfConfidence: 85,
+			evaluatedAt: "2026-12-29T12:00:00.000Z",
+		});
+
+		assert.equal(report.scorePct, 80);
+		assert.equal(report.calibrationGapPct, 5);
+		assert.equal(report.isOverconfidentBlindSpot, false);
+
+		const record = makeRecord({
+			status: "evaluated",
+			completedAt: "2026-12-29T12:00:00.000Z",
+			selfConfidence: 85,
+			targetPropositions,
+			targetChains: [],
+			report,
+		});
+
+		const obs = teachBackToMemoryObservations(record);
+		const records = recomputeMemoryRecords(obs, nodes, []);
+		const mem = evaluateGraphMemory(records, nodes, [], Date.parse("2026-12-29T12:05:00.000Z"));
+		assert.equal(mem.n5?.state, "fragile");
+		assert.equal(mem.n5?.lastSignal, "failed");
+
+		const metacog = summarizeStudyMetacognition({ observations: obs, nodes, inRange: () => true });
+		assert.equal(metacog.blindSpots.openCount, 0);
+	});
 });
 
 describe("Teach-Back file store persistence", () => {
