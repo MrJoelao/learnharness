@@ -434,6 +434,7 @@ async function renderHtmlShell(reqUrl: URL): Promise<{ status: number; location?
 <body class="min-h-dvh antialiased">
   <div id="root"></div>
   <script>
+    window.process = window.process || { env: { NODE_ENV: "production" } };
     window.__PHANTOM_THEME__ = \${escapeInlineJson({ appearance, theme })};
     window.__PHANTOM_INITIAL_BOOT__ = \${escapeInlineJson({ key: routeKey, data: initialBoot })};
   </script>
