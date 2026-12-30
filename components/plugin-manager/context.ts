@@ -4,7 +4,7 @@ import type { Lifecycle } from "./lifecycle.ts";
 import type { ActivationOwner } from "./owner.ts";
 import { registerModeRenderer, registerProblemRenderer, registerQuestionRenderer, registerRenderer } from "./renderers.ts";
 import {
-	placeAction, registerEntry, registerPageWindow, registerSettings, registerSidePanel, registerSubmissionInterceptor, registerTopBarItem,
+	placeAction, registerDashboardCard, registerEntry, registerPageWindow, registerSettings, registerSidePanel, registerSubmissionInterceptor, registerTopBarItem,
 } from "./registrations.ts";
 
 function listen<T>(owner: ActivationOwner, life: Lifecycle, set: Set<T>, listener: T) {
@@ -74,6 +74,7 @@ export function createFrontendContext(owner: ActivationOwner, info: PluginInfo, 
 		registerAction: action => registerEntry(owner, life, life.actions, action, "run"),
 		placeAction: placement => placeAction(owner, life, placement),
 		registerTopBarItem: item => registerTopBarItem(owner, life, item),
+		registerDashboardCard: card => registerDashboardCard(owner, life, card, manifest.icon),
 		refreshActions: () => { if (owner.current(life)) owner.publish(); },
 		registerSelectionAction: action => owner.registerSelectionAction(life, action),
 		registerTranscriptEntryAction: action => owner.registerTranscriptEntryAction(life, action),

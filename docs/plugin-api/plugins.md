@@ -14,6 +14,9 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginDashboardCard](#plugindashboardcard)
+- [PluginDashboardCardMountContext](#plugindashboardcardmountcontext)
+- [PluginDashboardCardSize](#plugindashboardcardsize)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
@@ -767,6 +770,158 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
+## PluginDashboardCard
+
+Public SDK type, exported as `PluginDashboardCard`. Import with `import type`; the SDK has no runtime exports.
+
+A customizable card mounted on the Courses Dashboard grid.
+The host owns card placement, resizing, reordering, hiding and layout persistence.
+
+```ts
+export interface PluginDashboardCard {
+    id: string;
+    title: string;
+    description?: string;
+    icon?: string;
+    defaultSize?: PluginDashboardCardSize;
+    allowedSizes?: readonly PluginDashboardCardSize[];
+    mount(container: HTMLElement, context: PluginDashboardCardMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginDashboardCardMountContext](plugins.md#plugindashboardcardmountcontext), [PluginDashboardCardSize](plugins.md#plugindashboardcardsize).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugindashboardcard-id)
+- [title](#plugindashboardcard-title)
+- [description](#plugindashboardcard-description)
+- [icon](#plugindashboardcard-icon)
+- [defaultSize](#plugindashboardcard-defaultsize)
+- [allowedSizes](#plugindashboardcard-allowedsizes)
+- [mount](#plugindashboardcard-mount)
+
+### PluginDashboardCard id
+
+Route-safe ID unique within this plugin.
+
+```ts
+id: string;
+```
+
+### PluginDashboardCard title
+
+Visible title shown in the dashboard and Customize tray.
+
+```ts
+title: string;
+```
+
+### PluginDashboardCard description
+
+Optional short description shown in the Customize tray.
+
+```ts
+description?: string;
+```
+
+### PluginDashboardCard icon
+
+Optional Lucide kebab-case icon name; defaults to the plugin icon.
+
+```ts
+icon?: string;
+```
+
+### PluginDashboardCard defaultSize
+
+Initial grid width when first added to the dashboard. Defaults to "compact".
+
+```ts
+defaultSize?: PluginDashboardCardSize;
+```
+
+### PluginDashboardCard allowedSizes
+
+Allowed width sizes for resizing. Defaults to all four sizes.
+
+```ts
+allowedSizes?: readonly PluginDashboardCardSize[];
+```
+
+### PluginDashboardCard mount
+
+Mount into the host-owned card body; return optional sync/async cleanup.
+
+```ts
+mount(container: HTMLElement, context: PluginDashboardCardMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginDashboardCardMountContext` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginDashboardCardMountContext
+
+Public SDK type, exported as `PluginDashboardCardMountContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginDashboardCardMountContext {
+    readonly signal: AbortSignal;
+    readonly size: PluginDashboardCardSize;
+    onSizeChange(listener: (size: PluginDashboardCardSize) => void): () => void;
+}
+```
+
+**Related types:** [PluginDashboardCardSize](plugins.md#plugindashboardcardsize).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [signal](#plugindashboardcardmountcontext-signal)
+- [size](#plugindashboardcardmountcontext-size)
+- [onSizeChange](#plugindashboardcardmountcontext-onsizechange)
+
+### PluginDashboardCardMountContext signal
+
+Expires on departure, unregistration, disable, or card unmount.
+
+```ts
+readonly signal: AbortSignal;
+```
+
+### PluginDashboardCardMountContext size
+
+Current grid width size of the card.
+
+```ts
+readonly size: PluginDashboardCardSize;
+```
+
+### PluginDashboardCardMountContext onSizeChange
+
+Observe live size changes when the learner widens or narrows this card.
+
+```ts
+onSizeChange(listener: (size: PluginDashboardCardSize) => void): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `listener` | `(size: PluginDashboardCardSize) => void` |
+
+**Returns:** `() => void`.
+
+## PluginDashboardCardSize
+
+Public SDK type, exported as `PluginDashboardCardSize`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginDashboardCardSize = "compact" | "medium" | "wide" | "full";
+```
+
 ## PluginFrontendContext
 
 Public SDK type, exported as `PluginFrontendContext`. Import with `import type`; the SDK has no runtime exports.
@@ -786,6 +941,7 @@ export interface PluginFrontendContext {
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     registerTopBarItem(item: PluginTopBarItem): () => void;
+    registerDashboardCard(card: PluginDashboardCard): () => void;
     refreshActions(): void;
     registerSelectionAction(action: PluginSelectionAction): () => void;
     registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
@@ -822,7 +978,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginModeRenderer](plugins.md#pluginmoderenderer), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginDashboardCard](plugins.md#plugindashboardcard), [PluginManifest](plugins.md#pluginmanifest), [PluginModeRenderer](plugins.md#pluginmoderenderer), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -836,6 +992,7 @@ export interface PluginFrontendContext {
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [registerTopBarItem](#pluginfrontendcontext-registertopbaritem)
+- [registerDashboardCard](#pluginfrontendcontext-registerdashboardcard)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
 - [registerSelectionAction](#pluginfrontendcontext-registerselectionaction)
 - [registerTranscriptEntryAction](#pluginfrontendcontext-registertranscriptentryaction)
@@ -999,6 +1156,22 @@ registerTopBarItem(item: PluginTopBarItem): () => void;
 | Parameter | Type |
 | --- | --- |
 | `item` | `PluginTopBarItem` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerDashboardCard
+
+Register a customizable card on the Courses Dashboard grid. Host owns
+placement, width resizing, reordering and visibility. Duplicate/invalid
+registrations throw; returns unregister.
+
+```ts
+registerDashboardCard(card: PluginDashboardCard): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `card` | `PluginDashboardCard` |
 
 **Returns:** `() => void`.
 

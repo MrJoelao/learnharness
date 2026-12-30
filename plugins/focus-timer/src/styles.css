@@ -1,0 +1,296 @@
+/* Focus Timer plugin — monochromatic precision instrument using LearnHarness theme tokens */
+
+.lh-ft-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
+  color: var(--foreground);
+}
+
+.lh-ft-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.lh-ft-card[data-size="medium"] .lh-ft-layout,
+.lh-ft-card[data-size="wide"] .lh-ft-layout {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.lh-ft-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.lh-ft-card[data-size="medium"] .lh-ft-face,
+.lh-ft-card[data-size="wide"] .lh-ft-face {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.lh-ft-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.lh-ft-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.lh-ft-card[data-running="true"] .lh-ft-dot,
+.lh-ft-bar[data-running="true"] .lh-ft-dot {
+  background: var(--foreground);
+  opacity: 1;
+}
+
+.lh-ft-card[data-running="true"][data-preset="short"] .lh-ft-dot,
+.lh-ft-card[data-running="true"][data-preset="long"] .lh-ft-dot,
+.lh-ft-bar[data-running="true"][data-preset="short"] .lh-ft-dot,
+.lh-ft-bar[data-running="true"][data-preset="long"] .lh-ft-dot {
+  background: var(--success, var(--foreground));
+}
+
+.lh-ft-clock {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 2.75rem;
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.lh-ft-card[data-size="wide"] .lh-ft-clock {
+  font-size: 3.25rem;
+}
+
+.lh-ft-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.lh-ft-card[data-size="medium"] .lh-ft-side,
+.lh-ft-card[data-size="wide"] .lh-ft-side {
+  align-items: flex-end;
+}
+
+.lh-ft-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.lh-ft-preset {
+  height: 24px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.lh-ft-preset:hover {
+  color: var(--foreground);
+}
+
+.lh-ft-preset[aria-pressed="true"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.lh-ft-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lh-ft-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 32px;
+  padding: 0 0.9rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.lh-ft-primary:hover {
+  opacity: 0.88;
+}
+
+.lh-ft-card[data-running="true"] .lh-ft-primary {
+  background: var(--background);
+  color: var(--foreground);
+  border-color: var(--border);
+}
+
+.lh-ft-secondary,
+.lh-ft-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.lh-ft-secondary {
+  padding: 0 0.55rem;
+}
+
+.lh-ft-icon-btn {
+  width: 32px;
+}
+
+.lh-ft-secondary:hover,
+.lh-ft-icon-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.lh-ft-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.lh-ft-card[data-size="medium"] .lh-ft-footer,
+.lh-ft-card[data-size="wide"] .lh-ft-footer {
+  width: auto;
+  padding-top: 0;
+}
+
+.lh-ft-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.lh-ft-cycle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.lh-ft-cycle-dot[data-filled="true"] {
+  border-color: var(--foreground);
+  background: var(--foreground);
+}
+
+/* Compact Session Tools top-bar control (176px x 36px) */
+.lh-ft-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--background);
+  overflow: hidden;
+}
+
+.lh-ft-bar-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.lh-ft-bar-toggle:hover {
+  background: var(--accent);
+}
+
+.lh-ft-bar-clock {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-ft-bar-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  margin-left: auto;
+}
+
+.lh-ft-bar-micro {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.68rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.lh-ft-bar-micro:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}

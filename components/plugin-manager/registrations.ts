@@ -1,14 +1,14 @@
 import type {
-	PluginAction, PluginFrontendContext, PluginRegisteredPageWindow, PluginRegisteredSidePanel, PluginSettingsRegistration, PluginSurfaceTarget, PluginTopBarMountContext, PluginView,
+	PluginAction, PluginDashboardCard, PluginDashboardCardSize, PluginFrontendContext, PluginRegisteredPageWindow, PluginRegisteredSidePanel, PluginSettingsRegistration, PluginSurfaceTarget, PluginTopBarMountContext, PluginView,
 } from "@/src/core";
 import { preparePluginShortcut, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor } from "../../src/core/index.ts";
-import type { RegisteredPageWindowSource, RegisteredSidePanelSource, RegisteredTopBarItem } from "../plugin-manager.ts";
+import type { RegisteredDashboardCard, RegisteredPageWindowSource, RegisteredSidePanelSource, RegisteredTopBarItem } from "../plugin-manager.ts";
 import { bindPluginContentScope } from "../plugin-content-scope.ts";
 import type { SubmissionInterceptorRegistration } from "../plugin-submission-runner.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { ActivationOwner } from "./owner.ts";
 import { validateSettingsSchema } from "./settings-schema.ts";
-import { isValidSidePanel, validatePageWindow, validatePlacement, validateRegistration, validateTopBarItem } from "./validation.ts";
+import { isValidSidePanel, validateDashboardCard, validatePageWindow, validatePlacement, validateRegistration, validateTopBarItem } from "./validation.ts";
 
 type TopBarPage = Parameters<RegisteredTopBarItem["mount"]>[1];
 
@@ -150,6 +150,75 @@ export function registerTopBarItem(owner: ActivationOwner, life: Lifecycle, item
 	return () => {
 		if (life.topBarItems.get(id) !== source) return;
 		life.topBarItems.delete(id);
+		for (const off of [...mounts]) off();
+		owner.publish();
+	};
+}
+
+const ALL_DASHBOARD_CARD_SIZES: readonly PluginDashboardCardSize[] = Object.freeze(["compact", "medium", "wide", "full"]);
+
+function dashboardCardMounter(
+	owner: ActivationOwner,
+	life: Lifecycle,
+	mount: PluginDashboardCard["mount"],
+	mounts: Set<() => void>,
+	current: () => boolean,
+): RegisteredDashboardCard["mount"] {
+	return (container, options, onError) => {
+		if (!current()) return noop;
+		const off = owner.mount(life.id, (child, signal) => {
+			if (!current() || signal.aborted) return;
+			const unbind = bindPluginContentScope(child, signal, life.controller.signal);
+			signal.addEventListener("abort", unbind, { once: true });
+			const context = {
+				signal,
+				get size() { return options.readSize(); },
+				onSizeChange(listener: (size: PluginDashboardCardSize) => void) {
+					if (signal.aborted) return noop;
+					const unsubscribe = options.subscribeSize(next => {
+						if (!signal.aborted && current()) listener(next);
+					});
+					signal.addEventListener("abort", unsubscribe, { once: true });
+					return () => {
+						signal.removeEventListener("abort", unsubscribe);
+						unsubscribe();
+					};
+				},
+			};
+			return mount(child, context);
+		}, container, onError);
+		const release = () => { mounts.delete(release); off(); };
+		mounts.add(release);
+		return release;
+	};
+}
+
+export function registerDashboardCard(owner: ActivationOwner, life: Lifecycle, card: PluginDashboardCard, pluginIcon?: string) {
+	if (!owner.current(life)) return noop;
+	validateDashboardCard(card);
+	const { id, title, description } = card;
+	if (life.dashboardCards.has(id)) throw new Error(`Duplicate dashboard card: ${id}`);
+	const allowedSizes = Object.freeze(card.allowedSizes ? [...new Set(card.allowedSizes)] : [...ALL_DASHBOARD_CARD_SIZES]);
+	const defaultSize: PluginDashboardCardSize = card.defaultSize ?? allowedSizes[0] ?? "compact";
+	const mount = card.mount.bind(card);
+	const mounts = new Set<() => void>();
+	const current = () => owner.current(life) && life.dashboardCards.get(id) === source;
+	const source: RegisteredDashboardCard = Object.freeze({
+		pluginId: life.id,
+		id,
+		key: `${life.id}/${id}`,
+		title,
+		description,
+		icon: card.icon ?? pluginIcon,
+		defaultSize,
+		allowedSizes,
+		mount: dashboardCardMounter(owner, life, mount, mounts, current),
+	});
+	life.dashboardCards.set(id, source);
+	owner.publish();
+	return () => {
+		if (life.dashboardCards.get(id) !== source) return;
+		life.dashboardCards.delete(id);
 		for (const off of [...mounts]) off();
 		owner.publish();
 	};

@@ -109,6 +109,9 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops) | `plugin-ui` |
 | [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops) | `plugin-ui` |
 | [PluginConfidenceValue](plugin-ui.md#pluginconfidencevalue) | `plugin-ui` |
+| [PluginDashboardCard](plugins.md#plugindashboardcard) | `plugins` |
+| [PluginDashboardCardMountContext](plugins.md#plugindashboardcardmountcontext) | `plugins` |
+| [PluginDashboardCardSize](plugins.md#plugindashboardcardsize) | `plugins` |
 | [PluginDialogProps](plugin-ui.md#plugindialogprops) | `plugin-ui` |
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
@@ -338,4 +341,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **194 public types**, **75 supporting declarations**, **1241 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **197 public types**, **75 supporting declarations**, **1252 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

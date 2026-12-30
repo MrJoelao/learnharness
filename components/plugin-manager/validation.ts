@@ -1,5 +1,5 @@
 import type {
-	PluginAction, PluginActionPlacement, PluginCodeBlockRenderer, PluginModeMetadata, PluginRegisteredPageWindow, PluginRegisteredSidePanel, PluginSelectionAction,
+	PluginAction, PluginActionPlacement, PluginCodeBlockRenderer, PluginDashboardCard, PluginDashboardCardSize, PluginModeMetadata, PluginRegisteredPageWindow, PluginRegisteredSidePanel, PluginSelectionAction,
 	PluginToolRenderer, PluginTopBarItem, PluginView,
 } from "@/src/core";
 
@@ -84,6 +84,33 @@ export function validateTopBarItem(item: PluginTopBarItem): void {
 	if (item.sessions !== undefined && invalidSessions(item.sessions) ||
 		item.views !== undefined && invalidViews(item.views) ||
 		!item.sessions?.length && !item.views?.length) throw new Error("Top-bar item requires explicit session or own view targets");
+}
+
+const DASHBOARD_CARD_SIZES: readonly PluginDashboardCardSize[] = ["compact", "medium", "wide", "full"];
+const isDashboardCardSize = (value: unknown): value is PluginDashboardCardSize =>
+	typeof value === "string" && (DASHBOARD_CARD_SIZES as readonly string[]).includes(value);
+
+export function validateDashboardCard(card: PluginDashboardCard): void {
+	if (!card || !isRouteSafeId(card.id) || !isNonblank(card.title) || typeof card.mount !== "function") {
+		throw new Error("Invalid dashboard card: requires a route-safe ID, nonblank title and mount function");
+	}
+	if (card.description !== undefined && typeof card.description !== "string") {
+		throw new Error("Dashboard card description must be a string");
+	}
+	if (card.icon !== undefined && typeof card.icon !== "string") {
+		throw new Error("Dashboard card icon must be a string");
+	}
+	if (card.defaultSize !== undefined && !isDashboardCardSize(card.defaultSize)) {
+		throw new Error("Invalid dashboard card defaultSize");
+	}
+	if (card.allowedSizes !== undefined) {
+		if (!Array.isArray(card.allowedSizes) || !card.allowedSizes.length || card.allowedSizes.some(size => !isDashboardCardSize(size))) {
+			throw new Error("Invalid dashboard card allowedSizes");
+		}
+		if (card.defaultSize !== undefined && !card.allowedSizes.includes(card.defaultSize)) {
+			throw new Error("Dashboard card defaultSize must be included in allowedSizes");
+		}
+	}
 }
 
 interface ContractRenderer {

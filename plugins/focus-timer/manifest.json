@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "focus-timer",
+  "name": "Focus Timer",
+  "icon": "timer",
+  "version": "0.1.0",
+  "minAppVersion": "0.9.0",
+  "description": "Shared focus and break countdown across the Courses Dashboard and session tools.",
+  "main": "main.js",
+  "styles": "styles.css"
+}

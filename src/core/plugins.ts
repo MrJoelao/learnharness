@@ -458,6 +458,36 @@ export interface PluginTopBarMountContext {
 	 * snapshots are detached at read time, not captured when the item mounts. */
 	readContext(): Extract<PluginActionContext, { placement: "top-bar" }> | undefined;
 }
+export type PluginDashboardCardSize = "compact" | "medium" | "wide" | "full";
+
+export interface PluginDashboardCardMountContext {
+	/** Expires on departure, unregistration, disable, or card unmount. */
+	readonly signal: AbortSignal;
+	/** Current grid width size of the card. */
+	readonly size: PluginDashboardCardSize;
+	/** Observe live size changes when the learner widens or narrows this card. */
+	onSizeChange(listener: (size: PluginDashboardCardSize) => void): () => void;
+}
+
+/** A customizable card mounted on the Courses Dashboard grid.
+ * The host owns card placement, resizing, reordering, hiding and layout persistence. */
+export interface PluginDashboardCard {
+	/** Route-safe ID unique within this plugin. */
+	id: string;
+	/** Visible title shown in the dashboard and Customize tray. */
+	title: string;
+	/** Optional short description shown in the Customize tray. */
+	description?: string;
+	/** Optional Lucide kebab-case icon name; defaults to the plugin icon. */
+	icon?: string;
+	/** Initial grid width when first added to the dashboard. Defaults to "compact". */
+	defaultSize?: PluginDashboardCardSize;
+	/** Allowed width sizes for resizing. Defaults to all four sizes. */
+	allowedSizes?: readonly PluginDashboardCardSize[];
+	/** Mount into the host-owned card body; return optional sync/async cleanup. */
+	mount(container: HTMLElement, context: PluginDashboardCardMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+
 /** An explicitly placed compact control, not a registered action. A plugin view
  * shows it in the top bar. A session has no bar: it shows the control in its
  * Session tools panel, so the control is mounted only while that panel is open. */
@@ -555,6 +585,10 @@ export interface PluginFrontendContext {
 	 * panel is open. Host owns the slot and overflow. Duplicate/invalid
 	 * registrations throw; return unregister. */
 	registerTopBarItem(item: PluginTopBarItem): () => void;
+	/** Register a customizable card on the Courses Dashboard grid. Host owns
+	 * placement, width resizing, reordering and visibility. Duplicate/invalid
+	 * registrations throw; returns unregister. */
+	registerDashboardCard(card: PluginDashboardCard): () => void;
 	/** Explicitly notify the host when dynamic action or selection-action
 	 * availability changes. */
 	refreshActions(): void;
