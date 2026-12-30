@@ -328,6 +328,7 @@ export interface GraphContextPick {
 	id: string;
 	name: string;
 	statement: string;
+	retestKind?: "hypercorrection";
 }
 
 /** The session's map context (owner, 2026-10-04): a SEPARATE custom
@@ -343,6 +344,7 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
 	// the problem tool's `target` field takes these ids (names normalize to
 	// ids at the seam). Chains below stay NAMES — they are comprehension
 	// context, not tags; names read, ids reference.
+	const hasHypercorrection = picks.some((p) => p.retestKind === "hypercorrection");
 	const lines = [
 		// PREAMBLE LAW (owner, 2026-10-10): custom markers flatten to
 		// USER-role messages on the wire (toLlmMessages) — this text arrives
@@ -352,8 +354,18 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
 		"[Session context] — picked from the learner's knowledge map when starting this session:",
 		"",
 		"Propositions (id — name: statement; the problem tool's target field uses these ids):",
-		...picks.map((p) => `- [${p.id}] ${p.name}: ${p.statement}`),
+		...picks.map((p) =>
+			p.retestKind === "hypercorrection"
+				? `- [${p.id}] ${p.name}: ${p.statement} [hypercorrection retest: prior high-confidence miss — test on a fresh surface and verify autonomous transfer]`
+				: `- [${p.id}] ${p.name}: ${p.statement}`,
+		),
 	];
+	if (hasHypercorrection) {
+		lines.push(
+			"",
+			"Hypercorrection retest note: items marked [hypercorrection retest] come from recent high-confidence errors. Open with a problem on a fresh surface (never the original wording or framing) to verify autonomous transfer without announcing it is a retest.",
+		);
+	}
 	if (chains.length > 0) {
 		lines.push("", "Reasoning chains among them (premises → conclusion):", ...chains.map((c) => `- ${c}`));
 	}

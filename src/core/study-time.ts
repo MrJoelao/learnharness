@@ -252,6 +252,46 @@ function weekStartDay(day: number, weekStart: "monday" | "sunday"): number {
 	return day - (weekStart === "monday" ? (dow + 6) % 7 : dow);
 }
 
+function computeRangeBounds(args: {
+	tz: string;
+	weekStart: "monday" | "sunday";
+	range: StudyRangeKey;
+	now: Date;
+}): { offsetOf: (ms: number) => number; todayDay: number; weekFirstDay: number; rangeFirstDay: number } {
+	const offsetOf = offsetResolver(args.tz);
+	const nowMs = args.now.getTime();
+	const todayDay = Math.floor((nowMs + offsetOf(nowMs)) / DAY_MS);
+	const weekFirstDay = weekStartDay(todayDay, args.weekStart);
+	const rangeFirstDay =
+		args.range === "week"
+			? weekFirstDay
+			: args.range === "month"
+				? dateToDay(`${dayToDate(todayDay).slice(0, 8)}01`)
+				: args.range === "last7"
+					? todayDay - 6
+					: args.range === "last30"
+						? todayDay - 29
+						: -Infinity;
+	return { offsetOf, todayDay, weekFirstDay, rangeFirstDay };
+}
+
+/** Returns a predicate that checks whether an ISO timestamp falls inside the
+ *  same local-day window used by `summarizeStudy`. */
+export function createStudyRangeMatcher(args: {
+	tz: string;
+	weekStart: "monday" | "sunday";
+	range: StudyRangeKey;
+	now: Date;
+}): (iso: string) => boolean {
+	const { offsetOf, todayDay, rangeFirstDay } = computeRangeBounds(args);
+	return (iso: string) => {
+		const ms = Date.parse(iso);
+		if (!Number.isFinite(ms)) return false;
+		const day = Math.floor((ms + offsetOf(ms)) / DAY_MS);
+		return day >= rangeFirstDay && day <= todayDay;
+	};
+}
+
 export function summarizeStudy(args: {
 	intervals: StudyInterval[];
 	tz: string;
@@ -261,21 +301,7 @@ export function summarizeStudy(args: {
 	idleMinutes: number;
 }): StudySummary {
 	const { tz, weekStart, range, now, idleMinutes } = args;
-	const offsetOf = offsetResolver(tz);
-	const nowMs = now.getTime();
-	// Days are counted as whole days since the epoch, in the viewer's local time.
-	const todayDay = Math.floor((nowMs + offsetOf(nowMs)) / DAY_MS);
-	const weekFirstDay = weekStartDay(todayDay, weekStart);
-	const rangeFirstDay =
-		range === "week"
-			? weekFirstDay
-			: range === "month"
-				? dateToDay(`${dayToDate(todayDay).slice(0, 8)}01`)
-				: range === "last7"
-					? todayDay - 6
-					: range === "last30"
-						? todayDay - 29
-						: -Infinity;
+	const { offsetOf, todayDay, weekFirstDay, rangeFirstDay } = computeRangeBounds({ tz, weekStart, range, now });
 
 	const dayMs = new Map<number, number>();
 	const chatMs = new Map<string, number>();

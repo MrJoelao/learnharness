@@ -1,7 +1,7 @@
 import { chainsForSelection, formatChainLine, tryEnterAdmittedWrite } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
-import { assertNotRestoring, chatDirectory, compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, rememberLastTeachingStyle, stageSessionDocuments, startDocumentExtraction, stores, teachingStyleRefFor, titleFromPrompt, type StagedDocument } from "@/src/server";
+import { assertNotRestoring, chatDirectory, compactionInFlight, createChat, FormBodyLimitError, graphMemorySnapshot, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, rememberLastTeachingStyle, stageSessionDocuments, startDocumentExtraction, stores, teachingStyleRefFor, titleFromPrompt, type StagedDocument } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -121,17 +121,30 @@ export async function POST(req: Request) {
 	// The picks carry their own name/statement (what the learner saw at
 	// pick time); the chains derive from the CURRENT graph snapshot.
 	const rawPicks = (body.graphContext as { propositions?: unknown } | undefined)?.propositions;
+	const memoryById = Array.isArray(rawPicks) && rawPicks.length > 0 ? graphMemorySnapshot() : {};
 	const picks: GraphContextPick[] = Array.isArray(rawPicks)
 		? rawPicks
 				.filter(
-						(p): p is GraphContextPick =>
-							typeof p === "object" &&
-							p !== null &&
-							typeof (p as GraphContextPick).id === "string" &&
-							typeof (p as GraphContextPick).name === "string" &&
-							typeof (p as GraphContextPick).statement === "string",
-					)
-					.slice(0, 64)
+					(p): p is GraphContextPick =>
+						typeof p === "object" &&
+						p !== null &&
+						typeof (p as GraphContextPick).id === "string" &&
+						typeof (p as GraphContextPick).name === "string" &&
+						typeof (p as GraphContextPick).statement === "string",
+				)
+				.slice(0, 64)
+				.map((p) => {
+					const mem = memoryById[p.id];
+					const isHypercorrection =
+						p.retestKind === "hypercorrection" ||
+						(mem?.state === "fragile" && mem.lastSignal === "high_confidence_error");
+					return {
+						id: p.id,
+						name: p.name,
+						statement: p.statement,
+						...(isHypercorrection ? { retestKind: "hypercorrection" as const } : {}),
+					};
+				})
 			: [];
 	if (picks.length > 0) {
 		const byId = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));

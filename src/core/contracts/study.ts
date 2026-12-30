@@ -4,6 +4,8 @@
  * Timestamps are Date.prototype.toISOString() strings.
  */
 
+import type { StudyMetacognitionSummary } from "./memory.ts";
+
 /** One finished span of study time for one chat (a line of intervals.jsonl). */
 export interface StudyInterval {
 	v: 1;
@@ -48,6 +50,7 @@ export interface StudySummary {
 		days: { date: string; ms: number; level: 0 | 1 | 2 | 3 | 4 }[];
 	};
 	idleMinutes: number;
+	metacognition?: StudyMetacognitionSummary;
 }
 
 /** The return shape of every timer transition. */

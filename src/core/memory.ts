@@ -1,6 +1,13 @@
 import type { ChatRecord } from "./contracts/chat.ts";
 import type { GraphChain, GraphNode } from "./contracts/graph.ts";
 import type {
+	AutonomySummary,
+	BlindSpotItem,
+	BlindSpotsSummary,
+	CalibrationBucket,
+	CalibrationBucketId,
+	CalibrationSummary,
+	CalibrationVerdict,
 	HintRung,
 	MemoryObservation,
 	MemorySignalKind,
@@ -11,6 +18,7 @@ import type {
 	PracticeOutcomeKind,
 	ReviewQueueItem,
 	ReviewQueueSummary,
+	StudyMetacognitionSummary,
 } from "./contracts/memory.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL } from "./native-messages/problem-scan.ts";
@@ -21,6 +29,8 @@ const MS_PER_DAY = 86_400_000;
 export const DECAYING_RETRIEVABILITY_THRESHOLD = 0.72;
 export const DEFAULT_REVIEW_BATCH_SIZE = 6;
 export const MAX_FIRE_DEPTH = 4;
+export const HIGH_CONFIDENCE_ERROR_THRESHOLD = 70;
+export const MIN_CALIBRATION_SAMPLES = 5;
 
 const HEAVY_HINT_RUNGS = new Set<string>(["R3", "R4", "R5"]);
 const LIGHT_HINT_RUNGS = new Set<string>(["R0", "R1"]);
@@ -32,7 +42,7 @@ function clamp(value: number, min: number, max: number): number {
 export function classifyObservationSignal(obs: MemoryObservation): Exclude<MemorySignalKind, "implicit_credit" | "premise_failed"> {
 	const wrong = !obs.correct || obs.dontKnow === true || obs.outcome === "surrendered" || obs.outcome === "movedOn";
 	if (wrong) {
-		const highConfidence = typeof obs.confidence === "number" && obs.confidence >= 70;
+		const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
 		const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
 		return highConfidence || deepMiss ? "high_confidence_error" : "failed";
 	}
@@ -432,6 +442,7 @@ export function buildReviewQueue(
 			priority: view.priority,
 			lastSignal: view.lastSignal,
 			isPrerequisite: prerequisiteIds.has(node.id),
+			hypercorrectionRetest: view.state === "fragile" && view.lastSignal === "high_confidence_error",
 		});
 	}
 
@@ -646,4 +657,262 @@ export function extractChatMemoryObservations(
 
 export function isLightHintRung(rung: HintRung | undefined): boolean {
 	return rung === undefined || rung === null || LIGHT_HINT_RUNGS.has(rung);
+}
+
+const CALIBRATION_BUCKET_DEFS: ReadonlyArray<{
+	id: CalibrationBucketId;
+	label: string;
+	minConfidence: number;
+	maxConfidence: number;
+}> = [
+	{ id: "low", label: "Low (0–49%)", minConfidence: 0, maxConfidence: 49 },
+	{ id: "medium", label: "Medium (50–69%)", minConfidence: 50, maxConfidence: 69 },
+	{ id: "high", label: "High (70–79%)", minConfidence: 70, maxConfidence: 79 },
+	{ id: "certain", label: "Very sure (80–100%)", minConfidence: 80, maxConfidence: 100 },
+];
+
+function summarizeCalibration(inRange: readonly MemoryObservation[]): CalibrationSummary {
+	const accum = CALIBRATION_BUCKET_DEFS.map((def) => ({
+		...def,
+		count: 0,
+		confSum: 0,
+		correctSum: 0,
+	}));
+	let dontKnowExcludedCount = 0;
+	let sampleCount = 0;
+	let totalConf = 0;
+	let totalCorrect = 0;
+
+	for (const obs of inRange) {
+		if (obs.dontKnow === true) {
+			dontKnowExcludedCount++;
+			continue;
+		}
+		if (typeof obs.confidence !== "number" || !Number.isFinite(obs.confidence)) continue;
+		const conf = clamp(obs.confidence, 0, 100);
+		const isRight = obs.correct && obs.outcome !== "surrendered" && obs.outcome !== "movedOn";
+		const bucket = accum.find((b) => conf >= b.minConfidence && conf <= b.maxConfidence) ?? accum[accum.length - 1]!;
+		bucket.count++;
+		bucket.confSum += conf;
+		if (isRight) bucket.correctSum++;
+		sampleCount++;
+		totalConf += conf;
+		if (isRight) totalCorrect++;
+	}
+
+	const buckets: CalibrationBucket[] = accum.map((b) => ({
+		id: b.id,
+		label: b.label,
+		minConfidence: b.minConfidence,
+		maxConfidence: b.maxConfidence,
+		count: b.count,
+		avgConfidence: b.count > 0 ? Math.round((b.confSum / b.count) * 10) / 10 : null,
+		accuracy: b.count > 0 ? Math.round(((b.correctSum / b.count) * 100) * 10) / 10 : null,
+	}));
+
+	if (sampleCount < MIN_CALIBRATION_SAMPLES) {
+		const remaining = MIN_CALIBRATION_SAMPLES - sampleCount;
+		return {
+			sampleCount,
+			minSamplesRequired: MIN_CALIBRATION_SAMPLES,
+			dontKnowExcludedCount,
+			calibrationBias: null,
+			expectedCalibrationError: null,
+			verdict: "insufficient_data",
+			summaryText: `Answer ${remaining} more confidence-rated ${remaining === 1 ? "check" : "checks"} in this period to see your calibration curve.`,
+			buckets,
+		};
+	}
+
+	const avgConfidence = totalConf / sampleCount;
+	const avgAccuracy = (totalCorrect / sampleCount) * 100;
+	const calibrationBias = Math.round((avgConfidence - avgAccuracy) * 10) / 10;
+
+	let weightedAbsError = 0;
+	for (const b of buckets) {
+		if (b.count > 0 && b.avgConfidence !== null && b.accuracy !== null) {
+			weightedAbsError += b.count * Math.abs(b.avgConfidence - b.accuracy);
+		}
+	}
+	const expectedCalibrationError = Math.round((weightedAbsError / sampleCount) * 10) / 10;
+
+	let verdict: CalibrationVerdict;
+	if (calibrationBias >= 8) verdict = "overconfident";
+	else if (calibrationBias <= -8) verdict = "underconfident";
+	else verdict = "well_calibrated";
+
+	let summaryText: string;
+	if (verdict === "overconfident") {
+		const certain = buckets.find((b) => b.id === "certain");
+		const high = buckets.find((b) => b.id === "high");
+		if (certain && certain.count >= 2 && certain.accuracy !== null && certain.avgConfidence !== null && certain.accuracy < certain.avgConfidence) {
+			summaryText = `Overestimating certainty: when you rate 80–100% sure, you answer right ${Math.round(certain.accuracy)}% of the time.`;
+		} else {
+			const combinedCount = (high?.count ?? 0) + (certain?.count ?? 0);
+			const combinedCorrect =
+				(high && high.accuracy !== null ? (high.accuracy / 100) * high.count : 0) +
+				(certain && certain.accuracy !== null ? (certain.accuracy / 100) * certain.count : 0);
+			if (combinedCount >= 2) {
+				summaryText = `Overestimating certainty: when you rate 70–100% sure, you answer right ${Math.round((combinedCorrect / combinedCount) * 100)}% of the time.`;
+			} else {
+				summaryText = `Overestimating certainty: stated confidence averages ${Math.round(avgConfidence)}% vs ${Math.round(avgAccuracy)}% actual accuracy.`;
+			}
+		}
+	} else if (verdict === "underconfident") {
+		summaryText = `Underestimating what you know: you answer right ${Math.round(avgAccuracy)}% of the time while averaging ${Math.round(avgConfidence)}% confidence.`;
+	} else {
+		summaryText = `Well calibrated: stated confidence (${Math.round(avgConfidence)}%) closely tracks actual accuracy (${Math.round(avgAccuracy)}%).`;
+	}
+
+	return {
+		sampleCount,
+		minSamplesRequired: MIN_CALIBRATION_SAMPLES,
+		dontKnowExcludedCount,
+		calibrationBias,
+		expectedCalibrationError,
+		verdict,
+		summaryText,
+		buckets,
+	};
+}
+
+function summarizeAutonomy(inRange: readonly MemoryObservation[]): AutonomySummary {
+	let autonomousCount = 0;
+	let guidedCount = 0;
+	let hintDependentCount = 0;
+
+	for (const obs of inRange) {
+		const wrong = !obs.correct || obs.dontKnow === true || obs.outcome === "surrendered" || obs.outcome === "movedOn";
+		if (wrong || (typeof obs.rung === "string" && HEAVY_HINT_RUNGS.has(obs.rung))) {
+			hintDependentCount++;
+		} else if (obs.rung === "R2" || obs.outcome === "solvedWithHints") {
+			guidedCount++;
+		} else {
+			autonomousCount++;
+		}
+	}
+
+	const totalChecks = autonomousCount + guidedCount + hintDependentCount;
+	if (totalChecks === 0) {
+		return {
+			totalChecks: 0,
+			autonomousCount: 0,
+			guidedCount: 0,
+			hintDependentCount: 0,
+			autonomousRate: null,
+			guidedRate: null,
+			hintDependentRate: null,
+		};
+	}
+
+	return {
+		totalChecks,
+		autonomousCount,
+		guidedCount,
+		hintDependentCount,
+		autonomousRate: Math.round((autonomousCount / totalChecks) * 100),
+		guidedRate: Math.round((guidedCount / totalChecks) * 100),
+		hintDependentRate: Math.round((hintDependentCount / totalChecks) * 100),
+	};
+}
+
+function summarizeBlindSpots(
+	allObservations: readonly MemoryObservation[],
+	nodes: readonly GraphNode[],
+	inRange: (iso: string) => boolean,
+): BlindSpotsSummary {
+	const nodeById = new Map(nodes.map((n) => [n.id, n]));
+	const sorted = [...allObservations].sort((a, b) => {
+		const ta = Date.parse(a.at);
+		const tb = Date.parse(b.at);
+		if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+		return a.id.localeCompare(b.id);
+	});
+
+	const byNode = new Map<
+		string,
+		{ occurredAt: string; occurredMs: number; confidence: number | null; repairedAt: string | null }
+	>();
+	let unlinkedOpenCount = 0;
+
+	for (const obs of sorted) {
+		const signal = classifyObservationSignal(obs);
+		const resolved = resolveObservationNodeIds(obs, nodes);
+		const obsMs = Date.parse(obs.at);
+
+		if (signal === "high_confidence_error") {
+			if (!inRange(obs.at)) continue;
+			if (resolved.length === 0) {
+				unlinkedOpenCount++;
+				continue;
+			}
+			const confidence = typeof obs.confidence === "number" && Number.isFinite(obs.confidence)
+				? Math.round(clamp(obs.confidence, 0, 100))
+				: null;
+			for (const nodeId of resolved) {
+				byNode.set(nodeId, {
+					occurredAt: obs.at,
+					occurredMs: Number.isFinite(obsMs) ? obsMs : 0,
+					confidence,
+					repairedAt: null,
+				});
+			}
+		} else if (signal === "autonomous_pass") {
+			for (const nodeId of resolved) {
+				const entry = byNode.get(nodeId);
+				if (!entry) continue;
+				if (!Number.isFinite(obsMs) || obsMs >= entry.occurredMs) {
+					if (entry.repairedAt === null) {
+						entry.repairedAt = obs.at;
+					}
+				}
+			}
+		}
+	}
+
+	const items: BlindSpotItem[] = [];
+	let repairedCount = 0;
+	let openCount = unlinkedOpenCount;
+
+	for (const [nodeId, entry] of byNode) {
+		const node = nodeById.get(nodeId);
+		if (!node) continue;
+		const status = entry.repairedAt !== null ? "repaired" : "open";
+		if (status === "repaired") repairedCount++;
+		else openCount++;
+		items.push({
+			nodeId,
+			name: node.name,
+			statement: node.statement,
+			occurredAt: entry.occurredAt,
+			confidence: entry.confidence,
+			status,
+			repairedAt: entry.repairedAt,
+		});
+	}
+
+	items.sort((a, b) => {
+		if (a.status !== b.status) return a.status === "open" ? -1 : 1;
+		return Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || a.name.localeCompare(b.name);
+	});
+
+	return {
+		totalCount: repairedCount + openCount,
+		repairedCount,
+		openCount,
+		items,
+	};
+}
+
+export function summarizeStudyMetacognition(args: {
+	observations: readonly MemoryObservation[];
+	nodes: readonly GraphNode[];
+	inRange: (iso: string) => boolean;
+}): StudyMetacognitionSummary {
+	const inRangeObs = args.observations.filter((obs) => args.inRange(obs.at));
+	return {
+		calibration: summarizeCalibration(inRangeObs),
+		autonomy: summarizeAutonomy(inRangeObs),
+		blindSpots: summarizeBlindSpots(args.observations, args.nodes, args.inRange),
+	};
 }
