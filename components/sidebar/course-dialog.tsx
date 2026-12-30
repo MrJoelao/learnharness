@@ -11,9 +11,6 @@ import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { DEFAULT_COURSE_ICON, type ChatFolder, type CourseIconId } from "@/src/core";
 import { CourseIcon } from "@/components/sidebar/course-icon";
 import { CourseIconPicker } from "@/components/sidebar/course-icon-picker";
-import { CourseReviewBanner } from "@/components/review-today";
-import { CourseAssessmentBanner } from "@/components/cold-assessment-launcher";
-import { CourseTeachBackBanner, TeachBackLaunchDialog, type TeachBackTarget } from "@/components/teach-back-launcher";
 
 const CourseOutlineChat = dynamic(() => import("@/components/sidebar/course-outline-chat").then((entry) => entry.CourseOutlineChat));
 
@@ -58,7 +55,6 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 	const [documentsStep, setDocumentsStep] = useState<"list" | "pick" | "use">("list");
 	const [addingTopic, setAddingTopic] = useState(false);
 	const [outlineOpen, setOutlineOpen] = useState(false);
-	const [lessonTeachBackTarget, setLessonTeachBackTarget] = useState<TeachBackTarget | null>(null);
 	const [pendingWrite, setPendingWrite] = useState<"save" | "remove-source" | null>(null);
 	const busy = pendingWrite !== null;
 	const [error, setError] = useState("");
@@ -137,14 +133,6 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 			{error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
 			{course && folder && (
 				<div className="grid gap-4">
-					<CourseReviewBanner courseId={folder.id} courseName={folder.name} onLaunched={onClose} />
-					<CourseAssessmentBanner courseId={folder.id} courseName={folder.name} onLaunched={onClose} />
-					<CourseTeachBackBanner
-						courseId={folder.id}
-						courseName={folder.name}
-						lessons={course.lessons.map((l) => ({ chatId: l.chatId, title: l.title }))}
-						onLaunched={onClose}
-					/>
 					<div role="tablist" aria-label="Course management" className="grid grid-cols-3 gap-1 rounded-lg border p-1"
 						onKeyDown={(event) => {
 							const index = courseTabs.findIndex((entry) => entry.id === tab);
@@ -189,22 +177,10 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 									{course.lessons.map((lesson) => (
 										<li key={lesson.chatId} className="flex items-center justify-between gap-2 text-sm">
 											<span className="min-w-0 break-words">{lesson.title}</span>
-											<div className="flex shrink-0 items-center gap-1">
-												<Button
-													type="button"
-													variant="ghost"
-													size="sm"
-													disabled={busy}
-													aria-label={`Teach-back ${lesson.title}`}
-													onClick={() => setLessonTeachBackTarget({ kind: "lesson", chatId: lesson.chatId, label: lesson.title })}
-												>
-													Teach-back
-												</Button>
-												<Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${lesson.title} from course`}
-													onClick={() => void submit({ action: "remove-chat", courseId: folder.id, chatId: lesson.chatId })}>
-													Remove from course
-												</Button>
-											</div>
+											<Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${lesson.title} from course`}
+												onClick={() => void submit({ action: "remove-chat", courseId: folder.id, chatId: lesson.chatId })}>
+												Remove from course
+											</Button>
 										</li>
 									))}
 								</ol>
@@ -290,15 +266,6 @@ function ExistingCourseDialog({ selection, folders, onClose, onChanged, onPropos
 						</div>
 					</section>
 				</div>
-			)}
-			{lessonTeachBackTarget && (
-				<TeachBackLaunchDialog
-					target={lessonTeachBackTarget}
-					onClose={() => {
-						setLessonTeachBackTarget(null);
-						onClose();
-					}}
-				/>
 			)}
 		</HostDialog>
 	);

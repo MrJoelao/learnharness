@@ -79,7 +79,8 @@ export function useExpandedFolders({
 	}, []);
 
 	const targetId = routeItemId(pathname, "/chat/") ?? routeItemId(pathname, "/workspaces/");
-	const targetFolderId = (targetId
+	const courseId = routeItemId(pathname, "/courses/");
+	const targetFolderId = courseId ?? (targetId
 		? chats?.find((item) => item.id === targetId)
 		: activePluginId
 			? chats?.find((item): item is PluginPageDirectoryEntry => item.kind === "plugin-page" && item.pluginId === activePluginId)

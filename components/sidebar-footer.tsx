@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArchiveIcon, DumbbellIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
+import { ArchiveIcon, BookOpenIcon, DumbbellIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ActivitySection } from "@/components/activity-dock";
 import { MenuShell } from "@/components/menu-shell";
@@ -119,6 +119,23 @@ export function SidebarFooter({
 							</div>
 						</MenuShell>
 					)}
+				</div>
+
+				<div className="px-2 py-0.5">
+					<Hint label="Courses" side="right">
+						<Link
+							href="/courses"
+							data-testid="courses-nav-button"
+							aria-label="Courses"
+							className={cn(
+								"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+								pathname === "/courses" && "bg-accent text-foreground font-semibold",
+							)}
+						>
+							<BookOpenIcon className="size-3" />
+							<span>Courses</span>
+						</Link>
+					</Hint>
 				</div>
 
 				{activitiesEnabled && (

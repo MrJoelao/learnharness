@@ -1,20 +1,8 @@
 import { notFound, redirect } from "next/navigation";
-import { ChatRouteBridge } from "@/components/chat-keep-alive";
-import { serializeSessionSeed } from "@/components/session-seed";
-import { slotsConfigured } from "@/src/core";
-import {
-	compactionInFlightBoot,
-	firstComposerModelBoot,
-	getChatBoot,
-	isChatArchivedBoot,
-	isTurnRunning,
-	projectNativePoseMessagesBoot,
-	readDispatchJobStatusesBoot,
-	readSettingsRecord,
-	recoverOrphanedWidgetsBoot,
-	replacementForBoot,
-	turnFailure,
-} from "@/src/server/boot";
+import { chatKey } from "@/src/core";
+import { stores } from "@/src/server";
+import { getChatBoot, isChatArchivedBoot, replacementForBoot } from "@/src/server/boot";
+import { SessionSurface } from "../session-surface";
 
 export const dynamic = "force-dynamic";
 
@@ -33,48 +21,15 @@ export default async function ChatPage({
 		if (replacement) redirect(`/chat/${replacement}?replaced=1`);
 		notFound();
 	}
-	// The persistent setup CTA's seed (BYOK, owner 2026-09-22): slotsConfigured
-	// over the settings record, server-read — the same gate home/new read. The
-	// server's 503 stays the truth; this only decides whether the pill rides.
-	const record = readSettingsRecord();
 	const isArchived = isChatArchivedBoot(id);
-	// Opening a chat restarts widget builds orphaned by a server restart.
-	if (!isArchived && !chat.pendingStart) {
-		recoverOrphanedWidgetsBoot(id, chat.widgets);
-	}
-	const inFlight = isTurnRunning(chat.id);
-	const seedJson = serializeSessionSeed({
-		// Same projection and JSON representation as GET /api/chats/[id].
-		messages: projectNativePoseMessagesBoot(chat, inFlight),
-		jobs: readDispatchJobStatusesBoot(chat.id),
-		modelDisplay: firstComposerModelBoot(record?.models, chat.settings),
-		turns: chat.turns,
+	const organization = stores.organizationV2Store.read();
+	const courseFolder = !isArchived && organization.folders.find((folder) => {
+		if (!folder.course || folder.archivedAt) return false;
+		if (chat.kind === "practice") return organization.placements[chatKey(id)]?.folderId === folder.id;
+		return folder.course.lessons.some((lesson) => lesson.chatId === id);
 	});
-	return (
-		<ChatRouteBridge
-			key={chat.id}
-			chatId={chat.id}
-			title={chat.title}
-			kind={chat.kind ?? "teach"}
-			isArchived={isArchived}
-			sourceDocuments={chat.sourceDocuments}
-			pendingStart={chat.pendingStart}
-			initialTeachingStyleId={chat.teachingStyle?.id}
-			initialTeachingStyle={chat.teachingStyle ? {
-				id: chat.teachingStyle.id,
-				name: chat.teachingStyle.name,
-				...(chat.teachingStyle.requireQuestion !== undefined ? { requireQuestion: chat.teachingStyle.requireQuestion } : {}),
-			} : undefined}
-			initialReferences={chat.references}
-			seedJson={seedJson}
-			initialWidgets={chat.widgets}
-			initialError={turnFailure(chat.id)}
-			initialConfigured={slotsConfigured(record?.models)}
-			initialPrompt={prompt}
-			// A teacher turn that outlived its client: the remounted view must
-			// attach (busy shimmer + poll), never resurrect the stale record.
-			initiallyInFlight={inFlight}
-			initiallyCompacting={compactionInFlightBoot(chat.id)}
-		/>
-	);
+	const courseHref = courseFolder
+		? `/courses/${encodeURIComponent(courseFolder.id)}${chat.kind === "practice" ? "" : `?lesson=${encodeURIComponent(id)}`}`
+		: undefined;
+	return <SessionSurface chat={chat} isArchived={isArchived} courseHref={courseHref} prompt={prompt} />;
 }

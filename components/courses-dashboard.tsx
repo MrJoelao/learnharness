@@ -1,0 +1,972 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from "react";
+import {
+	ArrowUpRightIcon,
+	BookOpenIcon,
+	CalendarIcon,
+	ClipboardCheckIcon,
+	ClockIcon,
+	FileTextIcon,
+	GraduationCapIcon,
+	LayoutGridIcon,
+	MessageSquarePlusIcon,
+	PencilIcon,
+	PlusIcon,
+	RotateCcwIcon,
+	SparklesIcon,
+	StickyNoteIcon,
+} from "lucide-react";
+import type { PluginDashboardCardSize } from "@/src/core";
+import { SidebarToggle } from "@/components/sidebar";
+import { HostDialog } from "@/components/host-dialog";
+import { CourseIcon } from "@/components/sidebar/course-icon";
+import { usePlugins } from "@/components/plugins";
+import { CoursePageContent, LessonStatusPill, formatShortDate } from "@/components/course-page-content";
+import { activePluginDashboardCards, PluginDashboardCardMount } from "@/components/plugin-dashboard-card";
+import { DashboardCoverBanner } from "@/components/dashboard-cover";
+import { CollectionView, type CollectionFieldDef } from "@/components/collection-view";
+import {
+	EditableCardTitle,
+	WidgetBoardGrid,
+	WidgetCatalogDrawer,
+	useWidgetBoardState,
+} from "@/components/widget-board";
+import {
+	CORE_DASHBOARD_CARDS,
+	renameDashboardCard,
+	setDashboardCardHidden,
+	setDashboardCover,
+	setDashboardNote,
+	setDashboardTitle,
+	setDashboardViewConfig,
+	type DashboardCardDescriptor,
+} from "@/components/dashboard-layout";
+import { SessionStarter } from "@/components/start-session";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { CourseDetailData, CourseLessonRow, CoursesDashboardData, LessonStatus } from "@/components/course-dashboard-types";
+
+function formatDurationShort(seconds: number): string {
+	const mins = Math.round(seconds / 60);
+	if (mins < 60) return `${mins}m`;
+	const h = Math.floor(mins / 60);
+	const m = mins % 60;
+	return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+const STATUS_LABEL: Record<LessonStatus, string> = {
+	probing: "Probing",
+	free_recall: "Explain back",
+	evaluating: "Evaluating",
+	review_due: "Review due",
+	evaluated: "Explained",
+	in_progress: "In progress",
+	not_started: "Not started",
+};
+
+const STATUS_RANK: Record<LessonStatus, number> = {
+	probing: 0,
+	free_recall: 1,
+	evaluating: 2,
+	review_due: 3,
+	in_progress: 4,
+	evaluated: 5,
+	not_started: 6,
+};
+
+export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
+	const router = useRouter();
+	const { snapshot } = usePlugins();
+
+	useEffect(() => {
+		router.refresh();
+	}, [router]);
+
+	const pluginCards = useMemo(() => activePluginDashboardCards(snapshot.plugins), [snapshot.plugins]);
+	const pluginCardsById = useMemo(
+		() => new Map(pluginCards.map((card) => [`plugin:${card.key}`, card])),
+		[pluginCards],
+	);
+
+	const availableDescriptors = useMemo<DashboardCardDescriptor[]>(() => [
+		...CORE_DASHBOARD_CARDS,
+		...pluginCards.map((card) => ({
+			id: `plugin:${card.key}`,
+			title: card.title,
+			description: card.description,
+			icon: card.icon,
+			category: "plugins" as const,
+			isPlugin: true,
+			defaultSize: card.defaultSize,
+			allowedSizes: card.allowedSizes,
+		})),
+	], [pluginCards]);
+
+	const board = useWidgetBoardState({ availableDescriptors });
+	const {
+		layout,
+		layoutRef,
+		editing,
+		setEditing,
+		widgetCatalogOpen,
+		setWidgetCatalogOpen,
+		commitLayout,
+		resetLayout,
+	} = board;
+
+	const [peekCourseId, setPeekCourseId] = useState<string | null>(null);
+	const [startingReview, setStartingReview] = useState(false);
+	const [reviewError, setReviewError] = useState("");
+	const starter = useRef(new SessionStarter());
+
+	const peekCourse: CourseDetailData | null = peekCourseId
+		? data.courses.find((course) => course.id === peekCourseId) ?? null
+		: null;
+
+	const allExams = useMemo(() => {
+		return data.courses
+			.flatMap((course) =>
+				course.assessments.map((a) => ({
+					id: a.id,
+					title: a.title,
+					courseName: course.name,
+					status: a.status,
+					accuracyPct: a.accuracyPct,
+					questionCount: a.questionCount,
+					date: a.submittedAt ?? a.createdAt,
+					href: `/courses/${encodeURIComponent(course.id)}?assessment=${encodeURIComponent(a.id)}`,
+				})),
+			)
+			.sort((a, b) => b.date.localeCompare(a.date));
+	}, [data.courses]);
+
+	const allRecalls = useMemo(() => {
+		return data.courses
+			.flatMap((course) =>
+				course.recalls
+					.filter((r) => Boolean(r.chatId))
+					.map((r) => ({
+						id: r.id,
+						title: r.scopeLabel,
+						courseName: course.name,
+						status: r.status,
+						gapCount: r.gapCount,
+						date: r.completedAt ?? r.createdAt,
+						href: `/courses/${encodeURIComponent(course.id)}?lesson=${encodeURIComponent(r.chatId!)}&recall=${encodeURIComponent(r.id)}`,
+					})),
+			)
+			.sort((a, b) => b.date.localeCompare(a.date));
+	}, [data.courses]);
+
+	const openItems = useMemo(() => {
+		return data.courses.flatMap((course) => {
+			const base = `/courses/${encodeURIComponent(course.id)}`;
+			const exams = course.assessments
+				.filter((a) => a.status !== "graded")
+				.map((a) => ({
+					id: `exam:${a.id}`,
+					title: a.title,
+					courseName: course.name,
+					kind: "Exam draft",
+					date: a.createdAt,
+					href: `${base}?assessment=${encodeURIComponent(a.id)}`,
+				}));
+			const recalls = course.recalls
+				.filter((r) => r.status !== "evaluated" && r.chatId)
+				.map((r) => ({
+					id: `recall:${r.id}`,
+					title: r.scopeLabel,
+					courseName: course.name,
+					kind: r.status === "probing" ? "Probing" : "Explain back",
+					date: r.createdAt,
+					href: `${base}?lesson=${encodeURIComponent(r.chatId!)}&recall=${encodeURIComponent(r.id)}`,
+				}));
+			return [...exams, ...recalls];
+		}).sort((a, b) => b.date.localeCompare(a.date));
+	}, [data.courses]);
+
+	// Reusable CollectionView field definitions for Courses
+	const courseFields = useMemo<readonly CollectionFieldDef<CourseDetailData>[]>(() => [
+		{
+			id: "name",
+			label: "Course",
+			required: true,
+			defaultVisible: true,
+			minWidth: 160,
+			defaultWidth: 240,
+			sortValue: (c) => c.name,
+			searchText: (c) => `${c.name} ${c.instructions}`,
+			renderCell: (c) => (
+				<button
+					type="button"
+					onClick={() => {
+						if (!editing) setPeekCourseId(c.id);
+					}}
+					className="inline-flex cursor-pointer items-center gap-2 font-medium text-foreground hover:underline"
+				>
+					<CourseIcon icon={c.icon} className="size-3.5 shrink-0 text-muted-foreground" />
+					<span className="truncate">{c.name}</span>
+				</button>
+			),
+		},
+		{
+			id: "lessons",
+			label: "Lessons",
+			defaultVisible: true,
+			minWidth: 100,
+			defaultWidth: 120,
+			sortValue: (c) => c.lessons.length,
+			renderCell: (c) => {
+				const started = c.lessons.filter((l) => l.started).length;
+				return (
+					<span className="font-mono text-xs tabular-nums text-muted-foreground">
+						{started}/{c.lessons.length} lessons
+					</span>
+				);
+			},
+		},
+		{
+			id: "due",
+			label: "Due",
+			defaultVisible: true,
+			minWidth: 80,
+			defaultWidth: 96,
+			align: "right",
+			sortValue: (c) => c.reviewQueue.totalDue,
+			facetValue: (c) => (c.reviewQueue.totalDue > 0 ? { value: "due", label: "Has due reviews" } : { value: "clear", label: "Up to date" }),
+			renderCell: (c) =>
+				c.reviewQueue.totalDue > 0 ? (
+					<span className="font-mono text-xs tabular-nums text-warning">{c.reviewQueue.totalDue} due</span>
+				) : (
+					<span className="font-mono text-xs text-muted-foreground">—</span>
+				),
+			renderCardMeta: (c) =>
+				c.reviewQueue.totalDue > 0 ? (
+					<span className="font-mono text-xs tabular-nums text-warning">{c.reviewQueue.totalDue} due</span>
+				) : null,
+		},
+		{
+			id: "sources",
+			label: "Sources",
+			defaultVisible: false,
+			minWidth: 85,
+			defaultWidth: 100,
+			align: "right",
+			sortValue: (c) => c.sourcesCount,
+			renderCell: (c) => (
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">
+					{c.sourcesCount} {c.sourcesCount === 1 ? "source" : "sources"}
+				</span>
+			),
+		},
+	], [editing]);
+
+	// Reusable CollectionView field definitions for Lessons
+	const lessonFields = useMemo<readonly CollectionFieldDef<CourseLessonRow>[]>(() => [
+		{
+			id: "name",
+			label: "Name",
+			required: true,
+			defaultVisible: true,
+			minWidth: 160,
+			defaultWidth: 240,
+			sortValue: (l) => l.title,
+			searchText: (l) => `${l.title} ${l.goal} ${l.courseName}`,
+			renderCell: (l) => (
+				<Link
+					href={`/courses/${encodeURIComponent(l.courseId)}?lesson=${encodeURIComponent(l.chatId)}`}
+					onClick={(event) => {
+						if (editing) event.preventDefault();
+					}}
+					className="font-medium text-foreground hover:underline"
+				>
+					{l.title}
+				</Link>
+			),
+		},
+		{
+			id: "status",
+			label: "Status",
+			defaultVisible: true,
+			minWidth: 105,
+			defaultWidth: 130,
+			sortValue: (l) => STATUS_RANK[l.status],
+			facetValue: (l) => ({ value: l.status, label: STATUS_LABEL[l.status] }),
+			renderCell: (l) => <LessonStatusPill status={l.status} dueCount={l.dueCount} />,
+		},
+		{
+			id: "course",
+			label: "Course",
+			defaultVisible: true,
+			minWidth: 110,
+			defaultWidth: 160,
+			sortValue: (l) => l.courseName,
+			facetValue: (l) => ({ value: l.courseId, label: l.courseName }),
+			renderCell: (l) => (
+				<button
+					type="button"
+					disabled={editing}
+					onClick={() => setPeekCourseId(l.courseId)}
+					className="cursor-pointer truncate text-xs text-muted-foreground hover:text-foreground hover:underline disabled:cursor-grab"
+				>
+					{l.courseName}
+				</button>
+			),
+			renderCardMeta: (l) => <span className="text-xs text-muted-foreground">{l.courseName}</span>,
+		},
+		{
+			id: "goal",
+			label: "Goal",
+			defaultVisible: false,
+			minWidth: 140,
+			defaultWidth: 220,
+			searchText: (l) => l.goal,
+			renderCell: (l) => <span className="text-xs text-muted-foreground" title={l.goal}>{l.goal || "—"}</span>,
+		},
+		{
+			id: "due",
+			label: "Due",
+			defaultVisible: false,
+			minWidth: 72,
+			defaultWidth: 84,
+			align: "right",
+			sortValue: (l) => l.dueCount,
+			renderCell: (l) =>
+				l.dueCount > 0 ? (
+					<span className="font-mono text-xs tabular-nums text-warning">{l.dueCount}</span>
+				) : (
+					<span className="font-mono text-xs text-muted-foreground">—</span>
+				),
+		},
+		{
+			id: "nextReview",
+			label: "Next review",
+			icon: <CalendarIcon className="size-3 shrink-0" aria-hidden="true" />,
+			defaultVisible: true,
+			minWidth: 105,
+			defaultWidth: 120,
+			sortValue: (l) => l.nextReviewLabel,
+			renderCell: (l) => (
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
+			),
+			renderCardMeta: (l) =>
+				l.nextReviewLabel !== "—" ? (
+					<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
+				) : null,
+		},
+		{
+			id: "lastStudied",
+			label: "Last studied",
+			defaultVisible: true,
+			minWidth: 105,
+			defaultWidth: 120,
+			align: "right",
+			sortValue: (l) => (l.started ? Date.parse(l.updatedAt) || 0 : 0),
+			renderCell: (l) => (
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">
+					{l.started ? formatShortDate(l.updatedAt) : "—"}
+				</span>
+			),
+			renderCardMeta: (l) =>
+				l.started ? (
+					<span className="font-mono text-xs tabular-nums text-muted-foreground">{formatShortDate(l.updatedAt)}</span>
+				) : null,
+		},
+	], [editing]);
+
+	async function startGlobalReview() {
+		if (startingReview || !data.globalReviewQueue.batch.length) return;
+		setStartingReview(true);
+		setReviewError("");
+		try {
+			const target = await starter.current.start({
+				title: "Daily review",
+				kind: "practice",
+				graphContext: {
+					propositions: data.globalReviewQueue.batch.map((item) => ({
+						id: item.id,
+						name: item.name,
+						statement: item.statement,
+						...(item.hypercorrectionRetest ? { retestKind: "hypercorrection" as const } : {}),
+					})),
+				},
+			}, fetch);
+			router.push(target);
+		} catch (cause) {
+			setReviewError(cause instanceof Error ? cause.message : "Could not start review.");
+		} finally {
+			setStartingReview(false);
+		}
+	}
+
+	const dashboardTitle = layout.title ?? "Dashboard";
+
+	function renderCardBody(
+		id: string,
+		size: PluginDashboardCardSize,
+		customTitle: string | undefined,
+		defaultTitle: string,
+		isPreview = false,
+	): ReactNode {
+		const cardTitle = customTitle ?? defaultTitle;
+		const cardEditing = editing && !isPreview;
+		const headingPrefix = isPreview ? "preview-" : "";
+		const onRename = (next: string) => commitLayout(renameDashboardCard(layoutRef.current, id, next, defaultTitle));
+
+		if (id === "core:courses") {
+			return (
+				<CollectionView
+					viewId="courses"
+					headingId={`${headingPrefix}dashboard-courses-heading`}
+					icon={<LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+					title={
+						<EditableCardTitle
+							id={id}
+							value={cardTitle}
+							defaultTitle={defaultTitle}
+							editing={cardEditing}
+							onRename={onRename}
+						/>
+					}
+					items={data.courses}
+					getId={(c) => c.id}
+					fields={courseFields}
+					defaultLayout="gallery"
+					cardSize={size}
+					config={layout.views?.courses}
+					editing={cardEditing}
+					onChangeConfig={(next) => commitLayout(setDashboardViewConfig(layoutRef.current, "courses", next))}
+					onItemClick={(c) => setPeekCourseId(c.id)}
+					maxRows={isPreview ? 1 : undefined}
+					renderGalleryPreview={(course) => (
+						<div className="flex h-20 items-center justify-center border-b border-border bg-muted/35 transition-colors group-hover:bg-muted/50">
+							<CourseIcon icon={course.icon} className="size-7 text-foreground/80" />
+						</div>
+					)}
+					renderGalleryTitle={(course) => (
+						<div className="flex items-start gap-2">
+							<CourseIcon icon={course.icon} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+							<span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+								{course.name}
+							</span>
+						</div>
+					)}
+					emptyMessage="No courses yet. Create a course from the sidebar to organize lessons, reviews, and exams here."
+				/>
+			);
+		}
+
+		if (id === "core:lessons") {
+			return (
+				<CollectionView
+					viewId="lessons"
+					headingId={`${headingPrefix}dashboard-lessons-heading`}
+					icon={<BookOpenIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+					title={
+						<EditableCardTitle
+							id={id}
+							value={cardTitle}
+							defaultTitle={defaultTitle}
+							editing={cardEditing}
+							onRename={onRename}
+						/>
+					}
+					items={data.allLessons}
+					getId={(l) => l.chatId}
+					fields={lessonFields}
+					defaultLayout="table"
+					cardSize={size}
+					config={layout.views?.lessons}
+					editing={cardEditing}
+					onChangeConfig={(next) => commitLayout(setDashboardViewConfig(layoutRef.current, "lessons", next))}
+					getItemHref={(l) => `/courses/${encodeURIComponent(l.courseId)}?lesson=${encodeURIComponent(l.chatId)}`}
+					maxRows={isPreview ? 2 : 12}
+					renderGalleryPreview={(lesson) => (
+						<div className="flex h-24 flex-col justify-between border-b border-border bg-muted/25 p-3">
+							<span className="font-mono text-[11px] text-muted-foreground">{lesson.courseName}</span>
+							<p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+								{lesson.goal || "Open lesson to continue studying."}
+							</p>
+						</div>
+					)}
+					renderGalleryTitle={(lesson) => (
+						<span className="line-clamp-1 text-sm font-medium text-foreground">{lesson.title}</span>
+					)}
+					emptyMessage="Lessons from your courses appear here with their live status and review schedules."
+				/>
+			);
+		}
+
+		if (id === "core:daily-review") {
+			const due = data.globalReviewQueue.totalDue;
+			const batch = data.globalReviewQueue.batch;
+			return (
+				<section aria-labelledby="dashboard-daily-review-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="dashboard-daily-review-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<RotateCcwIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						<span className={cn("font-mono text-xs tabular-nums", due > 0 ? "text-warning" : "text-muted-foreground")}>
+							{due} due
+						</span>
+					</div>
+
+					{due > 0 ? (
+						<div className={cn("mt-3 space-y-3", editing && "pointer-events-none")}>
+							<ul className="space-y-1.5">
+								{batch.slice(0, size === "wide" ? 5 : 3).map((item) => (
+									<li key={item.id} className="flex items-center gap-2 text-xs text-muted-foreground">
+										<span
+											aria-hidden="true"
+											className="size-1.5 shrink-0 rounded-full"
+											style={{ backgroundColor: item.state === "fragile" ? "var(--lh-error)" : "var(--lh-warning)" }}
+										/>
+										<span className="truncate text-foreground">{item.name}</span>
+									</li>
+								))}
+							</ul>
+							<Button
+								type="button"
+								size="sm"
+								variant="default"
+								className="w-full justify-between"
+								disabled={startingReview}
+								onClick={() => void startGlobalReview()}
+							>
+								<span>{startingReview ? "Opening review…" : "Start daily review"}</span>
+								<span className="font-mono text-xs tabular-nums">{due}</span>
+							</Button>
+						</div>
+					) : (
+						<p className="mt-2.5 text-xs text-muted-foreground">
+							All spaced-repetition concepts are up to date.
+						</p>
+					)}
+				</section>
+			);
+		}
+
+		if (id === "core:in-progress") {
+			return (
+				<section aria-labelledby="dashboard-open-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="dashboard-open-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<ClipboardCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">{openItems.length}</span>
+					</div>
+
+					{openItems.length > 0 ? (
+						<ul className={cn("mt-3 divide-y divide-border", editing && "pointer-events-none")}>
+							{openItems.slice(0, 5).map((item) => (
+								<li key={item.id} className="py-2 first:pt-0">
+									<Link
+										href={item.href}
+										className="flex items-start justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
+									>
+										<span className="min-w-0">
+											<span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
+											<span className="block text-xs text-muted-foreground">
+												{item.kind} · {item.courseName}
+											</span>
+										</span>
+										<ArrowUpRightIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+									</Link>
+								</li>
+							))}
+						</ul>
+					) : (
+						<p className="mt-2.5 text-xs text-muted-foreground">
+							Open exams and explain-back drafts appear here.
+						</p>
+					)}
+				</section>
+			);
+		}
+
+		if (id === "core:study-time") {
+			return (
+				<section aria-labelledby="dashboard-study-time-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<h2 id="dashboard-study-time-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<ClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<EditableCardTitle
+							id={id}
+							value={cardTitle}
+							defaultTitle={defaultTitle}
+							editing={cardEditing}
+							onRename={onRename}
+						/>
+					</h2>
+					<div className="mt-3 grid grid-cols-2 gap-3">
+						<div>
+							<p className="text-[11px] text-muted-foreground">Today</p>
+							<p className="mt-0.5 font-mono text-2xl font-medium tabular-nums text-foreground">
+								{formatDurationShort(data.studyTodaySeconds)}
+							</p>
+						</div>
+						<div>
+							<p className="text-[11px] text-muted-foreground">This week</p>
+							<p className="mt-0.5 font-mono text-2xl font-medium tabular-nums text-foreground">
+								{formatDurationShort(data.studyWeekSeconds)}
+							</p>
+						</div>
+					</div>
+				</section>
+			);
+		}
+
+		if (id === "core:exams") {
+			return (
+				<section aria-labelledby="dashboard-exams-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="dashboard-exams-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<GraduationCapIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">{allExams.length}</span>
+					</div>
+					{allExams.length > 0 ? (
+						<ul className={cn("mt-3 divide-y divide-border", editing && "pointer-events-none")}>
+							{allExams.slice(0, 5).map((exam) => (
+								<li key={exam.id} className="py-2 first:pt-0">
+									<Link
+										href={exam.href}
+										className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
+									>
+										<span className="min-w-0">
+											<span className="block truncate text-sm font-medium text-foreground">{exam.title}</span>
+											<span className="block text-xs text-muted-foreground">{exam.courseName}</span>
+										</span>
+										<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+											{exam.status === "graded" && exam.accuracyPct !== null
+												? `${exam.accuracyPct}%`
+												: "Draft"}
+										</span>
+									</Link>
+								</li>
+							))}
+						</ul>
+					) : (
+						<p className="mt-2.5 text-xs text-muted-foreground">
+							Cold assessments created inside your courses appear here.
+						</p>
+					)}
+				</section>
+			);
+		}
+
+		if (id === "core:recalls") {
+			return (
+				<section aria-labelledby="dashboard-recalls-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="dashboard-recalls-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">{allRecalls.length}</span>
+					</div>
+					{allRecalls.length > 0 ? (
+						<ul className={cn("mt-3 divide-y divide-border", editing && "pointer-events-none")}>
+							{allRecalls.slice(0, 5).map((recall) => (
+								<li key={recall.id} className="py-2 first:pt-0">
+									<Link
+										href={recall.href}
+										className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
+									>
+										<span className="min-w-0">
+											<span className="block truncate text-sm font-medium text-foreground">{recall.title}</span>
+											<span className="block text-xs text-muted-foreground">{recall.courseName}</span>
+										</span>
+										<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+											{recall.status === "evaluated"
+												? `${recall.gapCount ?? 0} gaps`
+												: recall.status === "probing"
+													? "Probing"
+													: "Draft"}
+										</span>
+									</Link>
+								</li>
+							))}
+						</ul>
+					) : (
+						<p className="mt-2.5 text-xs text-muted-foreground">
+							Explain-back sessions from your lessons appear here.
+						</p>
+					)}
+				</section>
+			);
+		}
+
+		if (id === "core:scratchpad") {
+			const noteText = layout.notes?.[id] ?? "";
+			return (
+				<section aria-labelledby="dashboard-scratchpad-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<h2 id="dashboard-scratchpad-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<EditableCardTitle
+							id={id}
+							value={cardTitle}
+							defaultTitle={defaultTitle}
+							editing={cardEditing}
+							onRename={onRename}
+						/>
+					</h2>
+					<textarea
+						data-no-card-drag="true"
+						aria-label={cardTitle}
+						rows={4}
+						value={noteText}
+						placeholder="Jot down study goals, exam dates, or topics to revisit…"
+						onPointerDown={(event) => event.stopPropagation()}
+						onChange={(event) => commitLayout(setDashboardNote(layoutRef.current, id, event.target.value))}
+						className="mt-2.5 w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-foreground/40 focus:outline-none"
+					/>
+				</section>
+			);
+		}
+
+		if (id === "core:new-session") {
+			return (
+				<section aria-labelledby="dashboard-new-session-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="dashboard-new-session-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<MessageSquarePlusIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+					</div>
+					<p className="mt-1.5 text-xs text-muted-foreground">
+						Open a free tutor chat outside of a specific course.
+					</p>
+					<Link
+						href="/chat/new"
+						onClick={(event) => {
+							if (editing) event.preventDefault();
+						}}
+						className="mt-3 flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+					>
+						<span>Start free session</span>
+						<ArrowUpRightIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+					</Link>
+				</section>
+			);
+		}
+
+		if (id === "core:activities") {
+			return (
+				<section aria-labelledby="dashboard-activities-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="dashboard-activities-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<SparklesIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+					</div>
+					<p className="mt-1.5 text-xs text-muted-foreground">
+						Browse interactive exercises and learning widgets.
+					</p>
+					<Link
+						href="/activities"
+						onClick={(event) => {
+							if (editing) event.preventDefault();
+						}}
+						className="mt-3 flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+					>
+						<span>Open activities</span>
+						<ArrowUpRightIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+					</Link>
+				</section>
+			);
+		}
+
+		const pluginCard = pluginCardsById.get(id);
+		if (pluginCard) {
+			return (
+				<section
+					aria-label={cardTitle}
+					className={cn("lh-surface-subtle flex flex-col rounded-xl border border-border p-4 lg:p-5", editing && "pointer-events-none")}
+				>
+					<PluginDashboardCardMount card={pluginCard} size={size} />
+				</section>
+			);
+		}
+
+		return null;
+	}
+
+	return (
+		<div data-testid="courses-dashboard" className="relative flex h-dvh min-w-0 flex-col overflow-hidden bg-background font-prose">
+			<div className="pointer-events-none absolute left-3 top-2 z-20 flex items-center">
+				<div className="pointer-events-auto">
+					<SidebarToggle />
+				</div>
+			</div>
+
+			<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+				<main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+				<DashboardCoverBanner
+					cover={layout.cover}
+					onChange={(next) => commitLayout(setDashboardCover(layoutRef.current, next))}
+				/>
+
+				<div className="mx-auto max-w-7xl px-6 pb-12 pt-9 lg:px-10">
+					<header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+						<div className="min-w-0">
+							{editing ? (
+								<input
+									type="text"
+									data-testid="dashboard-title-input"
+									aria-label="Dashboard title"
+									value={dashboardTitle}
+									placeholder="Dashboard"
+									onChange={(event) => commitLayout(setDashboardTitle(layoutRef.current, event.target.value))}
+									className="-ml-2 w-full max-w-md rounded-lg border border-transparent bg-transparent px-2 font-title text-4xl leading-tight text-foreground transition-colors hover:border-border focus:border-foreground/50 focus:bg-background focus:outline-none xl:text-5xl"
+								/>
+							) : (
+								<h1 className="font-title text-4xl leading-tight text-foreground xl:text-5xl">{dashboardTitle}</h1>
+							)}
+							<p className="mt-1 text-sm text-muted-foreground">
+								{editing
+									? "Drag cards or edges to arrange · Click titles to rename · Change cover above"
+									: `${data.courses.length} ${data.courses.length === 1 ? "course" : "courses"} · ${data.globalReviewQueue.totalDue} concepts due for review`}
+							</p>
+						</div>
+						<div className="flex items-center gap-2">
+							{editing ? (
+								<>
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										data-testid="dashboard-add-widget-btn"
+										onClick={() => setWidgetCatalogOpen(true)}
+									>
+										<PlusIcon className="size-3.5" aria-hidden="true" />
+										<span>Add widget</span>
+									</Button>
+									<Button type="button" size="sm" variant="ghost" onClick={resetLayout}>
+										Reset
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="default"
+										data-testid="dashboard-edit-toggle"
+										onClick={() => {
+											setEditing(false);
+											setWidgetCatalogOpen(false);
+										}}
+									>
+										Done
+									</Button>
+								</>
+							) : (
+								<button
+									type="button"
+									data-testid="dashboard-edit-toggle"
+									aria-label="Edit dashboard layout"
+									title="Edit layout"
+									onClick={() => setEditing(true)}
+									className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground/45 transition-all hover:bg-accent hover:text-foreground focus-visible:text-foreground focus-visible:opacity-100"
+								>
+									<PencilIcon className="size-3.5" aria-hidden="true" />
+								</button>
+							)}
+						</div>
+					</header>
+
+					{reviewError && <p role="alert" className="mb-4 text-sm text-destructive">{reviewError}</p>}
+
+					<WidgetBoardGrid
+						board={board}
+						renderCard={(id, size, customTitle, defaultTitle) =>
+							renderCardBody(id, size, customTitle, defaultTitle, false)
+						}
+					/>
+				</div>
+				</main>
+
+				<WidgetCatalogDrawer
+					open={widgetCatalogOpen}
+					onClose={() => setWidgetCatalogOpen(false)}
+					board={board}
+					availableDescriptors={availableDescriptors}
+					renderPreview={(desc, previewSize) => renderCardBody(desc.id, previewSize, undefined, desc.title, true)}
+				/>
+			</div>
+
+			<HostDialog
+				open={peekCourse !== null}
+				onClose={() => {
+					setPeekCourseId(null);
+					return "closed";
+				}}
+				aria-label={peekCourse ? `${peekCourse.name} preview` : "Course preview"}
+				backdropProps={{
+					className: "lh-scrim fixed inset-0 flex items-center justify-center p-4 sm:p-6",
+					"data-testid": "course-peek-backdrop",
+				}}
+				frame={
+					<div
+						data-testid="course-peek-dialog"
+						className="lh-surface-raised flex h-[86dvh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-border"
+					/>
+				}
+			>
+				{peekCourse && (
+					<CoursePageContent
+						course={peekCourse}
+						mode="peek"
+						onClose={() => setPeekCourseId(null)}
+						onExpand={() => setPeekCourseId(null)}
+					/>
+				)}
+			</HostDialog>
+		</div>
+	);
+}

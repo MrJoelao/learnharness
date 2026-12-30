@@ -5,9 +5,7 @@ import { useMemo, useState, useRef, useEffect, useLayoutEffect, type ReactNode }
 import {
 	ArchiveIcon,
 	ArrowLeftIcon,
-	BookOpenCheckIcon,
 	ChevronRightIcon,
-	ClipboardCheckIcon,
 	FolderIcon,
 	FolderOpenIcon,
 	MoreVerticalIcon,
@@ -65,6 +63,8 @@ export interface ChatFolderTreeProps {
 	onFolderContextMenu?: (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => void;
 	selectedFolderId?: string | null;
 	onSelectFolder?: (folderId: string | null) => void;
+	onOpenCourse?: (courseId: string) => void;
+	activeCourseId?: string;
 	onRenameFolder?: (folderId: string) => void;
 	onRenameChat?: (chatId: string) => void;
 	renamingId?: string | null;
@@ -94,8 +94,6 @@ export interface ChatFolderTreeProps {
 	compact?: boolean;
 	courseReviewCounts?: ReadonlyMap<string, { totalDue: number; fragileCount: number; decayingCount: number }>;
 	onReviewCourse?: (courseId: string, courseName: string) => void;
-	onColdAssessmentCourse?: (courseId: string, courseName: string) => void;
-	onTeachBackCourse?: (courseId: string, courseName: string, lessons: { chatId: string; title: string }[]) => void;
 }
 
 function groupByFolder<T>(entries: readonly T[], keyFor: (entry: T) => string | null): Map<string | null, T[]> {
@@ -295,6 +293,7 @@ export function ChatFolderRow({
 	selected,
 	onToggle,
 	onSelect,
+	onOpenCourse,
 	onRename,
 	onNewSession,
 	onContextMenu,
@@ -309,6 +308,8 @@ export function ChatFolderRow({
 	dragging = false,
 	compact = false,
 	guide,
+	dueReview,
+	onReviewCourse,
 }: {
 	folder: ChatFolder;
 	depth: number;
@@ -317,6 +318,7 @@ export function ChatFolderRow({
 	selected?: boolean;
 	onToggle: () => void;
 	onSelect?: () => void;
+	onOpenCourse?: () => void;
 	onRename?: () => void;
 	onNewSession?: () => void;
 	onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
@@ -331,6 +333,8 @@ export function ChatFolderRow({
 	dragging?: boolean;
 	compact?: boolean;
 	guide?: ReactNode;
+	dueReview?: { totalDue: number; fragileCount: number };
+	onReviewCourse?: () => void;
 }) {
 	// True only while the row's own click has toggled; any action-button click clears it first.
 	const toggledByRowClickRef = useRef(false);
@@ -349,18 +353,22 @@ export function ChatFolderRow({
 			onDragOver={onDragOver}
 			onDragLeave={onDragLeave}
 			onDrop={onDrop}
-			aria-expanded={isOpen}
+			aria-expanded={onOpenCourse ? undefined : isOpen}
 			onContextMenu={onContextMenu}
 			onClick={(e) => {
 				// Only the first click of a double-click toggles and selects; the
 				// second click (detail 2) is undone by onDoubleClick.
 				if (e.detail > 1) return;
+				if (onOpenCourse) {
+					onOpenCourse();
+					return;
+				}
 				onToggle();
 				onSelect?.();
 				toggledByRowClickRef.current = true;
 			}}
 			onDoubleClick={
-				onRename
+				onRename && !onOpenCourse
 					? () => {
 						if (toggledByRowClickRef.current) onToggle();
 						toggledByRowClickRef.current = false;
@@ -382,8 +390,11 @@ export function ChatFolderRow({
 					}
 				} else if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					onToggle();
-					onSelect?.();
+					if (onOpenCourse) onOpenCourse();
+					else {
+						onToggle();
+						onSelect?.();
+					}
 				}
 			}}
 			className={cn(
@@ -399,19 +410,65 @@ export function ChatFolderRow({
 			style={{ paddingLeft: `${folderPaddingLeft(depth)}px` }}
 		>
 			{guide}
-			<span
-				data-testid={`folder-icon-${folder.id}`}
-				className="flex size-3 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover/sidebar-folder:text-foreground"
-				aria-hidden="true"
+			<button
+				type="button"
+				aria-expanded={isOpen}
+				aria-label={onOpenCourse ? `Toggle lessons in ${folder.name}` : `Toggle ${folder.name}`}
+				onClick={(event) => {
+					event.stopPropagation();
+					toggledByRowClickRef.current = false;
+					onToggle();
+				}}
+				className="group/folder-toggle relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 			>
-				{folder.course ? <CourseIcon icon={folder.course.icon} className="size-3 text-primary/60" /> : isOpen ? <FolderOpenIcon className="size-3 text-primary/60" /> : <FolderIcon className="size-3" />}
-			</span>
+				<span
+					data-testid={`folder-icon-${folder.id}`}
+					className="flex size-3.5 items-center justify-center transition-opacity duration-150 group-hover/sidebar-folder:opacity-0 group-focus-visible/folder-toggle:opacity-0"
+					aria-hidden="true"
+				>
+					{folder.course ? (
+						<CourseIcon icon={folder.course.icon} className="size-3.5 text-primary/60" />
+					) : isOpen ? (
+						<FolderOpenIcon className="size-3.5 text-primary/60" />
+					) : (
+						<FolderIcon className="size-3.5" />
+					)}
+				</span>
+				<ChevronRightIcon
+					className={cn(
+						"pointer-events-none absolute size-3.5 opacity-0 transition-[opacity,transform] duration-150 group-hover/sidebar-folder:opacity-100 group-focus-visible/folder-toggle:opacity-100",
+						isOpen && "rotate-90",
+					)}
+					aria-hidden="true"
+				/>
+			</button>
 
 			<span className={cn("min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground ml-1", compact ? "font-ui" : "font-prose")}>
 				{folder.name}
 			</span>
 
 			<div className="flex items-center gap-1 shrink-0 ml-auto pl-1">
+				{folder.course && dueReview && dueReview.totalDue > 0 && onReviewCourse && (
+					<button
+						type="button"
+						data-testid={`course-sidebar-review-${folder.id}`}
+						title={`Review ${dueReview.totalDue} due ${dueReview.totalDue === 1 ? "concept" : "concepts"}`}
+						aria-label={`Review ${dueReview.totalDue} due concepts in ${folder.name}`}
+						onClick={(e) => {
+							e.stopPropagation();
+							toggledByRowClickRef.current = false;
+							onReviewCourse();
+						}}
+						className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-[11px] font-mono tabular-nums text-muted-foreground transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+					>
+						<span
+							aria-hidden="true"
+							className="inline-block size-1.5 shrink-0 rounded-full"
+							style={{ backgroundColor: dueReview.fragileCount > 0 ? "var(--lh-error)" : "var(--lh-warning)" }}
+						/>
+						<span>{dueReview.totalDue}</span>
+					</button>
+				)}
 				<span
 					data-testid={`folder-count-${folder.id}`}
 					aria-label={`${chatCount} ${chatCount === 1 ? "item" : "items"}`}
@@ -538,6 +595,8 @@ export function ChatFolderTree({
 	onFolderContextMenu,
 	selectedFolderId,
 	onSelectFolder,
+	onOpenCourse,
+	activeCourseId,
 	onRenameFolder,
 	onRenameChat,
 	renamingId,
@@ -557,8 +616,6 @@ export function ChatFolderTree({
 	compact = false,
 	courseReviewCounts,
 	onReviewCourse,
-	onColdAssessmentCourse,
-	onTeachBackCourse,
 }: ChatFolderTreeProps) {
 	const query = isSearchActive ? searchQuery.trim() : "";
 	const isSearch = query !== "";
@@ -1040,7 +1097,8 @@ export function ChatFolderTree({
 						depth={depth}
 						isOpen={open}
 						chatCount={count}
-						selected={isSelected}
+						selected={isSelected || folder.id === activeCourseId}
+						onOpenCourse={folder.course && onOpenCourse ? () => onOpenCourse(folder.id) : undefined}
 						compact={compact}
 						dropIndicator={isFolderDrop ? dropTarget.position : null}
 						dragging={draggedItem?.id === folder.id}
@@ -1059,64 +1117,13 @@ export function ChatFolderTree({
 							if (dropTarget?.id === folder.id) setDropTarget(null);
 						}}
 						onDrop={(e) => handleFolderDrop(e, folder)}
+						dueReview={folder.course ? courseReviewCounts?.get(folder.id) : undefined}
+						onReviewCourse={folder.course && onReviewCourse ? () => onReviewCourse(folder.id, folder.name) : undefined}
 					/>
 				)}
 
 				<CollapsibleFolderContent open={open} outline>
 					<div className="relative flex flex-col">
-						{folder.course && onReviewCourse && (() => {
-							const due = courseReviewCounts?.get(folder.id);
-							if (!due || due.totalDue <= 0) return null;
-							const dotColor = due.fragileCount > 0 ? "var(--lh-error)" : "var(--lh-warning)";
-							return (
-								<button
-									type="button"
-									data-testid={`course-sidebar-review-${folder.id}`}
-									onClick={() => onReviewCourse(folder.id, folder.name)}
-									style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
-									className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
-								>
-									<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0} active={false} />
-									<span className="flex min-w-0 items-center gap-1.5">
-										<span aria-hidden="true" className="inline-block size-1.5 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
-										<span className="truncate font-medium">Review today</span>
-									</span>
-									<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-										{due.totalDue}
-									</span>
-								</button>
-							);
-						})()}
-						{folder.course && onColdAssessmentCourse && (
-							<button
-								type="button"
-								data-testid={`course-sidebar-cold-assessment-${folder.id}`}
-								onClick={() => onColdAssessmentCourse(folder.id, folder.name)}
-								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
-								className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
-							>
-								<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0 && !onTeachBackCourse} active={false} />
-								<span className="flex min-w-0 items-center gap-1.5">
-									<ClipboardCheckIcon className="size-3 shrink-0" aria-hidden="true" />
-									<span className="truncate font-medium">Cold assessment</span>
-								</span>
-							</button>
-						)}
-						{folder.course && onTeachBackCourse && (
-							<button
-								type="button"
-								data-testid={`course-sidebar-teach-back-${folder.id}`}
-								onClick={() => onTeachBackCourse(folder.id, folder.name, folder.course?.lessons.map((l) => ({ chatId: l.chatId, title: l.title })) ?? [])}
-								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
-								className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
-							>
-								<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0} active={false} />
-								<span className="flex min-w-0 items-center gap-1.5">
-									<BookOpenCheckIcon className="size-3 shrink-0" aria-hidden="true" />
-									<span className="truncate font-medium">Teach-back</span>
-								</span>
-							</button>
-						)}
 						{childFolders.map((child, index) => renderFolderContent(child, depth + 1, childItems.length === 0 && index === childFolders.length - 1))}
 
 						{childItems.map((item, index) => renderItemRow(item, depth, index === childItems.length - 1))}

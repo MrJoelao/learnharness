@@ -1,0 +1,116 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+export interface CoverPhotoItem {
+	id: string;
+	title: string;
+	url: string;
+	thumbUrl: string;
+	credit: string;
+	source: "openverse" | "wikimedia";
+}
+
+function isSafeHttpUrl(value: unknown): value is string {
+	if (typeof value !== "string") return false;
+	try {
+		const parsed = new URL(value);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+
+async function searchOpenverse(query: string): Promise<CoverPhotoItem[]> {
+	const params = new URLSearchParams({
+		q: query,
+		aspect_ratio: "wide",
+		page_size: "12",
+		mature: "false",
+	});
+	const res = await fetch(`https://api.openverse.org/v1/images/?${params.toString()}`, {
+		headers: { Accept: "application/json", "User-Agent": "LearnHarness/1.0 (cover-picker)" },
+		signal: AbortSignal.timeout(5500),
+		cache: "no-store",
+	});
+	if (!res.ok) return [];
+	const data = (await res.json()) as { results?: unknown[] };
+	if (!Array.isArray(data.results)) return [];
+	const items: CoverPhotoItem[] = [];
+	for (const raw of data.results) {
+		if (!raw || typeof raw !== "object") continue;
+		const row = raw as Record<string, unknown>;
+		const url = isSafeHttpUrl(row.url) ? row.url : null;
+		const thumb = isSafeHttpUrl(row.thumbnail) ? row.thumbnail : url;
+		if (!url || !thumb) continue;
+		items.push({
+			id: typeof row.id === "string" ? row.id : url,
+			title: typeof row.title === "string" && row.title.trim() ? row.title.trim() : query,
+			url,
+			thumbUrl: thumb,
+			credit: typeof row.creator === "string" && row.creator.trim() ? row.creator.trim() : "Openverse",
+			source: "openverse",
+		});
+	}
+	return items;
+}
+
+async function searchWikimedia(query: string): Promise<CoverPhotoItem[]> {
+	const params = new URLSearchParams({
+		action: "query",
+		generator: "search",
+		gsrnamespace: "6",
+		gsrsearch: `${query} filetype:bitmap`,
+		gsrlimit: "12",
+		prop: "imageinfo",
+		iiprop: "url|size|extmetadata",
+		iiurlwidth: "1200",
+		format: "json",
+	});
+	const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, {
+		headers: { Accept: "application/json", "User-Agent": "LearnHarness/1.0 (cover-picker)" },
+		signal: AbortSignal.timeout(5500),
+		cache: "no-store",
+	});
+	if (!res.ok) return [];
+	const data = (await res.json()) as { query?: { pages?: Record<string, unknown> } };
+	const pages = data.query?.pages;
+	if (!pages || typeof pages !== "object") return [];
+	const items: CoverPhotoItem[] = [];
+	for (const rawPage of Object.values(pages)) {
+		if (!rawPage || typeof rawPage !== "object") continue;
+		const page = rawPage as { pageid?: number; title?: string; imageinfo?: unknown[] };
+		const info = Array.isArray(page.imageinfo) ? (page.imageinfo[0] as Record<string, unknown> | undefined) : undefined;
+		if (!info) continue;
+		const width = typeof info.width === "number" ? info.width : 0;
+		const height = typeof info.height === "number" ? info.height : 0;
+		if (width > 0 && height > 0 && width < height) continue; // prefer landscape covers
+		const url = isSafeHttpUrl(info.thumburl) ? info.thumburl : isSafeHttpUrl(info.url) ? info.url : null;
+		if (!url) continue;
+		const cleanTitle = (page.title ?? query).replace(/^File:/i, "").replace(/\.[a-z0-9]+$/i, "");
+		items.push({
+			id: String(page.pageid ?? url),
+			title: cleanTitle,
+			url,
+			thumbUrl: url,
+			credit: "Wikimedia Commons",
+			source: "wikimedia",
+		});
+	}
+	return items;
+}
+
+export async function GET(request: NextRequest) {
+	const q = (request.nextUrl.searchParams.get("q") ?? "architecture library").trim().slice(0, 80);
+	if (!q) {
+		return NextResponse.json({ items: [] });
+	}
+	try {
+		const openverse = await searchOpenverse(q).catch(() => []);
+		if (openverse.length >= 4) {
+			return NextResponse.json({ items: openverse });
+		}
+		const wikimedia = await searchWikimedia(q).catch(() => []);
+		return NextResponse.json({ items: [...openverse, ...wikimedia].slice(0, 12) });
+	} catch {
+		return NextResponse.json({ items: [] });
+	}
+}
