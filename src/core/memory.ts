@@ -22,14 +22,14 @@ import type {
 } from "./contracts/memory.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL } from "./native-messages/problem-scan.ts";
-import type { QuestionAnswerData } from "./question-core.ts";
+import { normalizeQuizType, type QuestionAnswerData } from "./question-core.ts";
 
 const MS_PER_DAY = 86_400_000;
 
 export const DECAYING_RETRIEVABILITY_THRESHOLD = 0.72;
 export const DEFAULT_REVIEW_BATCH_SIZE = 6;
 export const MAX_FIRE_DEPTH = 4;
-export const HIGH_CONFIDENCE_ERROR_THRESHOLD = 70;
+export const HIGH_CONFIDENCE_ERROR_THRESHOLD = 80;
 export const MIN_CALIBRATION_SAMPLES = 5;
 
 const HEAVY_HINT_RUNGS = new Set<string>(["R3", "R4", "R5"]);
@@ -43,15 +43,30 @@ export function classifyObservationSignal(obs: MemoryObservation): Exclude<Memor
 	const wrong = !obs.correct || obs.dontKnow === true || obs.outcome === "surrendered" || obs.outcome === "movedOn";
 	if (obs.source === "cold_assessment") {
 		if (wrong) {
-			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= 80;
+			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
 			return highConfidence ? "high_confidence_error" : "failed";
+		}
+		if (typeof obs.confidence === "number" && obs.confidence < 50) {
+			return "low_confidence";
+		}
+		if (obs.outcome === "solvedWithHints" || obs.rung === "R2") {
+			return "assisted_pass";
+		}
+		return "autonomous_pass";
+	}
+	if (obs.source === "teach_back") {
+		if (wrong) {
+			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
+			return highConfidence ? "high_confidence_error" : "failed";
+		}
+		if (obs.outcome === "solvedWithHints" || obs.rung === "R2") {
+			return "assisted_pass";
 		}
 		return "autonomous_pass";
 	}
 	if (wrong) {
 		const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
-		const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
-		return highConfidence || deepMiss ? "high_confidence_error" : "failed";
+		return highConfidence ? "high_confidence_error" : "failed";
 	}
 	if (typeof obs.rung === "string" && HEAVY_HINT_RUNGS.has(obs.rung)) {
 		return "heavy_hints";
@@ -144,18 +159,20 @@ function propagateImplicitCredit(
 						lastSignal: "implicit_credit",
 					});
 				} else {
-					const hasSevereDirectError = existing.fragile && existing.lastSignal === "high_confidence_error";
+					const hasDirectFailure =
+						existing.fragile &&
+						(existing.lastSignal === "high_confidence_error" || existing.lastSignal === "failed");
 					const nextStability = clamp(existing.stabilityDays * (1 + nextWeight * 0.85), 0.5, 365);
-					const nextUrgency = hasSevereDirectError ? existing.urgencyBoost * 0.75 : Math.max(0, existing.urgencyBoost * (1 - nextWeight));
+					const nextUrgency = hasDirectFailure ? existing.urgencyBoost * 0.75 : Math.max(0, existing.urgencyBoost * (1 - nextWeight));
 					records.set(premiseId, {
 						...existing,
 						stabilityDays: nextStability,
 						lastReviewedAt: at,
 						implicitReviews: existing.implicitReviews + 1,
-						fragile: hasSevereDirectError ? true : false,
+						fragile: hasDirectFailure ? true : false,
 						urgencyBoost: nextUrgency,
-						lastSignal: hasSevereDirectError ? existing.lastSignal : "implicit_credit",
-						destabilizedBy: hasSevereDirectError ? existing.destabilizedBy : undefined,
+						lastSignal: hasDirectFailure ? existing.lastSignal : "implicit_credit",
+						destabilizedBy: hasDirectFailure ? existing.destabilizedBy : undefined,
 					});
 				}
 				queue.push({ id: premiseId, depth: current.depth + 1, weight: nextWeight });
@@ -221,6 +238,7 @@ export function applyMemoryObservation(
 	obs: MemoryObservation,
 	chains: readonly GraphChain[],
 	resolvedNodeIds?: readonly string[],
+	chainIndexes?: ReturnType<typeof buildChainIndexes>,
 ): void {
 	const targets = [...new Set(resolvedNodeIds ?? obs.nodeIds)].filter(Boolean);
 	if (targets.length === 0) return;
@@ -228,7 +246,7 @@ export function applyMemoryObservation(
 	const signal = classifyObservationSignal(obs);
 	const atMs = Date.parse(obs.at);
 	const safeAt = Number.isFinite(atMs) ? obs.at : new Date().toISOString();
-	const { premisesByConclusion, chainsByPremise } = buildChainIndexes(chains);
+	const { premisesByConclusion, chainsByPremise } = chainIndexes ?? buildChainIndexes(chains);
 
 	for (const nodeId of targets) {
 		const prev = records.get(nodeId);
@@ -238,7 +256,7 @@ export function applyMemoryObservation(
 		const prevRetrievability = prev && Number.isFinite(atMs) ? computeRetrievability(prev, atMs) : 1;
 
 		if (signal === "autonomous_pass") {
-			const coldBonus = obs.source === "cold_assessment" ? 1.2 : 1.0;
+			const coldBonus = obs.source === "cold_assessment" || obs.source === "teach_back" ? 1.2 : 1.0;
 			const highConfBonus = (typeof obs.confidence === "number" && obs.confidence >= 90) || obs.rung === "R0" || obs.rung === null ? 1.15 : 1.0;
 			const spacingBonus = prev ? clamp(1.15 + (1 - prevRetrievability) * 0.9, 1.15, 2.0) : 1.0;
 			const growth = clamp((2.1 - 0.7 * prevDifficulty) * spacingBonus * highConfBonus * coldBonus, 1.35, 3.4);
@@ -257,7 +275,7 @@ export function applyMemoryObservation(
 				lastSignal: "autonomous_pass",
 			});
 			removeDestabilizer(records, nodeId);
-			propagateImplicitCredit(records, nodeId, safeAt, obs.source === "cold_assessment" ? 1.15 : 1.0, premisesByConclusion);
+			propagateImplicitCredit(records, nodeId, safeAt, obs.source === "cold_assessment" || obs.source === "teach_back" ? 1.15 : 1.0, premisesByConclusion);
 		} else if (signal === "assisted_pass") {
 			const nextStability = prevReviews === 0 ? 1.75 : clamp(prevStability * 1.25, 1.5, 180);
 			records.set(nodeId, {
@@ -289,20 +307,21 @@ export function applyMemoryObservation(
 			});
 		} else {
 			const highConfidence = signal === "high_confidence_error";
+			const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
 			const nextStability = prevReviews === 0 ? 0.35 : clamp(prevStability * 0.35, 0.25, 2.0);
 			records.set(nodeId, {
 				nodeId,
 				stabilityDays: nextStability,
-				difficulty: clamp(prevDifficulty + (highConfidence ? 0.2 : 0.14), 0.1, 1.0),
+				difficulty: clamp(prevDifficulty + (highConfidence ? 0.2 : deepMiss ? 0.18 : 0.14), 0.1, 1.0),
 				lastReviewedAt: safeAt,
 				directReviews: (prev?.directReviews ?? 0) + 1,
 				implicitReviews: prev?.implicitReviews ?? 0,
 				fragile: true,
-				urgencyBoost: highConfidence ? 1.0 : Math.max(prev?.urgencyBoost ?? 0, 0.7),
+				urgencyBoost: highConfidence ? 1.0 : Math.max(prev?.urgencyBoost ?? 0, deepMiss ? 0.85 : 0.7),
 				lastSignal: signal,
 				destabilizedBy: prev?.destabilizedBy,
 			});
-			propagatePremiseFragility(records, nodeId, safeAt, highConfidence, chainsByPremise);
+			propagatePremiseFragility(records, nodeId, safeAt, highConfidence || deepMiss, chainsByPremise);
 		}
 	}
 }
@@ -345,10 +364,11 @@ export function recomputeMemoryRecords(
 	});
 	const liveIds = new Set(nodes.map((n) => n.id));
 	const liveChains = chains.filter((c) => liveIds.has(c.conclusion) && c.premises.every((p) => liveIds.has(p)));
+	const chainIndexes = buildChainIndexes(liveChains);
 	for (const obs of sorted) {
 		const targets = resolveObservationNodeIds(obs, nodes);
 		if (targets.length === 0) continue;
-		applyMemoryObservation(records, obs, liveChains, targets);
+		applyMemoryObservation(records, obs, liveChains, targets, chainIndexes);
 	}
 	return records;
 }
@@ -524,12 +544,52 @@ export function extractChatMemoryObservations(
 
 	const questionCalls = new Map<
 		string,
-		{ toolName: string; messageId: string; precedingTeacherIds: string[] }
+		{ toolName: string; messageId: string; planNodeId: string | null; precedingTeacherIds: string[] }
 	>();
 	let recentTeacherMessageIds: string[] = [];
 	let activeProblemTargets: string[] = [];
 
-	for (const message of messages) {
+	function inferOutcomeFromNextAssistantTurn(afterIndex: number, planNodeId: string | null): boolean | null {
+		if (!planNodeId) return null;
+		for (let i = afterIndex + 1; i < messages.length; i++) {
+			const next = messages[i]!;
+			if (next.role === "user") return null;
+			if (next.role !== "assistant") continue;
+			if (next.stopReason === "aborted" || next.stopReason === "error") continue;
+
+			const questionArgs: Array<{ type: ReturnType<typeof normalizeQuizType>; nodeId: string | null }> = [];
+			let hasProse = false;
+			for (const block of next.content) {
+				if (block.type === "text" && block.text.trim().length > 0) {
+					hasProse = true;
+				} else if (block.type === "toolCall") {
+					if (block.name === "send_to_user") {
+						hasProse = true;
+					} else if (TEACH_QUESTION_TOOLS.has(block.name)) {
+						const args = asObject(block.arguments);
+						const rawNodeId = typeof args?.nodeId === "string" && args.nodeId.trim().length > 0 ? args.nodeId.trim() : null;
+						questionArgs.push({ type: normalizeQuizType(args?.type), nodeId: rawNodeId });
+					}
+				}
+			}
+
+			if (questionArgs.length > 0) {
+				if (questionArgs.some((q) => q.type !== "predict" && q.nodeId === planNodeId)) {
+					return false;
+				}
+				if (questionArgs.some((q) => q.nodeId !== null && q.nodeId !== planNodeId)) {
+					return true;
+				}
+				return null;
+			}
+			if (hasProse) return true;
+			return null;
+		}
+		return null;
+	}
+
+	for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+		const message = messages[msgIndex]!;
 		if (message.role === "assistant") {
 			if (message.stopReason === "aborted" || message.stopReason === "error") continue;
 			const hasProse = message.content.some(
@@ -548,10 +608,14 @@ export function extractChatMemoryObservations(
 				if (block.type !== "toolCall") continue;
 
 				if (TEACH_QUESTION_TOOLS.has(block.name)) {
+					const args = asObject(block.arguments);
+					if (normalizeQuizType(args?.type) === "predict") continue;
+					const planNodeId = typeof args?.nodeId === "string" && args.nodeId.trim().length > 0 ? args.nodeId.trim() : null;
 					const anchorIds = [...new Set([...recentTeacherMessageIds, message.id])];
 					questionCalls.set(block.id, {
 						toolName: block.name,
 						messageId: message.id,
+						planNodeId,
 						precedingTeacherIds: anchorIds,
 					});
 				} else if (block.name === PRACTICE_PROBLEM_TOOL) {
@@ -608,15 +672,16 @@ export function extractChatMemoryObservations(
 			let correct: boolean;
 			let confidence: number | undefined;
 
+			if (!dontKnow && typeof details.confidence === "number" && Number.isFinite(details.confidence)) {
+				confidence = clamp(details.confidence, 0, 100);
+			}
+
 			if (call.toolName === "quiz") {
 				source = "teach_quiz";
 				if (dontKnow) {
 					correct = false;
 				} else if (typeof details.correct === "boolean") {
 					correct = details.correct;
-					if (typeof details.confidence === "number" && Number.isFinite(details.confidence)) {
-						confidence = clamp(details.confidence, 0, 100);
-					}
 				} else {
 					continue;
 				}
@@ -626,19 +691,21 @@ export function extractChatMemoryObservations(
 					correct = false;
 				} else if (typeof details.correct === "boolean") {
 					correct = details.correct;
-				} else if (details.widget) {
-					correct = true;
 				} else {
-					continue;
+					const inferred = inferOutcomeFromNextAssistantTurn(msgIndex, call.planNodeId);
+					if (inferred === null) continue;
+					correct = inferred;
 				}
 			} else {
 				source = "teach_explain";
 				if (dontKnow) {
 					correct = false;
-				} else if (typeof details.text === "string" && details.text.trim().length > 0) {
-					correct = true;
+				} else if (typeof details.correct === "boolean") {
+					correct = details.correct;
 				} else {
-					continue;
+					const inferred = inferOutcomeFromNextAssistantTurn(msgIndex, call.planNodeId);
+					if (inferred === null) continue;
+					correct = inferred;
 				}
 			}
 
@@ -692,6 +759,7 @@ function summarizeCalibration(inRange: readonly MemoryObservation[]): Calibratio
 	let totalCorrect = 0;
 
 	for (const obs of inRange) {
+		if (obs.source === "teach_back") continue;
 		if (obs.dontKnow === true) {
 			dontKnowExcludedCount++;
 			continue;

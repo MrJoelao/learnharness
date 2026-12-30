@@ -15,6 +15,7 @@ type Call = { method: string; url: string; body?: any };
 const BUILTINS: Style[] = [
 	{ id: "socratic", name: "Socratic", description: "Questions first", icon: "Brain", builtin: true },
 	{ id: "guided-lesson", name: "Guided lesson", description: "Structured walkthrough", icon: "BookOpen", builtin: true },
+	{ id: "worked-examples", name: "Worked examples", description: "Solved examples then fading", icon: "Calculator", builtin: true },
 	{ id: "productive-failure", name: "Productive failure", description: "Problem first", icon: "FlaskConical", builtin: true },
 ];
 const MINE: Style = { id: "user-mine-0001", name: "Mine", description: "My style", icon: "Puzzle", builtin: false };
@@ -106,7 +107,7 @@ async function withNewSession(s: ReturnType<typeof server>, run: (f: Awaited<Ret
 it("renders the cards from the API, preselects socratic, and the new-style card is last", async () => {
 	const s = server({ users: [MINE] });
 	await withNewSession(s, async () => {
-		assert.deepEqual(radios().map((r) => r.dataset.testid), ["teaching-style-socratic", "teaching-style-guided-lesson", "teaching-style-productive-failure", "teaching-style-user-mine-0001"]);
+		assert.deepEqual(radios().map((r) => r.dataset.testid), ["teaching-style-socratic", "teaching-style-guided-lesson", "teaching-style-worked-examples", "teaching-style-productive-failure", "teaching-style-user-mine-0001"]);
 		assert.deepEqual(checked(), ["teaching-style-socratic"]);
 		assert.equal(q('[data-testid="teaching-style-picker"]')!.lastElementChild, tid("teaching-style-new"));
 		assert.equal(tid("teaching-style-guided-lesson").getAttribute("title"), "Structured walkthrough", "the full description stays in the tooltip, not on the card");
@@ -115,8 +116,8 @@ it("renders the cards from the API, preselects socratic, and the new-style card 
 
 it("preselects lastStyleId when listed, falls back to socratic when not", async () => {
 	await withNewSession(server({ last: "guided-lesson" }), async () => assert.deepEqual(checked(), ["teaching-style-guided-lesson"]));
+	await withNewSession(server({ last: "worked-examples" }), async () => assert.deepEqual(checked(), ["teaching-style-worked-examples"]));
 	await withNewSession(server({ last: "user-gone-0001" }), async () => assert.deepEqual(checked(), ["teaching-style-socratic"]));
-	await withNewSession(server({ last: "worked-examples" }), async () => assert.deepEqual(checked(), ["teaching-style-socratic"]));
 });
 
 
@@ -133,13 +134,13 @@ it("selecting a card (click or arrow key) changes the styleId sent on creation",
 		});
 		tid("teaching-style-productive-failure").focus();
 		await key("ArrowLeft");
-		assert.deepEqual(checked(), ["teaching-style-guided-lesson"]);
+		assert.deepEqual(checked(), ["teaching-style-worked-examples"]);
 		assert.ok(group.contains(document.activeElement), "focus follows the arrow key");
 		await typeTopic("orbital mechanics");
 		await act(async () => { q('button[aria-label="Start session"]')!.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		await settle();
 		const create = s.calls.find((c) => c.method === "POST" && c.url === "/api/chats")!;
-		assert.deepEqual(create.body, { title: "orbital mechanics", styleId: "guided-lesson" });
+		assert.deepEqual(create.body, { title: "orbital mechanics", styleId: "worked-examples" });
 	});
 });
 
@@ -233,7 +234,7 @@ it("deleting socratic falls back to next style, Start from recovers it, and 0 ca
 		await click(tid("teaching-style-cancel")); await settle();
 
 		// Delete remaining styles -> + New style still visible
-		for (const id of ["guided-lesson", "productive-failure"]) {
+		for (const id of ["guided-lesson", "worked-examples", "productive-failure"]) {
 			await click(tid(`teaching-style-actions-${id}`)); await settle();
 			await click(tid("teaching-style-delete")); await settle();
 			await click(tid("teaching-style-delete-confirm")); await settle();
@@ -276,7 +277,7 @@ it("Delete confirms, deletes, and a deleted selected style falls back to socrati
 		assert.equal(s.calls.some((c) => c.method === "DELETE"), false, "needs confirmation first");
 		await click(tid("teaching-style-delete-confirm")); await settle();
 		assert.ok(s.calls.some((c) => c.method === "DELETE" && c.url === "/api/styles/user-mine-0001"));
-		assert.equal(radios().length, 3);
+		assert.equal(radios().length, 4);
 		assert.deepEqual(checked(), ["teaching-style-socratic"]);
 	});
 });

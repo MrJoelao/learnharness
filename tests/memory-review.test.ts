@@ -508,4 +508,203 @@ describe("Phase 3: metacognitive radar & hypercorrection loop", () => {
 		assert.equal(meta.blindSpots.items[1]?.nodeId, "n_a");
 		assert.equal(meta.blindSpots.items[1]?.status, "repaired");
 	});
+
+	it("skips exploratory predict calls, ungraded explain/widget answers, and keeps low-confidence structural misses out of blind spots", () => {
+		const chat = {
+			id: "chat_pf",
+			updatedAt: isoAt(0),
+			messages: [
+				{
+					id: "m_pf_1",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Try this before we formalize." },
+						{ type: "toolCall", id: "tc_predict", name: "explain", arguments: { type: "predict", question: "Guess" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME,
+				},
+				{
+					id: "m_pf_ans_1",
+					role: "toolResult",
+					toolCallId: "tc_predict",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Wrong naive guess", dontKnow: false, confidence: 85, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 1000,
+				},
+				{
+					id: "m_pf_2",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Now explain the rule." },
+						{ type: "toolCall", id: "tc_ungraded_explain", name: "explain", arguments: { type: "check", question: "Explain" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 2000,
+				},
+				{
+					id: "m_pf_ans_2",
+					role: "toolResult",
+					toolCallId: "tc_ungraded_explain",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Completely wrong explanation", dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 3000,
+				},
+				{
+					id: "m_pf_3",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Interactive check." },
+						{ type: "toolCall", id: "tc_graded_widget", name: "widget_check", arguments: { type: "check", question: "Move slider" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 4000,
+				},
+				{
+					id: "m_pf_ans_3",
+					role: "toolResult",
+					toolCallId: "tc_graded_widget",
+					toolName: "widget_check",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "widget_check", correct: false, confidence: 85, dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 5000,
+				},
+			],
+		} as unknown as ChatRecord;
+
+		const extracted = extractChatMemoryObservations(chat, []);
+		assert.equal(extracted.length, 1);
+		assert.equal(extracted[0]?.source, "teach_widget");
+		assert.equal(extracted[0]?.correct, false);
+		assert.equal(extracted[0]?.confidence, 85);
+
+		// Structural miss with low/missing confidence is "failed" (not a high-confidence blind spot)
+		const lowConfStructural: MemoryObservation = {
+			id: "p:struct",
+			chatId: "p",
+			source: "practice_conclude",
+			at: isoAt(0),
+			nodeIds: ["n_a"],
+			correct: false,
+			outcome: "surrendered",
+			missClass: "structural",
+			confidence: 30,
+		};
+		assert.equal(classifyObservationSignal(lowConfStructural), "failed");
+		const meta = summarizeStudyMetacognition({
+			observations: [lowConfStructural],
+			nodes: [makeNode("n_a", "Concept A")],
+			inRange: () => true,
+		});
+		assert.equal(meta.blindSpots.openCount, 0);
+	});
+
+	it("infers teach_explain and open widget_check outcomes from plan nodeId progression", () => {
+		const chat = {
+			id: "chat_explain_flow",
+			updatedAt: isoAt(0),
+			messages: [
+				{
+					id: "m_1",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Let's check chain rule." },
+						{ type: "toolCall", id: "tc_exp_miss", name: "explain", arguments: { type: "check", nodeId: "chain-rule", question: "Explain chain rule" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME,
+				},
+				{
+					id: "m_1_ans",
+					role: "toolResult",
+					toolCallId: "tc_exp_miss",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Wrong attempt", dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 1000,
+				},
+				{
+					id: "m_2",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Not quite — let's repair and re-check chain rule." },
+						{ type: "toolCall", id: "tc_exp_pass", name: "explain", arguments: { type: "check", nodeId: "chain-rule", question: "Try again on a new case" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 2000,
+				},
+				{
+					id: "m_2_ans",
+					role: "toolResult",
+					toolCallId: "tc_exp_pass",
+					toolName: "explain",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "explain", text: "Solid explanation", dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 3000,
+				},
+				{
+					id: "m_3",
+					role: "assistant",
+					content: [
+						{ type: "text", text: "Great, moving to product rule." },
+						{ type: "toolCall", id: "tc_widget_open", name: "widget_check", arguments: { type: "check", nodeId: "product-rule", question: "Adjust slider" } },
+					],
+					stopReason: "toolUse",
+					timestamp: BASE_TIME + 4000,
+				},
+				{
+					id: "m_3_ans",
+					role: "toolResult",
+					toolCallId: "tc_widget_open",
+					toolName: "widget_check",
+					content: [{ type: "text", text: "ok" }],
+					details: { kind: "widget", widget: { summary: "slope = 2" }, dontKnow: false, answeredAt: isoAt(0) },
+					isError: false,
+					timestamp: BASE_TIME + 5000,
+				},
+				{
+					id: "m_4",
+					role: "assistant",
+					content: [{ type: "text", text: "Recap: you mastered both rules." }],
+					stopReason: "stop",
+					timestamp: BASE_TIME + 6000,
+				},
+			],
+		} as unknown as ChatRecord;
+
+		const extracted = extractChatMemoryObservations(chat, []);
+		assert.equal(extracted.length, 3);
+		assert.equal(extracted[0]?.source, "teach_explain");
+		assert.equal(extracted[0]?.correct, false);
+		assert.equal(extracted[1]?.source, "teach_explain");
+		assert.equal(extracted[1]?.correct, true);
+		assert.equal(extracted[2]?.source, "teach_widget");
+		assert.equal(extracted[2]?.correct, true);
+	});
+
+	it("preserves fragile state on a directly failed premise even after downstream implicit credit", () => {
+		const nodes = [makeNode("n_pre", "Premise"), makeNode("n_con", "Conclusion")];
+		const chains = [makeChain("ch_1", ["n_pre"], "n_con")];
+		const obs: MemoryObservation[] = [
+			{ id: "c:1", chatId: "c", source: "teach_quiz", at: isoAt(0), nodeIds: ["n_pre"], correct: false, confidence: 60 },
+			{ id: "c:2", chatId: "c", source: "practice_conclude", at: isoAt(1), nodeIds: ["n_con"], correct: true, rung: "R0", outcome: "solved" },
+		];
+
+		const memory = evaluateGraphMemory(
+			recomputeMemoryRecords(obs, nodes, chains),
+			nodes,
+			chains,
+			BASE_TIME + 1 * DAY_MS,
+		);
+		assert.equal(memory.n_pre?.state, "fragile");
+		assert.equal(memory.n_pre?.lastSignal, "failed");
+		assert.equal(memory.n_con?.state, "solid");
+	});
 });

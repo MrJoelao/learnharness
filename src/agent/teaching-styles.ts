@@ -27,7 +27,7 @@ const STYLES_DIR = path.join(PATHS.root, "src", "agent", "prompts", "styles");
 export { DEFAULT_STYLE_ID };
 
 /** Built-in style ids in display order, default first. */
-export const BUILTIN_STYLE_IDS = ["socratic", "guided-lesson", "productive-failure"] as const;
+export const BUILTIN_STYLE_IDS = ["socratic", "guided-lesson", "worked-examples", "productive-failure"] as const;
 
 export type BuiltinStyleId = (typeof BUILTIN_STYLE_IDS)[number];
 

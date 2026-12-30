@@ -50,13 +50,23 @@ function observationChanged(prev: MemoryObservation, next: MemoryObservation): b
 }
 
 export function createMemoryStore(filePath: string = MEMORY_FILES.observations): MemoryStore {
+	let cached: { mtimeMs: number; size: number; observations: MemoryObservation[] } | null = null;
+
 	const readObservations = (): MemoryObservation[] => {
 		try {
+			const stat = fs.statSync(filePath);
+			if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+				return cached.observations;
+			}
 			const raw = fs.readFileSync(filePath, "utf8");
 			const parsed = JSON.parse(raw) as Partial<StoredMemoryFile>;
-			if (!parsed || !Array.isArray(parsed.observations)) return [];
-			return parsed.observations.filter(isValidObservation);
+			const observations = parsed && Array.isArray(parsed.observations)
+				? parsed.observations.filter(isValidObservation)
+				: [];
+			cached = { mtimeMs: stat.mtimeMs, size: stat.size, observations };
+			return observations;
 		} catch {
+			cached = null;
 			return [];
 		}
 	};
@@ -65,6 +75,12 @@ export function createMemoryStore(filePath: string = MEMORY_FILES.observations):
 		fs.mkdirSync(path.dirname(filePath), { recursive: true });
 		const payload: StoredMemoryFile = { version: 1, observations };
 		writeFileAtomicSync(filePath, JSON.stringify(payload, null, 2));
+		try {
+			const stat = fs.statSync(filePath);
+			cached = { mtimeMs: stat.mtimeMs, size: stat.size, observations };
+		} catch {
+			cached = null;
+		}
 	};
 
 	return {
@@ -86,6 +102,7 @@ export function createMemoryStore(filePath: string = MEMORY_FILES.observations):
 			return true;
 		},
 		clear(): void {
+			cached = null;
 			try {
 				fs.rmSync(filePath, { force: true });
 			} catch {

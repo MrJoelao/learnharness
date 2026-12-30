@@ -5,7 +5,8 @@ export type MemoryEvidenceSource =
 	| "teach_explain"
 	| "teach_widget"
 	| "practice_conclude"
-	| "cold_assessment";
+	| "cold_assessment"
+	| "teach_back";
 
 export type HintRung = "R0" | "R1" | "R2" | "R3" | "R4" | "R5" | null;
 

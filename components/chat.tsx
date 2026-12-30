@@ -58,6 +58,8 @@ import { SessionMessageNavigation } from "@/components/session-navigation";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { CitationActionsContext } from "@/components/citation-chip";
 import { useSafeRouter } from "@/components/use-safe-router";
+import { BookOpenCheckIcon } from "lucide-react";
+import { TeachBackLaunchDialog } from "@/components/teach-back-launcher";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
@@ -393,6 +395,7 @@ export function Chat({
 
 	const titleState = useChatTitle({ chatId, title, controller, sessionFindScopeRef });
 	const { titleText, beginTitleRead } = titleState;
+	const [teachBackOpen, setTeachBackOpen] = useState(false);
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -1190,8 +1193,27 @@ export function Chat({
 				<header style={chromeStyle} className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2">
 					<div className="pointer-events-auto"><SidebarToggle floating /></div>
 					<FloatingTitleField titleState={titleState} />
+					{kind !== "practice" && !isArchived && messages.length > 0 && (
+						<button
+							type="button"
+							data-testid="lesson-teach-back-btn"
+							data-icon="start"
+							title="Close notes and explain this lesson from scratch"
+							onClick={() => setTeachBackOpen(true)}
+							className="lh-pill lh-surface-floating pointer-events-auto flex shrink-0 cursor-pointer items-center gap-1.5 border border-border text-xs font-medium text-foreground transition-colors hover:bg-accent/50 [--pill:28px]"
+						>
+							<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />
+							<span>Teach-back</span>
+						</button>
+					)}
 					<RightPanelRevealButton target={surfaceTarget} floating />
 				</header>
+				{teachBackOpen && (
+					<TeachBackLaunchDialog
+						target={{ kind: "lesson", chatId, label: titleText || "Lesson" }}
+						onClose={() => setTeachBackOpen(false)}
+					/>
+				)}
 			</div>
 			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
 				nativeThread={sideThread.state?.mode === "panel" ? { threadId: sideThread.state.threadId, segmentId: sideThread.state.segmentId } : undefined}

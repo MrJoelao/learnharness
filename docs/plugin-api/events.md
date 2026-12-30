@@ -57,6 +57,9 @@ export interface ServerEvents {
     "assessments-changed": {
         assessmentId?: string;
     };
+    "teach-backs-changed": {
+        teachBackId?: string;
+    };
     "subscriptions-changed": Record<string, never>;
     "record-changed": {
         chatId: string;
@@ -106,6 +109,8 @@ export interface ServerEvents {
 - ["memory-changed"](#serverevents-memory-changed)
 - ["assessments-changed"](#serverevents-assessments-changed)
 - ["assessments-changed".assessmentId](#serverevents-assessments-changedassessmentid)
+- ["teach-backs-changed"](#serverevents-teach-backs-changed)
+- ["teach-backs-changed".teachBackId](#serverevents-teach-backs-changedteachbackid)
 - ["subscriptions-changed"](#serverevents-subscriptions-changed)
 - ["record-changed"](#serverevents-record-changed)
 - ["record-changed".chatId](#serverevents-record-changedchatid)
@@ -243,6 +248,22 @@ Cold assessments changed (created, graded, deleted).
 
 ```ts
 assessmentId?: string;
+```
+
+### ServerEvents "teach-backs-changed"
+
+Teach-back sessions changed (created, probed, evaluated, deleted).
+
+```ts
+"teach-backs-changed": {
+    teachBackId?: string;
+};
+```
+
+### ServerEvents "teach-backs-changed".teachBackId
+
+```ts
+teachBackId?: string;
 ```
 
 ### ServerEvents "subscriptions-changed"

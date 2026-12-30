@@ -141,6 +141,7 @@ describe("teaching styles store", () => {
 		assert.deepEqual(listBuiltinStyles().map((s) => [s.id, s.requireQuestion]), [
 			["socratic", true],
 			["guided-lesson", true],
+			["worked-examples", true],
 			["productive-failure", true],
 		]);
 	});
@@ -170,15 +171,16 @@ describe("/api/styles routes", () => {
 		assert.equal(res.status, 200);
 		const data = (await res.json()) as { styles: Array<{ id: string; name: string; builtin: boolean; requireQuestion: boolean }> };
 		assert.deepEqual(
-			data.styles.slice(0, 3).map((s) => ({ id: s.id, builtin: s.builtin })),
+			data.styles.slice(0, 4).map((s) => ({ id: s.id, builtin: s.builtin })),
 			[
 				{ id: "socratic", builtin: true },
 				{ id: "guided-lesson", builtin: true },
+				{ id: "worked-examples", builtin: true },
 				{ id: "productive-failure", builtin: true },
 			],
 		);
 		assert.deepEqual(
-			data.styles.slice(3).map((s) => ({ name: s.name, builtin: s.builtin, requireQuestion: s.requireQuestion })),
+			data.styles.slice(4).map((s) => ({ name: s.name, builtin: s.builtin, requireQuestion: s.requireQuestion })),
 			[
 				{ name: "Alpha", builtin: false, requireQuestion: false },
 				{ name: "Zebra", builtin: false, requireQuestion: false },
@@ -196,7 +198,7 @@ describe("/api/styles routes", () => {
 			const res = await getStyles();
 			assert.equal(res.status, 200);
 			const data = (await res.json()) as { styles: Array<{ id: string }> };
-			assert.equal(data.styles.length, 3);
+			assert.equal(data.styles.length, 4);
 			assert.equal(warns.length, 1);
 			assert.match(warns[0]!, /user-badfile\.md/);
 		} finally {

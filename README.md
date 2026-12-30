@@ -77,7 +77,7 @@ LearnHarness doesn't open with an explanation. It asks first, and uses your answ
 3. **Teach.** Each step builds on something you already have, and each step gets checked. A confusion is fixed before anything sits on top of it.
 4. **Practice.** Separate sessions give you varied problems that don't say which idea to use. You have to recall it yourself.
 
-You pick a teaching style before you start. *Socratic* predicts, learns, then checks. *Guided lesson* explains with an example before asking anything. *Productive failure* gives you a real problem first without hints, compares your attempt with the canonical idea, then checks transfer. The **+** card makes a new style from plain instructions.
+You pick a teaching style before you start. *Socratic* predicts, learns, then checks. *Guided lesson* explains with an example before asking anything. *Worked examples* walks through solved problems and hands you more of the steps each time. *Productive failure* gives you a real problem first without hints, compares your attempt with the canonical idea, then checks transfer. The **+** card makes a new style from plain instructions.
 
 The thinking fields are where you explain your reasoning in your own words, by typing or dictation. That's how the tutor learns *why* you got something wrong, not only that you did. If it keeps making the same mistake, Settings → Agent has one free-text field that gets appended to its instructions everywhere.
 

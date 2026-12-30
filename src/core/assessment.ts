@@ -308,7 +308,7 @@ export function buildAssessmentReport(args: {
 		else if (verdict === "dont_know") dontKnowCount++;
 		else incorrectCount++;
 
-		const confidence = !dontKnow && typeof resp?.confidence === "number" && Number.isFinite(resp.confidence)
+		const confidence = !dontKnow && verdict !== "partial" && typeof resp?.confidence === "number" && Number.isFinite(resp.confidence)
 			? Math.max(0, Math.min(100, resp.confidence))
 			: null;
 
@@ -319,7 +319,7 @@ export function buildAssessmentReport(args: {
 		}
 
 		const isWrong = verdict !== "correct";
-		const isBlindSpot = isWrong && confidence !== null && confidence >= COLD_ASSESSMENT_BLIND_SPOT_THRESHOLD;
+		const isBlindSpot = verdict === "incorrect" && confidence !== null && confidence >= COLD_ASSESSMENT_BLIND_SPOT_THRESHOLD;
 		const repairedBlindSpot = verdict === "correct" && q.targetNodeIds.some((id) => args.openBlindSpotNodeIds.has(id));
 
 		if (isBlindSpot) blindSpotCount++;
@@ -387,7 +387,8 @@ export function assessmentToMemoryObservations(record: ColdAssessmentRecord): Me
 		if (!grade) continue;
 		const resp = record.responses[q.id];
 		const dontKnow = resp?.dontKnow === true || grade.verdict === "dont_know";
-		const confidence = !dontKnow && typeof resp?.confidence === "number" && Number.isFinite(resp.confidence)
+		const isPartial = grade.verdict === "partial";
+		const confidence = !dontKnow && !isPartial && typeof resp?.confidence === "number" && Number.isFinite(resp.confidence)
 			? Math.max(0, Math.min(100, resp.confidence))
 			: undefined;
 
@@ -397,10 +398,11 @@ export function assessmentToMemoryObservations(record: ColdAssessmentRecord): Me
 			source: "cold_assessment",
 			at,
 			nodeIds: [...new Set(q.targetNodeIds)],
-			correct: grade.verdict === "correct",
+			correct: grade.verdict === "correct" || isPartial,
 			...(dontKnow ? { dontKnow: true } : {}),
 			...(confidence !== undefined ? { confidence } : {}),
-			rung: "R0",
+			rung: isPartial ? "R2" : "R0",
+			...(isPartial ? { outcome: "solvedWithHints" as const } : {}),
 			missClass: grade.missClass,
 		});
 	}

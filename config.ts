@@ -40,6 +40,8 @@ export const PATHS = {
 	memory: path.join(/* turbopackIgnore: true */ DATA_ROOT, "memory"),
 	/** Cold assessment blocks and graded diagnostic reports. */
 	assessments: path.join(/* turbopackIgnore: true */ DATA_ROOT, "assessments"),
+	/** Closed-book Teach-Back free-recall sessions and diagnostic reports. */
+	teachBacks: path.join(/* turbopackIgnore: true */ DATA_ROOT, "teach-backs"),
 	/** User-created teaching styles (<id>.md). */
 	styles: path.join(/* turbopackIgnore: true */ DATA_ROOT, "styles"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl

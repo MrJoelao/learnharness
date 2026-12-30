@@ -20,6 +20,7 @@ import type {
 	ColdAssessmentRecord,
 	ColdAssessmentSummary,
 } from "../core/contracts/assessment.ts";
+import type { StudyInterval } from "../core/contracts/study.ts";
 import { emit } from "../core/events.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
 import { evaluateGraphMemory, recomputeMemoryRecords, summarizeStudyMetacognition } from "../core/memory.ts";
@@ -421,6 +422,26 @@ export async function submitColdAssessment(
 		if (memoryObservations.length > 0) {
 			const changed = stores.memoryStore.upsertObservations(memoryObservations);
 			if (changed) emit("memory-changed", {});
+		}
+
+		// Record the elapsed Cold Assessment duration in Study Time.
+		const durationSeconds = Math.max(0, gradedRecord.elapsedSeconds);
+		if (durationSeconds > 0) {
+			const endMs = Date.parse(gradedAt);
+			const startedMs = Date.parse(gradedRecord.startedAt);
+			const computedStartMs = Number.isFinite(startedMs)
+				? Math.max(startedMs, endMs - durationSeconds * 1000)
+				: endMs - durationSeconds * 1000;
+			if (Number.isFinite(endMs) && Number.isFinite(computedStartMs) && endMs > computedStartMs) {
+				const interval: StudyInterval = {
+					v: 1,
+					chatId: gradedRecord.id,
+					start: new Date(computedStartMs).toISOString(),
+					end: gradedAt,
+					endReason: "stop",
+				};
+				stores.studyStore.appendIntervals([interval]);
+			}
 		}
 		emit("assessments-changed", { assessmentId: id });
 

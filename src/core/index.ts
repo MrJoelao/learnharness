@@ -136,6 +136,7 @@ export type { StoreCatalogPlugin, StoreCatalogRepository, StoreCatalogResult, St
 export * from "./study-time.ts";
 export * from "./memory.ts";
 export * from "./assessment.ts";
+export * from "./teach-back.ts";
 export { normalizePluginIcon } from "./plugin-icon.ts";
 export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, COMMUNITY_README_IMAGE_COUNT, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
 export { pluginVersionLabel, type PluginUpdateSettings } from "./plugin-update-settings.ts";
