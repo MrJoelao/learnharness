@@ -655,25 +655,36 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 						<span className="font-mono text-xs tabular-nums text-muted-foreground">{allExams.length}</span>
 					</div>
 					{allExams.length > 0 ? (
-						<ul className={cn("mt-3 divide-y divide-border", editing && "pointer-events-none")}>
-							{allExams.slice(0, 5).map((exam) => (
-								<li key={exam.id} className="py-2 first:pt-0">
-									<Link
-										href={exam.href}
-										className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
-									>
-										<span className="min-w-0">
-											<span className="block truncate text-sm font-medium text-foreground">{exam.title}</span>
-											<span className="block text-xs text-muted-foreground">{exam.courseName}</span>
-										</span>
-										<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-											{exam.status === "graded" && exam.accuracyPct !== null
-												? `${exam.accuracyPct}%`
-												: "Draft"}
-										</span>
-									</Link>
-								</li>
-							))}
+						<ul className={cn("mt-2.5 divide-y divide-border/70", editing && "pointer-events-none")}>
+							{allExams.slice(0, 5).map((exam) => {
+								const isGraded = exam.status === "graded" && exam.accuracyPct !== null;
+								return (
+									<li key={exam.id}>
+										<Link
+											href={exam.href}
+											className="group flex items-center gap-3 rounded-md px-1.5 py-2 transition-colors hover:bg-accent/70"
+										>
+											<span
+												className={cn(
+													"h-7 w-[3px] shrink-0 rounded-full",
+													isGraded ? "bg-success" : "bg-warning",
+												)}
+												aria-hidden="true"
+											/>
+											<span className="min-w-0 flex-1">
+												<span className="block truncate text-sm font-medium text-foreground">{exam.title}</span>
+												<span className="block truncate text-xs text-muted-foreground">{exam.courseName}</span>
+											</span>
+											<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
+												<span className={isGraded ? "font-medium text-foreground" : "text-warning"}>
+													{isGraded ? `${exam.accuracyPct}%` : "Resume"}
+												</span>
+												<ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
+											</span>
+										</Link>
+									</li>
+								);
+							})}
 						</ul>
 					) : (
 						<p className="mt-2.5 text-xs text-muted-foreground">

@@ -79,7 +79,7 @@ export const CORE_COURSE_CARDS: readonly DashboardCardDescriptor[] = [
 	},
 	{
 		id: "course:exams",
-		title: "Exams",
+		title: "Assessments",
 		description: "Open and completed cold assessments for this course.",
 		category: "study",
 		isPlugin: false,
@@ -98,7 +98,7 @@ export const CORE_COURSE_CARDS: readonly DashboardCardDescriptor[] = [
 	{
 		id: "course:in-progress",
 		title: "In progress",
-		description: "Open exam drafts and active explain-back sessions in this course.",
+		description: "Open assessment drafts and active explain-back sessions in this course.",
 		category: "study",
 		isPlugin: false,
 		defaultHidden: true,
@@ -108,7 +108,7 @@ export const CORE_COURSE_CARDS: readonly DashboardCardDescriptor[] = [
 	{
 		id: "course:quick-actions",
 		title: "Quick actions",
-		description: "Jump into the next lesson, start a review, or launch a new exam.",
+		description: "Jump into the next lesson, start a review, or launch a new assessment.",
 		category: "shortcuts",
 		isPlugin: false,
 		defaultHidden: true,
@@ -158,7 +158,7 @@ export const CORE_DASHBOARD_CARDS: readonly DashboardCardDescriptor[] = [
 	{
 		id: "core:in-progress",
 		title: "In progress",
-		description: "Open cold exam drafts and active explain-back sessions.",
+		description: "Open cold assessment drafts and active explain-back sessions.",
 		category: "study",
 		isPlugin: false,
 		defaultSize: "compact",
@@ -176,7 +176,7 @@ export const CORE_DASHBOARD_CARDS: readonly DashboardCardDescriptor[] = [
 	},
 	{
 		id: "core:exams",
-		title: "Exams",
+		title: "Assessments",
 		description: "Recent and open cold assessments across all courses.",
 		category: "study",
 		isPlugin: false,

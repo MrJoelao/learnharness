@@ -535,19 +535,29 @@ export function CoursePageContent({
 		}
 
 		if (id === "course:exams") {
+			const visibleOpen = openAssessments.slice(0, isPreview ? 3 : 6);
+			const visibleGraded = gradedAssessments.slice(0, isPreview ? 3 : 6);
+			const showGroupHeaders = visibleOpen.length > 0 && visibleGraded.length > 0;
 			return (
 				<section aria-labelledby={`${headingPrefix}course-exams-${course.id}`} className="lh-surface-subtle flex flex-col rounded-xl border border-border p-4">
-					<div className="flex items-center justify-between gap-2 pb-3">
-						<h2 id={`${headingPrefix}course-exams-${course.id}`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-							<GraduationCapIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-							<EditableCardTitle
-								id={id}
-								value={cardTitle}
-								defaultTitle={defaultTitle}
-								editing={cardEditing}
-								onRename={onRename}
-							/>
-						</h2>
+					<div className="flex items-center justify-between gap-2 pb-2.5">
+						<div className="flex min-w-0 items-center gap-2">
+							<h2 id={`${headingPrefix}course-exams-${course.id}`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+								<GraduationCapIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+								<EditableCardTitle
+									id={id}
+									value={cardTitle}
+									defaultTitle={defaultTitle}
+									editing={cardEditing}
+									onRename={onRename}
+								/>
+							</h2>
+							{course.assessments.length > 0 && (
+								<span className="font-mono text-xs tabular-nums text-muted-foreground">
+									{course.assessments.length}
+								</span>
+							)}
+						</div>
 						{course.assessmentEligibility?.eligible && !cardEditing && (
 							<div className="flex items-center gap-1.5">
 								{size !== "compact" && (
@@ -576,73 +586,92 @@ export function CoursePageContent({
 					</div>
 
 					{course.assessments.length > 0 ? (
-						<div className={cn(
-							"grid gap-3",
-							size === "compact" ? "grid-cols-1" : "sm:grid-cols-2",
-							cardEditing && "pointer-events-none",
-						)}>
-							<div className="rounded-lg border border-border/80 bg-background p-2.5">
-								<div className="mb-2 flex items-center justify-between">
-									<span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning">
-										<span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
-										<span>In progress</span>
-									</span>
-									<span className="font-mono text-xs tabular-nums text-muted-foreground">{openAssessments.length}</span>
-								</div>
-								<ul className="space-y-1.5">
-									{openAssessments.slice(0, isPreview ? 2 : 6).map((item) => (
-										<li key={item.id}>
-											<Link
-												href={`${base}?assessment=${encodeURIComponent(item.id)}`}
-												onClick={() => onClose?.()}
-												className="block rounded-md border border-border bg-background px-2.5 py-2 text-sm transition-colors hover:bg-accent"
-											>
-												<span className="block truncate font-medium text-foreground">{item.title}</span>
-												<span className="mt-0.5 block font-mono text-xs text-muted-foreground">
-													Resume · {formatShortDate(item.createdAt)}
-												</span>
-											</Link>
-										</li>
-									))}
-									{openAssessments.length === 0 && (
-										<li className="py-1.5 text-xs text-muted-foreground">No active draft</li>
+						<div className={cn("flex flex-col", cardEditing && "pointer-events-none")}>
+							{visibleOpen.length > 0 && (
+								<div>
+									{showGroupHeaders && (
+										<div className="flex items-center justify-between border-t border-border/70 py-1.5 text-[11px] font-medium text-muted-foreground">
+											<span>In progress</span>
+											<span className="font-mono tabular-nums">{openAssessments.length}</span>
+										</div>
 									)}
-								</ul>
-							</div>
+									<ul className="divide-y divide-border/70">
+										{visibleOpen.map((item) => (
+											<li key={item.id}>
+												<Link
+													href={`${base}?assessment=${encodeURIComponent(item.id)}`}
+													onClick={() => onClose?.()}
+													className="group flex items-center gap-3 rounded-md px-1.5 py-2.5 transition-colors hover:bg-accent/70"
+												>
+													<span className="h-7 w-[3px] shrink-0 rounded-full bg-warning" aria-hidden="true" />
+													<span className="min-w-0 flex-1">
+														<span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
+														<span className="mt-0.5 block font-mono text-[11px] tabular-nums text-muted-foreground">
+															Draft · {formatShortDate(item.createdAt)}
+														</span>
+													</span>
+													<span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-warning">
+														<span>Resume</span>
+														<ArrowUpRightIcon className="size-3.5 opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
+													</span>
+												</Link>
+											</li>
+										))}
+									</ul>
+								</div>
+							)}
 
-							<div className="rounded-lg border border-border/80 bg-background p-2.5">
-								<div className="mb-2 flex items-center justify-between">
-									<span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
-										<span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-										<span>Completed</span>
-									</span>
-									<span className="font-mono text-xs tabular-nums text-muted-foreground">{gradedAssessments.length}</span>
-								</div>
-								<ul className="space-y-1.5">
-									{gradedAssessments.slice(0, isPreview ? 2 : 6).map((item) => (
-										<li key={item.id}>
-											<Link
-												href={`${base}?assessment=${encodeURIComponent(item.id)}`}
-												onClick={() => onClose?.()}
-												className="block rounded-md border border-border bg-background px-2.5 py-2 text-sm transition-colors hover:bg-accent"
-											>
-												<span className="block truncate font-medium text-foreground">{item.title}</span>
-												<span className="mt-0.5 block font-mono text-xs tabular-nums text-muted-foreground">
-													{item.accuracyPct ?? 0}% correct · {formatShortDate(item.submittedAt ?? item.createdAt)}
-												</span>
-											</Link>
-										</li>
-									))}
-									{gradedAssessments.length === 0 && (
-										<li className="py-1.5 text-xs text-muted-foreground">No graded exams yet</li>
+							{visibleGraded.length > 0 && (
+								<div className={cn(visibleOpen.length > 0 && "mt-1")}>
+									{showGroupHeaders && (
+										<div className="flex items-center justify-between border-t border-border/70 py-1.5 text-[11px] font-medium text-muted-foreground">
+											<span>Completed</span>
+											<span className="font-mono tabular-nums">{gradedAssessments.length}</span>
+										</div>
 									)}
-								</ul>
-							</div>
+									<ul className="divide-y divide-border/70">
+										{visibleGraded.map((item) => {
+											const score = item.accuracyPct ?? 0;
+											return (
+												<li key={item.id}>
+													<Link
+														href={`${base}?assessment=${encodeURIComponent(item.id)}`}
+														onClick={() => onClose?.()}
+														className="group flex items-center gap-3 rounded-md px-1.5 py-2.5 transition-colors hover:bg-accent/70"
+													>
+														<span className="h-7 w-[3px] shrink-0 rounded-full bg-success" aria-hidden="true" />
+														<span className="min-w-0 flex-1">
+															<span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
+															<span className="mt-0.5 block font-mono text-[11px] tabular-nums text-muted-foreground">
+																Graded · {formatShortDate(item.submittedAt ?? item.createdAt)}
+															</span>
+														</span>
+														<span className="flex shrink-0 items-center gap-2.5">
+															{size !== "compact" && (
+																<span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+																	<span
+																		className="block h-full rounded-full bg-primary"
+																		style={{ width: `${Math.max(0, Math.min(100, score))}%` }}
+																	/>
+																</span>
+															)}
+															<span className="w-9 text-right font-mono text-xs font-medium tabular-nums text-foreground">
+																{score}%
+															</span>
+															<ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
+														</span>
+													</Link>
+												</li>
+											);
+										})}
+									</ul>
+								</div>
+							)}
 						</div>
 					) : (
 						<p className="text-xs text-muted-foreground">
 							{course.assessmentEligibility?.eligible
-								? "Start a closed-book cold exam across your lessons."
+								? "Start a closed-book cold assessment across your lessons."
 								: "Available once the course has enough studied material."}
 						</p>
 					)}
@@ -1003,7 +1032,7 @@ export function CoursePageContent({
 
 						<dt className="flex items-center gap-2 text-muted-foreground">
 							<ClipboardCheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
-							<span>Exams</span>
+							<span>Assessments</span>
 						</dt>
 						<dd className="font-mono text-xs tabular-nums text-foreground">
 							{openAssessments.length} in progress · {gradedAssessments.length} completed

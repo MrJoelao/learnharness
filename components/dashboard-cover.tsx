@@ -294,7 +294,7 @@ export function DashboardCoverBanner({
 				<div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/25" />
 			)}
 
-			{/* Notion-style cover toolbar — always revealed on hover over the cover */}
+			{/* Notion-style cover toolbar — revealed only on hover over the cover (or while picker is open / keyboard focus-visible) */}
 			{!repositioning && (
 				<div ref={popoverRef} className="absolute right-6 top-3 z-30 flex flex-col items-end lg:right-10">
 					<div
@@ -302,14 +302,17 @@ export function DashboardCoverBanner({
 						className={cn(
 							"lh-surface-floating inline-flex items-center overflow-hidden rounded-md border border-border text-xs text-muted-foreground shadow-sm transition-opacity duration-150",
 							pickerOpen || hovered
-								? "opacity-100"
-								: "opacity-0 group-hover/cover:opacity-100 focus-within:opacity-100",
+								? "pointer-events-auto opacity-100"
+								: "pointer-events-none opacity-0 group-hover/cover:pointer-events-auto group-hover/cover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
 						)}
 					>
 						<button
 							type="button"
 							data-testid="cover-change-btn"
-							onClick={() => setPickerOpen((open) => !open)}
+							onClick={(event) => {
+								event.currentTarget.blur();
+								setPickerOpen((open) => !open);
+							}}
 							className={cn(
 								"cursor-pointer px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground",
 								pickerOpen && "bg-accent text-foreground",
@@ -323,7 +326,8 @@ export function DashboardCoverBanner({
 								<button
 									type="button"
 									data-testid="cover-reposition-btn"
-									onClick={() => {
+									onClick={(event) => {
+										event.currentTarget.blur();
 										setPickerOpen(false);
 										setRepositioning(true);
 									}}
@@ -337,7 +341,10 @@ export function DashboardCoverBanner({
 									data-testid="cover-download-btn"
 									title="Download cover"
 									aria-label="Download cover"
-									onClick={() => void handleDownloadCover()}
+									onClick={(event) => {
+										event.currentTarget.blur();
+										void handleDownloadCover();
+									}}
 									className="inline-flex cursor-pointer items-center justify-center px-2 py-1 transition-colors hover:bg-accent hover:text-foreground"
 								>
 									<DownloadIcon className="size-3.5" aria-hidden="true" />
