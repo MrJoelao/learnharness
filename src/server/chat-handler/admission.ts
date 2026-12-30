@@ -18,6 +18,7 @@ import { rememberLastTeachingStyle, teachingStyleRefFor } from "../teaching-styl
 import { topicSeedMessages } from "../topic-split.ts";
 import { sideBudgetRetryDrops } from "../side-context-budget.ts";
 import { effectiveSettings, stores } from "../stores.ts";
+import { recordChatMemory } from "../memory.ts";
 import { submissionImagePolicyKey } from "../submission-images.ts";
 import { beginTurn, endTurn, isTurnRunning } from "../turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "../turn-preparation.ts";
@@ -214,6 +215,7 @@ export function deferParallelAnswer(ctx: TurnCtx, appends: readonly LhMessage[])
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}
 	emit("record-changed", { chatId });
+	try { recordChatMemory(chatId); } catch (err) { console.error(`[chat ${chatId}] memory update failed:`, err); }
 	return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
 }
 
@@ -280,6 +282,7 @@ function persistInput(ctx: TurnCtx, merged: TurnRun["merged"], stagedAutomatic: 
 	// neither misreport a saved input as lost nor prevent the turn running.
 	try {
 		if (!stagedAutomatic) noteSteersDurable(chatId, merged);
+		if (!stagedAutomatic && ctx.input.type === "answer") recordChatMemory(chatId);
 	} catch (err) {
 		console.error(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
 	}
