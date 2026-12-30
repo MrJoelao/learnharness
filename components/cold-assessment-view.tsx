@@ -114,7 +114,7 @@ function AssessmentWidgetBox({
 	);
 }
 
-export function ColdAssessmentView({ initialAssessment }: { initialAssessment: ClientColdAssessment }) {
+export function ColdAssessmentView({ initialAssessment, courseHref }: { initialAssessment: ClientColdAssessment; courseHref?: string }) {
 	const router = useSafeRouter();
 	const [assessment, setAssessment] = useState<ClientColdAssessment>(initialAssessment);
 	const [activeIndex, setActiveIndex] = useState(0);
@@ -246,6 +246,7 @@ export function ColdAssessmentView({ initialAssessment }: { initialAssessment: C
 		return (
 			<ColdAssessmentReportView
 				assessment={assessment}
+				courseHref={courseHref}
 				onUpdateClarifications={(questionId, messages) => {
 					setAssessment((prev) => ({
 						...prev,
@@ -263,32 +264,28 @@ export function ColdAssessmentView({ initialAssessment }: { initialAssessment: C
 	const activeResp = activeQuestion ? (responses[activeQuestion.id] ?? emptyResponse(activeQuestion.id)) : null;
 
 	return (
-		<div data-testid="cold-assessment-exam" className="flex h-dvh flex-col overflow-hidden bg-background">
-			{/* Quiet, distraction-free exam header */}
-			<header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-6 py-3">
-				<div className="flex min-w-0 items-center gap-3">
+		<div data-testid="cold-assessment-exam" className={cn("flex h-dvh flex-col overflow-hidden bg-background", courseHref && "fixed inset-0 z-40")}>
+			{/* Single unified exam top bar */}
+			<header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-2.5 lg:px-8">
+				<div className="flex min-w-0 items-center gap-2.5">
 					<button
 						type="button"
-						onClick={() => {
-							void flushDraft();
-							router.push("/");
+						onClick={async () => {
+							await flushDraft();
+							router.push(courseHref ?? "/");
 						}}
-						aria-label="Back to home"
+						aria-label={courseHref ? "Back to course" : "Back to home"}
 						className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<ArrowLeftIcon className="size-4" />
 					</button>
-					<div className="min-w-0">
-						<h1 className="truncate font-title text-lg font-semibold text-foreground">
-							{assessment.title}
-						</h1>
-						<p className="text-xs text-muted-foreground">
-							Cold assessment · no hints, chat, or intermediate feedback until submission
-						</p>
-					</div>
+					<h1 className="truncate font-title text-base font-medium text-foreground">
+						{assessment.title}
+					</h1>
 				</div>
 
-				<div className="flex shrink-0 items-center gap-4">
+
+				<div className="flex shrink-0 items-center gap-3.5">
 					<div
 						data-testid="cold-assessment-timer"
 						className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground"
@@ -300,212 +297,226 @@ export function ColdAssessmentView({ initialAssessment }: { initialAssessment: C
 					<span data-testid="cold-assessment-progress" className="font-mono text-xs tabular-nums text-muted-foreground">
 						{answeredCount} / {assessment.questions.length} answered
 					</span>
-					<Button
-						type="button"
-						size="sm"
-						data-testid="cold-assessment-submit-btn"
-						disabled={submitting}
-						onClick={handleSubmitClick}
-					>
-						{submitting ? "Grading…" : "Submit assessment"}
-					</Button>
+					{activeIndex < assessment.questions.length - 1 && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="cold-assessment-submit-btn"
+							disabled={submitting}
+							onClick={handleSubmitClick}
+						>
+							{submitting ? "Grading…" : "Submit assessment"}
+						</Button>
+					)}
 				</div>
 			</header>
 
-			{/* Question navigator strip */}
-			<nav
-				aria-label="Questions"
-				data-testid="cold-assessment-nav"
-				className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-6 py-2.5"
-			>
-				{assessment.questions.map((q, idx) => {
-					const resp = responses[q.id];
-					const isCurrent = idx === activeIndex;
-					const answered = isResponseAnswered(resp);
-					const isDontKnow = resp?.dontKnow === true;
-					return (
-						<button
-							key={q.id}
-							type="button"
-							data-testid={`cold-nav-q-${idx + 1}`}
-							aria-current={isCurrent ? "step" : undefined}
-							disabled={submitting}
-							onClick={() => {
-								void flushDraft();
-								setActiveIndex(idx);
-							}}
-							className={cn(
-								"flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-md border px-2 font-mono text-xs tabular-nums transition-colors",
-								isCurrent
-									? "border-primary bg-accent font-semibold text-foreground"
-									: answered
-										? isDontKnow
-											? "border-dashed border-border bg-muted/50 text-muted-foreground hover:bg-accent"
-											: "border-border bg-card text-foreground hover:bg-accent"
-										: "border-border/60 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-							)}
-						>
-							<span>{idx + 1}</span>
-							{answered && !isDontKnow && (
-								<span
-									aria-hidden="true"
-									className="ml-1 inline-block size-1.5 rounded-full"
-									style={{ backgroundColor: "var(--lh-success)" }}
-								/>
-							)}
-						</button>
-					);
-				})}
-			</nav>
+			<main className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden lg:grid-cols-[12rem_minmax(0,1fr)] lg:grid-rows-1">
+				<nav
+					aria-label="Questions"
+					data-testid="cold-assessment-nav"
+					className="lh-surface-subtle flex flex-wrap content-start items-center gap-2 border-b border-border p-4 lg:flex-col lg:items-stretch lg:border-r lg:border-b-0 lg:overflow-y-auto"
+				>
+					<span className="hidden px-2 py-2 font-prose text-sm font-medium text-muted-foreground lg:block">Questions</span>
+					{assessment.questions.map((q, idx) => {
+						const resp = responses[q.id];
+						const isCurrent = idx === activeIndex;
+						const answered = isResponseAnswered(resp);
+						const isDontKnow = resp?.dontKnow === true;
+						return (
+							<button
+								key={q.id}
+								type="button"
+								data-testid={`cold-nav-q-${idx + 1}`}
+								aria-current={isCurrent ? "step" : undefined}
+								disabled={submitting}
+								onClick={() => {
+									void flushDraft();
+									setActiveIndex(idx);
+								}}
+								className={cn(
+									"flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-md border px-2 font-mono text-xs tabular-nums transition-colors lg:justify-between lg:px-3",
+									isCurrent
+										? "border-primary bg-accent font-semibold text-foreground"
+										: answered
+											? isDontKnow
+												? "border-dashed border-border bg-muted/40 text-muted-foreground hover:bg-accent"
+												: "border-border bg-card text-foreground hover:bg-accent"
+											: "border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+								)}
+							>
+								<span><span className="hidden lg:inline">Question </span>{idx + 1}</span>
+								{answered && !isDontKnow && (
+									<span
+										aria-hidden="true"
+										className="ml-1 inline-block size-1.5 rounded-full"
+										style={{ backgroundColor: "var(--lh-success)" }}
+									/>
+								)}
+							</button>
+						);
+					})}
+				</nav>
 
-			{/* Main question surface */}
-			<main className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-				<div className="mx-auto w-full max-w-2xl">
-					{submitError && (
-						<div role="alert" className="mb-4 rounded-lg border border-destructive/40 lh-surface-subtle p-3 text-sm text-destructive">
-							{submitError}
-						</div>
-					)}
-
-					{submitting && (
-						<div data-testid="cold-assessment-grading" className="mb-4 rounded-lg border border-border lh-surface-subtle p-4 text-sm text-foreground">
-							Grading all {assessment.questions.length} responses in one pass and updating your memory profile…
-						</div>
-					)}
-
+				<div className="min-w-0 overflow-y-auto font-prose">
 					{activeQuestion && activeResp && (
 						<section
 							key={activeQuestion.id}
 							data-testid={`cold-question-${activeQuestion.index + 1}`}
-							className="grid gap-5 rounded-xl border border-border bg-card p-6"
+							className={cn("mx-auto grid min-w-0 grid-cols-1",
+								activeQuestion.kind === "widget_check" ? "max-w-7xl xl:grid-cols-2" : "max-w-4xl")}
 						>
-							<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-								<span className="font-mono uppercase tracking-wide">
-									Question {activeQuestion.index + 1} of {assessment.questions.length}
-								</span>
-								{activeQuestion.kind === "widget_check" && (
-									<StatusBadge text="Interactive" />
+							<div className="flex min-w-0 flex-col gap-4 px-6 pt-6 lg:px-8 lg:pt-10">
+								{submitError && (
+									<div role="alert" className="rounded-lg border border-destructive/40 lh-surface-subtle p-3 text-sm text-destructive">
+										{submitError}
+									</div>
+								)}
+
+								{submitting && (
+									<div data-testid="cold-assessment-grading" className="rounded-lg border border-border lh-surface-subtle p-4 text-sm text-foreground">
+										Grading all {assessment.questions.length} responses in one pass and updating your memory profile…
+									</div>
+								)}
+
+								<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+									<span className="font-mono tabular-nums">
+										Question {activeQuestion.index + 1} of {assessment.questions.length}
+									</span>
+									{activeQuestion.kind === "widget_check" && (
+										<span className="text-xs text-muted-foreground">Interactive</span>
+									)}
+								</div>
+
+								<div className="max-w-[58ch] break-words font-title text-2xl leading-snug text-foreground lg:text-3xl">
+									<ToolContentResponse className="[font-family:inherit]! [font-size:inherit]! [line-height:inherit]!">{activeQuestion.prompt}</ToolContentResponse>
+								</div>
+
+								{activeQuestion.kind === "widget_check" && activeQuestion.widget && (
+									<div inert={activeResp.dontKnow} className={cn("grid gap-2 pt-2 transition-opacity", activeResp.dontKnow && "opacity-40")}>
+										<AssessmentWidgetBox
+											question={activeQuestion}
+											onAnswer={(widgetAnswer) => updateResponse(activeQuestion.id, { widgetAnswer })}
+										/>
+										{activeResp.widgetAnswer && (
+											<p className="text-xs text-muted-foreground">
+												Recorded answer: <span className="font-medium text-foreground">{activeResp.widgetAnswer.summary}</span>
+											</p>
+										)}
+									</div>
 								)}
 							</div>
 
-							<div className="text-base leading-relaxed text-foreground">
-								<ToolContentResponse>{activeQuestion.prompt}</ToolContentResponse>
-							</div>
-
-							{activeQuestion.kind === "widget_check" && activeQuestion.widget ? (
-								<div inert={activeResp.dontKnow} className={cn("grid gap-2 transition-opacity", activeResp.dontKnow && "opacity-40")}>
-									<AssessmentWidgetBox
-										question={activeQuestion}
-										onAnswer={(widgetAnswer) => updateResponse(activeQuestion.id, { widgetAnswer })}
-									/>
-									{activeResp.widgetAnswer && (
-										<p className="text-xs text-muted-foreground">
-											Recorded answer: <span className="font-medium text-foreground">{activeResp.widgetAnswer.summary}</span>
-										</p>
+							<div className="min-w-0 px-6 py-6 lg:px-8">
+								<div className="lh-surface-subtle rounded-lg border border-border">
+									{activeQuestion.kind !== "widget_check" && (
+										<div className={cn("flex flex-col gap-2 px-4 py-4 sm:px-6", activeResp.dontKnow && "opacity-40")}>
+											<label htmlFor={`answer-${activeQuestion.id}`} className="text-xs font-medium text-muted-foreground">
+												Your answer
+											</label>
+											<textarea
+												id={`answer-${activeQuestion.id}`}
+												data-testid="cold-answer-input"
+												disabled={activeResp.dontKnow || submitting}
+												value={activeResp.answerText}
+												onChange={(e) => updateResponse(activeQuestion.id, { answerText: e.target.value })}
+												placeholder="Write your answer…"
+												rows={5}
+												className="min-h-24 w-full resize-y bg-transparent text-base leading-relaxed text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+											/>
+										</div>
 									)}
+
+									<div className={cn("flex flex-col gap-2 border-t border-border px-4 py-4 sm:px-6", activeQuestion.kind === "widget_check" && "min-h-[12rem] flex-1 border-t-0 pt-0", activeResp.dontKnow && "opacity-40")}>
+										<label htmlFor={`thinking-${activeQuestion.id}`} className="text-xs text-muted-foreground">
+											Your thinking
+										</label>
+										<textarea
+											id={`thinking-${activeQuestion.id}`}
+											data-testid="cold-thinking-input"
+											disabled={activeResp.dontKnow || submitting}
+											value={activeResp.thinking}
+											onChange={(e) => updateResponse(activeQuestion.id, { thinking: e.target.value })}
+											rows={activeQuestion.kind === "widget_check" ? 7 : 2}
+											placeholder="Which method or principle did you choose, and why?"
+											className={cn(
+												"w-full bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/50",
+												activeQuestion.kind === "widget_check" ? "min-h-24 resize-y" : "resize-y",
+											)}
+										/>
+									</div>
 								</div>
-							) : (
-								<div className={cn("grid gap-1.5 transition-opacity", activeResp.dontKnow && "opacity-40")}>
-									<label htmlFor={`answer-${activeQuestion.id}`} className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-										Your answer
-									</label>
-									<textarea
-										id={`answer-${activeQuestion.id}`}
-										data-testid="cold-answer-input"
+
+								<div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,19rem)_1fr] xl:items-center">
+									<ConfidenceControl
+										label="Confidence"
+										value={activeResp.confidence ?? DEFAULT_CONFIDENCE}
 										disabled={activeResp.dontKnow || submitting}
-										value={activeResp.answerText}
-										onChange={(e) => updateResponse(activeQuestion.id, { answerText: e.target.value })}
-										rows={4}
-										placeholder="Write your final answer…"
-										className="lh-field w-full resize-y rounded-lg border border-border px-3 py-2.5 text-sm text-foreground outline-none transition-colors focus:border-primary/50"
+										onChange={(val) => updateResponse(activeQuestion.id, { confidence: val, dontKnow: false })}
 									/>
-								</div>
-							)}
 
-							<div className={cn("grid gap-1.5 transition-opacity", activeResp.dontKnow && "opacity-40")}>
-								<label htmlFor={`thinking-${activeQuestion.id}`} className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									Your thinking
-								</label>
-								<textarea
-									id={`thinking-${activeQuestion.id}`}
-									data-testid="cold-thinking-input"
-									disabled={activeResp.dontKnow || submitting}
-									value={activeResp.thinking}
-									onChange={(e) => updateResponse(activeQuestion.id, { thinking: e.target.value })}
-									rows={3}
-									placeholder="Which method or principle did you choose, and why?"
-									className="lh-field w-full resize-y rounded-lg border border-border px-3 py-2.5 text-sm text-foreground outline-none transition-colors focus:border-primary/50"
-								/>
-							</div>
-
-							<div className="grid gap-3 border-t border-border pt-4">
-								<ConfidenceControl
-									label="Confidence"
-									value={activeResp.confidence ?? DEFAULT_CONFIDENCE}
-									disabled={activeResp.dontKnow || submitting}
-									onChange={(val) => updateResponse(activeQuestion.id, { confidence: val, dontKnow: false })}
-								/>
-
-								<div className="flex items-center justify-between gap-2">
-									<Button
-										type="button"
-										variant="ghost"
-										size="sm"
-										data-testid="cold-dont-know-btn"
-										aria-pressed={activeResp.dontKnow}
-										disabled={submitting}
-										onClick={() =>
-											updateResponse(activeQuestion.id, {
-												dontKnow: !activeResp.dontKnow,
-												confidence: activeResp.dontKnow ? DEFAULT_CONFIDENCE : null,
-											})
-										}
-										className={cn(
-											"border border-dashed text-xs",
-											activeResp.dontKnow ? "border-primary text-foreground" : "border-border text-muted-foreground",
-										)}
-									>
-										I don&apos;t know
-									</Button>
-
-									<div className="flex items-center gap-2">
+									<div className="flex items-center justify-between gap-2">
 										<Button
 											type="button"
-											variant="outline"
+											variant="ghost"
 											size="sm"
-											disabled={activeIndex === 0 || submitting}
-											onClick={() => {
-												void flushDraft();
-												setActiveIndex((i) => Math.max(0, i - 1));
-											}}
+											data-testid="cold-dont-know-btn"
+											aria-pressed={activeResp.dontKnow}
+											disabled={submitting}
+											onClick={() =>
+												updateResponse(activeQuestion.id, {
+													dontKnow: !activeResp.dontKnow,
+													confidence: activeResp.dontKnow ? DEFAULT_CONFIDENCE : null,
+												})
+											}
+											className={cn(
+												"text-xs",
+												activeResp.dontKnow ? "bg-accent text-foreground" : "text-muted-foreground",
+											)}
 										>
-											<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-											<span>Previous</span>
+											I don&apos;t know
 										</Button>
-										{activeIndex < assessment.questions.length - 1 ? (
+
+										<div className="flex items-center gap-2">
 											<Button
 												type="button"
 												variant="outline"
 												size="sm"
-												disabled={submitting}
+												disabled={activeIndex === 0 || submitting}
 												onClick={() => {
 													void flushDraft();
-													setActiveIndex((i) => Math.min(assessment.questions.length - 1, i + 1));
+													setActiveIndex((i) => Math.max(0, i - 1));
 												}}
 											>
-												<span>Next</span>
-												<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+												<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+												<span>Previous</span>
 											</Button>
-										) : (
-											<Button
-												type="button"
-												size="sm"
-												disabled={submitting}
-												onClick={handleSubmitClick}
-											>
-												<span>Submit assessment</span>
-											</Button>
-										)}
+											{activeIndex < assessment.questions.length - 1 ? (
+												<Button
+													type="button"
+													size="sm"
+													disabled={submitting}
+													onClick={() => {
+														void flushDraft();
+														setActiveIndex((i) => Math.min(assessment.questions.length - 1, i + 1));
+													}}
+												>
+													<span>Next</span>
+													<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+												</Button>
+											) : (
+												<Button
+													type="button"
+													size="sm"
+													data-testid="cold-assessment-submit-btn"
+													disabled={submitting}
+													onClick={handleSubmitClick}
+												>
+													<span>Submit assessment</span>
+												</Button>
+											)}
+										</div>
 									</div>
 								</div>
 							</div>
@@ -572,9 +583,11 @@ function SubmitConfirmDialog({
 
 function ColdAssessmentReportView({
 	assessment,
+	courseHref,
 	onUpdateClarifications,
 }: {
 	assessment: ClientColdAssessment;
+	courseHref?: string;
 	onUpdateClarifications: (questionId: string, messages: AssessmentClarificationMessage[]) => void;
 }) {
 	const router = useSafeRouter();
@@ -586,6 +599,18 @@ function ColdAssessmentReportView({
 		() => new Map(report.grades.map((g) => [g.questionId, g])),
 		[report.grades],
 	);
+
+	const defaultQuestionId = useMemo(() => {
+		const firstMissed = assessment.questions.find((q) => {
+			const g = gradeByQuestionId.get(q.id);
+			return g && g.verdict !== "correct";
+		});
+		return firstMissed?.id ?? assessment.questions[0]?.id ?? "";
+	}, [assessment.questions, gradeByQuestionId]);
+
+	const [selectedQuestionId, setSelectedQuestionId] = useState(defaultQuestionId);
+	const selectedQuestion = assessment.questions.find((q) => q.id === selectedQuestionId) ?? assessment.questions[0];
+	const selectedGrade = selectedQuestion ? gradeByQuestionId.get(selectedQuestion.id) : undefined;
 
 	const failedTargets = useMemo(() => {
 		const blindSpotNodeIds = new Set<string>();
@@ -636,27 +661,22 @@ function ColdAssessmentReportView({
 
 	return (
 		<div data-testid="cold-assessment-report" className="flex h-dvh flex-col overflow-hidden bg-background">
-			<header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-6 py-3">
-				<div className="flex min-w-0 items-center gap-3">
+			<header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-2.5 lg:px-8">
+				<div className="flex min-w-0 items-center gap-2.5">
 					<button
 						type="button"
-						onClick={() => router.push("/")}
-						aria-label="Back to home"
+						onClick={() => router.push(courseHref ?? "/")}
+						aria-label={courseHref ? "Back to course" : "Back to home"}
 						className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<ArrowLeftIcon className="size-4" />
 					</button>
-					<div className="min-w-0">
-						<div className="flex items-center gap-2">
-							<h1 className="truncate font-title text-lg font-semibold text-foreground">
-								{assessment.title}
-							</h1>
-							<StatusBadge text="Graded" color="var(--lh-success)" />
-						</div>
-						<p className="text-xs text-muted-foreground">
-							Read-only diagnostic report · {formatElapsed(assessment.elapsedSeconds)} elapsed
-						</p>
-					</div>
+					<h1 className="truncate font-title text-base font-medium text-foreground">
+						{assessment.title}
+					</h1>
+					<span className="hidden font-mono text-xs tabular-nums text-muted-foreground sm:inline">
+						· {formatElapsed(assessment.elapsedSeconds)}
+					</span>
 				</div>
 
 				{failedTargets.length > 0 && (
@@ -673,64 +693,55 @@ function ColdAssessmentReportView({
 				)}
 			</header>
 
-			<main className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-				<div className="mx-auto grid w-full max-w-3xl gap-6">
-					{/* Top Diagnostic Summary */}
-					<section data-testid="cold-report-summary" className="grid gap-4 rounded-xl border border-border bg-card p-6">
-						<div className="flex flex-wrap items-baseline justify-between gap-4">
-							<div>
-								<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									Outcome
-								</div>
-								<div className="mt-1 flex items-baseline gap-2">
-									<span className="font-mono text-2xl font-semibold tabular-nums text-foreground">
-										{report.correctCount} / {report.totalQuestions}
-									</span>
-									<span className="text-sm text-muted-foreground">
-										correct ({report.accuracyPct}%)
-									</span>
-								</div>
+			{/* Full-viewport master-detail workspace */}
+			<main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[380px_minmax(0,1fr)] lg:overflow-hidden lg:divide-x lg:divide-border">
+				{/* Left rail: diagnostic summary + clickable question index */}
+				<aside className="flex min-h-0 flex-col divide-y divide-border lg:overflow-y-auto">
+					<section data-testid="cold-report-summary" className="grid gap-4 px-6 py-6">
+						<div className="flex flex-wrap items-baseline justify-between gap-2">
+							<div className="flex items-baseline gap-2.5">
+								<span className="font-mono text-3xl font-medium tabular-nums text-foreground">
+									{report.correctCount} / {report.totalQuestions}
+								</span>
+								<span className="font-mono text-sm tabular-nums text-muted-foreground">
+									{report.accuracyPct}%
+								</span>
 							</div>
-
-							<div className="flex flex-wrap gap-3 font-mono text-xs tabular-nums text-muted-foreground">
+							<div className="flex flex-wrap gap-2.5 font-mono text-xs tabular-nums text-muted-foreground">
 								{report.partialCount > 0 && <span>{report.partialCount} partial</span>}
 								{report.incorrectCount > 0 && <span>{report.incorrectCount} incorrect</span>}
 								{report.dontKnowCount > 0 && <span>{report.dontKnowCount} don&apos;t know</span>}
 							</div>
 						</div>
 
-						<div className="grid gap-3 border-t border-border pt-4 sm:grid-cols-2">
-							<div className="rounded-lg border border-border lh-surface-subtle p-3">
-								<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									Confidence vs accuracy
-								</div>
-								<p className="mt-1 text-sm text-foreground">{calibrationText}</p>
+						<div className="grid gap-3 pt-1 text-xs">
+							<div>
+								<div className="text-muted-foreground">Confidence vs accuracy</div>
+								<p className="mt-0.5 text-foreground">{calibrationText}</p>
 							</div>
-							<div className="rounded-lg border border-border lh-surface-subtle p-3">
-								<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									Error pattern
-								</div>
-								<p className="mt-1 text-sm text-foreground">{report.dominantPatternSummary}</p>
+							<div>
+								<div className="text-muted-foreground">Error pattern</div>
+								<p className="mt-0.5 leading-relaxed text-foreground">{report.dominantPatternSummary}</p>
 							</div>
 						</div>
 
 						{(report.blindSpotCount > 0 || report.repairedBlindSpotCount > 0) && (
-							<div className="flex flex-wrap items-center gap-3 border-t border-border pt-3 text-xs">
+							<div className="flex flex-col gap-1.5 pt-1 text-xs">
 								{report.blindSpotCount > 0 && (
 									<div data-testid="cold-report-blind-spots" className="flex items-center gap-1.5 text-foreground">
-										<AlertTriangleIcon className="size-3.5" style={{ color: "var(--lh-error)" }} aria-hidden="true" />
+										<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: "var(--lh-error)" }} />
 										<span>
-											<strong className="font-mono tabular-nums">{report.blindSpotCount}</strong>{" "}
-											high-confidence {report.blindSpotCount === 1 ? "error" : "errors"} (≥80% confidence) queued for hypercorrection retest.
+											<span className="font-mono font-medium tabular-nums">{report.blindSpotCount}</span>{" "}
+											high-confidence {report.blindSpotCount === 1 ? "error" : "errors"} queued for retest
 										</span>
 									</div>
 								)}
 								{report.repairedBlindSpotCount > 0 && (
 									<div className="flex items-center gap-1.5 text-foreground">
-										<CheckCircle2Icon className="size-3.5" style={{ color: "var(--lh-success)" }} aria-hidden="true" />
+										<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: "var(--lh-success)" }} />
 										<span>
-											<strong className="font-mono tabular-nums">{report.repairedBlindSpotCount}</strong>{" "}
-											open {report.repairedBlindSpotCount === 1 ? "blind spot" : "blind spots"} repaired cold.
+											<span className="font-mono font-medium tabular-nums">{report.repairedBlindSpotCount}</span>{" "}
+											{report.repairedBlindSpotCount === 1 ? "blind spot" : "blind spots"} repaired
 										</span>
 									</div>
 								)}
@@ -738,25 +749,66 @@ function ColdAssessmentReportView({
 						)}
 					</section>
 
-					{/* Question-by-question breakdown */}
-					<div className="grid gap-4">
+					<nav aria-label="Graded questions" className="flex flex-col divide-y divide-border/60">
 						{assessment.questions.map((q) => {
-							const grade = gradeByQuestionId.get(q.id);
-							const resp = assessment.responses[q.id];
-							if (!grade) return null;
+							const g = gradeByQuestionId.get(q.id);
+							if (!g) return null;
+							const meta = verdictMeta(g.verdict);
+							const missLabel = missClassLabel(g.missClass);
+							const isSelected = selectedQuestion?.id === q.id;
 							return (
-								<ReportQuestionCard
+								<button
 									key={q.id}
-									assessmentId={assessment.id}
-									question={q}
-									response={resp}
-									grade={grade}
-									clarifications={assessment.clarifications?.[q.id] ?? []}
-									onClarificationsChange={(msgs) => onUpdateClarifications(q.id, msgs)}
-								/>
+									type="button"
+									onClick={() => setSelectedQuestionId(q.id)}
+									aria-current={isSelected ? "true" : undefined}
+									className={cn(
+										"flex w-full cursor-pointer flex-col gap-1 px-6 py-3.5 text-left transition-colors",
+										isSelected ? "bg-accent/70" : "hover:bg-accent/40",
+									)}
+								>
+									<div className="flex items-center justify-between gap-2 text-xs">
+										<div className="flex flex-wrap items-center gap-1.5">
+											<span className="font-mono tabular-nums text-muted-foreground">Q{q.index + 1}</span>
+											<span className="flex items-center gap-1.5 font-medium text-foreground">
+												<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
+												<span>{meta.label}</span>
+											</span>
+											{missLabel && <span className="text-muted-foreground">· {missLabel}</span>}
+											{g.isBlindSpot && (
+												<span className="font-medium" style={{ color: "var(--lh-error)" }}>
+													· Blind spot
+												</span>
+											)}
+										</div>
+									</div>
+									{q.revealedTopic && (
+										<p className="truncate text-xs text-muted-foreground">{q.revealedTopic}</p>
+									)}
+									{q.revealedPropositions && q.revealedPropositions.length > 0 && (
+										<p className="truncate text-[11px] text-muted-foreground/80">
+											{q.revealedPropositions.map((p) => p.name).join(" · ")}
+										</p>
+									)}
+								</button>
 							);
 						})}
-					</div>
+					</nav>
+				</aside>
+
+				{/* Right detail canvas for the selected question */}
+				<div className="min-h-0 border-t border-border px-6 py-6 lg:overflow-y-auto lg:border-t-0 lg:px-10 lg:py-8">
+					{selectedQuestion && selectedGrade && (
+						<ReportQuestionCard
+							key={selectedQuestion.id}
+							assessmentId={assessment.id}
+							question={selectedQuestion}
+							response={assessment.responses[selectedQuestion.id]}
+							grade={selectedGrade}
+							clarifications={assessment.clarifications?.[selectedQuestion.id] ?? []}
+							onClarificationsChange={(msgs) => onUpdateClarifications(selectedQuestion.id, msgs)}
+						/>
+					)}
 				</div>
 			</main>
 		</div>
@@ -813,85 +865,86 @@ function ReportQuestionCard({
 	return (
 		<article
 			data-testid={`cold-report-q-${question.index + 1}`}
-			className="grid gap-4 rounded-xl border border-border bg-card p-5"
+			className="grid gap-6"
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2">
+			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div className="flex flex-wrap items-center gap-2">
-					<span className="font-mono text-xs font-medium text-muted-foreground">
+					<span className="font-mono tabular-nums text-muted-foreground">
 						Q{question.index + 1}
 					</span>
-					<StatusBadge text={meta.label} color={meta.color} />
-					{missLabel && <StatusBadge text={missLabel} color="var(--lh-warning)" />}
-					{grade.isBlindSpot && <StatusBadge text="Blind spot" color="var(--lh-error)" />}
-					{grade.repairedBlindSpot && <StatusBadge text="Blind spot repaired" color="var(--lh-success)" />}
+					<span className="flex items-center gap-1.5 font-medium text-foreground">
+						<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
+						<span>{meta.label}</span>
+					</span>
+					{missLabel && <span className="text-muted-foreground">· {missLabel}</span>}
+					{grade.isBlindSpot && (
+						<span className="font-medium" style={{ color: "var(--lh-error)" }}>
+							· Blind spot
+						</span>
+					)}
+					{grade.repairedBlindSpot && (
+						<span className="font-medium" style={{ color: "var(--lh-success)" }}>
+							· Repaired
+						</span>
+					)}
 				</div>
 				{question.revealedTopic && (
-					<span className="text-xs text-muted-foreground">
-						Topic: <strong className="font-medium text-foreground">{question.revealedTopic}</strong>
-					</span>
+					<span className="text-muted-foreground">{question.revealedTopic}</span>
 				)}
 			</div>
 
-			<div className="text-sm leading-relaxed text-foreground">
-				<ToolContentResponse>{question.prompt}</ToolContentResponse>
+			<div className="max-w-[66ch] font-title text-xl font-normal tracking-tight leading-relaxed text-foreground">
+				<ToolContentResponse className="[font-family:inherit]! [font-size:inherit]! [line-height:inherit]!">{question.prompt}</ToolContentResponse>
 			</div>
 
 			{question.revealedPropositions && question.revealedPropositions.length > 0 && (
-				<div className="flex flex-wrap items-center gap-1.5">
-					<span className="text-xs text-muted-foreground">Concepts:</span>
-					{question.revealedPropositions.map((prop) => (
-						<span
-							key={prop.id}
-							className="lh-pill border border-border bg-muted/50 text-xs text-foreground"
-							title={prop.statement}
-						>
+				<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+					{question.revealedPropositions.map((prop, i) => (
+						<span key={prop.id} title={prop.statement}>
+							{i > 0 && <span className="mr-2 opacity-50">·</span>}
 							{prop.name}
 						</span>
 					))}
 				</div>
 			)}
 
-			<div className="grid gap-2 rounded-lg border border-border lh-surface-subtle p-3 text-sm">
-				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					Your submission
-				</div>
-				{response?.dontKnow ? (
-					<p className="italic text-muted-foreground">Marked “I don&apos;t know”.</p>
-				) : (
-					<>
-						<p className="whitespace-pre-wrap text-foreground">
-							{response?.answerText?.trim() || response?.widgetAnswer?.summary || "(Left blank)"}
-						</p>
-						{response?.thinking?.trim() && (
-							<div className="border-t border-border/60 pt-2">
-								<div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-									Your thinking
+			<div className="grid gap-6 border-t border-border pt-6 xl:grid-cols-2">
+				<div className="grid content-start gap-2.5 border-l-2 border-border pl-4 text-sm">
+					<div className="flex items-center justify-between gap-2">
+						<span className="text-xs font-medium text-muted-foreground">Your answer</span>
+						{typeof response?.confidence === "number" && !response.dontKnow && (
+							<ConfidenceReadout value={response.confidence} />
+						)}
+					</div>
+					{response?.dontKnow ? (
+						<p className="text-muted-foreground">Marked “I don&apos;t know”.</p>
+					) : (
+						<>
+							<p className="whitespace-pre-wrap leading-relaxed text-foreground">
+								{response?.answerText?.trim() || response?.widgetAnswer?.summary || "(Left blank)"}
+							</p>
+							{response?.thinking?.trim() && (
+								<div className="border-t border-border/60 pt-2.5">
+									<div className="text-xs text-muted-foreground">Your thinking</div>
+									<p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{response.thinking}</p>
 								</div>
-								<p className="mt-0.5 whitespace-pre-wrap text-muted-foreground">{response.thinking}</p>
-							</div>
-						)}
-						{typeof response?.confidence === "number" && (
-							<ConfidenceReadout value={response.confidence} className="pt-1" />
-						)}
-					</>
-				)}
-			</div>
-
-			<div className="grid gap-2 text-sm">
-				<div>
-					<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						Diagnostic feedback
-					</div>
-					<div className="mt-1 text-foreground">
-						<ToolContentResponse>{grade.explanation}</ToolContentResponse>
-					</div>
+							)}
+						</>
+					)}
 				</div>
-				<div className="rounded-lg border border-border bg-muted/30 p-3">
-					<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						Reference solution
+
+				<div className="grid content-start gap-4 text-sm">
+					<div>
+						<div className="text-xs font-medium text-muted-foreground">Feedback</div>
+						<div className="mt-1 leading-relaxed text-foreground">
+							<ToolContentResponse>{grade.explanation}</ToolContentResponse>
+						</div>
 					</div>
-					<div className="mt-1 text-foreground">
-						<ToolContentResponse>{grade.correctSolution}</ToolContentResponse>
+					<div className="border-t border-border/60 pt-4">
+						<div className="text-xs font-medium text-muted-foreground">Reference solution</div>
+						<div className="mt-1 leading-relaxed text-foreground">
+							<ToolContentResponse>{grade.correctSolution}</ToolContentResponse>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -917,11 +970,11 @@ function ReportQuestionCard({
 									<div
 										key={`${msg.at}-${i}`}
 										className={cn(
-											"rounded-lg border border-border p-2.5 text-sm",
+											"rounded-lg border border-border p-3 text-sm",
 											msg.role === "user" ? "lh-surface-subtle text-foreground" : "bg-background text-foreground",
 										)}
 									>
-										<div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+										<div className="mb-1 text-xs font-medium text-muted-foreground">
 											{msg.role === "user" ? "You" : "Clarification"}
 										</div>
 										<ToolContentResponse>{msg.text}</ToolContentResponse>

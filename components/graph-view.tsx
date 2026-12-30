@@ -75,7 +75,7 @@ import {
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { BookOpenCheckIcon, ClipboardCheckIcon, Clock3Icon, DumbbellIcon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { Clock3Icon, DumbbellIcon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { buildReviewQueue, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot, type MemoryState } from "@/src/core";
 import { incrementalLayout } from "@/src/core/layout";
 import { planCostLabel } from "@/components/usage-format";
@@ -1610,6 +1610,48 @@ export function GraphView({
 							Practice concept
 						</button>
 					)}
+					{(() => {
+						const cluster = snapshot?.clusters.find((c) => c.members.includes(ctxNode.id));
+						if (!cluster) return null;
+						return (
+							<>
+								{cluster.members.length >= 2 && onStartColdAssessment && (
+									<button
+										type="button"
+										data-testid="ctx-cluster-cold-assessment"
+										onClick={() => {
+											onStartColdAssessment({
+												kind: "cluster",
+												clusterId: cluster.id,
+												label: cluster.label ?? "Topic cluster",
+											});
+											setCtxNode(null);
+										}}
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+									>
+										Cold exam on topic…
+									</button>
+								)}
+								{cluster.members.length >= 1 && onStartTeachBack && (
+									<button
+										type="button"
+										data-testid="ctx-cluster-teach-back"
+										onClick={() => {
+											onStartTeachBack({
+												kind: "cluster",
+												clusterId: cluster.id,
+												label: cluster.label ?? "Topic cluster",
+											});
+											setCtxNode(null);
+										}}
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+									>
+										Explain topic back…
+									</button>
+								)}
+							</>
+						);
+					})()}
 					<button
 						type="button"
 						data-testid="ctx-node-assign-topic"
@@ -1770,87 +1812,69 @@ export function GraphView({
 								allowedNodeIds: new Set(cluster.members),
 							})
 							: null;
+						const clusterHasMultipleWeak = Boolean(cluster && clusterQueue && clusterQueue.totalDue > 1);
 						return (
 							<>
-								<div data-testid="node-memory-status" className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs">
+								<div data-testid="node-memory-status" className="mt-3 flex items-center justify-between gap-2 text-xs">
 									<div className="flex items-center gap-1.5">
 										<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: info.color }} />
 										<span className="font-medium text-foreground">{info.label}</span>
 									</div>
 									{mem?.retrievability != null && (
-										<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+										<span className="font-mono text-xs tabular-nums text-muted-foreground">
 											{Math.round(mem.retrievability * 100)}% recall
 										</span>
 									)}
 								</div>
 								{onStartPractice && (
-									<div className="mt-2 flex flex-wrap gap-1.5">
-										<button
-											type="button"
-											data-testid="node-practice-btn"
-											onClick={() => {
-												onStartPractice(
-													[{ id: selected.node.id, name: selected.node.name, statement: selected.node.statement }],
-													`Practice: ${selected.node.name}`,
-												);
-												setSelected(null);
-											}}
-											className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
-										>
-											<DumbbellIcon className="size-3" aria-hidden="true" />
-											<span>Practice</span>
-										</button>
-										{cluster && clusterQueue && clusterQueue.totalDue > 0 && (
+									<div className="mt-3 flex items-center gap-3">
+										{clusterHasMultipleWeak && cluster && clusterQueue ? (
+											<>
+												<button
+													type="button"
+													data-testid="cluster-practice-btn"
+													onClick={() => {
+														onStartPractice(
+															clusterQueue.batch.map((item) => ({ id: item.id, name: item.name, statement: item.statement })),
+															`Review weak concepts: ${cluster.label ?? "Cluster"}`,
+														);
+														setSelected(null);
+													}}
+													className="flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+												>
+													<DumbbellIcon className="size-3.5" aria-hidden="true" />
+													<span>Practice {clusterQueue.totalDue} weak</span>
+												</button>
+												<button
+													type="button"
+													data-testid="node-practice-btn"
+													onClick={() => {
+														onStartPractice(
+															[{ id: selected.node.id, name: selected.node.name, statement: selected.node.statement }],
+															`Practice: ${selected.node.name}`,
+														);
+														setSelected(null);
+													}}
+													className="text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+												>
+													Just this concept
+												</button>
+											</>
+										) : (
 											<button
 												type="button"
-												data-testid="cluster-practice-btn"
+												data-testid="node-practice-btn"
 												onClick={() => {
 													onStartPractice(
-														clusterQueue.batch.map((item) => ({ id: item.id, name: item.name, statement: item.statement })),
-														`Review weak concepts: ${cluster.label ?? "Cluster"}`,
+														[{ id: selected.node.id, name: selected.node.name, statement: selected.node.statement }],
+														`Practice: ${selected.node.name}`,
 													);
 													setSelected(null);
 												}}
-												className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+												className="flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
 											>
-												<DumbbellIcon className="size-3" aria-hidden="true" />
-												<span>Practice weak in topic ({clusterQueue.totalDue})</span>
-											</button>
-										)}
-										{cluster && cluster.members.length >= 2 && onStartColdAssessment && (
-											<button
-												type="button"
-												data-testid="cluster-cold-assessment-btn"
-												onClick={() => {
-													onStartColdAssessment({
-														kind: "cluster",
-														clusterId: cluster.id,
-														label: cluster.label ?? "Topic cluster",
-													});
-													setSelected(null);
-												}}
-												className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
-											>
-												<ClipboardCheckIcon className="size-3" aria-hidden="true" />
-												<span>Cold assessment</span>
-											</button>
-										)}
-										{cluster && cluster.members.length >= 1 && onStartTeachBack && (
-											<button
-												type="button"
-												data-testid="cluster-teach-back-btn"
-												onClick={() => {
-													onStartTeachBack({
-														kind: "cluster",
-														clusterId: cluster.id,
-														label: cluster.label ?? "Topic cluster",
-													});
-													setSelected(null);
-												}}
-												className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
-											>
-												<BookOpenCheckIcon className="size-3" aria-hidden="true" />
-												<span>Teach-back</span>
+												<DumbbellIcon className="size-3.5" aria-hidden="true" />
+												<span>Practice</span>
 											</button>
 										)}
 									</div>
@@ -1861,17 +1885,17 @@ export function GraphView({
 					{(() => {
 						const cluster = snapshot?.clusters.find((c) => c.members.includes(selected.node.id));
 						return (
-							<div className="mt-2.5 flex items-center justify-between rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs">
+							<div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5 text-xs">
 								<div className="flex items-center gap-1.5 truncate">
-									<span className="text-muted-foreground">Topic:</span>
+									<span className="text-muted-foreground">Topic</span>
 									<span className="font-medium text-foreground truncate">
-										{cluster?.label ?? "(Unassigned)"}
+										{cluster?.label ?? "Unassigned"}
 									</span>
 								</div>
 								<button
 									type="button"
 									onClick={() => setAssigningTopicNode({ id: selected.node.id, name: selected.node.name })}
-									className="text-[11px] text-primary hover:underline shrink-0 ml-2"
+									className="text-xs text-muted-foreground transition-colors hover:text-foreground shrink-0 ml-2 cursor-pointer"
 								>
 									Change
 								</button>

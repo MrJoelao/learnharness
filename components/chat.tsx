@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import Link from "next/link";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
 import { restoreSubmittedText, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
@@ -59,7 +60,6 @@ import { selectionActionsFor } from "@/components/selection-action-registry";
 import { CitationActionsContext } from "@/components/citation-chip";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { BookOpenCheckIcon } from "lucide-react";
-import { TeachBackLaunchDialog } from "@/components/teach-back-launcher";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
@@ -237,6 +237,8 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	isArchived: initialIsArchived = false,
+	courseHref,
+	lesson,
 	initialReferences = [],
 	sourceDocuments,
 	initialWidgets,
@@ -277,6 +279,8 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 	isArchived?: boolean;
+	courseHref?: string;
+	lesson?: { goal?: string; activities?: ReactNode };
 	initialReferences?: SessionReference[];
 	sourceDocuments?: readonly SourceDocumentRef[];
 }) {
@@ -349,7 +353,7 @@ export function Chat({
 	const rightPanelRef = useRef<HTMLElement>(null);
 	const pathname = usePathname();
 	const panelContextReader = useRef<(() => Extract<PluginPageActionContext, { surface: "session" }> | undefined) | undefined>(undefined);
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
+	const surfaceTarget = usePageSurfaceBoundary({ active: Boolean(lesson) || pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
 		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget, { allCovers: true });
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
@@ -395,7 +399,50 @@ export function Chat({
 
 	const titleState = useChatTitle({ chatId, title, controller, sessionFindScopeRef });
 	const { titleText, beginTitleRead } = titleState;
-	const [teachBackOpen, setTeachBackOpen] = useState(false);
+	const [teachBackEligible, setTeachBackEligible] = useState(false);
+	const [teachBackStarting, setTeachBackStarting] = useState(false);
+	const assistantMessageCount = useMemo(() => messages.filter((m) => m.role === "assistant").length, [messages]);
+	useEffect(() => {
+		if (lesson || courseHref || kind === "practice" || isArchived || assistantMessageCount === 0) {
+			setTeachBackEligible(false);
+			return;
+		}
+		let cancelled = false;
+		fetch(`/api/teach-back?eligibility=1&chatId=${encodeURIComponent(chatId)}`)
+			.then((res) => (res.ok ? (res.json() as Promise<{ eligibility?: { eligible?: boolean } }>) : null))
+			.then((data) => {
+				if (!cancelled) setTeachBackEligible(Boolean(data?.eligibility?.eligible));
+			})
+			.catch(() => {
+				if (!cancelled) setTeachBackEligible(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [chatId, kind, isArchived, assistantMessageCount, courseHref, lesson]);
+	const startDirectTeachBack = useCallback(async () => {
+		if (teachBackStarting) return;
+		setTeachBackStarting(true);
+		try {
+			const res = await fetch("/api/teach-back", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ chatId }),
+			});
+			if (!res.ok) {
+				setTeachBackStarting(false);
+				return;
+			}
+			const data = (await res.json()) as { teachBack?: { id?: string } };
+			if (data.teachBack?.id) {
+				router.push(`/teach-back/${data.teachBack.id}`);
+				return;
+			}
+			setTeachBackStarting(false);
+		} catch {
+			setTeachBackStarting(false);
+		}
+	}, [chatId, router, teachBackStarting]);
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -1009,6 +1056,12 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 				<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<ChatHeading titleState={titleState} group={studyGroup} className={COLUMN} centered={dormant} />
+						{lesson && (
+							<section className={`${COLUMN} mb-4 space-y-3 font-prose`}>
+								{lesson.goal && <p className="max-w-[65ch] text-base leading-relaxed text-muted-foreground">{lesson.goal}</p>}
+								{lesson.activities}
+							</section>
+						)}
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							<ChatMessages
 								chatId={chatId} messages={messages} canonicalMessages={canonicalMessages} nativeMessages={nativeMessages} phases={phases} newestTurnFrom={newestTurnFrom}
@@ -1192,28 +1245,30 @@ export function Chat({
 				{/* Outside page-content coverage, at the rank of any view covering the chat. */}
 				<header style={chromeStyle} className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2">
 					<div className="pointer-events-auto"><SidebarToggle floating /></div>
-					<FloatingTitleField titleState={titleState} />
-					{kind !== "practice" && !isArchived && messages.length > 0 && (
+					{!lesson && <FloatingTitleField titleState={titleState} />}
+					{courseHref && !lesson && !isArchived && (
+						<Link href={courseHref} data-testid="chat-course-return"
+							className="lh-pill lh-surface-floating pointer-events-auto flex shrink-0 items-center gap-1.5 border border-border text-xs text-foreground hover:bg-accent [--pill:28px]">
+							<BookOpenCheckIcon aria-hidden="true" />
+							{kind === "practice" ? "Back to course" : "Lesson activities"}
+						</Link>
+					)}
+					{teachBackEligible && !courseHref && (
 						<button
 							type="button"
 							data-testid="lesson-teach-back-btn"
 							data-icon="start"
+							disabled={teachBackStarting}
 							title="Close notes and explain this lesson from scratch"
-							onClick={() => setTeachBackOpen(true)}
-							className="lh-pill lh-surface-floating pointer-events-auto flex shrink-0 cursor-pointer items-center gap-1.5 border border-border text-xs font-medium text-foreground transition-colors hover:bg-accent/50 [--pill:28px]"
+							onClick={() => void startDirectTeachBack()}
+							className="lh-pill lh-surface-floating pointer-events-auto flex shrink-0 cursor-pointer items-center gap-1.5 border border-border text-xs font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 [--pill:28px]"
 						>
-							<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />
-							<span>Teach-back</span>
+							<BookOpenCheckIcon aria-hidden="true" />
+							<span>{teachBackStarting ? "Starting…" : "Explain back"}</span>
 						</button>
 					)}
 					<RightPanelRevealButton target={surfaceTarget} floating />
 				</header>
-				{teachBackOpen && (
-					<TeachBackLaunchDialog
-						target={{ kind: "lesson", chatId, label: titleText || "Lesson" }}
-						onClose={() => setTeachBackOpen(false)}
-					/>
-				)}
 			</div>
 			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
 				nativeThread={sideThread.state?.mode === "panel" ? { threadId: sideThread.state.threadId, segmentId: sideThread.state.segmentId } : undefined}
