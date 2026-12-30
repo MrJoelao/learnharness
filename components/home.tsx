@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import { BookOpenCheckIcon, ClipboardCheckIcon, DumbbellIcon } from "lucide-react";
+import { DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -27,7 +27,7 @@ import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { TurnUsage } from "@/src/core";
 import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
-import { ReviewTodayBanner, type ReviewTarget } from "@/components/review-today";
+import { ReviewTodayPill, type ReviewTarget } from "@/components/review-today";
 import { ColdAssessmentLaunchDialog, type ColdAssessmentTarget } from "@/components/cold-assessment-launcher";
 import { TeachBackLaunchDialog, type TeachBackTarget } from "@/components/teach-back-launcher";
 
@@ -290,55 +290,17 @@ export function Home({
 							<button type="button" data-testid="setup-cta" onClick={() => setSetupOpen(true)} className="mt-2 cursor-pointer text-sm font-medium underline underline-offset-2">Set up your models</button>
 						</div>
 					)}
-					<ReviewTodayBanner
-						onStartReview={(targets, title) => void startTargetedPractice(targets, title)}
-						disabled={busy}
-					/>
 					<ComposerActions
 						picker={
-							practiceProps.length > 0 || mode === "practice" ? (
-								<div className="flex flex-wrap items-center gap-1.5">
+							<div className="flex flex-wrap items-center gap-1.5">
+								<ReviewTodayPill
+									onStartReview={(targets, title) => void startTargetedPractice(targets, title)}
+									disabled={busy}
+								/>
+								{(practiceProps.length > 0 || mode === "practice") && (
 									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
-									{practiceProps.length >= 2 && (
-										<button
-											type="button"
-											data-testid="selected-nodes-cold-assessment-btn"
-											data-icon="start"
-											onClick={() =>
-												setColdAssessmentTarget({
-													kind: "nodes",
-													nodeIds: practiceProps.map((p) => p.id),
-													label: `${practiceProps.length} selected concepts`,
-												})
-											}
-											className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent"
-										>
-											<ClipboardCheckIcon aria-hidden="true" className="text-muted-foreground" />
-											<span>Cold assessment</span>
-										</button>
-									)}
-									{practiceProps.length >= 1 && (
-										<button
-											type="button"
-											data-testid="selected-nodes-teach-back-btn"
-											data-icon="start"
-											onClick={() =>
-												setTeachBackTarget({
-													kind: "nodes",
-													nodeIds: practiceProps.map((p) => p.id),
-													label: practiceProps.length === 1
-														? practiceProps[0]!.name
-														: `${practiceProps.length} selected concepts`,
-												})
-											}
-											className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent"
-										>
-											<BookOpenCheckIcon aria-hidden="true" className="text-muted-foreground" />
-											<span>Teach-back</span>
-										</button>
-									)}
-								</div>
-							) : undefined
+								)}
+							</div>
 						}
 						setup={!configured && !providerNeeded ? (
 							<button

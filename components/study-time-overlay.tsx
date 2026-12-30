@@ -148,14 +148,14 @@ function calibrationVerdictMeta(verdict: CalibrationSummary["verdict"]): { label
 function CalibrationSection({ calibration }: { calibration: CalibrationSummary }) {
 	const meta = calibrationVerdictMeta(calibration.verdict);
 	return (
-		<section data-testid="study-calibration" className="rounded-xl border border-border bg-card p-4">
+		<section data-testid="study-calibration" className="py-5 first:pt-0">
 			<div className="flex items-baseline justify-between gap-3">
 				<h3 className="text-xs font-medium text-muted-foreground/80">Calibration</h3>
 				<span className="text-xs font-medium" style={{ color: meta.color }}>
 					{meta.label}
 				</span>
 			</div>
-			<p data-testid="study-calibration-summary" className="mt-1.5 text-sm text-foreground">
+			<p data-testid="study-calibration-summary" className="mt-1.5 max-w-[58ch] text-sm leading-relaxed text-foreground">
 				{calibration.summaryText}
 			</p>
 			{calibration.verdict !== "insufficient_data" && (
@@ -237,7 +237,7 @@ function AutonomySection({ autonomy }: { autonomy: AutonomySummary }) {
 	];
 
 	return (
-		<section data-testid="study-autonomy" className="rounded-xl border border-border bg-card p-4">
+		<section data-testid="study-autonomy" className="py-5">
 			<div className="flex items-baseline justify-between gap-3">
 				<h3 className="text-xs font-medium text-muted-foreground/80">Autonomy</h3>
 				{hasChecks && (
@@ -267,9 +267,9 @@ function AutonomySection({ autonomy }: { autonomy: AutonomySummary }) {
 							) : null,
 						)}
 					</div>
-					<div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+					<div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
 						{rows.map((row) => (
-							<div key={row.key} data-testid={`study-autonomy-${row.key}`} className="flex flex-col gap-0.5 rounded-lg border border-border lh-surface-subtle px-3 py-2">
+							<div key={row.key} data-testid={`study-autonomy-${row.key}`} className="flex flex-col gap-0.5">
 								<div className="flex items-center justify-between gap-2 text-xs">
 									<span className="flex items-center gap-1.5 font-medium text-foreground">
 										<span
@@ -305,7 +305,7 @@ function BlindSpotsSection({
 	const visibleItems = blindSpots.items.slice(0, 6);
 
 	return (
-		<section data-testid="study-blind-spots" className="rounded-xl border border-border bg-card p-4">
+		<section data-testid="study-blind-spots" className="py-5 last:pb-0">
 			<div className="flex flex-wrap items-baseline justify-between gap-2">
 				<h3 className="text-xs font-medium text-muted-foreground/80">High-confidence misses</h3>
 				{blindSpots.totalCount > 0 && (
@@ -319,19 +319,19 @@ function BlindSpotsSection({
 					No high-confidence misses recorded in this period.
 				</p>
 			) : (
-				<div className="mt-3 flex flex-col gap-2">
+				<div className="mt-3 flex flex-col gap-3">
 					{visibleItems.length > 0 && (
-						<div className="flex flex-col gap-1.5">
+						<div className="divide-y divide-border/60">
 							{visibleItems.map((item) => (
 								<div
 									key={item.nodeId}
 									data-testid={`study-blind-spot-${item.nodeId}`}
-									className="flex items-center justify-between gap-3 rounded-lg border border-border lh-surface-subtle px-3 py-1.5 text-xs"
+									className="flex items-center justify-between gap-3 py-2 text-xs first:pt-0 last:pb-0"
 								>
 									<span className="min-w-0 flex-1 truncate font-medium text-foreground" title={item.statement}>
 										{item.name}
 									</span>
-									<div className="flex shrink-0 items-center gap-2.5 font-mono tabular-nums">
+									<div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
 										{item.confidence !== null && (
 											<span className="text-[11px] text-muted-foreground">{item.confidence}% sure</span>
 										)}
@@ -384,7 +384,7 @@ function MetacognitionPanels({
 	onStartReview?: (targets: ReviewTarget[], title: string) => void;
 }) {
 	return (
-		<div data-testid="study-metacognition" className="flex flex-col gap-4">
+		<div data-testid="study-metacognition" className="flex flex-col divide-y divide-border/70">
 			<CalibrationSection calibration={metacognition.calibration} />
 			<AutonomySection autonomy={metacognition.autonomy} />
 			<BlindSpotsSection blindSpots={metacognition.blindSpots} onStartReview={onStartReview} />
@@ -399,6 +399,9 @@ export function StudyTimeBody({
 	onRange,
 	state,
 	onStartReview,
+	activeTab = "all",
+	onTabChange,
+	embeddedHeader = false,
 }: {
 	summary: StudySummary | null;
 	titles: ReadonlyMap<string, string>;
@@ -406,6 +409,9 @@ export function StudyTimeBody({
 	onRange: (key: StudyRangeKey) => void;
 	state: StudyTimeState;
 	onStartReview?: (targets: ReviewTarget[], title: string) => void;
+	activeTab?: "all" | "time" | "mastery";
+	onTabChange?: (tab: "time" | "mastery") => void;
+	embeddedHeader?: boolean;
 }) {
 	const idle = summary ? minutesLabel(summary.idleMinutes) : "N minutes";
 	const explanation = `Counts time in a chat while its window is focused and you are typing, clicking, scrolling, moving the mouse, or dictating. Pauses after ${idle} without input.`;
@@ -441,105 +447,137 @@ export function StudyTimeBody({
 			{ label: "This week", ms: summary.cards.weekMs },
 			{ label: "Total", ms: summary.cards.totalMs },
 		];
+		const showTime = activeTab === "all" || activeTab === "time";
+		const showMastery = activeTab === "all" || activeTab === "mastery";
+		const hasMetacognition = Boolean(summary.metacognition);
+		const isUnified = showTime && showMastery && hasMetacognition;
 		content = (
-			<div className={"flex flex-col gap-6 transition-opacity " + (state === "loading" ? "opacity-50" : "")}>
-				<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-					{cards.map((c) => (
-						<div key={c.label} data-testid={`study-card-${c.label.toLowerCase().replace(" ", "-")}`} className="rounded-xl border bg-card p-4">
-							<div className="text-xs text-muted-foreground">{c.label}</div>
-							<div className="mt-1 text-2xl font-medium">{formatStudyDuration(c.ms)}</div>
-						</div>
-					))}
-				</div>
-
-				<div className="flex h-7 items-center gap-0.5 self-start rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" data-testid="study-range-switch">
-					{RANGES.map((r) => (
-						<button
-							key={r.key}
-							type="button"
-							data-testid={`study-range-${r.key}`}
-							aria-pressed={range === r.key}
-							onClick={() => onRange(r.key)}
-							className={cn(
-								"lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-								range === r.key
-									? "bg-accent text-foreground font-semibold shadow-xs"
-									: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
-							)}
-						>
-							{r.label}
-						</button>
-					))}
-				</div>
-
-				{summary.metacognition && (
-					<MetacognitionPanels metacognition={summary.metacognition} onStartReview={onStartReview} />
-				)}
-
-				<section>
-					<h3 className="mb-2 text-xs font-medium text-muted-foreground/70">By chat</h3>
-					{perChat.length === 0 ? (
-						<p className="text-sm text-muted-foreground">No study time in this period.</p>
-					) : (
-						<div data-testid="study-per-chat" className="flex flex-col gap-1.5">
-							{perChat.map((c) => (
-								<div key={c.key} className="flex items-center gap-3 text-xs">
-									<span className="w-48 shrink-0 truncate" title={c.label}>
-										{c.label}
-									</span>
-									<div className="h-3 min-w-0 flex-1 rounded-sm bg-muted">
-										<div className="h-full rounded-sm bg-primary" style={{ width: `${maxChat > 0 ? (c.ms / maxChat) * 100 : 0}%` }} />
-									</div>
-									<span className="w-16 shrink-0 text-right tabular-nums text-muted-foreground">{formatStudyDuration(c.ms)}</span>
-								</div>
+			<div className={"flex flex-col gap-8 transition-opacity " + (state === "loading" ? "opacity-50" : "")}>
+				{!embeddedHeader && (
+					<div className="flex flex-wrap items-center justify-between gap-3">
+						<div className="flex h-7 items-center gap-0.5 rounded-full border border-border lh-surface-subtle p-0.5" data-testid="study-range-switch">
+							{RANGES.map((r) => (
+								<button
+									key={r.key}
+									type="button"
+									data-testid={`study-range-${r.key}`}
+									aria-pressed={range === r.key}
+									onClick={() => onRange(r.key)}
+									className={cn(
+										"lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+										range === r.key
+											? "bg-accent text-foreground font-semibold shadow-xs"
+											: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
+									)}
+								>
+									{r.label}
+								</button>
 							))}
 						</div>
-					)}
-				</section>
+					</div>
+				)}
 
-				<section>
-					<h3 className="mb-2 text-xs font-medium text-muted-foreground/70">Time of day</h3>
-					{maxHour === 0 ? (
-						<p className="text-sm text-muted-foreground">No study time in this period.</p>
-					) : (
-						<div data-testid="study-hours">
-							<div className="flex h-24 items-end gap-1">
-								{hours.map((ms, h) => (
-									<div
-										key={h}
-										data-testid="study-hour-bar"
-										title={`${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00 · ${formatStudyDuration(ms)}`}
-										className="min-w-0 flex-1 rounded-t-sm bg-primary"
-										style={{ height: `${(ms / maxHour) * 100}%` }}
-									/>
-								))}
+				{showTime && (
+					<div className="flex flex-wrap items-baseline gap-x-12 gap-y-4 border-b border-border pb-6">
+						{cards.map((c) => (
+							<div key={c.label} data-testid={`study-card-${c.label.toLowerCase().replace(" ", "-")}`}>
+								<div className="text-xs text-muted-foreground">{c.label}</div>
+								<div className="mt-1 font-mono text-3xl font-medium tracking-tight tabular-nums text-foreground">
+									{formatStudyDuration(c.ms)}
+								</div>
 							</div>
-							{/* each label sits under its own bar's left edge (hour / 24) */}
-							<div className="relative mt-1 h-3 text-xs font-mono tabular-nums text-muted-foreground">
-								{[0, 6, 12, 18].map((h) => (
-									<span key={h} className="absolute" style={{ left: `${(h / 24) * 100}%` }}>
-										{h}
-									</span>
-								))}
+						))}
+						{summary.metacognition && summary.metacognition.autonomy.autonomousRate !== null && (
+							<div>
+								<div className="text-xs text-muted-foreground">Autonomy</div>
+								<div className="mt-1 font-mono text-3xl font-medium tracking-tight tabular-nums text-foreground">
+									{summary.metacognition.autonomy.autonomousRate}%
+								</div>
 							</div>
+						)}
+					</div>
+				)}
+
+				<div className={cn("grid grid-cols-1 gap-10", isUnified && "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)] lg:items-start")}>
+					{showTime && (
+						<div className="flex min-w-0 flex-col gap-8">
+							<section className="min-w-0">
+								<h3 className="mb-3 text-xs font-medium text-muted-foreground/80">By chat</h3>
+								{perChat.length === 0 ? (
+									<p className="text-sm text-muted-foreground">No study time in this period.</p>
+								) : (
+									<div data-testid="study-per-chat" className="flex flex-col gap-2.5">
+										{perChat.map((c) => (
+											<div key={c.key} className="flex items-center gap-3 text-xs">
+												<span className="w-44 shrink-0 truncate" title={c.label}>
+													{c.label}
+												</span>
+												<div className="h-2.5 min-w-0 flex-1 rounded-sm bg-muted">
+													<div className="h-full rounded-sm bg-primary" style={{ width: `${maxChat > 0 ? (c.ms / maxChat) * 100 : 0}%` }} />
+												</div>
+												<span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{formatStudyDuration(c.ms)}</span>
+											</div>
+										))}
+									</div>
+								)}
+							</section>
+
+							<section className="min-w-0 border-t border-border/70 pt-6">
+								<h3 className="mb-3 text-xs font-medium text-muted-foreground/80">Time of day</h3>
+								{maxHour === 0 ? (
+									<p className="text-sm text-muted-foreground">No study time in this period.</p>
+								) : (
+									<div data-testid="study-hours">
+										<div className="flex h-32 items-end gap-1">
+											{hours.map((ms, h) => (
+												<div
+													key={h}
+													data-testid="study-hour-bar"
+													title={`${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00 · ${formatStudyDuration(ms)}`}
+													className="min-w-0 flex-1 rounded-t-sm bg-primary"
+													style={{ height: `${(ms / maxHour) * 100}%` }}
+												/>
+											))}
+										</div>
+										{/* each label sits under its own bar's left edge (hour / 24) */}
+										<div className="relative mt-1.5 h-3 text-xs font-mono tabular-nums text-muted-foreground">
+											{[0, 6, 12, 18].map((h) => (
+												<span key={h} className="absolute" style={{ left: `${(h / 24) * 100}%` }}>
+													{h}
+												</span>
+											))}
+										</div>
+									</div>
+								)}
+							</section>
+
+							<section className="min-w-0 border-t border-border/70 pt-6">
+								<h3 className="mb-3 text-xs font-medium text-muted-foreground/80">Last 52 weeks</h3>
+								<ContributionGrid grid={summary.grid} />
+							</section>
 						</div>
 					)}
-				</section>
 
-				<section>
-					<h3 className="mb-2 text-xs font-medium text-muted-foreground/70">Last 52 weeks</h3>
-					<ContributionGrid grid={summary.grid} />
-				</section>
+					{showMastery && summary.metacognition && (
+						<div className={cn("min-w-0", isUnified && "border-t border-border pt-6 lg:border-t-0 lg:border-l lg:border-border lg:pl-8 lg:pt-0")}>
+							<MetacognitionPanels metacognition={summary.metacognition} onStartReview={onStartReview} />
+						</div>
+					)}
+				</div>
 			</div>
 		);
 	}
 
 	return (
-		<div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-6">
-			<div>
-				<h2 className="text-lg font-medium">Study time</h2>
-				<p data-testid="study-explanation" className="mt-1 text-xs text-muted-foreground">{explanation}</p>
-			</div>
+		<div className="flex w-full flex-col gap-6 px-6 py-6 lg:px-10">
+			{!embeddedHeader ? (
+				<div>
+					<h2 className="font-title text-2xl font-medium">Study time</h2>
+					<p data-testid="study-explanation" className="mt-1 text-xs text-muted-foreground">{explanation}</p>
+				</div>
+			) : (
+				<p data-testid="study-explanation" className="text-xs text-muted-foreground">{explanation}</p>
+			)}
 			{content}
 		</div>
 	);
@@ -627,19 +665,43 @@ export function StudyTimeOverlay({
 	};
 
 	return (
-		<div data-testid="study-time-overlay" className="absolute inset-0 z-40 flex flex-col lh-scrim">
-			<TopBar>
-				<span className="min-w-0 flex-1" />
-				<button
-					type="button"
-					data-testid="study-time-close"
-					onClick={onClose}
-					aria-label="Close study time"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border lh-surface-subtle text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
-			</TopBar>
+		<div data-testid="study-time-overlay" className="absolute inset-0 z-40 flex flex-col bg-background">
+			<div className="shrink-0 border-b border-border">
+				<TopBar>
+					<h2 className="lh-no-drag font-title text-lg font-medium text-foreground">Study time</h2>
+					<span className="min-w-0 flex-1" />
+					{summary && summary.cards.totalMs > 0 && (
+						<div className="lh-no-drag flex h-7 items-center gap-0.5 rounded-full border border-border lh-surface-subtle p-0.5" data-testid="study-range-switch">
+							{RANGES.map((r) => (
+								<button
+									key={r.key}
+									type="button"
+									data-testid={`study-range-${r.key}`}
+									aria-pressed={range === r.key}
+									onClick={() => onRange(r.key)}
+									className={cn(
+										"lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+										range === r.key
+											? "bg-accent text-foreground font-semibold shadow-xs"
+											: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
+									)}
+								>
+									{r.label}
+								</button>
+							))}
+						</div>
+					)}
+					<button
+						type="button"
+						data-testid="study-time-close"
+						onClick={onClose}
+						aria-label="Close study time"
+						className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border lh-surface-subtle text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+					>
+						<XIcon className="size-4" />
+					</button>
+				</TopBar>
+			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<StudyTimeBody
 					summary={summary}
@@ -648,6 +710,7 @@ export function StudyTimeOverlay({
 					onRange={onRange}
 					state={state}
 					onStartReview={onStartReview}
+					embeddedHeader
 				/>
 			</div>
 		</div>

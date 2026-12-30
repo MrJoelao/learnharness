@@ -14,8 +14,8 @@ export type ReviewTarget = {
 	retestKind?: "hypercorrection";
 };
 
-export function useReviewQueue(courseId?: string) {
-	const [queue, setQueue] = useState<ReviewQueueSummary | null>(null);
+export function useReviewQueue(courseId?: string, initialQueue: ReviewQueueSummary | null = null) {
+	const [queue, setQueue] = useState<ReviewQueueSummary | null>(initialQueue);
 	const refresh = useCallback(() => {
 		const params = new URLSearchParams();
 		if (courseId) params.set("courseId", courseId);
@@ -74,6 +74,48 @@ function dueSummaryText(queue: ReviewQueueSummary): string {
 		return `${countLabel} · next ${queue.batch.length}`;
 	}
 	return countLabel;
+}
+
+export function ReviewTodayPill({
+	onStartReview,
+	disabled = false,
+}: {
+	onStartReview: (targets: ReviewTarget[], title: string) => void;
+	disabled?: boolean;
+}) {
+	const { queue } = useReviewQueue();
+	if (!queue || queue.totalDue === 0 || queue.batch.length === 0) return null;
+
+	const indicatorColor = queue.fragileCount > 0 ? "var(--lh-error)" : "var(--lh-warning)";
+
+	return (
+		<button
+			type="button"
+			data-testid="review-today-btn"
+			disabled={disabled}
+			title={dueSummaryText(queue)}
+			onClick={() => {
+				const targets = queue.batch.map((item) => ({
+					id: item.id,
+					name: item.name,
+					statement: item.statement,
+					...(item.hypercorrectionRetest ? { retestKind: "hypercorrection" as const } : {}),
+				}));
+				onStartReview(targets, "Review today: interleaved practice on due concepts");
+			}}
+			className="lh-pill flex shrink-0 cursor-pointer items-center gap-2 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+		>
+			<span
+				aria-hidden="true"
+				className="inline-block size-2 shrink-0 rounded-full"
+				style={{ backgroundColor: indicatorColor }}
+			/>
+			<span className="font-medium">Review</span>
+			<span className="font-mono tabular-nums text-muted-foreground">
+				{queue.totalDue} due
+			</span>
+		</button>
+	);
 }
 
 export function ReviewTodayBanner({
