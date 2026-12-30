@@ -20,6 +20,7 @@ import { themeStore } from "../store/themes.ts";
 import { teachingStyleStore } from "../store/teaching-styles.ts";
 import { studyStore } from "../store/study.ts";
 import { memoryStore } from "../store/memory.ts";
+import { assessmentStore } from "../store/assessments.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
@@ -40,6 +41,7 @@ export const stores = {
 	teachingStyleStore,
 	studyStore,
 	memoryStore,
+	assessmentStore,
 };
 
 

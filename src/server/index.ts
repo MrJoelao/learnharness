@@ -139,6 +139,16 @@ export {
 	courseReviewCounts,
 	courseNodeIds,
 } from "./memory.ts";
+export {
+	checkAssessmentEligibility,
+	listAssessments,
+	getAssessmentForClient,
+	deleteAssessment,
+	createColdAssessment,
+	saveAssessmentDraft,
+	submitColdAssessment,
+	clarifyAssessmentQuestion,
+} from "./assessments.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";

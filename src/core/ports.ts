@@ -419,3 +419,10 @@ export interface MemoryStore {
 	clear(): void;
 }
 
+export interface AssessmentStore {
+	list(): import("./contracts/assessment.ts").ColdAssessmentSummary[];
+	get(id: string): import("./contracts/assessment.ts").ColdAssessmentRecord | null;
+	save(record: import("./contracts/assessment.ts").ColdAssessmentRecord): void;
+	delete(id: string): boolean;
+}
+

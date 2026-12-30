@@ -41,6 +41,13 @@ function clamp(value: number, min: number, max: number): number {
 
 export function classifyObservationSignal(obs: MemoryObservation): Exclude<MemorySignalKind, "implicit_credit" | "premise_failed"> {
 	const wrong = !obs.correct || obs.dontKnow === true || obs.outcome === "surrendered" || obs.outcome === "movedOn";
+	if (obs.source === "cold_assessment") {
+		if (wrong) {
+			const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= 80;
+			return highConfidence ? "high_confidence_error" : "failed";
+		}
+		return "autonomous_pass";
+	}
 	if (wrong) {
 		const highConfidence = obs.dontKnow !== true && typeof obs.confidence === "number" && obs.confidence >= HIGH_CONFIDENCE_ERROR_THRESHOLD;
 		const deepMiss = obs.missClass === "structural" || obs.missClass === "discrimination";
@@ -231,11 +238,12 @@ export function applyMemoryObservation(
 		const prevRetrievability = prev && Number.isFinite(atMs) ? computeRetrievability(prev, atMs) : 1;
 
 		if (signal === "autonomous_pass") {
+			const coldBonus = obs.source === "cold_assessment" ? 1.2 : 1.0;
 			const highConfBonus = (typeof obs.confidence === "number" && obs.confidence >= 90) || obs.rung === "R0" || obs.rung === null ? 1.15 : 1.0;
 			const spacingBonus = prev ? clamp(1.15 + (1 - prevRetrievability) * 0.9, 1.15, 2.0) : 1.0;
-			const growth = clamp((2.1 - 0.7 * prevDifficulty) * spacingBonus * highConfBonus, 1.35, 3.0);
+			const growth = clamp((2.1 - 0.7 * prevDifficulty) * spacingBonus * highConfBonus * coldBonus, 1.35, 3.4);
 			const nextStability = prevReviews === 0
-				? clamp(3.0 * highConfBonus, 3.0, 4.5)
+				? clamp(3.0 * highConfBonus * coldBonus, 3.0, 5.5)
 				: clamp(prevStability * growth, 2.0, 365);
 			records.set(nodeId, {
 				nodeId,
@@ -249,7 +257,7 @@ export function applyMemoryObservation(
 				lastSignal: "autonomous_pass",
 			});
 			removeDestabilizer(records, nodeId);
-			propagateImplicitCredit(records, nodeId, safeAt, 1.0, premisesByConclusion);
+			propagateImplicitCredit(records, nodeId, safeAt, obs.source === "cold_assessment" ? 1.15 : 1.0, premisesByConclusion);
 		} else if (signal === "assisted_pass") {
 			const nextStability = prevReviews === 0 ? 1.75 : clamp(prevStability * 1.25, 1.5, 180);
 			records.set(nodeId, {

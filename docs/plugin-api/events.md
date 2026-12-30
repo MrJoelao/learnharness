@@ -54,6 +54,9 @@ export interface ServerEvents {
     "sources-changed": Record<string, never>;
     "topics-changed": Record<string, never>;
     "memory-changed": Record<string, never>;
+    "assessments-changed": {
+        assessmentId?: string;
+    };
     "subscriptions-changed": Record<string, never>;
     "record-changed": {
         chatId: string;
@@ -101,6 +104,8 @@ export interface ServerEvents {
 - ["sources-changed"](#serverevents-sources-changed)
 - ["topics-changed"](#serverevents-topics-changed)
 - ["memory-changed"](#serverevents-memory-changed)
+- ["assessments-changed"](#serverevents-assessments-changed)
+- ["assessments-changed".assessmentId](#serverevents-assessments-changedassessmentid)
 - ["subscriptions-changed"](#serverevents-subscriptions-changed)
 - ["record-changed"](#serverevents-record-changed)
 - ["record-changed".chatId](#serverevents-record-changedchatid)
@@ -222,6 +227,22 @@ Learner memory profile or review queue changed.
 
 ```ts
 "memory-changed": Record<string, never>;
+```
+
+### ServerEvents "assessments-changed"
+
+Cold assessments changed (created, graded, deleted).
+
+```ts
+"assessments-changed": {
+    assessmentId?: string;
+};
+```
+
+### ServerEvents "assessments-changed".assessmentId
+
+```ts
+assessmentId?: string;
 ```
 
 ### ServerEvents "subscriptions-changed"

@@ -32,6 +32,7 @@ import { useSafeRouter } from "@/components/use-safe-router";
 import { ChatKeepAliveHost, ChatKeepAliveProvider, useChatKeepAliveActions, useChatKeepAliveState } from "@/components/chat-keep-alive";
 import type { ThemeMode, ReviewQueueSummary } from "@/src/core";
 import { useCourseReviewCounts } from "@/components/review-today";
+import { ColdAssessmentLaunchDialog, type ColdAssessmentTarget } from "@/components/cold-assessment-launcher";
 import { SessionStarter } from "@/components/start-session";
 import {
 	PanelLeftOpenIcon,
@@ -350,6 +351,7 @@ export function SessionsSidebar({
 		files: File[];
 	} | null>(null);
 	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
+	const [coldAssessmentTarget, setColdAssessmentTarget] = useState<ColdAssessmentTarget | null>(null);
 	const courseReviewCounts = useCourseReviewCounts();
 	const courseReviewStarterRef = useRef(new SessionStarter());
 	const courseReviewBusyRef = useRef(false);
@@ -666,6 +668,7 @@ export function SessionsSidebar({
 							compact={compact}
 							courseReviewCounts={courseReviewCounts}
 							onReviewCourse={(courseId, courseName) => void handleReviewCourse(courseId, courseName)}
+							onColdAssessmentCourse={(courseId, courseName) => setColdAssessmentTarget({ kind: "course", courseId, label: courseName })}
 						/>
 					)}
 				</div>
@@ -721,6 +724,13 @@ export function SessionsSidebar({
 					onProposeTopics={(folder, files) => setAddDocsState({
 						targetGroupId: folder.id, targetGroupName: folder.name, files,
 					})}
+				/>
+			)}
+
+			{coldAssessmentTarget && (
+				<ColdAssessmentLaunchDialog
+					target={coldAssessmentTarget}
+					onClose={() => setColdAssessmentTarget(null)}
 				/>
 			)}
 

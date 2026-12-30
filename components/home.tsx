@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import { DumbbellIcon } from "lucide-react";
+import { ClipboardCheckIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -28,6 +28,7 @@ import type { TurnUsage } from "@/src/core";
 import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
 import { ReviewTodayBanner, type ReviewTarget } from "@/components/review-today";
+import { ColdAssessmentLaunchDialog, type ColdAssessmentTarget } from "@/components/cold-assessment-launcher";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
@@ -126,6 +127,7 @@ export function Home({
 	const passStartGate = useStartGate(modelSetup, teachingStyles, openSetup);
 	const { documents, documentsRef, setDocuments: applyDocuments, removeDocuments } = useHomeDocuments();
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
+	const [coldAssessmentTarget, setColdAssessmentTarget] = useState<ColdAssessmentTarget | null>(null);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
@@ -253,6 +255,7 @@ export function Home({
 						onChainSelectClose={() => setChainSelectOpen(false)}
 						onOpenStudyTime={() => setStudyTimeOpen(true)}
 						onStartPractice={(targets, title) => void startTargetedPractice(targets, title)}
+						onStartColdAssessment={(target) => setColdAssessmentTarget(target)}
 					/>
 				) : (
 					<MinimalHome
@@ -291,7 +294,27 @@ export function Home({
 					<ComposerActions
 						picker={
 							practiceProps.length > 0 || mode === "practice" ? (
-								<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
+								<div className="flex flex-wrap items-center gap-1.5">
+									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
+									{practiceProps.length >= 2 && (
+										<button
+											type="button"
+											data-testid="selected-nodes-cold-assessment-btn"
+											data-icon="start"
+											onClick={() =>
+												setColdAssessmentTarget({
+													kind: "nodes",
+													nodeIds: practiceProps.map((p) => p.id),
+													label: `${practiceProps.length} selected concepts`,
+												})
+											}
+											className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent"
+										>
+											<ClipboardCheckIcon aria-hidden="true" className="text-muted-foreground" />
+											<span>Cold assessment</span>
+										</button>
+									)}
+								</div>
 							) : undefined
 						}
 						setup={!configured && !providerNeeded ? (
@@ -386,6 +409,12 @@ export function Home({
 					void startTargetedPractice(targets, title);
 				}}
 			/>
+			{coldAssessmentTarget && (
+				<ColdAssessmentLaunchDialog
+					target={coldAssessmentTarget}
+					onClose={() => setColdAssessmentTarget(null)}
+				/>
+			)}
 		</div>
 	);
 }

@@ -6,6 +6,7 @@ import {
 	ArchiveIcon,
 	ArrowLeftIcon,
 	ChevronRightIcon,
+	ClipboardCheckIcon,
 	FolderIcon,
 	FolderOpenIcon,
 	MoreVerticalIcon,
@@ -92,6 +93,7 @@ export interface ChatFolderTreeProps {
 	compact?: boolean;
 	courseReviewCounts?: ReadonlyMap<string, { totalDue: number; fragileCount: number; decayingCount: number }>;
 	onReviewCourse?: (courseId: string, courseName: string) => void;
+	onColdAssessmentCourse?: (courseId: string, courseName: string) => void;
 }
 
 function groupByFolder<T>(entries: readonly T[], keyFor: (entry: T) => string | null): Map<string | null, T[]> {
@@ -553,6 +555,7 @@ export function ChatFolderTree({
 	compact = false,
 	courseReviewCounts,
 	onReviewCourse,
+	onColdAssessmentCourse,
 }: ChatFolderTreeProps) {
 	const query = isSearchActive ? searchQuery.trim() : "";
 	const isSearch = query !== "";
@@ -1081,6 +1084,21 @@ export function ChatFolderTree({
 								</button>
 							);
 						})()}
+						{folder.course && onColdAssessmentCourse && (
+							<button
+								type="button"
+								data-testid={`course-sidebar-cold-assessment-${folder.id}`}
+								onClick={() => onColdAssessmentCourse(folder.id, folder.name)}
+								style={{ paddingLeft: `${chatPaddingLeft(depth)}px` }}
+								className="relative flex w-full items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+							>
+								<OutlineGuide indent={chatPaddingLeft(depth)} last={childFolders.length === 0 && childItems.length === 0} active={false} />
+								<span className="flex min-w-0 items-center gap-1.5">
+									<ClipboardCheckIcon className="size-3 shrink-0" aria-hidden="true" />
+									<span className="truncate font-medium">Cold assessment</span>
+								</span>
+							</button>
+						)}
 						{childFolders.map((child, index) => renderFolderContent(child, depth + 1, childItems.length === 0 && index === childFolders.length - 1))}
 
 						{childItems.map((item, index) => renderItemRow(item, depth, index === childItems.length - 1))}

@@ -75,7 +75,7 @@ import {
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { Clock3Icon, DumbbellIcon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { ClipboardCheckIcon, Clock3Icon, DumbbellIcon, FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { buildReviewQueue, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot, type MemoryState } from "@/src/core";
 import { incrementalLayout } from "@/src/core/layout";
 import { planCostLabel } from "@/components/usage-format";
@@ -996,6 +996,7 @@ export function GraphView({
 	onChainSelectClose,
 	onOpenStudyTime,
 	onStartPractice,
+	onStartColdAssessment,
 }: {
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
@@ -1008,6 +1009,7 @@ export function GraphView({
 	onChainSelectClose?: () => void;
 	onOpenStudyTime?: () => void;
 	onStartPractice?: (targets: { id: string; name: string; statement: string }[], title: string) => void;
+	onStartColdAssessment?: (target: { kind: "cluster"; clusterId: string; label: string }) => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
@@ -1811,6 +1813,24 @@ export function GraphView({
 											>
 												<DumbbellIcon className="size-3" aria-hidden="true" />
 												<span>Practice weak in topic ({clusterQueue.totalDue})</span>
+											</button>
+										)}
+										{cluster && cluster.members.length >= 2 && onStartColdAssessment && (
+											<button
+												type="button"
+												data-testid="cluster-cold-assessment-btn"
+												onClick={() => {
+													onStartColdAssessment({
+														kind: "cluster",
+														clusterId: cluster.id,
+														label: cluster.label ?? "Topic cluster",
+													});
+													setSelected(null);
+												}}
+												className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+											>
+												<ClipboardCheckIcon className="size-3" aria-hidden="true" />
+												<span>Cold assessment</span>
 											</button>
 										)}
 									</div>
