@@ -199,12 +199,12 @@ describe("start-lesson modes and styles", () => {
 		assert.ok(chatStore.getChat(chat.id)!.pendingStart);
 
 		const events: Array<{ teaching: boolean; opts: AgentBuildOptions }> = [];
-		const ok = await runStart(chat.id, { type: "start-lesson", mode: "from-zero", styleId: "worked-examples" }, events, [
-			() => fauxAssistantMessage("Worked example explanation coming up."),
+		const ok = await runStart(chat.id, { type: "start-lesson", mode: "from-zero", styleId: "productive-failure" }, events, [
+			() => fauxAssistantMessage("Productive failure problem coming up."),
 		]);
 		assert.equal(ok.status, 200);
-		assert.equal(chatStore.getChat(chat.id)!.teachingStyle?.id, "worked-examples");
-		assert.equal(settingsStore.readSettings()?.teaching?.lastStyleId, "worked-examples");
+		assert.equal(chatStore.getChat(chat.id)!.teachingStyle?.id, "productive-failure");
+		assert.equal(settingsStore.readSettings()?.teaching?.lastStyleId, "productive-failure");
 	});
 });
 

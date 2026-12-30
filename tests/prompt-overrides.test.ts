@@ -202,7 +202,7 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 		for (const kind of ["teacher", "practice"] as const) assert.match(composeInstructions(kind), /`widget-spec`/, kind);
 		assert.doesNotMatch(composeInstructions("prober"), /widget-spec/);
 		for (const kind of ["teacher", "practice", "prober"] as const) assert.doesNotMatch(composeInstructions(kind), /\bdemos?\b/i, kind);
-		for (const id of ["guided-lesson", "worked-examples"]) {
+		for (const id of ["guided-lesson", "productive-failure"]) {
 			assert.doesNotMatch(composeInstructions("teacher", {}, { styleBody: resolveBuiltinStyle(id, {})!.body }), /\bdemos?\b/i, id);
 		}
 	});
@@ -241,7 +241,7 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 		promptOverrides.writeOverride("system-prompt.md", "CUSTOM BASE FOR STYLES");
 		try {
 			const switches = { "system-prompt.md": true };
-			for (const id of ["socratic", "guided-lesson", "worked-examples"]) {
+			for (const id of ["socratic", "guided-lesson", "productive-failure"]) {
 				const style = resolveBuiltinStyle(id, switches);
 				assert.ok(style);
 				assert.ok(style.body.startsWith("CUSTOM BASE FOR STYLES\n\n---\n\n"), id);
@@ -497,7 +497,7 @@ describe("built-in teaching styles", () => {
 		assert.equal(style.body, [baseText(), ...fragmentsOf("src/agent/prompts/styles/socratic")].join("\n\n---\n\n"));
 	});
 
-	for (const id of ["guided-lesson", "worked-examples"]) {
+	for (const id of ["guided-lesson", "productive-failure"]) {
 		it(`${id} composes base + style body + session contract + mechanics + shared`, () => {
 			const style = resolveBuiltinStyle(id);
 			assert.ok(style);
