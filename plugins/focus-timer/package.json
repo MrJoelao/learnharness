@@ -1,0 +1,17 @@
+{
+  "name": "learnharness-focus-timer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "sdk": "node ../../scripts/build-plugin-types.mjs .sdk",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "node ../../node_modules/tsx/dist/cli.mjs --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "learnharness-plugin-api": "file:.sdk"
+  }
+}

@@ -90,6 +90,24 @@ export interface RegisteredTopBarItem {
 	readonly views: readonly string[];
 	mount(container: HTMLElement, page: TopBarPage, readContext: PluginTopBarMountContext["readContext"], onError: (error: string) => void): () => void;
 }
+export interface RegisteredDashboardCard {
+	readonly pluginId: string;
+	readonly id: string;
+	readonly key: string;
+	readonly title: string;
+	readonly description?: string;
+	readonly icon?: string;
+	readonly defaultSize: import("@/src/core").PluginDashboardCardSize;
+	readonly allowedSizes: readonly import("@/src/core").PluginDashboardCardSize[];
+	mount(
+		container: HTMLElement,
+		options: {
+			readSize: () => import("@/src/core").PluginDashboardCardSize;
+			subscribeSize: (listener: (size: import("@/src/core").PluginDashboardCardSize) => void) => () => void;
+		},
+		onError: (error: string) => void,
+	): () => void;
+}
 export interface ModeRendererRegistration extends PluginRendererRegistration<PluginModeRenderer> { readonly modeId: string }
 export interface FrontendPlugin {
 	info: PluginInfo;
@@ -100,6 +118,7 @@ export interface FrontendPlugin {
 	shortcuts?: readonly { actionId: string; shortcut: PluginActionShortcut }[];
 	placements: PluginActionPlacement[];
 	topBarItems?: readonly RegisteredTopBarItem[];
+	dashboardCards?: readonly RegisteredDashboardCard[];
 	actionBusy: string[];
 	selectionActions: readonly SelectionActionRegistration[];
 	transcriptEntryActions?: readonly TranscriptEntryActionRegistration[];
@@ -244,6 +263,7 @@ export class PluginFrontendManager {
 				error: life?.error ?? this.cleanupErrors.get(info.id) ?? info.error, views: [...(life?.views.values() ?? [])],
 				actions: [...(life?.actions.values() ?? [])], shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })), placements: [...(life?.placements.values() ?? [])],
 				topBarItems: [...(life?.topBarItems.values() ?? [])],
+				dashboardCards: [...(life?.dashboardCards.values() ?? [])],
 				actionBusy: [...(life?.actionBusy ?? [])], selectionActions: Object.freeze([...(life?.selectionActions.values() ?? [])]),
 				transcriptEntryActions: life?.transcriptEntryActions.size ? Object.freeze([...life.transcriptEntryActions.values()]) : undefined,
 				settings: life?.settings, busy: this.pending.has(info.id),
@@ -311,7 +331,7 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
-		life.views.clear(); life.sidePanels.clear(); life.pageWindows.clear(); life.actions.clear(); life.placements.clear(); life.topBarItems.clear(); life.actionBusy.clear(); life.settings = undefined;
+		life.views.clear(); life.sidePanels.clear(); life.pageWindows.clear(); life.actions.clear(); life.placements.clear(); life.topBarItems.clear(); life.dashboardCards.clear(); life.actionBusy.clear(); life.settings = undefined;
 		life.selectionActions.clear(); life.selectionBusy.clear(); life.transcriptEntryActions.clear();
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.modeRenderers.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
