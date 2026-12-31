@@ -5,13 +5,12 @@ import {
 	ArrowLeftIcon,
 	ArrowRightIcon,
 	ArrowUpIcon,
-	BookOpenCheckIcon,
+	ChevronDownIcon,
+	ChevronRightIcon,
 	ClockIcon,
-	DumbbellIcon,
 	GitBranchIcon,
 	Loader2Icon,
 	MicIcon,
-	RotateCcwIcon,
 	SquareIcon,
 	XCircleIcon,
 } from "lucide-react";
@@ -22,7 +21,7 @@ import type {
 	TeachBackPropositionOutcome,
 } from "@/src/core";
 import { ConfidenceControl } from "@/components/confidence-rail";
-import { DictationBar, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { mountCopyAction } from "@/components/topic-split-chat/controls";
@@ -343,33 +342,31 @@ function TeachBackReportView({
 					</div>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
-					<Button
+				<div className="flex flex-wrap items-center gap-5">
+					<button
 						type="button"
-						variant="outline"
-						size="sm"
 						data-testid="retry-teach-back-btn"
 						disabled={retrying}
 						onClick={() => void retryClosedBook()}
+						className="cursor-pointer text-sm text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
 					>
-						<RotateCcwIcon className="size-3.5" aria-hidden="true" />
-						<span>{retrying ? "Starting…" : "Retry closed-book"}</span>
-					</Button>
+						{retrying ? "Starting…" : "Retry closed-book"}
+					</button>
 					{gapTargets.length > 0 && (
-						<Button
+						<button
 							type="button"
-							size="sm"
 							data-testid="practice-gaps-btn"
 							disabled={launchingPractice}
 							onClick={() => void launchPracticeOnGaps()}
+							className="flex cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-foreground/80 disabled:pointer-events-none disabled:opacity-40"
 						>
-							<DumbbellIcon className="size-3.5" aria-hidden="true" />
 							<span>
 								{launchingPractice
 									? "Starting practice…"
 									: `Practice gaps now (${gapTargets.length})`}
 							</span>
-						</Button>
+							<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+						</button>
 					)}
 				</div>
 			</header>
@@ -574,6 +571,8 @@ export function TeachBackView({
 	const [busy, setBusy] = useState<boolean>(false);
 	const [error, setError] = useState<string | null>(null);
 	const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
+	const [structureGuideOpen, setStructureGuideOpen] = useState<boolean>(false);
+	const [draftSaved, setDraftSaved] = useState<boolean>(false);
 
 	const isClosedBook = teachBack.status !== "evaluated";
 	const elapsedRef = useRef(elapsedSeconds);
@@ -606,7 +605,7 @@ export function TeachBackView({
 	const flushDraft = useCallback(async () => {
 		if (teachBack.status !== "free_recall") return;
 		try {
-			await fetch(`/api/teach-back/${teachBack.id}`, {
+			const res = await fetch(`/api/teach-back/${teachBack.id}`, {
 				method: "PATCH",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -614,6 +613,9 @@ export function TeachBackView({
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
+			if (res.ok && monologueRef.current.trim().length > 0) {
+				setDraftSaved(true);
+			}
 		} catch {
 			// Best-effort draft save.
 		}
@@ -830,10 +832,14 @@ export function TeachBackView({
 			>
 				<div className="flex min-w-0 items-center gap-2.5">
 					<span className="shrink-0 text-xs text-muted-foreground">{modeLabel}</span>
-					<span className="text-border" aria-hidden="true">·</span>
-					<span className="truncate text-sm font-medium text-foreground">
-						{teachBack.scope.label}
-					</span>
+					{teachBack.status !== "free_recall" && (
+						<>
+							<span className="text-border" aria-hidden="true">·</span>
+							<span className="truncate text-sm font-medium text-foreground">
+								{teachBack.scope.label}
+							</span>
+						</>
+					)}
 				</div>
 
 				<div className="flex items-center gap-4">
@@ -866,52 +872,114 @@ export function TeachBackView({
 			</header>
 
 			<main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-				{/* ── TEMPO 1: FREE RECALL (iA Writer / Notion single sheet) ── */}
+				{/* ── TEMPO 1: FREE RECALL (Notion-style open writing sheet) ── */}
 				{teachBack.status === "free_recall" && (
-					<section data-testid="teach-back-tempo-1" className="min-h-0 flex-1 overflow-y-auto px-6 pb-12 pt-6 lg:pt-10">
-						<div className="mx-auto flex max-w-[640px] flex-col">
+					<section data-testid="teach-back-tempo-1" className="min-h-0 flex-1 overflow-y-auto px-6 pb-16 pt-6 lg:pt-12">
+						<div className="mx-auto flex max-w-[680px] flex-col">
 							{error && (
-								<div role="alert" className="mb-5 border-l-2 border-destructive pl-4 text-xs text-destructive">
+								<div role="alert" className="mb-6 border-l-2 border-destructive pl-4 text-xs text-destructive">
 									{error}
 								</div>
 							)}
 
-							<h1 className="text-lg font-normal leading-relaxed text-muted-foreground">
-								{teachBack.prompt}
-							</h1>
+							<header>
+								<h1 className="font-title text-2xl font-normal text-foreground">
+									{teachBack.scope.label}
+								</h1>
+								<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+									{teachBack.prompt}
+								</p>
 
-							<textarea
-								id="teach-back-explanation"
-								data-testid="teach-back-monologue-input"
-								aria-label="Your explanation"
-								value={monologue}
-								onChange={(event) => setMonologue(event.target.value)}
-								disabled={busy}
-								rows={14}
-								placeholder="Write your explanation in your own words…"
-								className="lh-field mt-6 min-h-80 w-full resize-none rounded-xl border border-border/70 px-5 py-5 text-base leading-loose text-foreground transition-colors focus:border-foreground/40 placeholder:text-muted-foreground/45"
-							/>
+								<div className="mt-4">
+									<button
+										type="button"
+										aria-expanded={structureGuideOpen}
+										data-testid="teach-back-structure-toggle"
+										onClick={() => setStructureGuideOpen((open) => !open)}
+										className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+									>
+										{structureGuideOpen ? (
+											<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+										) : (
+											<ChevronRightIcon className="size-3.5" aria-hidden="true" />
+										)}
+										<span>Structure guide</span>
+									</button>
 
-							<div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-								<div className="flex items-center gap-4">
-									<div className="w-28">
-										<DictationBar dictation={dictation} disabled={busy} />
-									</div>
-									<span className="font-mono text-xs tabular-nums text-muted-foreground">
-										{wordTotal} words
-									</span>
+									{structureGuideOpen && (
+										<ol className="mt-3 space-y-1.5 border-l-2 border-border/70 pl-4 text-xs leading-relaxed text-muted-foreground">
+											<li>1. Core idea in one sentence</li>
+											<li>2. How it works step by step</li>
+											<li>3. A concrete example or why it matters</li>
+										</ol>
+									)}
 								</div>
+							</header>
 
-								<Button
-									type="button"
-									size="sm"
-									data-testid="submit-monologue-btn"
-									disabled={busy || monologue.trim().length === 0}
-									onClick={() => void handleSubmitMonologue()}
-								>
-									<span>{busy ? "Submitting…" : "Submit explanation"}</span>
-									<ArrowRightIcon className="size-4" aria-hidden="true" />
-								</Button>
+							<div className="mt-6 border-t border-border/60 pt-6">
+								<textarea
+									id="teach-back-explanation"
+									data-testid="teach-back-monologue-input"
+									aria-label="Your explanation"
+									autoFocus
+									value={monologue}
+									onChange={(event) => {
+										setMonologue(event.target.value);
+										if (draftSaved) setDraftSaved(false);
+									}}
+									onKeyDown={(event) => {
+										if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !busy && monologue.trim().length > 0) {
+											event.preventDefault();
+											void handleSubmitMonologue();
+										}
+									}}
+									disabled={busy}
+									rows={8}
+									placeholder="Write or dictate your explanation from memory…"
+									className="field-sizing-content min-h-[260px] w-full resize-none bg-transparent text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/55"
+								/>
+							</div>
+
+							<div className="mt-6 flex min-h-10 flex-wrap items-center justify-between gap-4 border-t border-border/60 pt-4">
+								<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+									{wordTotal} {wordTotal === 1 ? "word" : "words"}
+									{draftSaved ? " · Saved" : ""}
+								</span>
+
+								{dictation.active && <TeachBackDictationMeter dictation={dictation} />}
+
+								<div className="flex shrink-0 items-center gap-4">
+									<button
+										type="button"
+										onClick={dictation.toggle}
+										disabled={busy || dictation.phase === "stopping"}
+										aria-label={dictation.active ? "Stop dictation" : "Dictate"}
+										aria-pressed={dictation.active}
+										title={dictation.active ? "Stop dictation" : "Dictate"}
+										data-testid="dictation-toggle"
+										className={cn(
+											"lh-no-drag inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-40",
+											dictation.active && "text-destructive hover:text-destructive",
+										)}
+									>
+										{dictation.active ? (
+											<SquareIcon aria-hidden="true" className="size-3.5" fill="currentColor" />
+										) : (
+											<MicIcon aria-hidden="true" className="size-[18px]" />
+										)}
+									</button>
+
+									<button
+										type="button"
+										data-testid="submit-monologue-btn"
+										disabled={busy || monologue.trim().length === 0}
+										onClick={() => void handleSubmitMonologue()}
+										className="flex cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-foreground/80 disabled:cursor-default disabled:text-muted-foreground/40"
+									>
+										<span>{busy ? "Submitting…" : "Submit explanation"}</span>
+										<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+									</button>
+								</div>
 							</div>
 						</div>
 					</section>
@@ -1049,12 +1117,12 @@ export function TeachBackView({
 				)}
 
 				{(teachBack.status === "ready_to_evaluate" || teachBack.status === "evaluating") && (
-					<section data-testid="teach-back-tempo-3a" className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-6 py-8 lg:px-12">
-						<div className="mx-auto w-full max-w-2xl space-y-6">
+					<section data-testid="teach-back-tempo-3a" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-8 lg:px-12">
+						<div className="mx-auto my-auto w-full max-w-2xl space-y-6">
 							{teachBack.probingTurns.length > 0 && (
 								<div className="border-l-2 border-border pl-4 text-sm text-foreground">
 									<p className="text-xs font-medium text-muted-foreground">Skeptical peer</p>
-									<p className="mt-1 leading-relaxed">
+									<p className="mt-1 whitespace-pre-wrap leading-relaxed">
 										{teachBack.probingTurns[teachBack.probingTurns.length - 1]?.role === "student"
 											? teachBack.probingTurns[teachBack.probingTurns.length - 1]!.text
 											: "Probing complete. Ready to reopen the book and check your explanation."}
@@ -1077,23 +1145,22 @@ export function TeachBackView({
 									onChange={(val) => setSelfConfidence(val)}
 								/>
 
-								<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
-									<Button
+								<div className="flex flex-wrap items-center justify-end gap-6 border-t border-border/60 pt-5">
+									<button
 										type="button"
-										variant="ghost"
-										size="sm"
 										data-testid="skip-rating-evaluate-btn"
 										disabled={busy || teachBack.status === "evaluating"}
 										onClick={() => void handleEvaluate(null)}
+										className="cursor-pointer text-sm text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
 									>
 										Skip rating &amp; evaluate
-									</Button>
-									<Button
+									</button>
+									<button
 										type="button"
-										size="sm"
 										data-testid="evaluate-teach-back-btn"
 										disabled={busy || teachBack.status === "evaluating"}
 										onClick={() => void handleEvaluate(selfConfidence ?? DEFAULT_SELF_CONFIDENCE)}
+										className="flex cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-foreground/80 disabled:pointer-events-none disabled:opacity-40"
 									>
 										{busy || teachBack.status === "evaluating" ? (
 											<>
@@ -1102,11 +1169,11 @@ export function TeachBackView({
 											</>
 										) : (
 											<>
-												<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />
 												<span>Open book &amp; evaluate</span>
+												<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 											</>
 										)}
-									</Button>
+									</button>
 								</div>
 							</div>
 						</div>
