@@ -1,4 +1,4 @@
-import { replyTeachBackProbe } from "@/src/server";
+import { deleteTeachBackProbeTurn, editTeachBackProbeTurn, replyTeachBackProbe } from "@/src/server";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
@@ -25,6 +25,67 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 	} catch (err) {
 		const message = err instanceof Error ? err.message : "Failed to process reply.";
 		const status = message.includes("not found") ? 404 : message.includes("cannot be empty") ? 400 : 500;
+		return Response.json({ error: message }, { status });
+	}
+}
+
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	const { id } = await params;
+	let body: { turnId?: unknown; text?: unknown; elapsedSeconds?: unknown };
+	try {
+		body = await req.json() as typeof body;
+	} catch {
+		return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+	}
+
+	const turnId = typeof body.turnId === "string" ? body.turnId : "";
+	const text = typeof body.text === "string" ? body.text : "";
+	const elapsedSeconds = typeof body.elapsedSeconds === "number" && Number.isFinite(body.elapsedSeconds)
+		? body.elapsedSeconds
+		: undefined;
+
+	if (!turnId) {
+		return Response.json({ error: "turnId is required." }, { status: 400 });
+	}
+
+	try {
+		const teachBack = await editTeachBackProbeTurn(
+			id,
+			{ turnId, text, elapsedSeconds },
+			{ signal: req.signal },
+		);
+		return Response.json({ teachBack });
+	} catch (err) {
+		const message = err instanceof Error ? err.message : "Failed to edit reply.";
+		const status = message.includes("not found") ? 404 : message.includes("cannot be empty") ? 400 : 500;
+		return Response.json({ error: message }, { status });
+	}
+}
+
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	const { id } = await params;
+	let body: { turnId?: unknown; elapsedSeconds?: unknown };
+	try {
+		body = await req.json() as typeof body;
+	} catch {
+		return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+	}
+
+	const turnId = typeof body.turnId === "string" ? body.turnId : "";
+	const elapsedSeconds = typeof body.elapsedSeconds === "number" && Number.isFinite(body.elapsedSeconds)
+		? body.elapsedSeconds
+		: undefined;
+
+	if (!turnId) {
+		return Response.json({ error: "turnId is required." }, { status: 400 });
+	}
+
+	try {
+		const teachBack = deleteTeachBackProbeTurn(id, { turnId, elapsedSeconds });
+		return Response.json({ teachBack });
+	} catch (err) {
+		const message = err instanceof Error ? err.message : "Failed to delete reply.";
+		const status = message.includes("not found") ? 404 : 500;
 		return Response.json({ error: message }, { status });
 	}
 }

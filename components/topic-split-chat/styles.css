@@ -185,7 +185,7 @@
   gap: 8px;
 }
 
-@media (hover: none) {
+@media (hover: none) and (pointer: coarse) {
   .topic-split-chat .slp-assistant-user-actions { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -248,7 +248,7 @@
   border-color: color-mix(in srgb, var(--foreground) 25%, var(--border));
 }
 
-@media (hover: none) {
+@media (hover: none) and (pointer: coarse) {
   .topic-split-chat .slp-assistant-copy { opacity: 1; }
 }
 

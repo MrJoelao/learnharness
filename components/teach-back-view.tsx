@@ -4,12 +4,15 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
 	ArrowLeftIcon,
 	ArrowRightIcon,
+	ArrowUpIcon,
 	BookOpenCheckIcon,
 	ClockIcon,
 	DumbbellIcon,
 	GitBranchIcon,
 	Loader2Icon,
+	MicIcon,
 	RotateCcwIcon,
+	SquareIcon,
 	XCircleIcon,
 } from "lucide-react";
 import type {
@@ -19,14 +22,122 @@ import type {
 	TeachBackPropositionOutcome,
 } from "@/src/core";
 import { ConfidenceControl } from "@/components/confidence-rail";
-import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { DictationBar, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
+import { mountCopyAction } from "@/components/topic-split-chat/controls";
+import { createUserMessage, type UserMessage } from "@/components/topic-split-chat/user-message";
 import { Button } from "@/components/ui/button";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_SELF_CONFIDENCE = 60;
+const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
+
+function TeachBackDictationMeter({ dictation }: { dictation: Dictation }) {
+	const meterRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const meter = meterRef.current;
+		if (!meter) return;
+		const bars = Array.from(meter.querySelectorAll("span"));
+		const levels = new Uint8Array(bars.length).fill(2);
+		const id = window.setInterval(() => {
+			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
+			const next = 2 + Math.round(normalized * 14);
+			bars.forEach((bar, index) => {
+				const height = levels[index + 1] ?? next;
+				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
+				levels[index] = height;
+			});
+		}, 60);
+		return () => window.clearInterval(id);
+	}, [dictation.levelRef]);
+
+	return (
+		<div
+			role="status"
+			aria-label="Recording voice input"
+			className="lh-shelldesk-dictation-bar flex min-h-9 min-w-0 flex-1 items-center gap-2 py-2"
+		>
+			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
+			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
+				{SHELLDESK_METER_CELLS.map((index) => (
+					<span
+						key={index}
+						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
+						style={{ scale: "1 0.125", ["--i" as string]: index }}
+					/>
+				))}
+			</div>
+		</div>
+	);
+}
+
+function TeachBackPeerTurn({ text }: { text: string }) {
+	const hostRef = useRef<HTMLElement>(null);
+	useEffect(() => {
+		const el = hostRef.current;
+		if (!el) return;
+		const scope = new AbortController();
+		const button = mountCopyAction(() => text, "reply", scope.signal);
+		el.append(button);
+		return () => {
+			scope.abort();
+			button.remove();
+		};
+	}, [text]);
+
+	return (
+		<article
+			ref={hostRef}
+			data-testid="teach-back-turn-student"
+			className="slp-assistant-message slp-assistant-message--assistant"
+		>
+			<div className="mb-1 text-xs font-medium text-muted-foreground">Skeptical peer</div>
+			<p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{text}</p>
+		</article>
+	);
+}
+
+function TeachBackLearnerTurn(props: {
+	text: string;
+	locked: boolean;
+	hasFollowing: boolean;
+	onEdit: (nextText: string) => Promise<string | null>;
+	onDelete: () => Promise<string | null>;
+}) {
+	const hostRef = useRef<HTMLDivElement>(null);
+	const messageRef = useRef<UserMessage>(null);
+	const latestRef = useRef(props);
+
+	useEffect(() => {
+		latestRef.current = props;
+		messageRef.current?.update(props.text);
+		messageRef.current?.setLocked(props.locked);
+	}, [props]);
+
+	useEffect(() => {
+		const host = hostRef.current;
+		if (!host) return;
+		const scope = new AbortController();
+		const msg = createUserMessage(latestRef.current.text, {
+			signal: scope.signal,
+			hasFollowing: () => latestRef.current.hasFollowing,
+			edit: (nextText) => latestRef.current.onEdit(nextText),
+			remove: () => latestRef.current.onDelete(),
+		});
+		msg.setLocked(latestRef.current.locked);
+		messageRef.current = msg;
+		host.append(msg.element);
+		return () => {
+			scope.abort();
+			msg.dispose();
+			messageRef.current = null;
+		};
+	}, []);
+
+	return <div ref={hostRef} data-testid="teach-back-turn-learner" className="flex flex-col" />;
+}
 
 function formatElapsed(seconds: number): string {
 	const safe = Math.max(0, Math.floor(seconds));
@@ -581,6 +692,67 @@ export function TeachBackView({
 		}
 	};
 
+	const handleEditProbeTurn = async (turnId: string, nextText: string): Promise<string | null> => {
+		if (busy) return "Please wait for the current reply to finish.";
+		await dictation.finish();
+		const text = nextText.trim();
+		if (!text) return "Reply cannot be empty.";
+		setBusy(true);
+		setError(null);
+		try {
+			const res = await fetch(`/api/teach-back/${teachBack.id}/probe`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					turnId,
+					text,
+					elapsedSeconds: elapsedRef.current,
+				}),
+			});
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: ClientTeachBack; error?: string };
+			if (!res.ok || !data.teachBack) {
+				return data.error || "Could not update reply.";
+			}
+			setTeachBack(data.teachBack);
+			return null;
+		} catch (err) {
+			return err instanceof Error ? err.message : "Could not update reply.";
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleDeleteProbeTurn = async (turnId: string): Promise<string | null> => {
+		if (busy) return "Please wait for the current reply to finish.";
+		await dictation.finish();
+		setBusy(true);
+		setError(null);
+		try {
+			const res = await fetch(`/api/teach-back/${teachBack.id}/probe`, {
+				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					turnId,
+					elapsedSeconds: elapsedRef.current,
+				}),
+			});
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: ClientTeachBack; error?: string };
+			if (!res.ok || !data.teachBack) {
+				const msg = data.error || "Could not delete reply.";
+				setError(msg);
+				return msg;
+			}
+			setTeachBack(data.teachBack);
+			return null;
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : "Could not delete reply.";
+			setError(msg);
+			return msg;
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleFinishProbing = async () => {
 		if (busy) return;
 		await dictation.finish();
@@ -766,87 +938,112 @@ export function TeachBackView({
 							</p>
 						</article>
 
-						{/* Right live dialogue — peer messages directly on canvas, zero card soup */}
-						<div className="flex min-h-0 flex-col bg-background">
-							<div className="min-h-0 flex-1 overflow-y-auto px-6 py-8 lg:px-12">
-								<div className="mx-auto max-w-[640px] space-y-6">
+						{/* Right live dialogue — Shell Desk full-screen chat style (topic-split-chat) */}
+						<div className="topic-split-chat flex min-h-0 flex-col bg-background">
+							<div className="min-h-0 flex-1 overflow-y-auto px-6 py-8 lg:px-10">
+								<div className="mx-auto flex w-full max-w-[calc(46rem-32px)] flex-col gap-5">
 									{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
-									{teachBack.probingTurns.map((turn) => {
+									{teachBack.probingTurns.map((turn, idx) => {
 										const isPeer = turn.role === "student";
 										if (isPeer) {
-											return (
-												<div
-													key={turn.id}
-													data-testid={`teach-back-turn-${turn.role}`}
-													className="space-y-1.5"
-												>
-													<div className="text-xs font-medium text-muted-foreground">
-														Skeptical peer
-													</div>
-													<p className="whitespace-pre-wrap text-base leading-relaxed text-foreground">
-														{turn.text}
-													</p>
-												</div>
-											);
+											return <TeachBackPeerTurn key={turn.id} text={turn.text} />;
 										}
 
 										return (
-											<div
+											<TeachBackLearnerTurn
 												key={turn.id}
-												data-testid={`teach-back-turn-${turn.role}`}
-												className="lh-surface-subtle ml-10 rounded-2xl px-4 py-3 text-base leading-relaxed text-foreground"
-											>
-												<p className="whitespace-pre-wrap">{turn.text}</p>
-											</div>
+												text={turn.text}
+												locked={busy}
+												hasFollowing={idx < teachBack.probingTurns.length - 1}
+												onEdit={(nextText) => handleEditProbeTurn(turn.id, nextText)}
+												onDelete={() => handleDeleteProbeTurn(turn.id)}
+											/>
 										);
 									})}
 								</div>
 							</div>
 
-							{/* Grounded ChatGPT / Claude-style composer */}
-							<div className="shrink-0 px-6 pb-6 pt-2 lg:px-12">
-								<div className="mx-auto max-w-[640px]">
-									<div className="lh-field rounded-2xl border border-border px-4 py-3">
+							{/* Shell Desk borderless bottom composer */}
+							<form
+								className="copilot-composer mt-auto"
+								onSubmit={(e) => {
+									e.preventDefault();
+									if (!busy && replyText.trim().length > 0) {
+										void handleReplyProbe(false);
+									}
+								}}
+							>
+								<div className="copilot-composer-surface">
+									{dictation.active ? (
+										<TeachBackDictationMeter dictation={dictation} />
+									) : (
 										<textarea
+											rows={1}
 											data-testid="teach-back-probe-input"
 											aria-label="Reply to skeptical peer"
 											value={replyText}
 											onChange={(e) => setReplyText(e.target.value)}
 											disabled={busy}
-											rows={2}
 											placeholder="Reply to the skeptical peer…"
-											className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/50"
+											onKeyDown={(e) => {
+												if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+												e.preventDefault();
+												if (!busy && replyText.trim().length > 0) {
+													void handleReplyProbe(false);
+												}
+											}}
+											className="copilot-composer-input font-sans lh-no-drag"
 										/>
-										<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-											<div className="flex items-center gap-2">
-												<div className="w-24">
-													<DictationBar dictation={dictation} disabled={busy} />
-												</div>
-												<button
-													type="button"
-													data-testid="teach-back-dont-know-btn"
-													disabled={busy}
-													onClick={() => void handleReplyProbe(true)}
-													className="cursor-pointer px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
-												>
-													I don&apos;t know
-												</button>
-											</div>
-											<Button
-												type="button"
-												size="sm"
-												data-testid="send-probe-reply-btn"
-												disabled={busy || replyText.trim().length === 0}
-												onClick={() => void handleReplyProbe(false)}
-												className="disabled:opacity-35"
-											>
-												<span>{busy ? "Thinking…" : "Reply"}</span>
-											</Button>
-										</div>
+									)}
+									<div className="copilot-composer-actions">
+										<button
+											type="button"
+											onClick={dictation.toggle}
+											disabled={busy || dictation.phase === "stopping"}
+											aria-label={dictation.active ? "Stop dictation" : "Dictate"}
+											aria-pressed={dictation.active}
+											data-testid="dictation-toggle"
+											className={cn(
+												"copilot-btn-pill-mic lh-no-drag",
+												dictation.active && "is-recording",
+											)}
+										>
+											{dictation.active ? (
+												<SquareIcon aria-hidden="true" className="size-3.5" fill="currentColor" />
+											) : (
+												<MicIcon aria-hidden="true" className="size-[18px]" />
+											)}
+										</button>
+										<button
+											type="submit"
+											data-testid="send-probe-reply-btn"
+											aria-label={busy ? "Sending reply" : "Send reply"}
+											title={busy ? "Sending reply" : "Send reply"}
+											disabled={busy || replyText.trim().length === 0}
+											aria-disabled={busy || replyText.trim().length === 0}
+											className="slp-assistant-send lh-no-drag"
+										>
+											{busy ? (
+												<Loader2Icon aria-hidden="true" className="size-4 animate-spin" />
+											) : (
+												<ArrowUpIcon aria-hidden="true" className="size-4" />
+											)}
+										</button>
 									</div>
 								</div>
-							</div>
+								<div className="copilot-composer-footer flex min-h-7 flex-wrap items-center gap-2 lh-no-drag">
+									<button
+										type="button"
+										data-testid="teach-back-dont-know-btn"
+										disabled={busy}
+										onClick={() => void handleReplyProbe(true)}
+										className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+									>
+										I don&apos;t know
+									</button>
+								</div>
+							</form>
 						</div>
 					</section>
 				)}

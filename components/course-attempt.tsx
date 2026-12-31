@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ColdAssessmentView } from "@/components/cold-assessment-view";
+import "@/components/topic-split-chat/styles.css";
 import { TeachBackView } from "@/components/teach-back-view";
 import type { ClientColdAssessment, ClientTeachBack } from "@/src/core";
 

@@ -11,6 +11,8 @@ import {
 	ClockIcon,
 	DumbbellIcon,
 	MessageSquareIcon,
+	MicIcon,
+	SquareIcon,
 	XIcon,
 } from "lucide-react";
 import type {
@@ -23,12 +25,54 @@ import type {
 } from "@/src/core";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { ConfidenceControl } from "@/components/confidence-rail";
+import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_CONFIDENCE = 50;
+const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
+
+function ExamDictationMeter({ dictation }: { dictation: Dictation }) {
+	const meterRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const meter = meterRef.current;
+		if (!meter) return;
+		const bars = Array.from(meter.querySelectorAll("span"));
+		const levels = new Uint8Array(bars.length).fill(2);
+		const id = window.setInterval(() => {
+			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
+			const next = 2 + Math.round(normalized * 14);
+			bars.forEach((bar, index) => {
+				const height = levels[index + 1] ?? next;
+				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
+				levels[index] = height;
+			});
+		}, 60);
+		return () => window.clearInterval(id);
+	}, [dictation.levelRef]);
+
+	return (
+		<div
+			role="status"
+			aria-label="Recording voice input"
+			data-testid="cold-dictation-bar"
+			className="lh-shelldesk-dictation-bar flex h-8 min-w-0 flex-1 items-center gap-2"
+		>
+			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
+			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
+				{SHELLDESK_METER_CELLS.map((index) => (
+					<span
+						key={index}
+						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
+						style={{ scale: "1 0.125", ["--i" as string]: index }}
+					/>
+				))}
+			</div>
+		</div>
+	);
+}
 
 function formatElapsed(seconds: number): string {
 	const safe = Math.max(0, Math.floor(seconds));
@@ -189,8 +233,14 @@ export function ColdAssessmentView({
 	const elapsedRef = useRef(elapsedSeconds);
 	elapsedRef.current = elapsedSeconds;
 	const saveTimerRef = useRef<number | null>(null);
+	const dictationFieldRef = useRef<"answer" | "thinking">("answer");
+	const thinkingInputRef = useRef<HTMLTextAreaElement | null>(null);
 
 	const inProgress = assessment.status === "in_progress";
+	const currentQuestion = assessment.questions[activeIndex] ?? assessment.questions[0];
+	const currentQuestionRef = useRef(currentQuestion);
+	currentQuestionRef.current = currentQuestion;
+	const currentResp = currentQuestion ? (responses[currentQuestion.id] ?? emptyResponse(currentQuestion.id)) : null;
 
 	useEffect(() => {
 		if (!inProgress) return;
@@ -249,6 +299,49 @@ export function ColdAssessmentView({
 		[scheduleDraftSave],
 	);
 
+	const appendDictation = useCallback(
+		(spoken: string) => {
+			const q = currentQuestionRef.current;
+			if (!q) return;
+			const targetField: "answer" | "thinking" =
+				q.kind === "widget_check" ? "thinking" : dictationFieldRef.current;
+			setResponses((prev) => {
+				const current = prev[q.id] ?? emptyResponse(q.id);
+				if (targetField === "thinking") {
+					return {
+						...prev,
+						[q.id]: {
+							...current,
+							thinking: joinDictation(current.thinking, spoken),
+							dontKnow: false,
+							updatedAt: new Date().toISOString(),
+						},
+					};
+				}
+				return {
+					...prev,
+					[q.id]: {
+						...current,
+						answerText: joinDictation(current.answerText, spoken),
+						dontKnow: false,
+						updatedAt: new Date().toISOString(),
+					},
+				};
+			});
+			if (targetField === "thinking") {
+				setThinkingOpenById((prev) => ({ ...prev, [q.id]: true }));
+			}
+			scheduleDraftSave();
+		},
+		[scheduleDraftSave],
+	);
+
+	const dictation = useDictation({
+		append: appendDictation,
+		destination: "explicit",
+		disabled: !inProgress || submitting || Boolean(currentResp?.dontKnow),
+	});
+
 	const answeredCount = useMemo(
 		() => assessment.questions.filter((q) => isResponseAnswered(responses[q.id])).length,
 		[assessment.questions, responses],
@@ -257,6 +350,7 @@ export function ColdAssessmentView({
 
 	const doSubmit = async () => {
 		if (submitting) return;
+		await dictation.finish();
 		setConfirmOpen(false);
 		setSubmitting(true);
 		setSubmitError(null);
@@ -322,7 +416,9 @@ export function ColdAssessmentView({
 		: false;
 
 	const goToQuestion = (idx: number) => {
+		void dictation.finish();
 		void flushDraft();
+		dictationFieldRef.current = "answer";
 		setActiveIndex(idx);
 	};
 
@@ -465,104 +561,163 @@ export function ColdAssessmentView({
 							</div>
 						)}
 
-						<div className={cn("mt-8 space-y-4 transition-opacity", activeResp.dontKnow && "opacity-45")}>
+						{/* Open borderless writing sheet — auto-grows cleanly with no dead void */}
+						<div className={cn("mt-8 border-t border-border/60 pt-6 transition-opacity", activeResp.dontKnow && "opacity-45")}>
 							{activeQuestion.kind !== "widget_check" && (
 								<textarea
 									id={`answer-${activeQuestion.id}`}
 									data-testid="cold-answer-input"
 									aria-label="Your answer"
+									autoFocus={!activeResp.dontKnow}
 									disabled={activeResp.dontKnow || submitting}
 									value={activeResp.answerText}
+									onFocus={() => {
+										dictationFieldRef.current = "answer";
+									}}
 									onChange={(e) => updateResponse(activeQuestion.id, { answerText: e.target.value })}
-									placeholder="Write your answer…"
-									rows={7}
-									className="lh-field min-h-44 w-full resize-none rounded-xl border border-border/70 px-5 py-4 text-base leading-relaxed text-foreground transition-colors focus:border-foreground/40 placeholder:text-muted-foreground/50"
+									placeholder="Write your answer directly here…"
+									rows={3}
+									className="field-sizing-content min-h-24 w-full resize-none bg-transparent text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
 								/>
 							)}
+						</div>
 
-							<div className="space-y-2">
+						{/* Answer-state row: optional thinking · live dictation meter (when active) · discreet Shell Desk mic · I don't know */}
+						<div className="mt-4 flex min-h-8 flex-wrap items-center justify-between gap-3">
+							<button
+								type="button"
+								disabled={activeResp.dontKnow || submitting}
+								onClick={() => {
+									const nextOpen = !thinkingOpen;
+									setThinkingOpenById((prev) => ({
+										...prev,
+										[activeQuestion.id]: nextOpen,
+									}));
+									if (nextOpen) {
+										dictationFieldRef.current = "thinking";
+										window.requestAnimationFrame(() => thinkingInputRef.current?.focus());
+									}
+								}}
+								aria-expanded={thinkingOpen}
+								className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+							>
+								{thinkingOpen ? <ChevronUpIcon className="size-3.5" aria-hidden="true" /> : <ChevronDownIcon className="size-3.5" aria-hidden="true" />}
+								<span>Your thinking (optional)</span>
+							</button>
+
+							{dictation.active && <ExamDictationMeter dictation={dictation} />}
+
+							<div className="flex shrink-0 items-center gap-3">
+								{(activeQuestion.kind !== "widget_check" || thinkingOpen) && (
+									<button
+										type="button"
+										onClick={dictation.toggle}
+										disabled={activeResp.dontKnow || submitting || dictation.phase === "stopping"}
+										aria-label={dictation.active ? "Stop dictation" : "Dictate"}
+										aria-pressed={dictation.active}
+										title={dictation.active ? "Stop dictation" : "Dictate"}
+										data-testid="dictation-toggle"
+										className={cn(
+											"lh-no-drag inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-40",
+											dictation.active && "text-destructive hover:text-destructive",
+										)}
+									>
+										{dictation.active ? (
+											<SquareIcon aria-hidden="true" className="size-3.5" fill="currentColor" />
+										) : (
+											<MicIcon aria-hidden="true" className="size-[18px]" />
+										)}
+									</button>
+								)}
+
 								<button
 									type="button"
-									disabled={activeResp.dontKnow || submitting}
-									onClick={() =>
-										setThinkingOpenById((prev) => ({
-											...prev,
-											[activeQuestion.id]: !thinkingOpen,
-										}))
-									}
-									aria-expanded={thinkingOpen}
-									className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+									data-testid="cold-dont-know-btn"
+									aria-pressed={activeResp.dontKnow}
+									disabled={submitting}
+									onClick={() => {
+										if (!activeResp.dontKnow) void dictation.finish();
+										updateResponse(activeQuestion.id, {
+											dontKnow: !activeResp.dontKnow,
+											confidence: activeResp.dontKnow ? DEFAULT_CONFIDENCE : null,
+										});
+									}}
+									className={cn(
+										"cursor-pointer text-xs transition-colors disabled:opacity-40",
+										activeResp.dontKnow
+											? "font-medium text-foreground underline underline-offset-4"
+											: "text-muted-foreground hover:text-foreground",
+									)}
 								>
-									{thinkingOpen ? <ChevronUpIcon className="size-3.5" aria-hidden="true" /> : <ChevronDownIcon className="size-3.5" aria-hidden="true" />}
-									<span>Your thinking (optional)</span>
+									I don&apos;t know
 								</button>
-								{thinkingOpen && (
-									<textarea
-										id={`thinking-${activeQuestion.id}`}
-										data-testid="cold-thinking-input"
-										aria-label="Your thinking"
-										disabled={activeResp.dontKnow || submitting}
-										value={activeResp.thinking}
-										onChange={(e) => updateResponse(activeQuestion.id, { thinking: e.target.value })}
-										rows={2}
-										placeholder="Which method or principle did you choose, and why?"
-										className="lh-field w-full resize-none rounded-xl border border-transparent px-4 py-3 text-sm leading-relaxed text-foreground transition-colors focus:border-border placeholder:text-muted-foreground/50"
-									/>
-								)}
 							</div>
 						</div>
 
-						{/* Quiet calibration & skip row */}
-						<div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border/60 pt-5">
-							<div className="w-60 max-w-full">
-								<ConfidenceControl
-									label="Confidence"
-									value={activeResp.confidence ?? DEFAULT_CONFIDENCE}
+						{thinkingOpen && (
+							<div className={cn("mt-3 transition-opacity", activeResp.dontKnow && "opacity-45")}>
+								<textarea
+									ref={thinkingInputRef}
+									id={`thinking-${activeQuestion.id}`}
+									data-testid="cold-thinking-input"
+									aria-label="Your thinking"
 									disabled={activeResp.dontKnow || submitting}
-									onChange={(val) => updateResponse(activeQuestion.id, { confidence: val, dontKnow: false })}
+									value={activeResp.thinking}
+									onFocus={() => {
+										dictationFieldRef.current = "thinking";
+									}}
+									onChange={(e) => updateResponse(activeQuestion.id, { thinking: e.target.value })}
+									rows={2}
+									placeholder="Which method or principle did you choose, and why?"
+									className="field-sizing-content w-full resize-none border-l-2 border-border bg-transparent pl-3.5 text-sm leading-relaxed text-foreground/90 outline-none focus:border-foreground/50 placeholder:text-muted-foreground/55"
 								/>
 							</div>
-							<Button
-								type="button"
-								variant={activeResp.dontKnow ? "secondary" : "ghost"}
-								size="sm"
-								data-testid="cold-dont-know-btn"
-								aria-pressed={activeResp.dontKnow}
-								disabled={submitting}
-								onClick={() =>
-									updateResponse(activeQuestion.id, {
-										dontKnow: !activeResp.dontKnow,
-										confidence: activeResp.dontKnow ? DEFAULT_CONFIDENCE : null,
-									})
-								}
-							>
-								I don&apos;t know
-							</Button>
+						)}
+
+						{dictation.error && (
+							<p role="alert" className="mt-2 text-xs text-destructive">
+								{dictation.error}
+							</p>
+						)}
+
+						{activeResp.dontKnow && (
+							<p className="mt-2 text-xs text-muted-foreground">
+								Marked as skipped — you can still answer before submitting.
+							</p>
+						)}
+
+						{/* Full-width Confidence Rail (sentence-case label) */}
+						<div className="mt-5 border-t border-border/60 pt-5 [&>div>span:first-child]:normal-case [&>div>span:first-child]:tracking-normal">
+							<ConfidenceControl
+								label="Confidence"
+								value={activeResp.confidence ?? DEFAULT_CONFIDENCE}
+								disabled={activeResp.dontKnow || submitting}
+								onChange={(val) => updateResponse(activeQuestion.id, { confidence: val, dontKnow: false })}
+							/>
 						</div>
 
-						{/* Single clear primary action */}
+						{/* Clean navigation row — text + arrow for stepping, solid CTA only for final Submit */}
 						<div className="mt-8 flex items-center justify-between gap-4">
-							<Button
+							<button
 								type="button"
-								variant="ghost"
-								size="sm"
 								disabled={activeIndex === 0 || submitting}
 								onClick={() => goToQuestion(Math.max(0, activeIndex - 1))}
+								className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-35"
 							>
 								<ArrowLeftIcon className="size-4" aria-hidden="true" />
 								<span>Previous</span>
-							</Button>
+							</button>
 
 							{!isLast ? (
-								<Button
+								<button
 									type="button"
-									size="sm"
 									disabled={submitting}
 									onClick={() => goToQuestion(Math.min(total - 1, activeIndex + 1))}
+									className="flex cursor-pointer items-center gap-2 text-sm font-medium text-foreground transition-opacity hover:opacity-75 disabled:cursor-default disabled:opacity-35"
 								>
-									<span>Next question</span>
+									<span>Next</span>
 									<ArrowRightIcon className="size-4" aria-hidden="true" />
-								</Button>
+								</button>
 							) : (
 								<Button
 									type="button"
