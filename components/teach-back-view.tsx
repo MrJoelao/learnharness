@@ -8,7 +8,6 @@ import {
 	ChevronDownIcon,
 	ChevronRightIcon,
 	ClockIcon,
-	GitBranchIcon,
 	Loader2Icon,
 	MicIcon,
 	SquareIcon,
@@ -217,6 +216,22 @@ function ExitConfirmDialog({
 	);
 }
 
+type TeachBackPropFilter = "all" | "gaps" | "prompted" | "autonomous";
+
+const OUTCOME_ORDER: Record<TeachBackPropositionOutcome, number> = {
+	inaccurate: 0,
+	omitted: 1,
+	prompted: 2,
+	autonomous: 3,
+};
+
+const CHAIN_STATUS_ORDER: Record<TeachBackChainDiagnosis["status"], number> = {
+	broken: 0,
+	partial: 1,
+	omitted: 2,
+	held: 3,
+};
+
 function TeachBackReportView({
 	teachBack,
 	courseHref,
@@ -233,6 +248,85 @@ function TeachBackReportView({
 	const [retrying, setRetrying] = useState(false);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [showTranscript, setShowTranscript] = useState(false);
+	const [filter, setFilter] = useState<TeachBackPropFilter>("all");
+
+	const sortedPropositions = useMemo(
+		() => [...report.propositions].sort((a, b) => OUTCOME_ORDER[a.outcome] - OUTCOME_ORDER[b.outcome]),
+		[report.propositions],
+	);
+
+	const gapPropositions = useMemo(
+		() => sortedPropositions.filter((p) => p.outcome === "inaccurate" || p.outcome === "omitted"),
+		[sortedPropositions],
+	);
+
+	const promptedPropositions = useMemo(
+		() => sortedPropositions.filter((p) => p.outcome === "prompted"),
+		[sortedPropositions],
+	);
+
+	const autonomousPropositions = useMemo(
+		() => sortedPropositions.filter((p) => p.outcome === "autonomous"),
+		[sortedPropositions],
+	);
+
+	const visiblePropositions = useMemo(() => {
+		if (filter === "gaps") return gapPropositions;
+		if (filter === "prompted") return promptedPropositions;
+		if (filter === "autonomous") return autonomousPropositions;
+		return sortedPropositions;
+	}, [autonomousPropositions, filter, gapPropositions, promptedPropositions, sortedPropositions]);
+
+	const [expandedPropIds, setExpandedPropIds] = useState<Set<string>>(() => {
+		const first = sortedPropositions[0];
+		return first ? new Set([first.nodeId]) : new Set();
+	});
+
+	const sortedChains = useMemo(
+		() => [...report.chains].sort((a, b) => CHAIN_STATUS_ORDER[a.status] - CHAIN_STATUS_ORDER[b.status]),
+		[report.chains],
+	);
+
+	const [expandedChainIds, setExpandedChainIds] = useState<Set<string>>(() => {
+		const initial = new Set<string>();
+		for (const c of sortedChains) {
+			if (c.status !== "held") initial.add(c.chainId);
+		}
+		return initial;
+	});
+
+	const toggleProp = (id: string) => {
+		setExpandedPropIds((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+	};
+
+	const toggleChain = (id: string) => {
+		setExpandedChainIds((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+	};
+
+	const allVisiblePropsExpanded =
+		visiblePropositions.length > 0 && visiblePropositions.every((p) => expandedPropIds.has(p.nodeId));
+
+	const toggleAllVisibleProps = () => {
+		setExpandedPropIds((prev) => {
+			const next = new Set(prev);
+			if (allVisiblePropsExpanded) {
+				for (const p of visiblePropositions) next.delete(p.nodeId);
+			} else {
+				for (const p of visiblePropositions) next.add(p.nodeId);
+			}
+			return next;
+		});
+	};
 
 	const gapTargets = useMemo(() => {
 		const byId = new Map<string, { id: string; name: string; statement: string }>();
@@ -318,228 +412,268 @@ function TeachBackReportView({
 			: `Underconfident by ${Math.round(Math.abs(report.calibrationGapPct))} pts (${report.selfConfidencePct}% vs ${report.scorePct}%)`;
 	}, [report.selfConfidencePct, report.calibrationGapPct, report.scorePct]);
 
+	const filterTabs: { id: TeachBackPropFilter; label: string; count: number }[] = [
+		{ id: "all", label: "All", count: sortedPropositions.length },
+		{ id: "gaps", label: "Gaps", count: gapPropositions.length },
+		{ id: "prompted", label: "Prompted", count: promptedPropositions.length },
+		{ id: "autonomous", label: "Autonomous", count: autonomousPropositions.length },
+	];
+
 	return (
 		<div
 			data-testid="teach-back-report"
-			className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
+			className="flex h-dvh min-h-0 flex-1 flex-col overflow-hidden bg-background"
 		>
-			<header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-3">
-				<div className="flex min-w-0 items-center gap-3">
-					<button
-						type="button"
-						onClick={() => router.push(courseHref ?? (teachBack.scope.chatId ? `/chat/${teachBack.scope.chatId}` : "/"))}
-						className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-					>
-						<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-						<span>{teachBack.scope.chatId ? "Back to lesson" : "Home"}</span>
-					</button>
-					<span className="text-border" aria-hidden="true">/</span>
-					<div className="min-w-0">
-						<h1 className="truncate font-title text-base font-medium text-foreground">{teachBack.title}</h1>
-						<p className="text-xs text-muted-foreground">
-							Book reopened · {formatElapsed(teachBack.elapsedSeconds)} elapsed
-						</p>
+			<main className="min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-12 lg:py-8">
+				<div className="mx-auto max-w-[720px] pb-16">
+					{/* Quiet top bar — matches Cold Assessment Debrief */}
+					<div className="flex flex-wrap items-center justify-between gap-4">
+						<button
+							type="button"
+							onClick={() => router.push(courseHref ?? (teachBack.scope.chatId ? `/chat/${teachBack.scope.chatId}` : "/"))}
+							className="flex cursor-pointer items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+						>
+							<ArrowLeftIcon className="size-4" aria-hidden="true" />
+							<span>{teachBack.scope.chatId ? "Back to lesson" : "Home"}</span>
+						</button>
+
+						<div className="flex flex-wrap items-center gap-5">
+							<button
+								type="button"
+								data-testid="retry-teach-back-btn"
+								disabled={retrying}
+								onClick={() => void retryClosedBook()}
+								className="cursor-pointer text-sm text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+							>
+								{retrying ? "Starting…" : "Retry closed-book"}
+							</button>
+							{gapTargets.length > 0 && (
+								<button
+									type="button"
+									data-testid="practice-gaps-btn"
+									disabled={launchingPractice}
+									onClick={() => void launchPracticeOnGaps()}
+									className="flex cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-foreground/80 disabled:pointer-events-none disabled:opacity-40"
+								>
+									<span>
+										{launchingPractice
+											? "Starting practice…"
+											: `Practice gaps now (${gapTargets.length})`}
+									</span>
+									<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+								</button>
+							)}
+						</div>
 					</div>
-				</div>
 
-				<div className="flex flex-wrap items-center gap-5">
-					<button
-						type="button"
-						data-testid="retry-teach-back-btn"
-						disabled={retrying}
-						onClick={() => void retryClosedBook()}
-						className="cursor-pointer text-sm text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-					>
-						{retrying ? "Starting…" : "Retry closed-book"}
-					</button>
-					{gapTargets.length > 0 && (
-						<button
-							type="button"
-							data-testid="practice-gaps-btn"
-							disabled={launchingPractice}
-							onClick={() => void launchPracticeOnGaps()}
-							className="flex cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-foreground/80 disabled:pointer-events-none disabled:opacity-40"
-						>
-							<span>
-								{launchingPractice
-									? "Starting practice…"
-									: `Practice gaps now (${gapTargets.length})`}
-							</span>
-							<ArrowRightIcon className="size-3.5" aria-hidden="true" />
-						</button>
-					)}
-				</div>
-			</header>
-
-			<main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)] lg:overflow-hidden lg:divide-x lg:divide-border">
-				<aside className="min-h-0 space-y-6 px-6 py-6 lg:overflow-y-auto lg:px-8">
 					{actionError && (
-						<p role="alert" className="text-xs text-destructive">{actionError}</p>
+						<p role="alert" className="mt-4 border-l-2 border-destructive pl-4 text-xs text-destructive">
+							{actionError}
+						</p>
 					)}
 
-					<section className="space-y-4 border-b border-border pb-5">
-						<h2 className="font-title text-2xl text-foreground">What to work on</h2>
-						<p className="font-prose text-base leading-relaxed text-foreground">{report.summary}</p>
-						<div className="grid gap-3 pt-1">
-							<div>
-								<p className="text-xs font-medium text-muted-foreground">Primary gap</p>
-								<p className="mt-1 text-xs leading-relaxed text-foreground">{report.mainGap}</p>
-							</div>
-							<div>
-								<p className="text-xs font-medium text-muted-foreground">Strongest anchor</p>
-								<p className="mt-1 text-xs leading-relaxed text-foreground">{report.solidPoint}</p>
-							</div>
+					{/* Notion-style document header + minimal 2-row property strip */}
+					<header className="mt-6 space-y-5">
+						<div className="flex flex-wrap items-baseline gap-3">
+							<span className="font-mono text-3xl font-medium tabular-nums text-foreground">
+								{report.scorePct}%
+							</span>
+							<h1 className="font-title text-2xl font-normal text-foreground">
+								{teachBack.scope.label}
+							</h1>
 						</div>
-						{report.isOverconfidentBlindSpot && (
-							<div className="flex items-center gap-2 text-xs text-muted-foreground">
-								<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: "var(--lh-warning)" }} />
-								<span>High self-rating with key gaps — prioritized in Review today.</span>
-							</div>
-						)}
-					</section>
 
-					<section className="space-y-3 border-b border-border pb-5">
-						<div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-2">
-							{[
-								{ label: "Autonomous", value: report.autonomousCount, color: "var(--lh-success)" },
-								{ label: "Prompted", value: report.promptedCount, color: "var(--lh-warning)" },
-								{ label: "Omitted", value: report.omittedCount, color: "var(--muted-foreground)" },
-								{ label: "Inaccurate", value: report.inaccurateCount, color: "var(--lh-error)" },
-							].map((stat) => (
-								<div key={stat.label} className="flex flex-col gap-0.5">
-									<span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-										<span aria-hidden="true" className="inline-block size-1.5 shrink-0 rounded-full" style={{ backgroundColor: stat.color }} />
-										{stat.label}
-									</span>
-									<span className="font-mono text-2xl font-medium tabular-nums text-foreground">
-										{stat.value}
-									</span>
-								</div>
-							))}
-						</div>
-						<p className="font-mono text-xs tabular-nums text-muted-foreground">
-							{calibrationLine}
+						<p className="text-sm leading-relaxed text-muted-foreground">
+							{report.summary}
 						</p>
-					</section>
 
-					<section>
-						<button
-							type="button"
-							onClick={() => setShowTranscript((v) => !v)}
-							className="flex w-full cursor-pointer items-center justify-between text-left text-xs font-medium text-muted-foreground hover:text-foreground"
-						>
-							<span>Your closed-book transcript</span>
-							<span>{showTranscript ? "Hide" : "Show"}</span>
-						</button>
-						{showTranscript && (
-							<div className="mt-3 space-y-3 border-t border-border pt-3 text-xs leading-relaxed">
-								<div>
-									<p className="font-medium text-muted-foreground">Initial explanation</p>
-									<p className="mt-1 whitespace-pre-wrap text-foreground">{teachBack.monologue}</p>
-								</div>
-								{teachBack.probingTurns.length > 0 && (
-									<div className="space-y-2 border-t border-border pt-3">
-										<p className="font-medium text-muted-foreground">Skeptical peer probing</p>
-										{teachBack.probingTurns.map((turn) => (
-											<div key={turn.id} className="lh-surface-subtle rounded-md border border-border p-2.5">
-												<p className="text-[11px] font-medium text-muted-foreground">
-													{turn.role === "student" ? "Skeptical peer" : "You"}
-												</p>
-												<p className="mt-0.5 whitespace-pre-wrap text-foreground">{turn.text}</p>
-											</div>
-										))}
-									</div>
+						<dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs">
+							<dt className="text-muted-foreground">Calibration</dt>
+							<dd className="flex items-center gap-2 font-mono tabular-nums text-foreground/85">
+								{report.isOverconfidentBlindSpot && (
+									<span
+										aria-hidden="true"
+										className="size-1.5 shrink-0 rounded-full"
+										style={{ backgroundColor: "var(--lh-warning)" }}
+									/>
 								)}
-							</div>
-						)}
-					</section>
-				</aside>
+								<span>{calibrationLine}</span>
+							</dd>
 
-				<div className="min-h-0 space-y-8 border-t border-border px-6 py-6 lg:overflow-y-auto lg:border-t-0 lg:px-10 lg:py-8">
-					<section className="space-y-3">
-						<h2 className="font-title text-lg font-medium text-foreground">
-							Propositions ({report.propositions.length})
-						</h2>
-						<div className="divide-y divide-border/60">
-							{report.propositions.map((prop: TeachBackPropositionDiagnosis) => {
-								const meta = outcomeMeta(prop.outcome);
+							<dt className="text-muted-foreground">Time</dt>
+							<dd className="font-mono tabular-nums text-foreground/85">
+								{formatElapsed(teachBack.elapsedSeconds)}
+							</dd>
+						</dl>
+					</header>
+
+					{/* Filter bar + Expand/Collapse toggle */}
+					<div className="mt-9 flex flex-wrap items-center justify-between gap-4 pb-3">
+						<div role="tablist" aria-label="Filter propositions" className="flex flex-wrap items-center gap-4 text-xs">
+							{filterTabs.map((tab) => {
+								const active = filter === tab.id;
 								return (
-									<article
-										key={prop.nodeId}
-										data-testid={`teach-back-prop-${prop.outcome}`}
-										className="space-y-2.5 py-4 first:pt-1"
+									<button
+										key={tab.id}
+										type="button"
+										role="tab"
+										aria-selected={active}
+										onClick={() => setFilter(tab.id)}
+										className={cn(
+											"cursor-pointer transition-colors",
+											active
+												? "font-medium text-foreground"
+												: "text-muted-foreground hover:text-foreground",
+										)}
 									>
-										<div className="flex flex-wrap items-start justify-between gap-3">
-											<div className="min-w-0 flex-1">
-												<h3 className="text-sm font-medium text-foreground">{prop.name}</h3>
-												<p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-													{prop.statement}
-												</p>
-											</div>
-											<span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground">
-												<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
-												<span>{meta.label}</span>
-											</span>
-										</div>
-										{prop.evidence && (
-											<p className="text-xs leading-relaxed text-foreground/90">{prop.evidence}</p>
-										)}
-										{prop.outcome === "inaccurate" && (
-											<div className="grid gap-4 pt-1 sm:grid-cols-2">
-												<div className="border-l-2 pl-3" style={{ borderColor: "var(--lh-error)" }}>
-													<p className="text-xs font-medium text-muted-foreground">What you said</p>
-													<p className="mt-0.5 text-xs leading-relaxed text-foreground">
-														{prop.learnerSaid || "Unclear or inverted causal claim."}
-													</p>
-												</div>
-												<div className="border-l-2 pl-3" style={{ borderColor: "var(--lh-success)" }}>
-													<p className="text-xs font-medium text-muted-foreground">What actually holds</p>
-													<p className="mt-0.5 text-xs leading-relaxed text-foreground">
-														{prop.whatActuallyHolds || prop.statement}
-													</p>
-												</div>
-											</div>
-										)}
-									</article>
+										{tab.label} <span className="font-mono tabular-nums text-muted-foreground">({tab.count})</span>
+									</button>
 								);
 							})}
 						</div>
+
+						{visiblePropositions.length > 0 && (
+							<button
+								type="button"
+								onClick={toggleAllVisibleProps}
+								className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground"
+							>
+								{allVisiblePropsExpanded ? "Collapse all" : "Expand all"}
+							</button>
+						)}
+					</div>
+
+					{/* Notion-style hairline toggle list for propositions (gap-first) */}
+					<section aria-label="Propositions">
+						{visiblePropositions.length === 0 ? (
+							<p className="border-y border-border/70 py-8 text-center text-xs text-muted-foreground">
+								No propositions in this filter.
+							</p>
+						) : (
+							<div className="divide-y divide-border/70 border-y border-border/70">
+								{visiblePropositions.map((prop: TeachBackPropositionDiagnosis) => {
+									const meta = outcomeMeta(prop.outcome);
+									const expanded = expandedPropIds.has(prop.nodeId);
+									return (
+										<article
+											key={prop.nodeId}
+											data-testid={`teach-back-prop-${prop.outcome}`}
+										>
+											<button
+												type="button"
+												aria-expanded={expanded}
+												onClick={() => toggleProp(prop.nodeId)}
+												className="flex w-full cursor-pointer items-center gap-2.5 py-3.5 text-left transition-colors hover:text-foreground"
+											>
+												{expanded ? (
+													<ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+												) : (
+													<ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+												)}
+												<span
+													aria-hidden="true"
+													className="size-1.5 shrink-0 rounded-full"
+													style={{ backgroundColor: meta.color }}
+												/>
+												<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+													{prop.name}
+												</span>
+												<span className="shrink-0 text-xs text-muted-foreground">
+													{meta.label}
+												</span>
+											</button>
+
+											{expanded && (
+												<div className="space-y-3 pb-5 pl-7 pt-1">
+													{prop.outcome === "inaccurate" ? (
+														<div className="grid gap-5 sm:grid-cols-2">
+															<div className="border-l-2 pl-3.5" style={{ borderColor: "var(--lh-error)" }}>
+																<p className="text-xs font-medium text-muted-foreground">What you said</p>
+																<p className="mt-1.5 text-sm leading-relaxed text-foreground">
+																	{prop.learnerSaid || "Unclear or inverted causal claim."}
+																</p>
+															</div>
+															<div className="border-l-2 pl-3.5" style={{ borderColor: "var(--lh-success)" }}>
+																<p className="text-xs font-medium text-muted-foreground">What actually holds</p>
+																<p className="mt-1.5 text-sm leading-relaxed text-foreground">
+																	{prop.whatActuallyHolds || prop.statement}
+																</p>
+															</div>
+														</div>
+													) : (
+														<>
+															<p className="text-sm leading-relaxed text-foreground/90">
+																{prop.evidence || prop.statement}
+															</p>
+															{prop.evidence && prop.statement && prop.evidence !== prop.statement && (
+																<p className="text-xs leading-relaxed text-muted-foreground">
+																	{prop.statement}
+																</p>
+															)}
+														</>
+													)}
+												</div>
+											)}
+										</article>
+									);
+								})}
+							</div>
+						)}
 					</section>
 
-					{report.chains.length > 0 && (
-						<section className="space-y-3 border-t border-border pt-6">
-							<h2 className="flex items-center gap-2 font-title text-lg font-medium text-foreground">
-								<GitBranchIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-								<span>Causal chains ({report.chains.length})</span>
+					{/* Causal chains — quiet secondary section */}
+					{sortedChains.length > 0 && (
+						<section className="mt-10">
+							<h2 className="pb-3 text-xs font-medium text-muted-foreground">
+								Reasoning chains <span className="font-mono tabular-nums">({sortedChains.length})</span>
 							</h2>
-							<div className="divide-y divide-border/60">
-								{report.chains.map((chain) => {
+							<div className="divide-y divide-border/70 border-y border-border/70">
+								{sortedChains.map((chain) => {
 									const meta = chainStatusMeta(chain.status);
+									const expanded = expandedChainIds.has(chain.chainId);
 									return (
 										<article
 											key={chain.chainId}
 											data-testid={`teach-back-chain-${chain.status}`}
-											className="space-y-1.5 py-3.5 first:pt-1"
 										>
-											<div className="flex flex-wrap items-center justify-between gap-2">
-												<p className="text-xs font-medium text-foreground">
+											<button
+												type="button"
+												aria-expanded={expanded}
+												onClick={() => toggleChain(chain.chainId)}
+												className="flex w-full cursor-pointer items-center gap-2.5 py-3.5 text-left transition-colors hover:text-foreground"
+											>
+												{expanded ? (
+													<ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+												) : (
+													<ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+												)}
+												<span
+													aria-hidden="true"
+													className="size-1.5 shrink-0 rounded-full"
+													style={{ backgroundColor: meta.color }}
+												/>
+												<span className="min-w-0 flex-1 truncate text-sm text-foreground">
 													{chain.premiseNames.join(" + ")}
 													<span className="mx-1.5 text-muted-foreground" aria-hidden="true">→</span>
 													{chain.conclusionName}
-												</p>
-												<span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground">
-													<span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
-													<span>{meta.label}</span>
 												</span>
-											</div>
-											{chain.breakPoint && (
-												<p className="text-xs text-muted-foreground">
-													<span className="font-medium text-foreground">Break point: </span>
-													{chain.breakPoint}
-												</p>
-											)}
-											{chain.note && (
-												<p className="text-xs leading-relaxed text-muted-foreground">{chain.note}</p>
+												<span className="shrink-0 text-xs text-muted-foreground">
+													{meta.label}
+												</span>
+											</button>
+
+											{expanded && (
+												<div className="space-y-1.5 pb-4 pl-7 pt-0.5 text-xs">
+													{chain.breakPoint && (
+														<p className="leading-relaxed text-foreground">
+															<span className="font-medium text-muted-foreground">Break point: </span>
+															{chain.breakPoint}
+														</p>
+													)}
+													{chain.note && (
+														<p className="leading-relaxed text-muted-foreground">{chain.note}</p>
+													)}
+												</div>
 											)}
 										</article>
 									);
@@ -547,6 +681,45 @@ function TeachBackReportView({
 							</div>
 						</section>
 					)}
+
+					{/* Closed-book transcript — quiet Notion toggle at bottom */}
+					<section className="mt-8">
+						<button
+							type="button"
+							aria-expanded={showTranscript}
+							onClick={() => setShowTranscript((v) => !v)}
+							className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+						>
+							{showTranscript ? (
+								<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+							) : (
+								<ChevronRightIcon className="size-3.5" aria-hidden="true" />
+							)}
+							<span>Your closed-book transcript</span>
+						</button>
+
+						{showTranscript && (
+							<div className="mt-4 space-y-5 border-l-2 border-border/70 pl-4 text-xs leading-relaxed">
+								<div>
+									<p className="font-medium text-muted-foreground">Initial explanation</p>
+									<p className="mt-1.5 whitespace-pre-wrap text-foreground/90">{teachBack.monologue}</p>
+								</div>
+								{teachBack.probingTurns.length > 0 && (
+									<div className="space-y-3 border-t border-border/60 pt-4">
+										<p className="font-medium text-muted-foreground">Skeptical peer probing</p>
+										{teachBack.probingTurns.map((turn) => (
+											<div key={turn.id} className="space-y-0.5">
+												<p className="text-[11px] font-medium text-muted-foreground">
+													{turn.role === "student" ? "Skeptical peer" : "You"}
+												</p>
+												<p className="whitespace-pre-wrap text-foreground/90">{turn.text}</p>
+											</div>
+										))}
+									</div>
+								)}
+							</div>
+						)}
+					</section>
 				</div>
 			</main>
 		</div>
