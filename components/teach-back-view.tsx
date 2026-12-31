@@ -2,18 +2,14 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-	AlertTriangleIcon,
 	ArrowLeftIcon,
 	ArrowRightIcon,
-	BookLockIcon,
 	BookOpenCheckIcon,
 	ClockIcon,
 	DumbbellIcon,
 	GitBranchIcon,
-	HelpCircleIcon,
 	Loader2Icon,
 	RotateCcwIcon,
-	SendIcon,
 	XCircleIcon,
 } from "lucide-react";
 import type {
@@ -91,7 +87,7 @@ function ExitConfirmDialog({
 				return "closed";
 			}}
 			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-4" }}
-			frame={<div className="w-full max-w-md rounded-[var(--lh-radius-lg)] border border-border lh-surface-raised p-5" />}
+			frame={<div className="w-full max-w-md rounded-xl border border-border lh-surface-raised p-5" />}
 		>
 			<h2 id={headingId} className="font-title text-lg font-medium text-foreground">
 				Leave closed-book teach-back?
@@ -112,7 +108,9 @@ function ExitConfirmDialog({
 }
 
 function TeachBackReportView({
-	teachBack, courseHref, courseId,
+	teachBack,
+	courseHref,
+	courseId,
 }: {
 	teachBack: ClientTeachBack;
 	courseHref?: string;
@@ -183,7 +181,7 @@ function TeachBackReportView({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
 			});
-			const data = await res.json().catch(() => ({})) as { teachBack?: { id: string }; error?: string };
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: { id: string }; error?: string };
 			if (!res.ok || !data.teachBack?.id) {
 				throw new Error(data.error || "Could not restart closed-book teach-back.");
 			}
@@ -220,7 +218,7 @@ function TeachBackReportView({
 					<button
 						type="button"
 						onClick={() => router.push(courseHref ?? (teachBack.scope.chatId ? `/chat/${teachBack.scope.chatId}` : "/"))}
-						className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+						className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
 					>
 						<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
 						<span>{teachBack.scope.chatId ? "Back to lesson" : "Home"}</span>
@@ -266,7 +264,6 @@ function TeachBackReportView({
 			</header>
 
 			<main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)] lg:overflow-hidden lg:divide-x lg:divide-border">
-				{/* Left summary rail */}
 				<aside className="min-h-0 space-y-6 px-6 py-6 lg:overflow-y-auto lg:px-8">
 					{actionError && (
 						<p role="alert" className="text-xs text-destructive">{actionError}</p>
@@ -321,7 +318,7 @@ function TeachBackReportView({
 						<button
 							type="button"
 							onClick={() => setShowTranscript((v) => !v)}
-							className="flex w-full items-center justify-between text-left text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+							className="flex w-full cursor-pointer items-center justify-between text-left text-xs font-medium text-muted-foreground hover:text-foreground"
 						>
 							<span>Your closed-book transcript</span>
 							<span>{showTranscript ? "Hide" : "Show"}</span>
@@ -336,7 +333,7 @@ function TeachBackReportView({
 									<div className="space-y-2 border-t border-border pt-3">
 										<p className="font-medium text-muted-foreground">Skeptical peer probing</p>
 										{teachBack.probingTurns.map((turn) => (
-											<div key={turn.id} className="lh-surface-subtle rounded-[var(--lh-radius-sm)] border border-border p-2.5">
+											<div key={turn.id} className="lh-surface-subtle rounded-md border border-border p-2.5">
 												<p className="text-[11px] font-medium text-muted-foreground">
 													{turn.role === "student" ? "Skeptical peer" : "You"}
 												</p>
@@ -350,7 +347,6 @@ function TeachBackReportView({
 					</section>
 				</aside>
 
-				{/* Right full-width propositions & causal chains canvas */}
 				<div className="min-h-0 space-y-8 border-t border-border px-6 py-6 lg:overflow-y-auto lg:border-t-0 lg:px-10 lg:py-8">
 					<section className="space-y-3">
 						<h2 className="font-title text-lg font-medium text-foreground">
@@ -449,7 +445,15 @@ function TeachBackReportView({
 	);
 }
 
-export function TeachBackView({ initialTeachBack, courseHref, courseId }: { initialTeachBack: ClientTeachBack; courseHref?: string; courseId?: string }) {
+export function TeachBackView({
+	initialTeachBack,
+	courseHref,
+	courseId,
+}: {
+	initialTeachBack: ClientTeachBack;
+	courseHref?: string;
+	courseId?: string;
+}) {
 	const router = useSafeRouter();
 	const [teachBack, setTeachBack] = useState<ClientTeachBack>(initialTeachBack);
 	const [monologue, setMonologue] = useState<string>(initialTeachBack.monologue);
@@ -459,7 +463,6 @@ export function TeachBackView({ initialTeachBack, courseHref, courseId }: { init
 	const [busy, setBusy] = useState<boolean>(false);
 	const [error, setError] = useState<string | null>(null);
 	const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
-	const [monologueExpanded, setMonologueExpanded] = useState<boolean>(false);
 
 	const isClosedBook = teachBack.status !== "evaluated";
 	const elapsedRef = useRef(elapsedSeconds);
@@ -532,7 +535,7 @@ export function TeachBackView({ initialTeachBack, courseHref, courseId }: { init
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
-			const data = await res.json().catch(() => ({})) as { teachBack?: ClientTeachBack; error?: string };
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: ClientTeachBack; error?: string };
 			if (!res.ok || !data.teachBack) {
 				throw new Error(data.error || "Could not submit explanation.");
 			}
@@ -565,7 +568,7 @@ export function TeachBackView({ initialTeachBack, courseHref, courseId }: { init
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
-			const data = await res.json().catch(() => ({})) as { teachBack?: ClientTeachBack; error?: string };
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: ClientTeachBack; error?: string };
 			if (!res.ok || !data.teachBack) {
 				throw new Error(data.error || "Could not send reply.");
 			}
@@ -592,7 +595,7 @@ export function TeachBackView({ initialTeachBack, courseHref, courseId }: { init
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
-			const data = await res.json().catch(() => ({})) as { teachBack?: ClientTeachBack; error?: string };
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: ClientTeachBack; error?: string };
 			if (!res.ok || !data.teachBack) {
 				throw new Error(data.error || "Could not move to evaluation.");
 			}
@@ -619,7 +622,7 @@ export function TeachBackView({ initialTeachBack, courseHref, courseId }: { init
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
-			const data = await res.json().catch(() => ({})) as { teachBack?: ClientTeachBack; error?: string };
+			const data = (await res.json().catch(() => ({}))) as { teachBack?: ClientTeachBack; error?: string };
 			if (!res.ok || !data.teachBack) {
 				throw new Error(data.error || "Could not evaluate teach-back.");
 			}
@@ -636,188 +639,212 @@ export function TeachBackView({ initialTeachBack, courseHref, courseId }: { init
 		return <TeachBackReportView teachBack={teachBack} courseHref={courseHref} courseId={courseId} />;
 	}
 
-	const phaseLabel =
-		teachBack.status === "free_recall"
-			? "Closed book · Free recall"
-			: teachBack.status === "probing"
-				? `Closed book · Skeptical peer (${teachBack.probingTurnCount}/${teachBack.maxProbingTurns})`
-				: "Closed book · Self-check";
+	const wordTotal = monologue.trim() ? monologue.trim().split(/\s+/).length : 0;
+	const isProbing = teachBack.status === "probing";
+	const modeLabel = isProbing
+		? `Skeptical peer (${teachBack.probingTurnCount}/${teachBack.maxProbingTurns})`
+		: "Closed book";
 
 	return (
 		<div
 			data-testid="teach-back-closed-book"
 			className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-background"
 		>
-			<header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-6 py-3">
+			<header
+				className={cn(
+					"flex h-14 shrink-0 items-center justify-between gap-4 px-6 lg:px-10",
+					isProbing && "border-b border-border/60",
+				)}
+			>
 				<div className="flex min-w-0 items-center gap-2.5">
-					<BookLockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-					<div className="min-w-0">
-						<h1 className="truncate font-title text-base font-medium text-foreground">
-							{teachBack.scope.label}
-						</h1>
-						<p className="text-xs text-muted-foreground">{phaseLabel}</p>
-					</div>
+					<span className="shrink-0 text-xs text-muted-foreground">{modeLabel}</span>
+					<span className="text-border" aria-hidden="true">·</span>
+					<span className="truncate text-sm font-medium text-foreground">
+						{teachBack.scope.label}
+					</span>
 				</div>
 
-				<div className="flex items-center gap-3">
+				<div className="flex items-center gap-4">
 					<span className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground">
 						<ClockIcon className="size-3.5" aria-hidden="true" />
-						<span>{formatElapsed(elapsedSeconds)}</span>
+						{formatElapsed(elapsedSeconds)}
 					</span>
-					<Button
+					{isProbing && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="finish-probing-btn"
+							disabled={busy}
+							onClick={() => void handleFinishProbing()}
+						>
+							Finish &amp; evaluate
+						</Button>
+					)}
+					<button
 						type="button"
-						variant="ghost"
-						size="sm"
 						data-testid="exit-teach-back-btn"
 						disabled={busy}
 						onClick={() => setExitConfirmOpen(true)}
+						className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
 					>
 						Exit
-					</Button>
+					</button>
 				</div>
 			</header>
 
-			<main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-				{error && (
-					<div role="alert" className="shrink-0 border-b border-destructive/40 bg-card px-6 py-2.5 text-xs text-destructive lg:px-10">
-						{error}
-					</div>
-				)}
-
+			<main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+				{/* ── TEMPO 1: FREE RECALL (iA Writer / Notion single sheet) ── */}
 				{teachBack.status === "free_recall" && (
-					<section data-testid="teach-back-tempo-1" className="min-h-0 flex-1 overflow-y-auto font-prose">
-						<div className="grid min-h-full lg:grid-cols-[minmax(17rem,2fr)_minmax(0,3fr)]">
-							<div className="border-b border-border px-6 py-6 lg:border-r lg:border-b-0 lg:px-10 lg:py-12">
-								<h2 className="max-w-[32ch] font-title text-2xl leading-snug xl:text-3xl">{teachBack.prompt}</h2>
-							</div>
-							<div className="flex min-w-0 flex-col px-6 py-6 lg:px-10 lg:py-10">
-								<label htmlFor="teach-back-explanation" className="mb-2 text-sm text-muted-foreground">Your explanation</label>
-								<textarea
-									id="teach-back-explanation"
-									data-testid="teach-back-monologue-input"
-									value={monologue}
-									onChange={(event) => setMonologue(event.target.value)}
-									disabled={busy}
-									rows={10}
-									placeholder="Write from memory…"
-									className="lh-field min-h-48 w-full resize-y rounded-lg border border-border p-4 text-lg leading-relaxed outline-none focus-visible:ring-1 focus-visible:ring-ring"
-								/>
-								<div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-									<div className="flex items-center gap-3">
-										<div className="w-28"><DictationBar dictation={dictation} disabled={busy} /></div>
-										<span className="font-mono text-xs tabular-nums text-muted-foreground">
-											{monologue.trim() ? monologue.trim().split(/\s+/).length : 0} words
-										</span>
-									</div>
-									<Button type="button" size="sm" data-testid="submit-monologue-btn"
-										disabled={busy || monologue.trim().length === 0} onClick={() => void handleSubmitMonologue()}>
-										{busy ? "Submitting…" : "Submit explanation"} <ArrowRightIcon className="size-4" aria-hidden="true" />
-									</Button>
+					<section data-testid="teach-back-tempo-1" className="min-h-0 flex-1 overflow-y-auto px-6 pb-12 pt-6 lg:pt-10">
+						<div className="mx-auto flex max-w-[640px] flex-col">
+							{error && (
+								<div role="alert" className="mb-5 border-l-2 border-destructive pl-4 text-xs text-destructive">
+									{error}
 								</div>
+							)}
+
+							<h1 className="text-lg font-normal leading-relaxed text-muted-foreground">
+								{teachBack.prompt}
+							</h1>
+
+							<textarea
+								id="teach-back-explanation"
+								data-testid="teach-back-monologue-input"
+								aria-label="Your explanation"
+								value={monologue}
+								onChange={(event) => setMonologue(event.target.value)}
+								disabled={busy}
+								rows={14}
+								placeholder="Write your explanation in your own words…"
+								className="lh-field mt-6 min-h-80 w-full resize-none rounded-xl border border-border/70 px-5 py-5 text-base leading-loose text-foreground transition-colors focus:border-foreground/40 placeholder:text-muted-foreground/45"
+							/>
+
+							<div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+								<div className="flex items-center gap-4">
+									<div className="w-28">
+										<DictationBar dictation={dictation} disabled={busy} />
+									</div>
+									<span className="font-mono text-xs tabular-nums text-muted-foreground">
+										{wordTotal} words
+									</span>
+								</div>
+
+								<Button
+									type="button"
+									size="sm"
+									data-testid="submit-monologue-btn"
+									disabled={busy || monologue.trim().length === 0}
+									onClick={() => void handleSubmitMonologue()}
+								>
+									<span>{busy ? "Submitting…" : "Submit explanation"}</span>
+									<ArrowRightIcon className="size-4" aria-hidden="true" />
+								</Button>
 							</div>
 						</div>
 					</section>
 				)}
 
+				{/* ── TEMPO 2: SKEPTICAL PEER (Claude / ChatGPT clean dialogue) ── */}
 				{teachBack.status === "probing" && (
 					<section
 						data-testid="teach-back-tempo-2"
-						className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:overflow-hidden lg:divide-x lg:divide-border"
+						className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[22rem_minmax(0,1fr)]"
 					>
-						{/* Left pane: always-visible closed-book explanation in optimal measure */}
-						<div className="flex min-h-0 flex-col gap-3 px-6 py-6 lg:overflow-y-auto lg:px-10 lg:py-8">
-							<div className="flex max-w-[62ch] items-center justify-between gap-2">
-								<span className="text-xs font-medium text-muted-foreground">Your initial explanation</span>
-								<button
-									type="button"
-									onClick={() => setMonologueExpanded((v) => !v)}
-									className="text-xs text-muted-foreground hover:text-foreground cursor-pointer lg:hidden"
-								>
-									{monologueExpanded ? "Hide" : "Show"}
-								</button>
+						{/* Left calm reference sheet — pure text, zero inner cards */}
+						<article className="lh-surface-subtle min-h-0 overflow-y-auto border-b border-border/60 px-7 py-7 lg:border-r lg:border-b-0">
+							<div className="flex items-center justify-between gap-2">
+								<h2 className="text-xs font-medium text-muted-foreground">
+									Your initial explanation
+								</h2>
+								<span className="font-mono text-xs tabular-nums text-muted-foreground">
+									{wordTotal} words
+								</span>
 							</div>
-							<p className={cn("max-w-[62ch] whitespace-pre-wrap text-[15px] leading-[1.7] text-foreground", !monologueExpanded && "hidden lg:block")}>
+							<p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">
 								{teachBack.monologue}
 							</p>
-						</div>
+						</article>
 
-						{/* Right pane: live skeptical peer dialogue + docked composer */}
-						<div className="flex min-h-0 flex-col border-t border-border lg:border-t-0">
-							<div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-6 lg:px-10 lg:py-8">
-								{teachBack.probingTurns.map((turn) => (
-									<div
-										key={turn.id}
-										data-testid={`teach-back-turn-${turn.role}`}
-										className={cn(
-											"max-w-[64ch] rounded-[var(--lh-radius-md)] border border-border p-4 text-sm leading-relaxed",
-											turn.role === "student" ? "bg-card text-foreground" : "lh-surface-subtle text-foreground",
-										)}
-									>
-										<p className="mb-1 text-xs font-medium text-muted-foreground">
-											{turn.role === "student" ? "Skeptical peer" : "You"}
-										</p>
-										<p className="whitespace-pre-wrap break-words">{turn.text}</p>
-									</div>
-								))}
+						{/* Right live dialogue — peer messages directly on canvas, zero card soup */}
+						<div className="flex min-h-0 flex-col bg-background">
+							<div className="min-h-0 flex-1 overflow-y-auto px-6 py-8 lg:px-12">
+								<div className="mx-auto max-w-[640px] space-y-6">
+									{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+
+									{teachBack.probingTurns.map((turn) => {
+										const isPeer = turn.role === "student";
+										if (isPeer) {
+											return (
+												<div
+													key={turn.id}
+													data-testid={`teach-back-turn-${turn.role}`}
+													className="space-y-1.5"
+												>
+													<div className="text-xs font-medium text-muted-foreground">
+														Skeptical peer
+													</div>
+													<p className="whitespace-pre-wrap text-base leading-relaxed text-foreground">
+														{turn.text}
+													</p>
+												</div>
+											);
+										}
+
+										return (
+											<div
+												key={turn.id}
+												data-testid={`teach-back-turn-${turn.role}`}
+												className="lh-surface-subtle ml-10 rounded-2xl px-4 py-3 text-base leading-relaxed text-foreground"
+											>
+												<p className="whitespace-pre-wrap">{turn.text}</p>
+											</div>
+										);
+									})}
+								</div>
 							</div>
 
-							<div className="shrink-0 space-y-3 border-t border-border px-6 py-4 lg:px-10">
-								<textarea
-									data-testid="teach-back-probe-input"
-									aria-label="Reply to skeptical peer"
-									value={replyText}
-									onChange={(e) => setReplyText(e.target.value)}
-									disabled={busy}
-									rows={3}
-									placeholder="Answer concisely — or click “I don't know” if you don't recall this link."
-									className="lh-field w-full resize-none rounded-[var(--lh-radius-md)] border border-border px-3.5 py-2.5 text-sm leading-relaxed text-foreground outline-none transition-colors focus:border-primary/50"
-								/>
-								<div className="flex flex-wrap items-center justify-between gap-2">
-									<div className="flex flex-wrap items-center gap-2">
-										<div className="w-28 shrink-0">
-											<DictationBar dictation={dictation} disabled={busy} />
+							{/* Grounded ChatGPT / Claude-style composer */}
+							<div className="shrink-0 px-6 pb-6 pt-2 lg:px-12">
+								<div className="mx-auto max-w-[640px]">
+									<div className="lh-field rounded-2xl border border-border px-4 py-3">
+										<textarea
+											data-testid="teach-back-probe-input"
+											aria-label="Reply to skeptical peer"
+											value={replyText}
+											onChange={(e) => setReplyText(e.target.value)}
+											disabled={busy}
+											rows={2}
+											placeholder="Reply to the skeptical peer…"
+											className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/50"
+										/>
+										<div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+											<div className="flex items-center gap-2">
+												<div className="w-24">
+													<DictationBar dictation={dictation} disabled={busy} />
+												</div>
+												<button
+													type="button"
+													data-testid="teach-back-dont-know-btn"
+													disabled={busy}
+													onClick={() => void handleReplyProbe(true)}
+													className="cursor-pointer px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+												>
+													I don&apos;t know
+												</button>
+											</div>
+											<Button
+												type="button"
+												size="sm"
+												data-testid="send-probe-reply-btn"
+												disabled={busy || replyText.trim().length === 0}
+												onClick={() => void handleReplyProbe(false)}
+												className="disabled:opacity-35"
+											>
+												<span>{busy ? "Thinking…" : "Reply"}</span>
+											</Button>
 										</div>
-										<Button
-											type="button"
-											variant="ghost"
-											size="sm"
-											data-testid="teach-back-dont-know-btn"
-											disabled={busy}
-											onClick={() => void handleReplyProbe(true)}
-										>
-											<HelpCircleIcon className="size-3.5" aria-hidden="true" />
-											<span>I don&apos;t know</span>
-										</Button>
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											data-testid="finish-probing-btn"
-											disabled={busy}
-											onClick={() => void handleFinishProbing()}
-										>
-											Finish &amp; evaluate
-										</Button>
 									</div>
-									<Button
-										type="button"
-										size="sm"
-										data-testid="send-probe-reply-btn"
-										disabled={busy || replyText.trim().length === 0}
-										onClick={() => void handleReplyProbe(false)}
-									>
-										{busy ? (
-											<>
-												<Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
-												<span>Thinking…</span>
-											</>
-										) : (
-											<>
-												<SendIcon className="size-3.5" aria-hidden="true" />
-												<span>Send reply</span>
-											</>
-										)}
-									</Button>
 								</div>
 							</div>
 						</div>
