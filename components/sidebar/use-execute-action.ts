@@ -58,12 +58,14 @@ export function useExecuteAction({
 	setFolders,
 	setChats,
 	setFeedback,
+	onOrganizationChanged,
 }: {
 	refresh: () => Promise<void>;
 	setOrganization: Setter<Organization | null>;
 	setFolders: Setter<ChatFolder[]>;
 	setChats: Setter<SidebarItem[] | null>;
 	setFeedback: Setter<OrganizationFeedback | null>;
+	onOrganizationChanged?: () => void;
 }): ExecuteAction {
 	const executeAction: ExecuteAction = useCallback(
 		async (action, priorState) => {
@@ -77,6 +79,9 @@ export function useExecuteAction({
 				const appliedFullSnapshot = applyResponse(await res.json().catch(() => null), { setOrganization, setFolders, setChats });
 				if (!appliedFullSnapshot) {
 					void refresh();
+				}
+				if (!isWorkspaceOp(action)) {
+					onOrganizationChanged?.();
 				}
 				if (undoPayload) {
 					setFeedback({
@@ -94,7 +99,7 @@ export function useExecuteAction({
 				return false;
 			}
 		},
-		[refresh, setOrganization, setFolders, setChats, setFeedback],
+		[refresh, setOrganization, setFolders, setChats, setFeedback, onOrganizationChanged],
 	);
 	return executeAction;
 }

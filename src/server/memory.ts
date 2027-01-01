@@ -8,7 +8,8 @@ import {
 	recomputeMemoryRecords,
 	resolveObservationNodeIds,
 } from "../core/memory.ts";
-import type { GraphChain, GraphNode } from "../core/contracts/graph.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import type { GraphChain, GraphNode, GraphSnapshot } from "../core/contracts/graph.ts";
 import type { CourseReviewCount, MemoryObservation, NodeMemoryRecord, NodeMemoryView, ReviewQueueSummary } from "../core/contracts/memory.ts";
 import { stores } from "./stores.ts";
 
@@ -90,8 +91,7 @@ export function courseNodeIds(courseId: string): Set<string> {
 	return courseNodeIdsFromData(org, nodes, courseId);
 }
 
-export function recordChatMemory(chatId: string): boolean {
-	const record = stores.chatStore.getChat(chatId);
+export function recordChatMemory(chatId: string, record: ChatRecord | null = stores.chatStore.getChat(chatId)): boolean {
 	if (!record) return false;
 	const { nodes } = getGraph(stores.graphStore);
 	const observations = extractChatMemoryObservations(record, nodes);
@@ -121,8 +121,10 @@ export function resetMemoryProfile(): void {
 	emit("memory-changed", {});
 }
 
-export function graphMemorySnapshot(nowMs: number = Date.now()): Record<string, NodeMemoryView> {
-	const { nodes, chains } = getGraph(stores.graphStore);
+export function graphMemorySnapshot(
+	nowMs: number = Date.now(),
+	{ nodes, chains } = getGraph(stores.graphStore),
+): Record<string, NodeMemoryView> {
 	const observations = stores.memoryStore.readObservations();
 	const records = getMemoryRecords(observations, nodes, chains);
 	return evaluateGraphMemory(records, nodes, chains, nowMs);
@@ -134,12 +136,13 @@ export function reviewQueueSnapshot(options: {
 	nodeIds?: readonly string[];
 	maxItems?: number;
 	nowMs?: number;
+	graph?: GraphSnapshot;
 } = {}): ReviewQueueSummary {
 	const nowMs = options.nowMs ?? Date.now();
-	const { nodes, chains } = getGraph(stores.graphStore);
-	const observations = stores.memoryStore.readObservations();
-	const records = getMemoryRecords(observations, nodes, chains);
-	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
+	const { nodes, chains } = options.graph
+		? { nodes: options.graph.propositions, chains: options.graph.chains }
+		: getGraph(stores.graphStore);
+	const memoryById = options.graph?.memory ?? graphMemorySnapshot(nowMs, { nodes, chains });
 
 	let allowedNodeIds: Set<string> | undefined;
 	if (options.courseId) {

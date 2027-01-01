@@ -63,6 +63,31 @@ export function useChatKeepAliveActions(): ChatKeepAliveActions | null {
 	return useContext(ChatKeepAliveActionsContext);
 }
 
+export function mergeKeptChatProps(
+	existing: ChatFromSeedProps,
+	incoming: ChatFromSeedProps,
+): { props: ChatFromSeedProps; changed: boolean } {
+	if (existing.initialPrompt !== incoming.initialPrompt) {
+		return { props: incoming, changed: true };
+	}
+	if (
+		existing.courseHref !== incoming.courseHref ||
+		existing.isArchived !== incoming.isArchived ||
+		existing.kind !== incoming.kind
+	) {
+		return {
+			props: {
+				...existing,
+				courseHref: incoming.courseHref,
+				isArchived: incoming.isArchived,
+				kind: incoming.kind,
+			},
+			changed: true,
+		};
+	}
+	return { props: existing, changed: false };
+}
+
 /** Reactive state — only for ChatKeepAliveHost, AppShellContent, and active-row highlighting. */
 export function useChatKeepAliveState(): ChatKeepAliveState | null {
 	return useContext(ChatKeepAliveStateContext);
@@ -100,9 +125,9 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 			const idx = prev.findIndex((entry) => entry.chatId === props.chatId);
 			if (idx !== -1) {
 				const existing = prev[idx]!;
-				const promptChanged = existing.props.initialPrompt !== props.initialPrompt;
-				if (idx === prev.length - 1 && !promptChanged) return prev;
-				const updated: KeptChatEntry = promptChanged ? { chatId: props.chatId, props: compactProps } : existing;
+				const merged = mergeKeptChatProps(existing.props, compactProps);
+				if (idx === prev.length - 1 && !merged.changed) return prev;
+				const updated: KeptChatEntry = merged.changed ? { chatId: props.chatId, props: merged.props } : existing;
 				const next = prev.slice();
 				next.splice(idx, 1);
 				next.push(updated);
@@ -215,8 +240,27 @@ export function ChatRouteBridge(props: ChatFromSeedProps) {
 	useIsoLayoutEffect(() => {
 		if (inline || !actions) return;
 		actions.register(propsRef.current);
-	}, [inline, actions, props.chatId, props.initialPrompt]);
+	}, [inline, actions, props.chatId, props.initialPrompt, props.courseHref, props.isArchived, props.kind]);
 
 	if (inline) return <ChatFromSeed {...props} />;
 	return null;
+}
+
+/**
+ * Lesson view inside `/courses/[id]?lesson=X`. Evicts any kept `/chat/X` layer
+ * on mount and unmount so returning to `/chat/X` always reflects messages sent
+ * from the course workspace.
+ */
+export function ChatLessonSurface(props: ChatFromSeedProps) {
+	const actions = useChatKeepAliveActions();
+
+	useIsoLayoutEffect(() => {
+		if (!actions) return;
+		actions.evictChat(props.chatId);
+		return () => {
+			actions.evictChat(props.chatId);
+		};
+	}, [actions, props.chatId]);
+
+	return <ChatFromSeed {...props} />;
 }

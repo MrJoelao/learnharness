@@ -1,4 +1,5 @@
 import { ColdAssessmentNotFound, ColdAssessmentView } from "@/components/cold-assessment-view";
+import "@/components/topic-split-chat/styles.css";
 import { getAssessmentForClient } from "@/src/server";
 
 export const dynamic = "force-dynamic";

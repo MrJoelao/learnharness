@@ -1,3 +1,4 @@
+import "@/components/topic-split-chat/styles.css";
 import { TeachBackNotFound, TeachBackView } from "@/components/teach-back-view";
 import { getTeachBackForClient } from "@/src/server";
 

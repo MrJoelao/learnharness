@@ -201,3 +201,18 @@ test("atomic commit flushes before rename, dedupes the same value and never unli
 	assert.equal(desktopUIPreferences(profile).read(key), raw);
 	assert.deepEqual(fs.readdirSync(profile).sort(), [".learnharness-collision.tmp", fileName]);
 });
+
+test("dashboard layouts survive an origin change and reject oversized values", t => {
+	const { profile } = scratch(t);
+	const dashboard = "lh:courses-dashboard-layout:v1";
+	const course = "lh:course-layout:v1:course-1";
+	const layout = JSON.stringify({ version: 1, cards: [{ id: "note", size: "medium" }], notes: { note: "Saved" }, cover: { kind: "image", value: "data:image/jpeg;base64,abc", positionY: 50 } });
+	const first = start(profile, "http://127.0.0.1:41421");
+	first.write(first.event, dashboard, layout);
+	first.write(first.event, course, layout);
+	const second = start(profile, "http://127.0.0.1:41422");
+	assert.equal(second.read(second.event, dashboard), layout);
+	assert.equal(second.read(second.event, course), layout);
+	assert.throws(() => second.write(second.event, dashboard, JSON.stringify({ version: 1, cards: [], cover: "x".repeat(2 * 1024 * 1024) })), /Invalid/);
+	assert.equal(second.read(second.event, dashboard), layout);
+});

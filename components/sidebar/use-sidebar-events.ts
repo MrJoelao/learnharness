@@ -36,21 +36,29 @@ export function useServerRefresh(
 	refresh: (options?: { includeArchived?: boolean }) => Promise<void>,
 	chats?: SidebarItem[] | null,
 	setChats?: Dispatch<SetStateAction<SidebarItem[] | null>>,
+	onOrganizationChanged?: () => void,
 ) {
 	const refreshRef = useRef(refresh);
 	refreshRef.current = refresh;
 	const chatsRef = useRef(chats);
 	chatsRef.current = chats;
+	const onOrganizationChangedRef = useRef(onOrganizationChanged);
+	onOrganizationChangedRef.current = onOrganizationChanged;
 	const eventDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const pendingIncludeArchivedRef = useRef(false);
-	const scheduleEventRefresh = (includeArchived = true) => {
+	const pendingOrgChangedRef = useRef(false);
+	const scheduleEventRefresh = (includeArchived = true, orgChanged = false) => {
 		if (includeArchived) pendingIncludeArchivedRef.current = true;
+		if (orgChanged) pendingOrgChangedRef.current = true;
 		if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);
 		eventDebounceRef.current = setTimeout(() => {
 			eventDebounceRef.current = undefined;
 			const shouldIncludeArchived = pendingIncludeArchivedRef.current;
+			const shouldNotifyOrgChanged = pendingOrgChangedRef.current;
 			pendingIncludeArchivedRef.current = false;
+			pendingOrgChangedRef.current = false;
 			void refreshRef.current({ includeArchived: shouldIncludeArchived });
+			if (shouldNotifyOrgChanged) onOrganizationChangedRef.current?.();
 		}, 250);
 	};
 	const patchChatFlag = (chatId: string | undefined, patch: { busy?: boolean; compacting?: boolean }): boolean => {
@@ -67,7 +75,7 @@ export function useServerRefresh(
 		return true;
 	};
 	useServerEvent("chats-changed", () => scheduleEventRefresh(false));
-	useServerEvent("chat-organization-changed", () => scheduleEventRefresh(true));
+	useServerEvent("chat-organization-changed", () => scheduleEventRefresh(true, true));
 	useServerEvent("workspaces-changed", () => scheduleEventRefresh(false));
 	useServerEvent("turn-started", ({ chatId }) => {
 		if (!patchChatFlag(chatId, { busy: true })) scheduleEventRefresh(false);
@@ -79,7 +87,10 @@ export function useServerRefresh(
 	useServerEvent("compaction-changed", ({ chatId, running }) => {
 		if (!patchChatFlag(chatId, { compacting: running })) scheduleEventRefresh(false);
 	});
-	useServerResync(() => void refreshRef.current({ includeArchived: true }));
+	useServerResync(() => {
+		void refreshRef.current({ includeArchived: true });
+		onOrganizationChangedRef.current?.();
+	});
 	useEffect(
 		() => () => {
 			if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);

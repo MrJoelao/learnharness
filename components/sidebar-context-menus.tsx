@@ -35,6 +35,7 @@ interface SidebarContextMenusProps {
 	createFolder: (name: string, parentId: string) => Promise<void>;
 	onOpenWorkspace: (id: string, target: WorkspaceDirectoryEntry | PluginPageDirectoryEntry | undefined) => void;
 	onManageCourse?: (id: string) => void;
+	onOpenCourse?: (courseId: string) => void;
 	setRenamingId: (id: string) => void;
 	setRenamingFolderId: (id: string) => void;
 	setMovingTarget: (target: MoveTargetItem) => void;
@@ -55,6 +56,7 @@ export function SidebarContextMenus({
 	createFolder,
 	onOpenWorkspace,
 	onManageCourse,
+	onOpenCourse,
 	setRenamingId,
 	setRenamingFolderId,
 	setMovingTarget,
@@ -366,6 +368,12 @@ export function SidebarContextMenus({
 
 						return (
 							<>
+								{targetFolder?.course && onOpenCourse && (
+									<button type="button" className="flex items-center rounded-md px-2.5 py-1.5 text-left hover:bg-accent cursor-pointer"
+										onClick={() => { closeContextMenus(); onOpenCourse(targetFolder.id); }}>
+										Open course
+									</button>
+								)}
 								{targetFolder?.course && onManageCourse && (
 									<button type="button" data-testid="ctx-manage-course"
 										className="flex items-center rounded-md px-2.5 py-1.5 text-left hover:bg-accent cursor-pointer"

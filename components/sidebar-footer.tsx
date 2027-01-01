@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArchiveIcon, DumbbellIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
+import { ArchiveIcon, BookOpenIcon, DumbbellIcon, GraduationCapIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ActivitySection } from "@/components/activity-dock";
 import { MenuShell } from "@/components/menu-shell";
@@ -56,7 +56,7 @@ export function SidebarFooter({
 								}
 							}}
 							className={cn(
-								"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+								"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/85 transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
 								isNewMenuOpen && "bg-accent text-foreground",
 							)}
 						>
@@ -121,6 +121,23 @@ export function SidebarFooter({
 					)}
 				</div>
 
+				<div className="px-2 py-0.5">
+					<Hint label="Courses" side="right">
+						<Link
+							href="/courses"
+							data-testid="courses-nav-button"
+							aria-label="Courses"
+							className={cn(
+								"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/85 transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+								pathname?.startsWith("/courses") && "bg-accent text-foreground font-semibold",
+							)}
+						>
+							<BookOpenIcon className="size-3" />
+							<span>Courses</span>
+						</Link>
+					</Hint>
+				</div>
+
 				{activitiesEnabled && (
 					<div className="px-2 py-0.5">
 						<Hint label="Activities" action="toggle-activities" side="right">
@@ -129,7 +146,7 @@ export function SidebarFooter({
 								data-testid="activities-nav-button"
 								aria-label="Activities"
 								className={cn(
-									"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+									"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/85 transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
 									pathname?.startsWith("/activities") && "bg-accent text-foreground font-semibold",
 								)}
 							>
@@ -155,7 +172,7 @@ export function SidebarFooter({
 						onPointerEnter={prefetchArchive}
 						onFocus={prefetchArchive}
 						className={cn(
-							"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+							"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/85 transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
 							(pathname === "/archive" || isArchiveMode) && "bg-accent text-foreground font-semibold",
 						)}
 					>
@@ -173,7 +190,7 @@ export function SidebarFooter({
 						type="button"
 						onClick={() => openSettings()}
 						data-testid="settings-entry"
-						className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+						className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/85 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 					>
 						<SettingsIcon className="size-3" />
 						<span>Settings</span>

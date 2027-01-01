@@ -13,7 +13,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const { GET: getOrg, POST: postOrg } = await import("../app/api/chats/organization/route.ts");
 const { GET: getArchive } = await import("../app/api/chats/organization/archive/route.ts");
-const { GET: getChats } = await import("../app/api/chats/route.ts");
+const { GET: getChats, POST: postChat } = await import("../app/api/chats/route.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { CHAT_ORGANIZATION_FILE } = await import("../config.ts");
 const { subscribe } = await import("../src/core/events.ts");
@@ -246,4 +246,31 @@ it("GET /api/chats filters out archived chats unless requested", async () => {
 	const archivedRes = await (await getChats(new Request("http://localhost/api/chats?archived=true"))).json();
 	assert.ok(!archivedRes.chats.some((c: { id: string }) => c.id === activeChat.id));
 	assert.ok(archivedRes.chats.some((c: { id: string }) => c.id === archivedChat.id));
+});
+
+it("keeps a course review in its course without adding it to the lesson outline", async () => {
+	const courseId = "course_review";
+	const lesson = stores.chatStore.createChat("Limits");
+	const organization = stores.organizationV2Store.read();
+	stores.organizationV2Store.write({
+		...organization,
+		folders: [...organization.folders, {
+			id: courseId,
+			name: "Calculus",
+			parentId: null,
+			createdAt: new Date().toISOString(),
+			course: { instructions: "", sources: [], lessons: [{ chatId: lesson.id, title: "Limits", goal: "" }] },
+		}],
+		placements: { ...organization.placements, [`chat:${lesson.id}`]: { folderId: courseId, order: 0 } },
+	});
+	const response = await postChat(new Request("http://localhost/api/chats", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ title: "Review limits", kind: "practice", folderId: courseId }),
+	}));
+	assert.equal(response.status, 200);
+	const { id } = await response.json();
+	const fresh = stores.organizationV2Store.read();
+	assert.equal(fresh.placements[`chat:${id}`]?.folderId, courseId);
+	assert.deepEqual(fresh.folders.find((folder) => folder.id === courseId)?.course?.lessons.map((entry) => entry.chatId), [lesson.id]);
 });

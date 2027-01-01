@@ -2,7 +2,7 @@ import type { RIGHT_PANEL_LAYOUT_KEY } from "../electron/right-panel-layout-code
 
 // Private host plumbing, not a supported plugin API. The desktop bridge is
 // ambient in the trusted renderer; main requires a codec allowlist entry.
-type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY;
+type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY | "lh:courses-dashboard-layout:v1" | `lh:course-layout:v1:${string}`;
 export interface DesktopUIPreferences {
 	read(key: UIPreferenceKey): string | null;
 	write(key: UIPreferenceKey, raw: string): Promise<void>;

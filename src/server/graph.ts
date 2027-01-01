@@ -28,7 +28,7 @@ export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
 	const snapshot = graphSnapshot(stores, names);
-	return { ...snapshot, memory: graphMemorySnapshot() };
+	return { ...snapshot, memory: graphMemorySnapshot(Date.now(), { nodes: snapshot.propositions, chains: snapshot.chains }) };
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

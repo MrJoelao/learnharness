@@ -98,6 +98,7 @@ export function changeCoursePlacement(
 			if (target) {
 				const chat = chats.getChat(action.id);
 				if (!chat) throw new Error("This chat is unavailable.");
+				if (chat.kind === "practice") return next;
 				target.lessons.push({ chatId: chat.id, title: lesson?.title ?? chat.title, goal: lesson?.goal ?? lessonGoal(chat) });
 				if (action.action !== "move" || action.targetOrder === undefined) {
 					const placement = next.placements[key];

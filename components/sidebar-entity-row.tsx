@@ -62,7 +62,7 @@ export function EntityRow({
 				{folderPath && (
 					<span
 						data-testid={folderPathTestId}
-						className="block truncate text-[10px] text-muted-foreground/75 font-mono leading-none mb-0.5"
+						className="block truncate text-[10px] text-foreground font-mono leading-none mb-0.5"
 					>
 						{folderPath}
 					</span>
@@ -72,7 +72,6 @@ export function EntityRow({
 						className={cn(
 							"truncate text-sm leading-snug text-foreground min-w-0",
 							compact ? "font-ui" : "font-prose",
-							isUnavailable && "text-muted-foreground",
 						)}
 					>
 						{title}
@@ -91,7 +90,7 @@ export function EntityRow({
 						)}
 						{icon}
 						{!compact && (
-							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-foreground shrink-0">
 								{timeAgo(updatedAt)}
 							</span>
 						)}
@@ -183,7 +182,7 @@ export function RenameEntityRow({
 					<div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5">
 						{icon}
 						{!compact && (
-							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-foreground shrink-0">
 								{timeAgo(updatedAt)}
 							</span>
 						)}

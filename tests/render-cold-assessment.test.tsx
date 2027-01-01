@@ -31,6 +31,7 @@ describe("ColdAssessmentView static render", () => {
 		assert.ok(html.includes("0 / 2 answered"));
 		assert.ok(html.includes("Submit assessment"));
 		assert.ok(html.includes("Your thinking"));
+		assert.ok(html.includes("dictation-toggle"));
 		assert.ok(html.includes("Confidence"));
 		assert.ok(html.includes("I don&#x27;t know"));
 		// Structural isolation: no hints, no side-chat, no report yet

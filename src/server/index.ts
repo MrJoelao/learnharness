@@ -158,6 +158,8 @@ export {
 	saveTeachBackDraft,
 	submitTeachBackMonologue,
 	replyTeachBackProbe,
+	editTeachBackProbeTurn,
+	deleteTeachBackProbeTurn,
 	finishTeachBackProbing,
 	evaluateTeachBack,
 } from "./teach-back.ts";

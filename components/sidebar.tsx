@@ -30,11 +30,8 @@ import { useSidebarMenus } from "@/components/use-sidebar-menus";
 import { useSidebarSearch } from "@/components/use-sidebar-search";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { ChatKeepAliveHost, ChatKeepAliveProvider, useChatKeepAliveActions, useChatKeepAliveState } from "@/components/chat-keep-alive";
-import type { ThemeMode, ReviewQueueSummary } from "@/src/core";
+import type { ThemeMode } from "@/src/core";
 import { useCourseReviewCounts } from "@/components/review-today";
-import { ColdAssessmentLaunchDialog, type ColdAssessmentTarget } from "@/components/cold-assessment-launcher";
-import { TeachBackLaunchDialog, type TeachBackTarget } from "@/components/teach-back-launcher";
-import { SessionStarter } from "@/components/start-session";
 import {
 	PanelLeftOpenIcon,
 } from "lucide-react";
@@ -352,11 +349,7 @@ export function SessionsSidebar({
 		files: File[];
 	} | null>(null);
 	const [courseDialog, setCourseDialog] = useState<CourseDialogSelection | null>(null);
-	const [coldAssessmentTarget, setColdAssessmentTarget] = useState<ColdAssessmentTarget | null>(null);
-	const [teachBackTarget, setTeachBackTarget] = useState<TeachBackTarget | null>(null);
 	const courseReviewCounts = useCourseReviewCounts();
-	const courseReviewStarterRef = useRef(new SessionStarter());
-	const courseReviewBusyRef = useRef(false);
 	const [addDocsSetupOpen, setAddDocsSetupOpen] = useState(false);
 	const handleAddDocsModelsNeeded = useCallback(() => setAddDocsSetupOpen(true), []);
 	const handleAddDocsClosed = useCallback(() => setAddDocsState(null), []);
@@ -385,33 +378,20 @@ export function SessionsSidebar({
 	const [unorganizedExpanded, setUnorganizedExpanded] = useState(true);
 	const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
 	const router = useSafeRouter();
-	const handleReviewCourse = useCallback(async (courseId: string, courseName: string) => {
-		if (courseReviewBusyRef.current) return;
-		courseReviewBusyRef.current = true;
-		try {
-			const res = await fetch(`/api/review?courseId=${encodeURIComponent(courseId)}`);
-			if (!res.ok) return;
-			const data = await res.json() as { queue?: ReviewQueueSummary };
-			const batch = data.queue?.batch ?? [];
-			if (batch.length === 0) return;
-			const target = await courseReviewStarterRef.current.start(
-				{
-					title: `Review today (${courseName}): practice due concepts`,
-					kind: "practice",
-					folderId: courseId,
-					graphContext: {
-						propositions: batch.map((item) => ({ id: item.id, name: item.name, statement: item.statement })),
-					},
-				},
-				fetch,
-			);
-			router.push(target);
-		} catch {
-			// Best-effort launch; keep current view on network failure.
-		} finally {
-			courseReviewBusyRef.current = false;
-		}
-	}, [router]);
+	const openCourse = useCallback((courseId: string) => {
+		setKbdIndex(null);
+		keepAliveActions?.clearOptimistic();
+		router.push(`/courses/${encodeURIComponent(courseId)}`);
+	}, [router, keepAliveActions]);
+	const chatRouteId = pathname?.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
+	const courseRouteFolder = folders.find((folder) =>
+		folder.course && pathname === `/courses/${encodeURIComponent(folder.id)}`);
+	const activeCourseId = courseRouteFolder?.id ?? folders.find((folder) =>
+		folder.course && chatRouteId && (
+			folder.course.lessons.some((lesson) => lesson.chatId === chatRouteId) ||
+			activeChats.some((item) => item.id === chatRouteId && item.folderId === folder.id)
+		))?.id;
+	const activeLessonId = courseRouteFolder ? searchParams?.get("lesson") ?? null : null;
 	const { open: openSettings } = useSettingsDialog();
 
 	useArchiveFolderFilter(setSelectedFolderId);
@@ -458,11 +438,16 @@ export function SessionsSidebar({
 	}, []);
 
 	const refreshActiveOnly = useCallback(() => refresh({ includeArchived: false }), [refresh]);
+	const refreshOrganizationRoute = useCallback(() => {
+		if (pathname === "/courses" || pathname?.startsWith("/courses/") || pathname?.startsWith("/chat/")) {
+			router.refresh();
+		}
+	}, [pathname, router]);
 	useChatRestoredEvent(setArchivedChats, refresh);
 	const createFolder = useCreateFolder({ selectedFolderId, refresh, setExpandedFolderIds });
 	useRenameEvents(setChats);
 	useTurnStateSync(chats, setChats, refreshActiveOnly);
-	useServerRefresh(refresh, chats, setChats);
+	useServerRefresh(refresh, chats, setChats, refreshOrganizationRoute);
 
 	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -470,6 +455,14 @@ export function SessionsSidebar({
 
 	const selectChat = (id: string) => {
 		setKbdIndex(null);
+		const lessonCourse = folders.find((folder) =>
+			!folder.archivedAt && folder.course?.lessons.some((lesson) => lesson.chatId === id));
+		const item = activeChats.find((chat) => chat.id === id);
+		if (lessonCourse && item?.kind !== "practice") {
+			keepAliveActions?.clearOptimistic();
+			router.push(`/courses/${encodeURIComponent(lessonCourse.id)}?lesson=${encodeURIComponent(id)}`, { scroll: false });
+			return;
+		}
 		keepAliveActions?.selectKeptChat(id);
 		router.push(`/chat/${id}`, { scroll: false });
 	};
@@ -495,7 +488,14 @@ export function SessionsSidebar({
 
 	const { contextMenus, newSessionMenu, openContext, openWorkspaceContext, openFolderContext } = useSidebarMenus();
 
-	const executeAction = useExecuteAction({ refresh, setOrganization, setFolders, setChats, setFeedback });
+	const executeAction = useExecuteAction({
+		refresh,
+		setOrganization,
+		setFolders,
+		setChats,
+		setFeedback,
+		onOrganizationChanged: refreshOrganizationRoute,
+	});
 	const { handleDestinationMove, confirmDeleteFolder } = useMoveAndDeleteFolder({
 		movingTarget,
 		setMovingTarget,
@@ -627,7 +627,7 @@ export function SessionsSidebar({
 							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
 							orderingItems={activeChats}
-							activeChatId={keepAliveState?.activeChatId ?? (pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null)}
+							activeChatId={activeLessonId ?? keepAliveState?.activeChatId ?? chatRouteId}
 							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
 							activePluginId={activePluginId}
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
@@ -651,6 +651,8 @@ export function SessionsSidebar({
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
 							onSelectFolder={setSelectedFolderId}
+							onOpenCourse={openCourse}
+							activeCourseId={activeCourseId}
 							onRenameFolder={setRenamingFolderId}
 							onRenameChat={setRenamingId}
 							renamingId={renamingId}
@@ -669,9 +671,7 @@ export function SessionsSidebar({
 							emptyMessage={query.trim() ? "No titles match." : "No items yet."}
 							compact={compact}
 							courseReviewCounts={courseReviewCounts}
-							onReviewCourse={(courseId, courseName) => void handleReviewCourse(courseId, courseName)}
-							onColdAssessmentCourse={(courseId, courseName) => setColdAssessmentTarget({ kind: "course", courseId, label: courseName })}
-							onTeachBackCourse={(courseId, courseName, lessons) => setTeachBackTarget({ kind: "course", courseId, label: courseName, lessons })}
+							onReviewCourse={openCourse}
 						/>
 					)}
 				</div>
@@ -707,6 +707,7 @@ export function SessionsSidebar({
 					router.push(target?.kind === "plugin-page" ? pluginPagePath(target) : `/workspaces/${id}`);
 				}}
 				onManageCourse={(courseId) => setCourseDialog({ kind: "manage", courseId })}
+				onOpenCourse={openCourse}
 				setRenamingId={setRenamingId}
 				setRenamingFolderId={setRenamingFolderId}
 				setMovingTarget={setMovingTarget}
@@ -722,24 +723,12 @@ export function SessionsSidebar({
 					onChanged={async (courseId) => {
 						setExpandedFolderIds((previous) => new Set([...previous, courseId]));
 						await refresh();
+						router.refresh();
 						if (courseDialog.kind === "create") setFeedback({ type: "success", message: "Course created." });
 					}}
 					onProposeTopics={(folder, files) => setAddDocsState({
 						targetGroupId: folder.id, targetGroupName: folder.name, files,
 					})}
-				/>
-			)}
-
-			{coldAssessmentTarget && (
-				<ColdAssessmentLaunchDialog
-					target={coldAssessmentTarget}
-					onClose={() => setColdAssessmentTarget(null)}
-				/>
-			)}
-			{teachBackTarget && (
-				<TeachBackLaunchDialog
-					target={teachBackTarget}
-					onClose={() => setTeachBackTarget(null)}
 				/>
 			)}
 
