@@ -165,7 +165,7 @@ function resolveScopeCandidates(query: AssessmentScopeQuery): ResolvedScopeCandi
 	};
 }
 
-export function checkAssessmentEligibility(query: AssessmentScopeQuery): {
+export function checkAssessmentEligibility(query: AssessmentScopeQuery, all: readonly ColdAssessmentSummary[] = stores.assessmentStore.list()): {
 	scopeLabel: string;
 	eligibility: AssessmentEligibility;
 	recent: ColdAssessmentSummary[];
@@ -176,7 +176,6 @@ export function checkAssessmentEligibility(query: AssessmentScopeQuery): {
 		propositionCount: resolved.candidates.length,
 		distinctTopicCount: resolved.distinctTopicCount,
 	});
-	const all = stores.assessmentStore.list();
 	const recent = query.courseId
 		? all.filter((a) => a.courseId === query.courseId).slice(0, 5)
 		: query.clusterId

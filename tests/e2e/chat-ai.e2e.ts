@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import type { Page } from "puppeteer-core";
+import { longText } from "../../src/agent/test-provider/text.ts";
 import type { ChatRecord } from "../../src/core/contracts/chat.ts";
 import { type E2EContext, MOD_KEY, settle as harnessSettle, startContext, withEvidence, scaled } from "./harness.ts";
 
@@ -58,17 +59,22 @@ describe("e2e chat with the scripted provider", { timeout: scaled(900_000) }, ()
 			await page.waitForSelector('[data-testid="user-message"]', { timeout: UI_TIMEOUT });
 			assert.ok((await mainText(page)).includes("please stream a long answer"), "user message text not shown");
 
+			const sentences = longText(8, "e2e-stream", 2)
+				.replace(/```[\s\S]*?```/g, "")
+				.match(/[A-Z][a-z]+(?: [a-z]+)+\./g) ?? [];
 			const samples: number[] = [];
 			const deadline = Date.now() + FIRST_TURN_TIMEOUT;
 			while (Date.now() < deadline) {
 				const text = await mainText(page);
-				if (text.includes("Velvet")) samples.push(text.length);
+				if (text.includes("Velvet")) samples.push(sentences.filter((sentence) => text.includes(sentence)).length);
 				if (samples.length > 0 && (await page.$(STOP)) === null && (await page.$('[data-testid="braille-spinner"]')) === null) break;
 				await sleep(700);
 			}
 			const growth = samples.filter((n, i) => i === 0 || n > (samples[i - 1] ?? n));
 			assert.ok(growth.length >= 3, `expected the visible text to grow over at least 3 samples, got ${JSON.stringify(samples)}`);
-			assert.ok(samples.every((n, i) => i === 0 || n >= (samples[i - 1] ?? n)), `text shrank while streaming: ${JSON.stringify(samples)}`);
+			assert.ok(samples.every((n, i) => i === 0 || n >= (samples[i - 1] ?? n)), `completed sentences disappeared while streaming: ${JSON.stringify(samples)}`);
+
+			assert.equal(samples.at(-1), sentences.length, "streaming reply lost complete sentences");
 
 			const rendered = async () => ({
 				code: await page.$$eval("main pre", (els) => els.map((e) => e.textContent ?? "")),

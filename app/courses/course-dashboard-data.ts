@@ -1,16 +1,13 @@
 import {
 	chatDirectory,
 	checkAssessmentEligibility,
-	checkTeachBackEligibility,
 	graphView,
 	listAssessments,
 	listTeachBacks,
 	reviewQueueSnapshot,
 	studyHistory,
 } from "@/src/server";
-import type {
-	NodeMemoryView,
-} from "@/src/core";
+import { TEACH_BACK_MIN_PROPOSITIONS, type NodeMemoryView } from "@/src/core";
 import type {
 	CourseDetailData,
 	CourseLessonRow,
@@ -80,7 +77,7 @@ function computeLessonReview(
 	return { dueCount, nextReviewLabel, nextReviewSortMs };
 }
 
-function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["nodes"]): Map<string, Set<string>> {
+function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["propositions"]): Map<string, Set<string>> {
 	const map = new Map<string, Set<string>>();
 	for (const node of nodes) {
 		for (const prov of node.provenance) {
@@ -97,19 +94,20 @@ function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["nodes"]): Map<s
 
 export function buildCourseDetail(
 	courseId: string,
-	sharedGraph?: ReturnType<typeof graphView>,
+	directory = chatDirectory.read(),
+	graph = graphView(),
+	allTeachBacks = listTeachBacks(),
+	allAssessments = listAssessments(),
 ): CourseDetailData | null {
-	const { organization, chats } = chatDirectory.read();
+	const { organization, chats } = directory;
 	const folder = organization.folders.find((item) => item.id === courseId && !item.archivedAt);
 	if (!folder?.course) return null;
 
 	const nowMs = Date.now();
 	const byId = new Map(chats.map((chat) => [chat.id, chat]));
-	const graph = sharedGraph ?? graphView();
 	const memoryById = graph.memory ?? {};
-	const allTeachBacks = listTeachBacks();
-	const reviewQueue = reviewQueueSnapshot({ courseId, nowMs });
-	const nodeIdsByChat = buildNodeIdsByChat(graph.nodes);
+	const reviewQueue = reviewQueueSnapshot({ courseId, graph, nowMs });
+	const nodeIdsByChat = buildNodeIdsByChat(graph.propositions);
 
 	const rawLessons = folder.course.lessons.filter((entry) => {
 		const chat = byId.get(entry.chatId);
@@ -128,7 +126,6 @@ export function buildCourseDetail(
 			.filter((item) => item.status === "evaluated")
 			.sort((a, b) => (b.completedAt ?? b.createdAt).localeCompare(a.completedAt ?? a.createdAt))[0] ?? null;
 
-		const eligibility = checkTeachBackEligibility({ chatId: entry.chatId }).eligibility;
 		const review = computeLessonReview(entry.chatId, started, nodeIdsByChat, memoryById, nowMs);
 		const status: LessonStatus = pending
 			? pending.status === "probing"
@@ -156,7 +153,7 @@ export function buildCourseDetail(
 			dueCount: review.dueCount,
 			nextReviewLabel: review.nextReviewLabel,
 			nextReviewSortMs: review.nextReviewSortMs,
-			teachBackEligible: eligibility.eligible,
+			teachBackEligible: (nodeIdsByChat.get(entry.chatId)?.size ?? 0) >= TEACH_BACK_MIN_PROPOSITIONS,
 			pendingTeachBackId: pending?.id ?? null,
 			latestEvaluatedTeachBack: evaluated
 				? {
@@ -175,8 +172,8 @@ export function buildCourseDetail(
 		instructions: folder.course.instructions ?? "",
 		sourcesCount: folder.course.sources.length,
 		lessons,
-		assessmentEligibility: checkAssessmentEligibility({ courseId: folder.id }).eligibility,
-		assessments: listAssessments({ courseId: folder.id }),
+		assessmentEligibility: checkAssessmentEligibility({ courseId: folder.id }, allAssessments).eligibility,
+		assessments: allAssessments.filter((item) => item.courseId === folder.id),
 		recalls,
 		practices: chats.filter((chat) => chat.folderId === folder.id && chat.kind === "practice"),
 		reviewQueue,
@@ -184,15 +181,18 @@ export function buildCourseDetail(
 }
 
 export function buildCoursesDashboardData(): CoursesDashboardData {
-	const { organization } = chatDirectory.read();
+	const directory = chatDirectory.read();
+	const { organization } = directory;
 	const courseFolders = organization.folders
 		.filter((folder) => !folder.archivedAt && folder.course)
 		.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
 	const sharedGraph = graphView();
+	const teachBacks = listTeachBacks();
+	const assessments = listAssessments();
 	const courses: CourseDetailData[] = [];
 	for (const folder of courseFolders) {
-		const detail = buildCourseDetail(folder.id, sharedGraph);
+		const detail = buildCourseDetail(folder.id, directory, sharedGraph, teachBacks, assessments);
 		if (detail) courses.push(detail);
 	}
 
@@ -204,7 +204,7 @@ export function buildCoursesDashboardData(): CoursesDashboardData {
 			return b.updatedAt.localeCompare(a.updatedAt);
 		});
 
-	const globalReviewQueue = reviewQueueSnapshot();
+	const globalReviewQueue = reviewQueueSnapshot({ graph: sharedGraph });
 	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 	const study = studyHistory(timeZone, "last7");
 

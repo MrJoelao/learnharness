@@ -227,13 +227,14 @@ it("ctx.ui colors the same source as native code fences in both themes without t
 	let ui!: PluginUi, activation!: AbortSignal;
 	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });
 	try {
-		// Warm each independent adapter so the assertion isn't timed against
-		// cold grammar compilation or a browser's paint scheduling.
+		// Warm the grammar with different source so the native cache cannot
+		// reuse partially tokenized output from cold grammar compilation.
+		const warmup = "const answer = 0; // 🎨";
 		await new Promise(resolve => {
-			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
+			const ready = nativeCode.highlight({ code: warmup, language: "js", themes: nativeCode.getThemes() }, resolve);
 			if (ready) resolve(ready);
 		});
-		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: text, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));
+		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: warmup, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));
 		await f.render(<><section id="native"><MessageResponse mode="static">{`\`\`\`js\n${text}\n\`\`\``}</MessageResponse></section><div id="editor" contentEditable suppressContentEditableWarning>{text}</div></>);
 		const editor = document.querySelector("#editor")!;
 		const original = editor.firstChild;

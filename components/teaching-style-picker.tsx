@@ -234,7 +234,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 	const act = (fn: () => void) => () => { setMenuOpen(false); fn(); };
 
 	return (
-		<div className="relative min-w-36 shrink-0">
+		<div className="flex min-w-36 shrink-0 items-center gap-1">
 			<button
 				type="button"
 				role="radio"
@@ -245,8 +245,8 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
-					style.snapshotOnly ? "pr-3" : "pr-8",
+					"flex h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center rounded-xl border bg-card pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					"pr-3",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
@@ -265,7 +265,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				aria-expanded={menuOpen}
 				data-testid={`teaching-style-actions-${style.id}`}
 				onClick={() => setMenuOpen((open) => !open)}
-				className="absolute top-2 right-1.5 flex size-6 cursor-pointer after:absolute after:-inset-2.5 after:content-[''] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
+				className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<MoreHorizontal aria-hidden="true" className="size-4" />
 			</button>

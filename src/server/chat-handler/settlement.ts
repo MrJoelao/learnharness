@@ -114,11 +114,12 @@ function settleTurn(ctx: TurnCtx, run: TurnRun, turnMessages: TurnMessages, isAb
 	// Retry's saved record still includes its earlier failed attempts.
 	const stamped = persistTurn(stores.chatStore, chatId, run.persistBaseCount, admittedMessages(ctx, run, turnMessages), isAborted, ctx.writeOptions);
 	run.stamped = stamped;
-	try { recordChatMemory(chatId); } catch (err) { console.error(`[chat ${chatId}] memory update failed:`, err); }
-	noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
+	const saved = stores.chatStore.getChat(chatId);
+	try { recordChatMemory(chatId, saved); } catch (err) { console.error(`[chat ${chatId}] memory update failed:`, err); }
+	noteSteersDurable(chatId, saved?.messages ?? stamped);
 	appendUsage(ctx, run, stamped);
 	// A saved split ends this chat: nothing downstream of the turn is worth running on it.
-	const splitSaved = endsInCommittedSplit(stores.chatStore.getChat(chatId)?.messages ?? stamped);
+	const splitSaved = endsInCommittedSplit(saved?.messages ?? stamped);
 	if (!splitSaved) maybeExtract(ctx);
 	// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 	// mid-turn was parked by the dismiss route (202); now that
