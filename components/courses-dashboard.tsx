@@ -10,6 +10,7 @@ import {
 	type ReactNode,
 } from "react";
 import {
+	ArrowRightIcon,
 	ArrowUpRightIcon,
 	BookOpenIcon,
 	CalendarIcon,
@@ -25,9 +26,15 @@ import {
 	SparklesIcon,
 	StickyNoteIcon,
 } from "lucide-react";
-import type { PluginDashboardCardSize } from "@/src/core";
+import {
+	DEFAULT_REVIEW_BATCH_SIZE,
+	type CalibrationSummary,
+	type PluginDashboardCardSize,
+} from "@/src/core";
 import { SidebarToggle } from "@/components/sidebar";
 import { HostDialog } from "@/components/host-dialog";
+import { StudyTimeOverlay } from "@/components/study-time-overlay";
+import type { ReviewTarget } from "@/components/review-today";
 import { CourseIcon } from "@/components/sidebar/course-icon";
 import { CourseCreateWizard } from "@/components/sidebar/course-create-wizard";
 import { usePlugins } from "@/components/plugins";
@@ -62,6 +69,19 @@ function formatDurationShort(seconds: number): string {
 	const h = Math.floor(mins / 60);
 	const m = mins % 60;
 	return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function calibrationVerdictMeta(verdict: CalibrationSummary["verdict"]): { label: string; color: string } {
+	switch (verdict) {
+		case "well_calibrated":
+			return { label: "Well calibrated", color: "var(--primary)" };
+		case "overconfident":
+			return { label: "Overconfident", color: "color-mix(in oklab, var(--primary) 55%, var(--muted))" };
+		case "underconfident":
+			return { label: "Underconfident", color: "color-mix(in oklab, var(--primary) 72%, var(--muted))" };
+		case "insufficient_data":
+			return { label: "Needs more data", color: "var(--muted-foreground)" };
+	}
 }
 
 const STATUS_LABEL: Record<LessonStatus, string> = {
@@ -127,6 +147,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 	} = board;
 
 	const [peekCourseId, setPeekCourseId] = useState<string | null>(null);
+	const [studyTimeOpen, setStudyTimeOpen] = useState(false);
 	const [createCourseRequestId, setCreateCourseRequestId] = useState<string | null>(null);
 	const [startingReview, setStartingReview] = useState(false);
 	const [reviewError, setReviewError] = useState("");
@@ -397,20 +418,20 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 		},
 	], [editing]);
 
-	async function startGlobalReview() {
-		if (startingReview || !data.globalReviewQueue.batch.length) return;
+	async function startTargetedPractice(targets: ReviewTarget[], title: string) {
+		if (startingReview || targets.length === 0) return;
 		setStartingReview(true);
 		setReviewError("");
 		try {
 			const target = await starter.current.start({
-				title: "Daily review",
+				title,
 				kind: "practice",
 				graphContext: {
-					propositions: data.globalReviewQueue.batch.map((item) => ({
+					propositions: targets.map((item) => ({
 						id: item.id,
 						name: item.name,
 						statement: item.statement,
-						...(item.hypercorrectionRetest ? { retestKind: "hypercorrection" as const } : {}),
+						...(item.retestKind ? { retestKind: item.retestKind } : {}),
 					})),
 				},
 			}, fetch);
@@ -420,6 +441,19 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 		} finally {
 			setStartingReview(false);
 		}
+	}
+
+	async function startGlobalReview() {
+		if (startingReview || !data.globalReviewQueue.batch.length) return;
+		await startTargetedPractice(
+			data.globalReviewQueue.batch.map((item) => ({
+				id: item.id,
+				name: item.name,
+				statement: item.statement,
+				...(item.hypercorrectionRetest ? { retestKind: "hypercorrection" as const } : {}),
+			})),
+			"Daily review",
+		);
 	}
 
 	const dashboardTitle = layout.title ?? "Dashboard";
@@ -548,36 +582,41 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 								onRename={onRename}
 							/>
 						</h2>
-						<span className={cn("font-mono text-xs tabular-nums", due > 0 ? "text-warning" : "text-muted-foreground")}>
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">
 							{due} due
 						</span>
 					</div>
 
 					{due > 0 ? (
 						<div className={cn("mt-3 space-y-3", editing && "pointer-events-none")}>
-							<ul className="space-y-1.5">
-								{batch.slice(0, size === "wide" ? 5 : 3).map((item) => (
-									<li key={item.id} className="flex items-center gap-2 text-xs text-muted-foreground">
-										<span
-											aria-hidden="true"
-											className="size-1.5 shrink-0 rounded-full"
-											style={{ backgroundColor: item.state === "fragile" ? "var(--lh-error)" : "var(--lh-warning)" }}
-										/>
-										<span className="truncate text-foreground">{item.name}</span>
+							<ul className={cn(size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2" : "space-y-1.5")}>
+								{batch.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((item) => (
+									<li key={item.id} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span className="flex min-w-0 items-center gap-2">
+											<span
+												aria-hidden="true"
+												className="size-1.5 shrink-0 rounded-full"
+												style={{ backgroundColor: item.state === "fragile" ? "var(--primary)" : "color-mix(in oklab, var(--primary) 50%, var(--muted))" }}
+											/>
+											<span className="truncate text-foreground">{item.name}</span>
+										</span>
+										{size !== "compact" && (
+											<span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+												{item.state === "fragile" ? "Fragile" : "Due"}
+											</span>
+										)}
 									</li>
 								))}
 							</ul>
-							<Button
+							<button
 								type="button"
-								size="sm"
-								variant="default"
-								className="w-full justify-between"
 								disabled={startingReview}
 								onClick={() => void startGlobalReview()}
+								className="inline-flex w-fit cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50"
 							>
-								<span>{startingReview ? "Opening review…" : "Start daily review"}</span>
-								<span className="font-mono text-xs tabular-nums">{due}</span>
-							</Button>
+								<span>{startingReview ? "Opening review…" : `Start daily review (${due})`}</span>
+								<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+							</button>
 						</div>
 					) : (
 						<p className="mt-2.5 text-xs text-muted-foreground">
@@ -606,9 +645,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					</div>
 
 					{openItems.length > 0 ? (
-						<ul className={cn("mt-3 divide-y divide-border", editing && "pointer-events-none")}>
-							{openItems.slice(0, 5).map((item) => (
-								<li key={item.id} className="py-2 first:pt-0">
+						<ul className={cn("mt-3", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border", editing && "pointer-events-none")}>
+							{openItems.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((item) => (
+								<li key={item.id} className={cn(size === "wide" ? "py-1" : "py-2 first:pt-0")}>
 									<Link
 										href={item.href}
 										className="flex items-start justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
@@ -616,7 +655,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 										<span className="min-w-0">
 											<span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
 											<span className="block text-xs text-muted-foreground">
-												{item.kind} · {item.courseName}
+												{size === "compact" ? item.kind : `${item.kind} · ${item.courseName}`}
 											</span>
 										</span>
 										<ArrowUpRightIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -634,31 +673,196 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 		}
 
 		if (id === "core:study-time") {
+			const meta = data.studyMetacognition;
+			const autonomy = meta?.autonomy ?? null;
+			const calibration = meta?.calibration ?? null;
+			const blindSpots = meta?.blindSpots ?? null;
+			const openBlindSpots = blindSpots ? blindSpots.items.filter((item) => item.status === "open") : [];
+			const calMeta = calibration ? calibrationVerdictMeta(calibration.verdict) : null;
+			const bias = calibration?.calibrationBias ?? null;
+			const hasAutonomy = Boolean(autonomy && autonomy.totalChecks > 0);
+			const totalChecks = autonomy?.totalChecks ?? 0;
+			const soloPct = totalChecks > 0 ? Math.round(((autonomy?.autonomousCount ?? 0) / totalChecks) * 100) : 0;
+			const guidedPct = totalChecks > 0 ? Math.round(((autonomy?.guidedCount ?? 0) / totalChecks) * 100) : 0;
+			const hintsPct = totalChecks > 0 ? Math.max(0, 100 - soloPct - guidedPct) : 0;
+			const isWide = size === "wide";
+
+			const launchBlindSpotRetest = () => {
+				if (openBlindSpots.length === 0) return;
+				const targets: ReviewTarget[] = openBlindSpots.slice(0, DEFAULT_REVIEW_BATCH_SIZE).map((item) => ({
+					id: item.nodeId,
+					name: item.name,
+					statement: item.statement,
+					retestKind: "hypercorrection",
+				}));
+				void startTargetedPractice(targets, "Hypercorrection retest: open high-confidence misses");
+			};
+
 			return (
-				<section aria-labelledby={`${headingPrefix}dashboard-study-time-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
-					<h2 id={`${headingPrefix}dashboard-study-time-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-						<ClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-						<EditableCardTitle
-							id={id}
-							value={cardTitle}
-							defaultTitle={defaultTitle}
-							editing={cardEditing}
-							onRename={onRename}
-						/>
-					</h2>
-					<div className="mt-3 grid grid-cols-2 gap-3">
-						<div>
-							<p className="text-[11px] text-muted-foreground">Today</p>
-							<p className="mt-0.5 font-mono text-2xl font-medium tabular-nums text-foreground">
-								{formatDurationShort(data.studyTodaySeconds)}
-							</p>
+				<section
+					aria-labelledby={`${headingPrefix}dashboard-study-time-heading`}
+					data-testid={isPreview ? undefined : "dashboard-study-time-card"}
+					className="lh-surface-subtle rounded-xl border border-border p-4"
+				>
+					<div className="flex items-center justify-between gap-2">
+						<h2 id={`${headingPrefix}dashboard-study-time-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<ClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						{!cardEditing && !isPreview && (
+							<button
+								type="button"
+								data-testid="dashboard-study-time-details"
+								onClick={() => setStudyTimeOpen(true)}
+								className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<span>Details</span>
+								<ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+							</button>
+						)}
+					</div>
+
+					<div className={cn("mt-3", isWide ? "grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-0" : "flex flex-col gap-3", editing && "pointer-events-none")}>
+						{/* Left / Primary column: Focus time + Autonomy pie + Calibration */}
+						<div className={cn("flex min-w-0 flex-col gap-3", isWide && "md:pr-5")}>
+							<div className="grid grid-cols-2 gap-3">
+								<div>
+									<p className="text-[11px] text-muted-foreground">Today</p>
+									<p className="mt-0.5 font-mono text-2xl font-medium tabular-nums text-foreground">
+										{formatDurationShort(data.studyTodaySeconds)}
+									</p>
+								</div>
+								<div>
+									<p className="text-[11px] text-muted-foreground">This week</p>
+									<p className="mt-0.5 font-mono text-2xl font-medium tabular-nums text-foreground">
+										{formatDurationShort(data.studyWeekSeconds)}
+									</p>
+								</div>
+							</div>
+
+							<div className="flex flex-col gap-3 border-t border-border/70 pt-3">
+								<div>
+									<div className="flex items-baseline justify-between gap-2 text-xs">
+										<span className="text-muted-foreground">Autonomy</span>
+										{hasAutonomy && autonomy ? (
+											<span className="font-mono font-medium tabular-nums text-foreground">
+												{autonomy.autonomousRate}% solo
+											</span>
+										) : (
+											<span className="text-muted-foreground/80">No checks yet</span>
+										)}
+									</div>
+									{size !== "compact" && hasAutonomy && autonomy && (
+										<>
+											<div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+												{soloPct > 0 && <span className="h-full" style={{ width: `${soloPct}%`, background: "var(--primary)" }} />}
+												{guidedPct > 0 && <span className="h-full" style={{ width: `${guidedPct}%`, background: "color-mix(in oklab, var(--primary) 50%, var(--muted))" }} />}
+												{hintsPct > 0 && <span className="h-full" style={{ width: `${hintsPct}%`, background: "color-mix(in oklab, var(--primary) 24%, var(--muted))" }} />}
+											</div>
+											<p className="mt-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+												{autonomy.autonomousCount} solo · {autonomy.guidedCount} guided · {autonomy.hintDependentCount} hints
+											</p>
+										</>
+									)}
+								</div>
+
+								{size !== "compact" && (
+									<div className="flex items-baseline justify-between gap-2 text-xs">
+										<span className="text-muted-foreground">Calibration</span>
+										{calMeta ? (
+											<span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-foreground">
+												{calibration?.verdict !== "insufficient_data" && (
+													<span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: calMeta.color }} aria-hidden="true" />
+												)}
+												{calibration?.verdict !== "insufficient_data" && bias !== null ? (
+													<>
+														<span className="font-mono tabular-nums">{bias > 0 ? `+${bias}%` : `${bias}%`}</span>
+														<span className="text-muted-foreground">·</span>
+														<span className="truncate">{calMeta.label}</span>
+													</>
+												) : (
+													<span className="text-muted-foreground">{calMeta.label}</span>
+												)}
+											</span>
+										) : (
+											<span className="text-muted-foreground/80">—</span>
+										)}
+									</div>
+								)}
+							</div>
 						</div>
-						<div>
-							<p className="text-[11px] text-muted-foreground">This week</p>
-							<p className="mt-0.5 font-mono text-2xl font-medium tabular-nums text-foreground">
-								{formatDurationShort(data.studyWeekSeconds)}
-							</p>
-						</div>
+
+						{/* Right / Secondary column: High-confidence misses (medium shows link, wide shows full list) */}
+						{(isWide || (size === "medium" && openBlindSpots.length > 0)) && (
+							<div
+								className={cn(
+									"flex min-w-0 flex-col gap-2.5",
+									openBlindSpots.length > 0 ? "justify-between" : "justify-start",
+									isWide ? "md:border-l md:border-border/70 md:pl-5" : "border-t border-border/70 pt-3",
+								)}
+							>
+								<div className="flex items-baseline justify-between gap-2 text-xs">
+									<span className="font-medium text-foreground">High-confidence misses</span>
+									{blindSpots && blindSpots.totalCount > 0 && (
+										<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+											{blindSpots.openCount} open · {blindSpots.repairedCount} repaired
+										</span>
+									)}
+								</div>
+
+								{openBlindSpots.length > 0 ? (
+									<>
+										{isWide && (
+											<ul className="divide-y divide-border/60">
+												{openBlindSpots.slice(0, 3).map((item) => (
+													<li key={item.nodeId} className="flex items-center justify-between gap-2 py-1.5 text-xs first:pt-0 last:pb-0">
+														<span className="flex min-w-0 flex-1 items-center gap-2">
+															<span
+																aria-hidden="true"
+																className="size-1.5 shrink-0 rounded-full"
+																style={{ backgroundColor: "var(--primary)" }}
+															/>
+															<span className="truncate text-foreground" title={item.statement}>
+																{item.name}
+															</span>
+														</span>
+														{item.confidence !== null && (
+															<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+																{item.confidence}%
+															</span>
+														)}
+													</li>
+												))}
+											</ul>
+										)}
+										<button
+											type="button"
+											data-testid={isPreview ? undefined : "dashboard-study-time-retest"}
+											disabled={startingReview}
+											onClick={launchBlindSpotRetest}
+											className="inline-flex w-fit cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50"
+										>
+											<span>{startingReview ? "Opening retest…" : `Retest blind spots (${openBlindSpots.length})`}</span>
+											<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+										</button>
+									</>
+								) : blindSpots && blindSpots.openCount > 0 ? (
+									<p className="text-xs leading-relaxed text-muted-foreground">
+										{blindSpots.openCount} open {blindSpots.openCount === 1 ? "miss" : "misses"} recorded on removed concepts.
+									</p>
+								) : (
+									<p className="text-xs leading-relaxed text-muted-foreground">
+										No open high-confidence misses in the last 7 days.
+									</p>
+								)}
+							</div>
+						)}
 					</div>
 				</section>
 			);
@@ -681,8 +885,8 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 						<span className="font-mono text-xs tabular-nums text-muted-foreground">{allExams.length}</span>
 					</div>
 					{allExams.length > 0 ? (
-						<ul className={cn("mt-2.5 divide-y divide-border/70", editing && "pointer-events-none")}>
-							{allExams.slice(0, 5).map((exam) => {
+						<ul className={cn("mt-2.5", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border/70", editing && "pointer-events-none")}>
+							{allExams.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((exam) => {
 								const isGraded = exam.status === "graded" && exam.accuracyPct !== null;
 								return (
 									<li key={exam.id}>
@@ -691,18 +895,18 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 											className="group flex items-center gap-3 rounded-md px-1.5 py-2 transition-colors hover:bg-accent/70"
 										>
 											<span
-												className={cn(
-													"h-7 w-[3px] shrink-0 rounded-full",
-													isGraded ? "bg-success" : "bg-warning",
-												)}
+												className="h-7 w-[3px] shrink-0 rounded-full"
+												style={{ backgroundColor: isGraded ? "var(--primary)" : "color-mix(in oklab, var(--primary) 45%, var(--muted))" }}
 												aria-hidden="true"
 											/>
 											<span className="min-w-0 flex-1">
 												<span className="block truncate text-sm font-medium text-foreground">{exam.title}</span>
-												<span className="block truncate text-xs text-muted-foreground">{exam.courseName}</span>
+												{size !== "compact" && (
+													<span className="block truncate text-xs text-muted-foreground">{exam.courseName}</span>
+												)}
 											</span>
 											<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
-												<span className={isGraded ? "font-medium text-foreground" : "text-warning"}>
+												<span className={isGraded ? "font-medium text-foreground" : "text-muted-foreground"}>
 													{isGraded ? `${exam.accuracyPct}%` : exam.status === "grading" ? "Grading…" : "Resume"}
 												</span>
 												<ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
@@ -738,16 +942,18 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 						<span className="font-mono text-xs tabular-nums text-muted-foreground">{allRecalls.length}</span>
 					</div>
 					{allRecalls.length > 0 ? (
-						<ul className={cn("mt-3 divide-y divide-border", editing && "pointer-events-none")}>
-							{allRecalls.slice(0, 5).map((recall) => (
-								<li key={recall.id} className="py-2 first:pt-0">
+						<ul className={cn("mt-3", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border", editing && "pointer-events-none")}>
+							{allRecalls.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((recall) => (
+								<li key={recall.id} className={cn(size === "wide" ? "py-1" : "py-2 first:pt-0")}>
 									<Link
 										href={recall.href}
 										className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
 									>
 										<span className="min-w-0">
 											<span className="block truncate text-sm font-medium text-foreground">{recall.title}</span>
-											<span className="block text-xs text-muted-foreground">{recall.courseName}</span>
+											{size !== "compact" && (
+												<span className="block text-xs text-muted-foreground">{recall.courseName}</span>
+											)}
 										</span>
 										<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
 											{recall.status === "evaluated"
@@ -793,7 +999,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					<textarea
 						data-no-card-drag="true"
 						aria-label={cardTitle}
-						rows={4}
+						rows={size === "wide" ? 8 : size === "medium" ? 6 : 4}
 						maxLength={4000}
 						value={noteText}
 						placeholder="Jot down study goals, exam dates, or topics to revisit…"
@@ -1029,6 +1235,15 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					/>
 				)}
 			</HostDialog>
+
+			<StudyTimeOverlay
+				open={studyTimeOpen}
+				onClose={() => setStudyTimeOpen(false)}
+				onStartReview={(targets, title) => {
+					setStudyTimeOpen(false);
+					void startTargetedPractice(targets, title);
+				}}
+			/>
 
 			{createCourseRequestId && (
 				<CourseCreateWizard

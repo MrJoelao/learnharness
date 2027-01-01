@@ -168,12 +168,11 @@ export const CORE_DASHBOARD_CARDS: readonly DashboardCardDescriptor[] = [
 	{
 		id: "core:study-time",
 		title: "Study time",
-		description: "Today and this week's logged study time across courses.",
+		description: "Focus time, autonomy, calibration, and open blind spots.",
 		category: "study",
 		isPlugin: false,
-		defaultHidden: true,
 		defaultSize: "compact",
-		allowedSizes: ["compact", "medium"],
+		allowedSizes: ["compact", "medium", "wide"],
 	},
 	{
 		id: "core:exams",

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
+	ArrowRightIcon,
 	ArrowUpRightIcon,
 	BookOpenCheckIcon,
 	BookOpenIcon,
@@ -515,36 +516,41 @@ export function CoursePageContent({
 								onRename={onRename}
 							/>
 						</h2>
-						<span className={cn("font-mono text-xs tabular-nums", dueCount > 0 ? "text-warning" : "text-muted-foreground")}>
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">
 							{dueCount} due
 						</span>
 					</div>
 
 					{dueCount > 0 ? (
 						<div className={cn("mt-3 space-y-3", cardEditing && "pointer-events-none")}>
-							<ul className="space-y-1.5">
-								{dueBatch.slice(0, size === "wide" ? 5 : 3).map((item) => (
-									<li key={item.id} className="flex items-center gap-2 text-xs text-muted-foreground">
-										<span
-											aria-hidden="true"
-											className="size-1.5 shrink-0 rounded-full"
-											style={{ backgroundColor: item.state === "fragile" ? "var(--lh-error)" : "var(--lh-warning)" }}
-										/>
-										<span className="truncate text-foreground">{item.name}</span>
+							<ul className={cn(size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2" : "space-y-1.5")}>
+								{dueBatch.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((item) => (
+									<li key={item.id} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+										<span className="flex min-w-0 items-center gap-2">
+											<span
+												aria-hidden="true"
+												className="size-1.5 shrink-0 rounded-full"
+												style={{ backgroundColor: item.state === "fragile" ? "var(--primary)" : "color-mix(in oklab, var(--primary) 50%, var(--muted))" }}
+											/>
+											<span className="truncate text-foreground">{item.name}</span>
+										</span>
+										{size !== "compact" && (
+											<span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+												{item.state === "fragile" ? "Fragile" : "Due"}
+											</span>
+										)}
 									</li>
 								))}
 							</ul>
-							<Button
+							<button
 								type="button"
-								size="sm"
-								variant="default"
-								className="w-full justify-between"
 								disabled={pending !== null}
 								onClick={() => void startReview()}
+								className="inline-flex w-fit cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50"
 							>
-								<span>{pending === "review" ? "Opening review…" : "Start course review"}</span>
-								<span className="font-mono text-xs tabular-nums">{dueCount}</span>
-							</Button>
+								<span>{pending === "review" ? "Opening review…" : `Start course review (${dueCount})`}</span>
+								<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+							</button>
 						</div>
 					) : (
 						<p className="mt-2.5 text-xs text-muted-foreground">
@@ -609,7 +615,7 @@ export function CoursePageContent({
 					</div>
 
 					{course.assessments.length > 0 ? (
-						<div className={cn("flex flex-col", cardEditing && "pointer-events-none")}>
+						<div className={cn((size === "wide" || size === "full") && showGroupHeaders ? "grid grid-cols-1 gap-5 md:grid-cols-2" : "flex flex-col", cardEditing && "pointer-events-none")}>
 							{visibleOpen.length > 0 && (
 								<div>
 									{showGroupHeaders && (
@@ -824,9 +830,9 @@ export function CoursePageContent({
 					</div>
 
 					{openItems.length > 0 ? (
-						<ul className={cn("mt-3 divide-y divide-border", cardEditing && "pointer-events-none")}>
-							{openItems.slice(0, isPreview ? 3 : 5).map((item) => (
-								<li key={item.id} className="py-2 first:pt-0">
+						<ul className={cn("mt-3", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border", cardEditing && "pointer-events-none")}>
+							{openItems.slice(0, isPreview ? 3 : size === "wide" ? 8 : size === "medium" ? 5 : 3).map((item) => (
+								<li key={item.id} className={cn(size === "wide" ? "py-1" : "py-2 first:pt-0")}>
 									<Link
 										href={item.href}
 										onClick={() => onClose?.()}
@@ -932,7 +938,7 @@ export function CoursePageContent({
 					<textarea
 						data-no-card-drag="true"
 						aria-label={cardTitle}
-						rows={4}
+						rows={size === "wide" ? 8 : size === "medium" ? 6 : 4}
 						maxLength={4000}
 						value={noteText}
 						placeholder={`Notes, formulas, or exam dates for ${course.name}…`}

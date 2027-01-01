@@ -12,7 +12,7 @@
  * root (the drag-area DOM-order law).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRightIcon, DumbbellIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, XIcon } from "lucide-react";
 import type { ReviewTarget } from "@/components/review-today";
 import { TopBar } from "@/components/top-bar";
 import { cn } from "@/lib/utils";
@@ -86,11 +86,11 @@ function formatHourSpan(hour: number): string {
 function verdictMeta(verdict: CalibrationSummary["verdict"]): { label: string; color: string } {
 	switch (verdict) {
 		case "well_calibrated":
-			return { label: "Well calibrated", color: "var(--lh-success)" };
+			return { label: "Well calibrated", color: "var(--primary)" };
 		case "overconfident":
-			return { label: "Overconfident", color: "var(--lh-error)" };
+			return { label: "Overconfident", color: "color-mix(in oklab, var(--primary) 55%, var(--muted))" };
 		case "underconfident":
-			return { label: "Underconfident", color: "var(--lh-warning)" };
+			return { label: "Underconfident", color: "color-mix(in oklab, var(--primary) 72%, var(--muted))" };
 		case "insufficient_data":
 			return { label: "Needs more data", color: "var(--muted-foreground)" };
 	}
@@ -206,7 +206,7 @@ function AutonomyMosaicCard({ autonomy }: { autonomy: AutonomySummary }) {
 			label: "solo",
 			count: autonomy.autonomousCount,
 			rate: autonomy.autonomousRate ?? Math.round((autonomy.autonomousCount / Math.max(1, autonomy.totalChecks)) * 100),
-			color: "var(--lh-success)",
+			color: "var(--primary)",
 			testId: "study-autonomy-autonomous",
 		},
 		{
@@ -214,7 +214,7 @@ function AutonomyMosaicCard({ autonomy }: { autonomy: AutonomySummary }) {
 			label: "guided",
 			count: autonomy.guidedCount,
 			rate: autonomy.guidedRate ?? Math.round((autonomy.guidedCount / Math.max(1, autonomy.totalChecks)) * 100),
-			color: "var(--lh-warning)",
+			color: "color-mix(in oklab, var(--primary) 50%, var(--muted))",
 			testId: "study-autonomy-guided",
 		},
 		{
@@ -222,17 +222,28 @@ function AutonomyMosaicCard({ autonomy }: { autonomy: AutonomySummary }) {
 			label: "hints",
 			count: autonomy.hintDependentCount,
 			rate: autonomy.hintDependentRate ?? Math.round((autonomy.hintDependentCount / Math.max(1, autonomy.totalChecks)) * 100),
-			color: "var(--lh-error)",
+			color: "color-mix(in oklab, var(--primary) 24%, var(--muted))",
 			testId: "study-autonomy-dependent",
 		},
 	];
+
+	const radius = 56;
+	const circumference = 2 * Math.PI * radius;
+	let cumulativeFraction = 0;
+	const arcs = segments.map((seg) => {
+		const fraction = autonomy.totalChecks > 0 ? seg.count / autonomy.totalChecks : 0;
+		const length = fraction * circumference;
+		const offset = -cumulativeFraction * circumference;
+		cumulativeFraction += fraction;
+		return { ...seg, length, offset };
+	});
 
 	return (
 		<section data-testid="study-autonomy" className="lh-surface-subtle flex flex-col justify-between rounded-xl border border-border p-4">
 			<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
 				<h3 className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">Autonomy</h3>
 				{hasChecks && autonomy.autonomousRate !== null && (
-					<span data-testid="study-autonomy-rate" className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums" style={{ color: "var(--lh-success)" }}>
+					<span data-testid="study-autonomy-rate" className="shrink-0 whitespace-nowrap font-mono text-xs font-medium tabular-nums text-muted-foreground">
 						{autonomy.autonomousRate}% autonomous
 					</span>
 				)}
@@ -243,41 +254,59 @@ function AutonomyMosaicCard({ autonomy }: { autonomy: AutonomySummary }) {
 					No graded checks or practice outcomes in this period yet.
 				</p>
 			) : (
-				<>
+				<div className="my-auto flex items-center gap-4 pt-3">
 					<div
 						data-testid="study-autonomy-bar"
-						className="my-3 flex h-3 w-full overflow-hidden rounded-full bg-muted"
 						role="img"
 						aria-label={`${autonomy.autonomousCount} solo (${segments[0]!.rate}%), ${autonomy.guidedCount} guided (${segments[1]!.rate}%), ${autonomy.hintDependentCount} with hints (${segments[2]!.rate}%)`}
+						className="relative size-32 shrink-0"
 					>
-						{segments.map((seg) =>
-							seg.count > 0 ? (
-								<div
-									key={seg.key}
-									title={`${seg.label}: ${seg.count} (${seg.rate}%)`}
-									className="h-full"
-									style={{
-										width: `${(seg.count / autonomy.totalChecks) * 100}%`,
-										background: seg.color,
-									}}
-								/>
-							) : null,
-						)}
+						<svg viewBox="0 0 144 144" className="size-full -rotate-90" aria-hidden="true">
+							<circle
+								cx="72"
+								cy="72"
+								r={radius}
+								fill="none"
+								stroke="var(--muted)"
+								strokeWidth="12"
+							/>
+							{arcs.map((arc) =>
+								arc.count > 0 ? (
+									<circle
+										key={arc.key}
+										cx="72"
+										cy="72"
+										r={radius}
+										fill="none"
+										stroke={arc.color}
+										strokeWidth="12"
+										strokeDasharray={`${arc.length} ${circumference}`}
+										strokeDashoffset={arc.offset}
+									>
+										<title>{`${arc.label}: ${arc.count} (${arc.rate}%)`}</title>
+									</circle>
+								) : null,
+							)}
+						</svg>
+						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+							<span className="font-mono text-2xl font-semibold leading-none tracking-tight tabular-nums text-foreground">
+								{autonomy.autonomousRate ?? segments[0]!.rate}%
+							</span>
+							<span className="mt-1 font-mono text-[10px] tabular-nums text-muted-foreground">
+								{autonomy.totalChecks} {autonomy.totalChecks === 1 ? "check" : "checks"}
+							</span>
+						</div>
 					</div>
-					<div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
-						<span>
-							{autonomy.totalChecks} {autonomy.totalChecks === 1 ? "check" : "checks"}
-						</span>
-						<span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-							{segments.map((seg) => (
-								<span key={seg.key} data-testid={seg.testId} className="inline-flex items-center gap-1 whitespace-nowrap">
-									<span className="size-1.5 shrink-0 rounded-full" style={{ background: seg.color }} aria-hidden="true" />
-									{seg.count} {seg.label} ({seg.rate}%)
-								</span>
-							))}
-						</span>
+
+					<div className="flex min-w-0 flex-1 flex-col gap-2 font-mono text-[11px] tabular-nums">
+						{segments.map((seg) => (
+							<div key={seg.key} data-testid={seg.testId} className="flex items-center gap-2 border-b border-border/50 pb-1.5 last:border-b-0 last:pb-0">
+								<span className="size-2 shrink-0 rounded-xs" style={{ background: seg.color }} aria-hidden="true" />
+								<span className="truncate text-foreground">{seg.count} {seg.label} ({seg.rate}%)</span>
+							</div>
+						))}
 					</div>
-				</>
+				</div>
 			)}
 		</section>
 	);
@@ -290,91 +319,157 @@ function CalibrationMosaicCard({ calibration }: { calibration: CalibrationSummar
 	const biasScale = Math.max(30, Math.ceil(Math.abs(bias) / 10) * 10);
 	const markerLeftPct = 50 + (bias / biasScale) * 50;
 
+	const shortBucketLabel: Record<CalibrationSummary["buckets"][number]["id"], string> = {
+		low: "Low",
+		medium: "Medium",
+		high: "High",
+		certain: "Very sure",
+	};
+
+	const populated = calibration.buckets.filter(
+		(b) => b.count > 0 && b.avgConfidence !== null && b.accuracy !== null,
+	);
+	const totalRated = populated.reduce((sum, b) => sum + b.count, 0);
+	const avgStated = totalRated > 0
+		? Math.round(populated.reduce((sum, b) => sum + b.avgConfidence! * b.count, 0) / totalRated)
+		: null;
+	const avgActual = totalRated > 0
+		? Math.round(populated.reduce((sum, b) => sum + b.accuracy! * b.count, 0) / totalRated)
+		: null;
+
 	return (
 		<section data-testid="study-calibration" className="lh-surface-subtle flex flex-col justify-between rounded-xl border border-border p-4">
 			<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
 				<h3 className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">Calibration</h3>
-				<span className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums" style={{ color: meta.color }}>
-					{hasCurve && calibration.calibrationBias !== null
-						? `${bias > 0 ? `+${bias}%` : `${bias}%`} · ${meta.label}`
-						: meta.label}
+				<span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-foreground">
+					{hasCurve && (
+						<span className="size-1.5 shrink-0 rounded-full" style={{ background: meta.color }} aria-hidden="true" />
+					)}
+					{hasCurve && calibration.calibrationBias !== null ? (
+						<>
+							<span className="font-mono tabular-nums">{bias > 0 ? `+${bias}%` : `${bias}%`}</span>
+							<span className="text-muted-foreground">·</span>
+							<span>{meta.label}</span>
+						</>
+					) : (
+						<span className="text-muted-foreground">{meta.label}</span>
+					)}
 				</span>
 			</div>
 
 			{hasCurve ? (
-				<div className="my-3 flex flex-col gap-3">
-					<div>
-						<div
-							className="relative h-2.5 w-full rounded-full bg-muted"
-							role="img"
-							aria-label={`Calibration bias ${bias > 0 ? `+${bias}%` : `${bias}%`} on a -${biasScale}% to +${biasScale}% scale`}
-						>
-							<div className="absolute -top-1 -bottom-1 left-1/2 w-0.5 bg-foreground/50" />
+				<div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] sm:gap-0">
+					<div className="flex flex-col justify-between gap-3 sm:pr-5">
+						<div>
 							<div
-								className="absolute top-0 bottom-0 rounded-full"
-								style={{
-									left: bias >= 0 ? "50%" : `${markerLeftPct}%`,
-									width: `${Math.abs(markerLeftPct - 50)}%`,
-									background: meta.color,
-								}}
-							/>
-							<div
-								className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background"
-								style={{ left: `${markerLeftPct}%`, background: meta.color }}
-							/>
-						</div>
-						<div className="mt-1.5 flex justify-between font-mono text-[10px] tabular-nums text-muted-foreground">
-							<span>-{biasScale}%</span>
-							<span>0%</span>
-							<span>+{biasScale}%</span>
-						</div>
-					</div>
-					<div className="flex flex-col gap-1.5 text-[11px]">
-						{calibration.buckets.map((b) => {
-							const hasData = b.count > 0 && b.accuracy !== null && b.avgConfidence !== null;
-							return (
+								className="relative h-2.5 w-full rounded-full bg-muted"
+								role="img"
+								aria-label={`Calibration bias ${bias > 0 ? `+${bias}%` : `${bias}%`} on a -${biasScale}% to +${biasScale}% scale`}
+							>
+								<div className="absolute -top-1 -bottom-1 left-1/2 w-0.5 bg-foreground/50" />
 								<div
-									key={b.id}
-									data-testid={`study-cal-bucket-${b.id}`}
-									className="flex items-baseline justify-between gap-2 text-muted-foreground"
-									title={
-										hasData
-											? `${b.label}: ${Math.round(b.avgConfidence!)}% stated confidence vs ${Math.round(b.accuracy!)}% actual accuracy (n=${b.count})`
-											: `${b.label}: no samples`
-									}
-								>
-									<span className="min-w-0 truncate">{b.label}</span>
-									<span className="shrink-0 font-mono tabular-nums text-foreground">
-										{hasData ? (
-											<>
-												{Math.round(b.avgConfidence!)}% → {Math.round(b.accuracy!)}%
-												<span className="ml-1.5 text-muted-foreground">n={b.count}</span>
-											</>
-										) : (
-											<span className="text-muted-foreground">— · n=0</span>
-										)}
-									</span>
+									className="absolute top-0 bottom-0 rounded-full"
+									style={{
+										left: bias >= 0 ? "50%" : `${markerLeftPct}%`,
+										width: `${Math.abs(markerLeftPct - 50)}%`,
+										background: meta.color,
+									}}
+								/>
+								<div
+									className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background"
+									style={{ left: `${markerLeftPct}%`, background: meta.color }}
+								/>
+							</div>
+							<div className="mt-1.5 flex justify-between font-mono text-[10px] tabular-nums text-muted-foreground">
+								<span>-{biasScale}%</span>
+								<span>0%</span>
+								<span>+{biasScale}%</span>
+							</div>
+						</div>
+
+						{avgStated !== null && avgActual !== null && (
+							<div className="grid grid-cols-2 gap-3 border-t border-border/60 pt-2.5">
+								<div>
+									<p className="text-[10px] text-muted-foreground">Stated</p>
+									<p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-foreground">{avgStated}%</p>
 								</div>
-							);
-						})}
-					</div>
-					<div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-muted-foreground">
-						<span data-testid="study-calibration-sample-count">n={calibration.sampleCount} rated checks</span>
-						{calibration.expectedCalibrationError !== null && (
-							<span>ECE {Math.round(calibration.expectedCalibrationError)}%</span>
+								<div>
+									<p className="text-[10px] text-muted-foreground">Actual</p>
+									<p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-foreground">{avgActual}%</p>
+								</div>
+							</div>
 						)}
+
+						<p data-testid="study-calibration-summary" className="text-[11px] leading-relaxed text-muted-foreground">
+							{calibration.summaryText}
+						</p>
+					</div>
+
+					<div className="flex flex-col justify-between gap-2.5 border-t border-border/60 pt-3 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+						<div className="flex flex-col gap-1.5 text-xs">
+							<div className="grid grid-cols-[minmax(0,1fr)_2.75rem_2.75rem] gap-x-2 text-[10px] text-muted-foreground">
+								<span>Level</span>
+								<span className="text-right">Stated</span>
+								<span className="text-right">Actual</span>
+							</div>
+							{calibration.buckets.map((b) => {
+								const hasData = b.count > 0 && b.accuracy !== null && b.avgConfidence !== null;
+								return (
+									<div
+										key={b.id}
+										data-testid={`study-cal-bucket-${b.id}`}
+										className="grid grid-cols-[minmax(0,1fr)_2.75rem_2.75rem] items-baseline gap-x-2"
+										title={
+											hasData
+												? `${b.label}: ${Math.round(b.avgConfidence!)}% stated vs ${Math.round(b.accuracy!)}% actual (${b.count} ${b.count === 1 ? "check" : "checks"})`
+												: `${b.label}: no samples`
+										}
+									>
+										<span className="truncate text-muted-foreground">{shortBucketLabel[b.id]}</span>
+										<span className="text-right font-mono tabular-nums text-muted-foreground">
+											{hasData ? `${Math.round(b.avgConfidence!)}%` : "—"}
+										</span>
+										<span className="text-right font-mono tabular-nums text-foreground">
+											{hasData ? `${Math.round(b.accuracy!)}%` : "—"}
+										</span>
+									</div>
+								);
+							})}
+						</div>
+
+						<div className="flex flex-col gap-0.5">
+							<p
+								data-testid="study-calibration-sample-count"
+								title={
+									calibration.expectedCalibrationError !== null
+										? `Expected calibration error: ${Math.round(calibration.expectedCalibrationError)}%`
+										: undefined
+								}
+								className="font-mono text-[10px] tabular-nums text-muted-foreground"
+							>
+								{calibration.sampleCount} rated {calibration.sampleCount === 1 ? "check" : "checks"}
+							</p>
+							{calibration.dontKnowExcludedCount > 0 && (
+								<p data-testid="study-calibration-dontknow-note" className="text-[10px] text-muted-foreground/80">
+									Excludes {calibration.dontKnowExcludedCount}{" "}
+									{calibration.dontKnowExcludedCount === 1 ? '"I don\'t know" response' : '"I don\'t know" responses'}.
+								</p>
+							)}
+						</div>
 					</div>
 				</div>
-			) : null}
-
-			<p data-testid="study-calibration-summary" className="text-[11px] leading-relaxed text-muted-foreground">
-				{calibration.summaryText}
-			</p>
-			{calibration.dontKnowExcludedCount > 0 && (
-				<p data-testid="study-calibration-dontknow-note" className="mt-1 text-[10px] text-muted-foreground/80">
-					Excludes {calibration.dontKnowExcludedCount}{" "}
-					{calibration.dontKnowExcludedCount === 1 ? '"I don\'t know" response' : '"I don\'t know" responses'}.
-				</p>
+			) : (
+				<>
+					<p data-testid="study-calibration-summary" className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+						{calibration.summaryText}
+					</p>
+					{calibration.dontKnowExcludedCount > 0 && (
+						<p data-testid="study-calibration-dontknow-note" className="mt-1 text-[10px] text-muted-foreground/80">
+							Excludes {calibration.dontKnowExcludedCount}{" "}
+							{calibration.dontKnowExcludedCount === 1 ? '"I don\'t know" response' : '"I don\'t know" responses'}.
+						</p>
+					)}
+				</>
 			)}
 		</section>
 	);
@@ -406,7 +501,7 @@ function BlindSpotsMosaicCard({
 					No high-confidence misses recorded in this period.
 				</p>
 			) : (
-				<div className="my-2.5 flex flex-col gap-2.5">
+				<div className="mt-3 flex flex-1 flex-col gap-2.5">
 					<ul className="divide-y divide-border/60">
 						{visibleItems.map((item) => (
 							<li
@@ -417,7 +512,7 @@ function BlindSpotsMosaicCard({
 								<span className="flex min-w-0 flex-1 items-center gap-2">
 									<span
 										className="size-1.5 shrink-0 rounded-full"
-										style={{ background: item.status === "repaired" ? "var(--lh-success)" : "var(--lh-error)" }}
+										style={{ background: item.status === "repaired" ? "color-mix(in oklab, var(--primary) 35%, var(--muted))" : "var(--primary)" }}
 										aria-hidden="true"
 									/>
 									<span className="truncate font-medium text-foreground" title={item.statement}>
@@ -448,11 +543,10 @@ function BlindSpotsMosaicCard({
 								}));
 								onStartReview(targets, "Hypercorrection retest: open high-confidence misses");
 							}}
-							className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+							className="mt-auto inline-flex w-fit cursor-pointer items-center gap-1.5 pt-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
 						>
-							<DumbbellIcon className="size-3.5" aria-hidden="true" />
 							<span>Practice {openItems.length} open</span>
-							<ArrowRightIcon className="size-3" aria-hidden="true" />
+							<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 						</button>
 					)}
 				</div>
@@ -561,52 +655,152 @@ export function StudyTimeBody({
 			return "bg-muted-foreground/45";
 		};
 
+		const timeByChatCard = (
+			<section className="lh-surface-subtle flex min-w-0 flex-col rounded-xl border border-border p-5">
+				<div className="flex items-baseline justify-between gap-2">
+					<div>
+						<h3 className="text-sm font-semibold text-foreground">Time by chat</h3>
+						<p className="mt-0.5 text-xs text-muted-foreground">Proportional share across sessions</p>
+					</div>
+					{totalRangeMs > 0 && (
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">
+							{formatStudyDuration(totalRangeMs)}
+						</span>
+					)}
+				</div>
+
+				{perChat.length === 0 ? (
+					<p className="mt-4 text-sm text-muted-foreground">No study time in this period.</p>
+				) : (
+					<div data-testid="study-per-chat" className="mt-4 flex flex-1 flex-col gap-3.5">
+						{totalRangeMs > 0 && (
+							<div
+								data-testid="study-per-chat-distribution"
+								className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+								role="img"
+								aria-label={perChat.map((c) => `${c.label}: ${formatStudyDuration(c.ms)} (${pct(c.ms)}%)`).join(", ")}
+							>
+								{top4.map((c, index) =>
+									c.ms > 0 ? (
+										<div
+											key={c.key}
+											data-testid="study-per-chat-segment"
+											title={`${c.label} · ${formatStudyDuration(c.ms)} (${pct(c.ms)}%)`}
+											className={cn("h-full", segmentColor(index))}
+											style={{ width: `${(c.ms / totalRangeMs) * 100}%` }}
+										/>
+									) : null,
+								)}
+								{overflowMs > 0 && (
+									<div
+										data-testid="study-per-chat-segment"
+										title={`${overflowChats.length} other ${overflowChats.length === 1 ? "chat" : "chats"} · ${formatStudyDuration(overflowMs)} (${pct(overflowMs)}%)`}
+										className="h-full bg-muted-foreground/25"
+										style={{ width: `${(overflowMs / totalRangeMs) * 100}%` }}
+									/>
+								)}
+							</div>
+						)}
+
+						<div className="flex flex-col gap-2.5">
+							{top4.map((c, index) => {
+								const shareWidth = maxChat > 0 ? (c.ms / maxChat) * 100 : 0;
+								return (
+									<div key={c.key} data-testid="study-per-chat-row" className="flex flex-col gap-1">
+										<div className="flex items-baseline justify-between gap-3 text-xs">
+											<span className="flex min-w-0 items-center gap-2">
+												<span className={cn("size-2 shrink-0 rounded-full", segmentColor(index))} aria-hidden="true" />
+												<span className="truncate font-medium text-foreground" title={c.label}>
+													{c.label}
+												</span>
+											</span>
+											<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+												{formatStudyDuration(c.ms)} · {pct(c.ms)}%
+											</span>
+										</div>
+										<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+											<div
+												className={cn("h-full rounded-full", segmentColor(index))}
+												style={{ width: `${shareWidth}%` }}
+											/>
+										</div>
+									</div>
+								);
+							})}
+						</div>
+
+						{overflowChats.length > 0 && (
+							<div className="divide-y divide-border/60 border-t border-border/60 pt-2">
+								{overflowChats.map((c) => (
+									<div key={c.key} className="flex items-center justify-between gap-3 py-1.5 text-xs">
+										<span className="truncate text-foreground" title={c.label}>{c.label}</span>
+										<span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+											{formatStudyDuration(c.ms)} · {pct(c.ms)}%
+										</span>
+									</div>
+								))}
+							</div>
+						)}
+					</div>
+				)}
+			</section>
+		);
+
 		content = (
 			<div className={cn("flex flex-col gap-4 transition-opacity", state === "loading" && "opacity-50")}>
-				{/* Upper Asymmetric Stage: Focus Monolith + Treemap & Metacognition Trio */}
-				<div className={cn("grid grid-cols-1 gap-4", showTime && "lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]")}>
-					{showTime && (
-						<section className="lh-surface-subtle flex flex-col justify-between gap-6 rounded-xl border border-border p-6">
-							<div data-testid="study-card-total">
-								<div className="text-xs text-muted-foreground">Total focus</div>
-								<div className="mt-1 font-mono text-5xl font-semibold tracking-tight tabular-nums text-foreground">
-									{formatStudyDuration(summary.cards.totalMs)}
-								</div>
-								<div className="mt-1.5 font-mono text-xs tabular-nums text-muted-foreground">
-									{activeDays} {activeDays === 1 ? "active day" : "active days"} · 52 weeks
-								</div>
-							</div>
-
-							<div className="grid grid-cols-2 gap-4 border-y border-border py-5">
-								<div data-testid="study-card-today">
-									<div className="text-xs text-muted-foreground">Today</div>
-									<div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
-										{formatStudyDuration(summary.cards.todayMs)}
+				{/* Row 1: Focus + Autonomy (compact donut) + High-confidence misses */}
+				{showTime && (
+					<div
+						className={cn(
+							"grid grid-cols-1 gap-4",
+							showMastery && metacognition
+								? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.95fr)]"
+								: "lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]",
+						)}
+					>
+						<section className="lh-surface-subtle flex flex-col justify-between gap-4 rounded-xl border border-border p-5">
+							<div className="flex items-start justify-between gap-4">
+								<div data-testid="study-card-total">
+									<div className="text-xs text-muted-foreground">Total focus</div>
+									<div className="mt-1 font-mono text-4xl font-semibold tracking-tight tabular-nums text-foreground">
+										{formatStudyDuration(summary.cards.totalMs)}
+									</div>
+									<div className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+										{activeDays} {activeDays === 1 ? "active day" : "active days"} · 52 weeks
 									</div>
 								</div>
-								<div data-testid="study-card-this-week">
-									<div className="text-xs text-muted-foreground">This week</div>
-									<div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
-										{formatStudyDuration(summary.cards.weekMs)}
+
+								<div className="flex shrink-0 gap-4 text-right">
+									<div data-testid="study-card-today">
+										<div className="text-[11px] text-muted-foreground">Today</div>
+										<div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-foreground">
+											{formatStudyDuration(summary.cards.todayMs)}
+										</div>
+									</div>
+									<div data-testid="study-card-this-week">
+										<div className="text-[11px] text-muted-foreground">This week</div>
+										<div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-foreground">
+											{formatStudyDuration(summary.cards.weekMs)}
+										</div>
 									</div>
 								</div>
 							</div>
 
 							{/* 24h Stepped Skyline */}
-							<div>
+							<div className="border-t border-border/60 pt-3">
 								<div className="mb-2 flex items-baseline justify-between gap-2 text-xs">
 									<span className="font-medium text-foreground">24h skyline</span>
 									{peakIdx >= 0 && (
-										<span className="font-mono tabular-nums text-muted-foreground">
+										<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
 											Peak {String(peakIdx).padStart(2, "0")}:00 · {formatStudyDuration(maxHour)}
 										</span>
 									)}
 								</div>
 								{maxHour === 0 ? (
-									<p className="py-6 text-sm text-muted-foreground">No study time in this period.</p>
+									<p className="py-4 text-xs text-muted-foreground">No study time in this period.</p>
 								) : (
 									<div data-testid="study-hours">
-										<div className="flex h-24 items-end gap-[3px]">
+										<div className="flex h-16 items-end gap-[3px]">
 											{hours.map((ms, h) => (
 												<div
 													key={h}
@@ -631,105 +825,29 @@ export function StudyTimeBody({
 								)}
 							</div>
 						</section>
-					)}
 
-					<div className="flex min-w-0 flex-col gap-4">
-						{showTime && (
-							<section className="lh-surface-subtle min-w-0 rounded-xl border border-border p-5">
-								<div className="flex items-baseline justify-between gap-2">
-									<div>
-										<h3 className="text-sm font-semibold text-foreground">Time by chat</h3>
-										<p className="mt-0.5 text-xs text-muted-foreground">Proportional share across sessions</p>
-									</div>
-									{totalRangeMs > 0 && (
-										<span className="font-mono text-xs tabular-nums text-muted-foreground">
-											{formatStudyDuration(totalRangeMs)}
-										</span>
-									)}
-								</div>
-
-								{perChat.length === 0 ? (
-									<p className="mt-4 text-sm text-muted-foreground">No study time in this period.</p>
-								) : (
-									<div data-testid="study-per-chat" className="mt-4 flex flex-col gap-3">
-										{totalRangeMs > 0 && (
-											<div
-												data-testid="study-per-chat-distribution"
-												className="flex h-3 w-full overflow-hidden rounded-full bg-muted"
-												role="img"
-												aria-label={perChat.map((c) => `${c.label}: ${formatStudyDuration(c.ms)} (${pct(c.ms)}%)`).join(", ")}
-											>
-												{top4.map((c, index) =>
-													c.ms > 0 ? (
-														<div
-															key={c.key}
-															data-testid="study-per-chat-segment"
-															title={`${c.label} · ${formatStudyDuration(c.ms)} (${pct(c.ms)}%)`}
-															className={cn("h-full", segmentColor(index))}
-															style={{ width: `${(c.ms / totalRangeMs) * 100}%` }}
-														/>
-													) : null,
-												)}
-												{overflowMs > 0 && (
-													<div
-														data-testid="study-per-chat-segment"
-														title={`${overflowChats.length} other ${overflowChats.length === 1 ? "chat" : "chats"} · ${formatStudyDuration(overflowMs)} (${pct(overflowMs)}%)`}
-														className="h-full bg-muted-foreground/25"
-														style={{ width: `${(overflowMs / totalRangeMs) * 100}%` }}
-													/>
-												)}
-											</div>
-										)}
-
-										<div className="flex flex-col gap-2">
-											{top4.map((c, index) => {
-												const shareWidth = maxChat > 0 ? (c.ms / maxChat) * 100 : 0;
-												return (
-													<div key={c.key} data-testid="study-per-chat-row" className="flex flex-col gap-1">
-														<div className="flex items-baseline justify-between gap-3 text-xs">
-															<span className="flex min-w-0 items-center gap-2">
-																<span className={cn("size-2 shrink-0 rounded-full", segmentColor(index))} aria-hidden="true" />
-																<span className="truncate font-medium text-foreground" title={c.label}>
-																	{c.label}
-																</span>
-															</span>
-															<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-																{formatStudyDuration(c.ms)} · {pct(c.ms)}%
-															</span>
-														</div>
-														<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-															<div
-																className={cn("h-full rounded-full", segmentColor(index))}
-																style={{ width: `${shareWidth}%` }}
-															/>
-														</div>
-													</div>
-												);
-											})}
-										</div>
-
-										{overflowChats.length > 0 && (
-											<div className="divide-y divide-border/60 border-t border-border/60 pt-2">
-												{overflowChats.map((c) => (
-													<div key={c.key} className="flex items-center justify-between gap-3 py-1.5 text-xs">
-														<span className="truncate text-foreground" title={c.label}>{c.label}</span>
-														<span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-															{formatStudyDuration(c.ms)} · {pct(c.ms)}%
-														</span>
-													</div>
-												))}
-											</div>
-										)}
-									</div>
-								)}
-							</section>
-						)}
-
-						{showMastery && metacognition && (
-							<MetacognitionTrio metacognition={metacognition} onStartReview={onStartReview} />
+						{showMastery && metacognition ? (
+							<>
+								<AutonomyMosaicCard autonomy={metacognition.autonomy} />
+								<BlindSpotsMosaicCard blindSpots={metacognition.blindSpots} onStartReview={onStartReview} />
+							</>
+						) : (
+							timeByChatCard
 						)}
 					</div>
-				</div>
+				)}
+
+				{/* Row 2: Wide Time by chat & Calibration */}
+				{showMastery && metacognition && (
+					showTime ? (
+						<div data-testid="study-metacognition" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+							{timeByChatCard}
+							<CalibrationMosaicCard calibration={metacognition.calibration} />
+						</div>
+					) : (
+						<MetacognitionTrio metacognition={metacognition} onStartReview={onStartReview} />
+					)
+				)}
 
 				{/* Full-Width 52-Week Mosaic */}
 				{showTime && (
@@ -909,21 +1027,23 @@ export function StudyTimeOverlay({
 			data-testid="study-time-overlay"
 			className="absolute inset-0 z-40 flex flex-col bg-background"
 		>
-			<div className="shrink-0 border-b border-border">
+			<div className="shrink-0">
 				<TopBar>
-					<h2 className="lh-no-drag font-title text-lg font-medium text-foreground">Study time</h2>
+					<h2 className="lh-no-drag pl-3 font-title text-lg font-medium text-foreground lg:pl-7">Study time</h2>
 					<span className="min-w-0 flex-1" />
-					{showRangeControl && <RangeSwitch range={range} onRange={onRange} />}
-					<button
-						ref={closeButtonRef}
-						type="button"
-						data-testid="study-time-close"
-						onClick={onClose}
-						aria-label="Close study time"
-						className="lh-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border lh-surface-subtle text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<XIcon className="size-4" />
-					</button>
+					<div className="flex items-center gap-2.5 pr-3 lg:pr-7">
+						{showRangeControl && <RangeSwitch range={range} onRange={onRange} />}
+						<button
+							ref={closeButtonRef}
+							type="button"
+							data-testid="study-time-close"
+							onClick={onClose}
+							aria-label="Close study time"
+							className="lh-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border lh-surface-subtle text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<XIcon className="size-4" />
+						</button>
+					</div>
 				</TopBar>
 			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto">

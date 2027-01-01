@@ -4,6 +4,7 @@ import type {
 	ColdAssessmentSummary,
 	CourseIconId,
 	ReviewQueueSummary,
+	StudyMetacognitionSummary,
 	TeachBackSummary,
 } from "@/src/core";
 
@@ -58,4 +59,5 @@ export interface CoursesDashboardData {
 	globalReviewQueue: ReviewQueueSummary;
 	studyTodaySeconds: number;
 	studyWeekSeconds: number;
+	studyMetacognition: StudyMetacognitionSummary | null;
 }

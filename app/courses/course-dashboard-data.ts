@@ -214,5 +214,6 @@ export function buildCoursesDashboardData(): CoursesDashboardData {
 		globalReviewQueue,
 		studyTodaySeconds: Math.round(study.cards.todayMs / 1000),
 		studyWeekSeconds: Math.round(study.cards.weekMs / 1000),
+		studyMetacognition: study.metacognition ?? null,
 	};
 }
