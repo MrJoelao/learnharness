@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
 import { useSafeRouter } from "@/components/use-safe-router";
 import {
 	ArrowLeftIcon,
@@ -72,13 +73,6 @@ function ExamDictationMeter({ dictation }: { dictation: Dictation }) {
 			</div>
 		</div>
 	);
-}
-
-function formatElapsed(seconds: number): string {
-	const safe = Math.max(0, Math.floor(seconds));
-	const mins = Math.floor(safe / 60);
-	const secs = safe % 60;
-	return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 function emptyResponse(questionId: string): AssessmentResponse {
@@ -204,7 +198,6 @@ export function ColdAssessmentView({
 		}
 		return init;
 	});
-	const [elapsedSeconds, setElapsedSeconds] = useState(initialAssessment.elapsedSeconds);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [submitting, setSubmitting] = useState(initialAssessment.status === "grading");
 	const [staleGrading, setStaleGrading] = useState(initialAssessment.status === "grading");
@@ -212,8 +205,7 @@ export function ColdAssessmentView({
 
 	const responsesRef = useRef(responses);
 	responsesRef.current = responses;
-	const elapsedRef = useRef(elapsedSeconds);
-	elapsedRef.current = elapsedSeconds;
+	const elapsedRef = useRef(initialAssessment.elapsedSeconds);
 	const submittingRef = useRef(false);
 	const saveTimerRef = useRef<number | null>(null);
 	const dictationFieldRef = useRef<"answer" | "thinking">("answer");
@@ -224,16 +216,6 @@ export function ColdAssessmentView({
 	const currentQuestionRef = useRef(currentQuestion);
 	currentQuestionRef.current = currentQuestion;
 	const currentResp = currentQuestion ? (responses[currentQuestion.id] ?? emptyResponse(currentQuestion.id)) : null;
-
-	useEffect(() => {
-		if (!inProgress) return;
-		const interval = window.setInterval(() => {
-			if (document.visibilityState === "visible") {
-				setElapsedSeconds((s) => s + 1);
-			}
-		}, 1000);
-		return () => window.clearInterval(interval);
-	}, [inProgress]);
 
 	useEffect(() => {
 		if (assessment.status !== "grading" || submittingRef.current) return;
@@ -247,7 +229,7 @@ export function ColdAssessmentView({
 				if (data.assessment.status !== "grading") {
 					setAssessment(data.assessment);
 					setResponses(data.assessment.responses);
-					setElapsedSeconds(data.assessment.elapsedSeconds);
+					elapsedRef.current = data.assessment.elapsedSeconds;
 					setSubmitting(false);
 					setStaleGrading(false);
 				}
@@ -404,7 +386,7 @@ export function ColdAssessmentView({
 			}
 			setAssessment(data.assessment);
 			setResponses(data.assessment.responses);
-			setElapsedSeconds(data.assessment.elapsedSeconds);
+			elapsedRef.current = data.assessment.elapsedSeconds;
 		} catch (err) {
 			setSubmitError(err instanceof Error ? err.message : "Could not grade assessment.");
 		} finally {
@@ -533,7 +515,7 @@ export function ColdAssessmentView({
 						className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground"
 					>
 						<ClockIcon className="size-3.5" aria-hidden="true" />
-						{formatElapsed(elapsedSeconds)}
+						<ElapsedClock initialSeconds={assessment.elapsedSeconds} active={inProgress} elapsedRef={elapsedRef} />
 					</span>
 					{!isLast && (
 						<button

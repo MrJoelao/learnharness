@@ -1,6 +1,7 @@
 import { emit } from "../core/events.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
 import {
+	buildNodeResolutionIndex,
 	buildReviewQueue,
 	DEFAULT_REVIEW_BATCH_SIZE,
 	evaluateGraphMemory,
@@ -13,7 +14,7 @@ import type { GraphChain, GraphNode, GraphSnapshot } from "../core/contracts/gra
 import type { CourseReviewCount, MemoryObservation, NodeMemoryRecord, NodeMemoryView, ReviewQueueSummary } from "../core/contracts/memory.ts";
 import { stores } from "./stores.ts";
 
-type OrganizationData = ReturnType<typeof stores.organizationV2Store.read>;
+type OrganizationData = Pick<ReturnType<typeof stores.organizationV2Store.read>, "folders" | "placements">;
 
 let cachedRecords: {
 	observations: readonly MemoryObservation[];
@@ -65,15 +66,17 @@ function collectCourseSourceIdsFromOrg(org: OrganizationData, courseId: string):
 		sourceIds.add(source.sourceId);
 	}
 	for (const [key, placement] of Object.entries(org.placements)) {
-		if (!key.startsWith("chat:") || placement.archivedAt) continue;
+		if (placement.archivedAt) continue;
+		const chatId = key.startsWith("chat:") ? key.slice("chat:".length) : !key.includes(":") ? key : null;
+		if (!chatId) continue;
 		if (placement.folderId && folderIds.has(placement.folderId)) {
-			sourceIds.add(key.slice("chat:".length));
+			sourceIds.add(chatId);
 		}
 	}
 	return sourceIds;
 }
 
-function courseNodeIdsFromData(org: OrganizationData, nodes: readonly GraphNode[], courseId: string): Set<string> {
+export function courseNodeIdsFromData(org: OrganizationData, nodes: readonly GraphNode[], courseId: string): Set<string> {
 	const sourceIds = collectCourseSourceIdsFromOrg(org, courseId);
 	if (sourceIds.size === 0) return new Set();
 	const out = new Set<string>();
@@ -105,9 +108,10 @@ export function reconcileMemoryForGraph(): boolean {
 	const { nodes } = getGraph(stores.graphStore);
 	const observations = stores.memoryStore.readObservations();
 	if (observations.length === 0) return false;
+	const nodeIndex = buildNodeResolutionIndex(nodes);
 	const updated = observations.map((obs) => {
 		if (!obs.anchorMessageIds?.length) return obs;
-		const resolved = resolveObservationNodeIds(obs, nodes);
+		const resolved = resolveObservationNodeIds(obs, nodes, nodeIndex);
 		return { ...obs, nodeIds: resolved };
 	});
 	const changed = stores.memoryStore.upsertObservations(updated);
@@ -137,6 +141,7 @@ export function reviewQueueSnapshot(options: {
 	maxItems?: number;
 	nowMs?: number;
 	graph?: GraphSnapshot;
+	organization?: OrganizationData;
 } = {}): ReviewQueueSummary {
 	const nowMs = options.nowMs ?? Date.now();
 	const { nodes, chains } = options.graph
@@ -146,10 +151,10 @@ export function reviewQueueSnapshot(options: {
 
 	let allowedNodeIds: Set<string> | undefined;
 	if (options.courseId) {
-		const org = stores.organizationV2Store.read();
+		const org = options.organization ?? stores.organizationV2Store.read();
 		allowedNodeIds = courseNodeIdsFromData(org, nodes, options.courseId);
 	} else if (options.clusterId) {
-		const snap = graphSnapshot(stores);
+		const snap = options.graph ?? graphSnapshot(stores);
 		const cluster = snap.clusters.find((c) => c.id === options.clusterId);
 		allowedNodeIds = new Set(cluster?.members ?? []);
 	} else if (options.nodeIds && options.nodeIds.length > 0) {

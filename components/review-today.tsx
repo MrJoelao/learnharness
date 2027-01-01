@@ -14,39 +14,65 @@ export type ReviewTarget = {
 	retestKind?: "hypercorrection";
 };
 
+const REVIEW_SSE_DEBOUNCE_MS = 300;
+
 export function useReviewQueue(courseId?: string, initialQueue: ReviewQueueSummary | null = null) {
 	const [queue, setQueue] = useState<ReviewQueueSummary | null>(initialQueue);
+	const abortRef = useRef<AbortController | null>(null);
+	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
 	const refresh = useCallback(() => {
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
 		const params = new URLSearchParams();
 		if (courseId) params.set("courseId", courseId);
 		const url = params.toString() ? `/api/review?${params}` : "/api/review";
-		fetch(url)
+		fetch(url, { signal: controller.signal })
 			.then((res) => (res.ok ? (res.json() as Promise<{ queue: ReviewQueueSummary }>) : null))
 			.then((data) => {
-				if (data?.queue) setQueue(data.queue);
+				if (!controller.signal.aborted && data?.queue) setQueue(data.queue);
 			})
 			.catch(() => {});
 	}, [courseId]);
 
-	useEffect(() => {
-		refresh();
+	const scheduleRefresh = useCallback(() => {
+		if (timerRef.current) clearTimeout(timerRef.current);
+		timerRef.current = setTimeout(() => {
+			timerRef.current = null;
+			refresh();
+		}, REVIEW_SSE_DEBOUNCE_MS);
 	}, [refresh]);
 
-	useServerEvent("memory-changed", refresh);
-	useServerEvent("topics-changed", refresh);
-	useServerEvent("chats-changed", refresh);
-	useServerResync(refresh);
+	useEffect(() => {
+		refresh();
+		return () => {
+			if (timerRef.current) clearTimeout(timerRef.current);
+			abortRef.current?.abort();
+		};
+	}, [refresh]);
+
+	useServerEvent("memory-changed", scheduleRefresh);
+	useServerEvent("topics-changed", scheduleRefresh);
+	useServerEvent("chats-changed", scheduleRefresh);
+	useServerResync(scheduleRefresh);
 
 	return { queue, refresh };
 }
 
 export function useCourseReviewCounts(): ReadonlyMap<string, CourseReviewCount> {
 	const [counts, setCounts] = useState<ReadonlyMap<string, CourseReviewCount>>(() => new Map());
+	const abortRef = useRef<AbortController | null>(null);
+	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
 	const refresh = useCallback(() => {
-		fetch("/api/review?includeCourses=true")
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
+		fetch("/api/review?includeCourses=true", { signal: controller.signal })
 			.then((res) => (res.ok ? (res.json() as Promise<{ courses?: CourseReviewCount[] }>) : null))
 			.then((data) => {
-				if (!data?.courses) return;
+				if (controller.signal.aborted || !data?.courses) return;
 				const next = new Map<string, CourseReviewCount>();
 				for (const item of data.courses) {
 					if (item.totalDue > 0) next.set(item.courseId, item);
@@ -56,14 +82,26 @@ export function useCourseReviewCounts(): ReadonlyMap<string, CourseReviewCount> 
 			.catch(() => {});
 	}, []);
 
-	useEffect(() => {
-		refresh();
+	const scheduleRefresh = useCallback(() => {
+		if (timerRef.current) clearTimeout(timerRef.current);
+		timerRef.current = setTimeout(() => {
+			timerRef.current = null;
+			refresh();
+		}, REVIEW_SSE_DEBOUNCE_MS);
 	}, [refresh]);
 
-	useServerEvent("memory-changed", refresh);
-	useServerEvent("chat-organization-changed", refresh);
-	useServerEvent("chats-changed", refresh);
-	useServerResync(refresh);
+	useEffect(() => {
+		refresh();
+		return () => {
+			if (timerRef.current) clearTimeout(timerRef.current);
+			abortRef.current?.abort();
+		};
+	}, [refresh]);
+
+	useServerEvent("memory-changed", scheduleRefresh);
+	useServerEvent("chat-organization-changed", scheduleRefresh);
+	useServerEvent("chats-changed", scheduleRefresh);
+	useServerResync(scheduleRefresh);
 
 	return counts;
 }

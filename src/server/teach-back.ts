@@ -27,7 +27,7 @@ import {
 	teachBackToMemoryObservations,
 	toClientTeachBackView,
 } from "../core/teach-back.ts";
-import { courseNodeIds } from "./memory.ts";
+import { courseNodeIdsFromData } from "./memory.ts";
 import { stores } from "./stores.ts";
 
 export interface TeachBackScopeQuery {
@@ -59,7 +59,6 @@ function makeTurnId(): string {
 
 function resolveTeachBackScope(query: TeachBackScopeQuery): ResolvedTeachBackScope {
 	const { nodes, chains } = getGraph(stores.graphStore);
-	const snap = graphSnapshot(stores);
 	const org = stores.organizationV2Store.read();
 
 	let scopeKind: TeachBackScopeKind = "nodes";
@@ -98,10 +97,11 @@ function resolveTeachBackScope(query: TeachBackScopeQuery): ResolvedTeachBackSco
 			);
 		} else {
 			scopeLabel = folder?.name ?? "Course";
-			allowedIds = courseNodeIds(query.courseId);
+			allowedIds = courseNodeIdsFromData(org, nodes, query.courseId);
 		}
 	} else if (query.clusterId) {
 		scopeKind = "cluster";
+		const snap = graphSnapshot(stores);
 		const cluster = snap.clusters.find((c) => c.id === query.clusterId);
 		scopeLabel = cluster?.label?.trim() || "Topic cluster";
 		allowedIds = new Set(cluster?.members ?? []);
