@@ -20,7 +20,8 @@ export default async function CoursePage({
 }) {
 	const [{ id }, { lesson: lessonId, assessment: assessmentId, recall: recallId }] =
 		await Promise.all([params, searchParams]);
-	const { organization, chats } = chatDirectory.read();
+	const directory = chatDirectory.read();
+	const { organization, chats } = directory;
 	const folder = organization.folders.find((item) => item.id === id && !item.archivedAt);
 	if (!folder?.course) notFound();
 
@@ -52,7 +53,7 @@ export default async function CoursePage({
 		return <SessionSurface key={chat.id} chat={chat} lesson={{ goal: lesson.goal }} />;
 	}
 
-	const detail = buildCourseDetail(id);
+	const detail = buildCourseDetail(id, directory);
 	if (!detail) notFound();
 	return <CourseWorkspace key={lessonHref} course={detail} />;
 }

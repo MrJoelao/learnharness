@@ -104,24 +104,57 @@ function buildChainIndexes(chains: readonly GraphChain[]) {
 	return { premisesByConclusion, chainsByPremise };
 }
 
-function removeDestabilizer(records: Map<string, NodeMemoryRecord>, repairedPremiseId: string): void {
-	for (const [nodeId, rec] of records) {
-		if (!rec.destabilizedBy?.includes(repairedPremiseId)) continue;
-		const remaining = rec.destabilizedBy.filter((id) => id !== repairedPremiseId);
-		if (remaining.length === 0) {
-			if (rec.directReviews === 0 && rec.implicitReviews === 0 && rec.lastSignal === "premise_failed") {
-				records.delete(nodeId);
-				continue;
-			}
-			const clearedFragile = rec.lastSignal === "premise_failed" ? false : rec.fragile;
-			records.set(nodeId, {
-				...rec,
-				fragile: clearedFragile,
-				urgencyBoost: clearedFragile ? rec.urgencyBoost : Math.max(0, rec.urgencyBoost * 0.25),
-				destabilizedBy: undefined,
-			});
-		} else {
-			records.set(nodeId, { ...rec, destabilizedBy: remaining });
+function clearDestabilizerEntry(
+	records: Map<string, NodeMemoryRecord>,
+	nodeId: string,
+	repairedPremiseId: string,
+): void {
+	const rec = records.get(nodeId);
+	if (!rec?.destabilizedBy?.includes(repairedPremiseId)) return;
+	const remaining = rec.destabilizedBy.filter((id) => id !== repairedPremiseId);
+	if (remaining.length === 0) {
+		if (rec.directReviews === 0 && rec.implicitReviews === 0 && rec.lastSignal === "premise_failed") {
+			records.delete(nodeId);
+			return;
+		}
+		const clearedFragile = rec.lastSignal === "premise_failed" ? false : rec.fragile;
+		records.set(nodeId, {
+			...rec,
+			fragile: clearedFragile,
+			urgencyBoost: clearedFragile ? rec.urgencyBoost : Math.max(0, rec.urgencyBoost * 0.25),
+			destabilizedBy: undefined,
+		});
+	} else {
+		records.set(nodeId, { ...rec, destabilizedBy: remaining });
+	}
+}
+
+function removeDestabilizer(
+	records: Map<string, NodeMemoryRecord>,
+	repairedPremiseId: string,
+	chainsByPremise?: ReadonlyMap<string, GraphChain[]>,
+): void {
+	if (!chainsByPremise) {
+		for (const nodeId of records.keys()) {
+			clearDestabilizerEntry(records, nodeId, repairedPremiseId);
+		}
+		return;
+	}
+	const outgoingRoot = chainsByPremise.get(repairedPremiseId);
+	if (!outgoingRoot || outgoingRoot.length === 0) return;
+	const visited = new Set<string>([repairedPremiseId]);
+	const queue: Array<{ id: string; depth: number }> = [{ id: repairedPremiseId, depth: 0 }];
+	for (let head = 0; head < queue.length; head++) {
+		const current = queue[head]!;
+		if (current.depth >= MAX_FIRE_DEPTH) continue;
+		const outgoing = chainsByPremise.get(current.id);
+		if (!outgoing) continue;
+		for (const chain of outgoing) {
+			const dependentId = chain.conclusion;
+			if (visited.has(dependentId)) continue;
+			visited.add(dependentId);
+			clearDestabilizerEntry(records, dependentId, repairedPremiseId);
+			queue.push({ id: dependentId, depth: current.depth + 1 });
 		}
 	}
 }
@@ -274,7 +307,7 @@ export function applyMemoryObservation(
 				urgencyBoost: 0,
 				lastSignal: "autonomous_pass",
 			});
-			removeDestabilizer(records, nodeId);
+			removeDestabilizer(records, nodeId, chainsByPremise);
 			propagateImplicitCredit(records, nodeId, safeAt, obs.source === "cold_assessment" || obs.source === "teach_back" ? 1.15 : 1.0, premisesByConclusion);
 		} else if (signal === "assisted_pass") {
 			const nextStability = prevReviews === 0 ? 1.75 : clamp(prevStability * 1.25, 1.5, 180);
@@ -289,7 +322,7 @@ export function applyMemoryObservation(
 				urgencyBoost: Math.max(0, (prev?.urgencyBoost ?? 0) * 0.3),
 				lastSignal: "assisted_pass",
 			});
-			removeDestabilizer(records, nodeId);
+			removeDestabilizer(records, nodeId, chainsByPremise);
 			propagateImplicitCredit(records, nodeId, safeAt, 0.5, premisesByConclusion);
 		} else if (signal === "heavy_hints" || signal === "low_confidence") {
 			const nextStability = prevReviews === 0 ? 0.75 : clamp(Math.min(prevStability, 1.25), 0.5, 1.5);
@@ -326,25 +359,45 @@ export function applyMemoryObservation(
 	}
 }
 
+export interface NodeResolutionIndex {
+	liveIds: ReadonlySet<string>;
+	nodeIdsByAnchor: ReadonlyMap<string, readonly string[]>;
+}
+
+export function buildNodeResolutionIndex(nodes: readonly GraphNode[]): NodeResolutionIndex {
+	const liveIds = new Set<string>();
+	const byAnchor = new Map<string, string[]>();
+	for (const node of nodes) {
+		liveIds.add(node.id);
+		for (const pt of node.provenance) {
+			if (!pt.messageId) continue;
+			const key = `${pt.chatId}\0${pt.messageId}`;
+			const bucket = byAnchor.get(key);
+			if (bucket) {
+				if (bucket[bucket.length - 1] !== node.id) bucket.push(node.id);
+			} else {
+				byAnchor.set(key, [node.id]);
+			}
+		}
+	}
+	return { liveIds, nodeIdsByAnchor: byAnchor };
+}
+
 export function resolveObservationNodeIds(
 	obs: MemoryObservation,
 	nodes: readonly GraphNode[],
+	index?: NodeResolutionIndex,
 ): string[] {
-	const liveIds = new Set(nodes.map((n) => n.id));
+	const idx = index ?? buildNodeResolutionIndex(nodes);
 	const resolved = new Set<string>();
 	for (const id of obs.nodeIds) {
-		if (liveIds.has(id)) resolved.add(id);
+		if (idx.liveIds.has(id)) resolved.add(id);
 	}
 	if (obs.anchorMessageIds && obs.anchorMessageIds.length > 0) {
-		const anchors = new Set(obs.anchorMessageIds);
-		for (const node of nodes) {
-			for (const pt of node.provenance) {
-				if (pt.chatId !== obs.chatId) continue;
-				if (pt.messageId && anchors.has(pt.messageId)) {
-					resolved.add(node.id);
-					break;
-				}
-			}
+		for (const anchorId of obs.anchorMessageIds) {
+			const matched = idx.nodeIdsByAnchor.get(`${obs.chatId}\0${anchorId}`);
+			if (!matched) continue;
+			for (const nodeId of matched) resolved.add(nodeId);
 		}
 	}
 	return [...resolved];
@@ -362,11 +415,13 @@ export function recomputeMemoryRecords(
 		if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
 		return a.id.localeCompare(b.id);
 	});
-	const liveIds = new Set(nodes.map((n) => n.id));
-	const liveChains = chains.filter((c) => liveIds.has(c.conclusion) && c.premises.every((p) => liveIds.has(p)));
+	const nodeIndex = buildNodeResolutionIndex(nodes);
+	const liveChains = chains.filter(
+		(c) => nodeIndex.liveIds.has(c.conclusion) && c.premises.every((p) => nodeIndex.liveIds.has(p)),
+	);
 	const chainIndexes = buildChainIndexes(liveChains);
 	for (const obs of sorted) {
-		const targets = resolveObservationNodeIds(obs, nodes);
+		const targets = resolveObservationNodeIds(obs, nodes, nodeIndex);
 		if (targets.length === 0) continue;
 		applyMemoryObservation(records, obs, liveChains, targets, chainIndexes);
 	}
@@ -541,6 +596,7 @@ export function extractChatMemoryObservations(
 	const observations: MemoryObservation[] = [];
 	const messages = record.messages ?? [];
 	const fallbackAt = record.updatedAt || new Date().toISOString();
+	let nodeIndex: NodeResolutionIndex | null = null;
 
 	const questionCalls = new Map<
 		string,
@@ -721,7 +777,8 @@ export function extractChatMemoryObservations(
 				...(dontKnow ? { dontKnow: true } : {}),
 				...(confidence !== undefined ? { confidence } : {}),
 			};
-			obs.nodeIds = resolveObservationNodeIds(obs, nodes);
+			nodeIndex ??= buildNodeResolutionIndex(nodes);
+			obs.nodeIds = resolveObservationNodeIds(obs, nodes, nodeIndex);
 			observations.push(obs);
 			recentTeacherMessageIds = [];
 		}

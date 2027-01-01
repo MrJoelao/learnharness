@@ -92,35 +92,110 @@ function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["propositions"])
 	return map;
 }
 
+interface SharedCourseIndexes {
+	nowMs: number;
+	chatsById: Map<string, ReturnType<typeof chatDirectory.read>["chats"][number]>;
+	chatTitleById: Map<string, string>;
+	lessonTitleByChatId: Map<string, string>;
+	clusterByNodeId: Map<string, { id: string; label: string }>;
+	nodeIdsByChat: Map<string, Set<string>>;
+	teachBacksByChatId: Map<string, ReturnType<typeof listTeachBacks>>;
+	assessmentsByCourseId: Map<string, ReturnType<typeof listAssessments>>;
+	practicesByCourseId: Map<string, ReturnType<typeof chatDirectory.read>["chats"]>;
+}
+
+function buildSharedCourseIndexes(
+	directory: ReturnType<typeof chatDirectory.read>,
+	graph: ReturnType<typeof graphView>,
+	allTeachBacks: ReturnType<typeof listTeachBacks>,
+	allAssessments: ReturnType<typeof listAssessments>,
+): SharedCourseIndexes {
+	const chatsById = new Map<string, ReturnType<typeof chatDirectory.read>["chats"][number]>();
+	const chatTitleById = new Map<string, string>();
+	const practicesByCourseId = new Map<string, ReturnType<typeof chatDirectory.read>["chats"]>();
+	for (const chat of directory.chats) {
+		chatsById.set(chat.id, chat);
+		chatTitleById.set(chat.id, chat.title);
+		if (chat.folderId && chat.kind === "practice") {
+			const list = practicesByCourseId.get(chat.folderId);
+			if (list) list.push(chat);
+			else practicesByCourseId.set(chat.folderId, [chat]);
+		}
+	}
+
+	const lessonTitleByChatId = new Map<string, string>();
+	for (const folder of directory.organization.folders) {
+		if (folder.archivedAt || !folder.course) continue;
+		for (const lesson of folder.course.lessons) {
+			lessonTitleByChatId.set(lesson.chatId, lesson.title);
+		}
+	}
+
+	const clusterByNodeId = new Map<string, { id: string; label: string }>();
+	for (const cluster of graph.clusters) {
+		const label = cluster.label?.trim() || "Topic cluster";
+		for (const memberId of cluster.members) {
+			clusterByNodeId.set(memberId, { id: cluster.id, label });
+		}
+	}
+
+	const teachBacksByChatId = new Map<string, ReturnType<typeof listTeachBacks>>();
+	for (const tb of allTeachBacks) {
+		if (!tb.chatId) continue;
+		const list = teachBacksByChatId.get(tb.chatId);
+		if (list) list.push(tb);
+		else teachBacksByChatId.set(tb.chatId, [tb]);
+	}
+
+	const assessmentsByCourseId = new Map<string, ReturnType<typeof listAssessments>>();
+	for (const item of allAssessments) {
+		if (!item.courseId) continue;
+		const list = assessmentsByCourseId.get(item.courseId);
+		if (list) list.push(item);
+		else assessmentsByCourseId.set(item.courseId, [item]);
+	}
+
+	return {
+		nowMs: Date.now(),
+		chatsById,
+		chatTitleById,
+		lessonTitleByChatId,
+		clusterByNodeId,
+		nodeIdsByChat: buildNodeIdsByChat(graph.propositions),
+		teachBacksByChatId,
+		assessmentsByCourseId,
+		practicesByCourseId,
+	};
+}
+
 export function buildCourseDetail(
 	courseId: string,
 	directory = chatDirectory.read(),
 	graph = graphView(),
 	allTeachBacks = listTeachBacks(),
 	allAssessments = listAssessments(),
+	sharedIndexes?: SharedCourseIndexes,
 ): CourseDetailData | null {
-	const { organization, chats } = directory;
+	const { organization } = directory;
 	const folder = organization.folders.find((item) => item.id === courseId && !item.archivedAt);
 	if (!folder?.course) return null;
 
-	const nowMs = Date.now();
-	const byId = new Map(chats.map((chat) => [chat.id, chat]));
+	const idx = sharedIndexes ?? buildSharedCourseIndexes(directory, graph, allTeachBacks, allAssessments);
+	const { nowMs, chatsById, nodeIdsByChat, teachBacksByChatId } = idx;
 	const memoryById = graph.memory ?? {};
-	const reviewQueue = reviewQueueSnapshot({ courseId, graph, nowMs });
-	const nodeIdsByChat = buildNodeIdsByChat(graph.propositions);
+	const reviewQueue = reviewQueueSnapshot({ courseId, graph, nowMs, organization });
 
 	const rawLessons = folder.course.lessons.filter((entry) => {
-		const chat = byId.get(entry.chatId);
+		const chat = chatsById.get(entry.chatId);
 		return chat && chat.kind !== "practice";
 	});
 
-	const lessonChatIds = new Set(rawLessons.map((entry) => entry.chatId));
-	const recalls = allTeachBacks.filter((item) => item.chatId && lessonChatIds.has(item.chatId));
-
+	const recalls: ReturnType<typeof listTeachBacks> = [];
 	const lessons: CourseLessonRow[] = rawLessons.map((entry) => {
-		const chat = byId.get(entry.chatId);
+		const chat = chatsById.get(entry.chatId);
 		const started = Boolean(chat?.messageCount);
-		const lessonRecalls = recalls.filter((item) => item.chatId === entry.chatId);
+		const lessonRecalls = teachBacksByChatId.get(entry.chatId) ?? [];
+		for (const item of lessonRecalls) recalls.push(item);
 		const pending = lessonRecalls.find((item) => item.status !== "evaluated") ?? null;
 		const evaluated = lessonRecalls
 			.filter((item) => item.status === "evaluated")
@@ -172,10 +247,20 @@ export function buildCourseDetail(
 		instructions: folder.course.instructions ?? "",
 		sourcesCount: folder.course.sources.length,
 		lessons,
-		assessmentEligibility: checkAssessmentEligibility({ courseId: folder.id }, allAssessments).eligibility,
-		assessments: allAssessments.filter((item) => item.courseId === folder.id),
+		assessmentEligibility: checkAssessmentEligibility(
+			{ courseId: folder.id },
+			allAssessments,
+			{
+				graph,
+				organization,
+				chatTitleById: idx.chatTitleById,
+				lessonTitleByChatId: idx.lessonTitleByChatId,
+				clusterByNodeId: idx.clusterByNodeId,
+			},
+		).eligibility,
+		assessments: idx.assessmentsByCourseId.get(folder.id) ?? [],
 		recalls,
-		practices: chats.filter((chat) => chat.folderId === folder.id && chat.kind === "practice"),
+		practices: idx.practicesByCourseId.get(folder.id) ?? [],
 		reviewQueue,
 	};
 }
@@ -190,9 +275,10 @@ export function buildCoursesDashboardData(): CoursesDashboardData {
 	const sharedGraph = graphView();
 	const teachBacks = listTeachBacks();
 	const assessments = listAssessments();
+	const sharedIndexes = buildSharedCourseIndexes(directory, sharedGraph, teachBacks, assessments);
 	const courses: CourseDetailData[] = [];
 	for (const folder of courseFolders) {
-		const detail = buildCourseDetail(folder.id, directory, sharedGraph, teachBacks, assessments);
+		const detail = buildCourseDetail(folder.id, directory, sharedGraph, teachBacks, assessments, sharedIndexes);
 		if (detail) courses.push(detail);
 	}
 

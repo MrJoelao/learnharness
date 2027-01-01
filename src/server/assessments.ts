@@ -20,18 +20,29 @@ import type {
 	ColdAssessmentRecord,
 	ColdAssessmentSummary,
 } from "../core/contracts/assessment.ts";
+import type { GraphSnapshot } from "../core/contracts/graph.ts";
 import type { StudyInterval } from "../core/contracts/study.ts";
 import { emit } from "../core/events.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
-import { evaluateGraphMemory, recomputeMemoryRecords, summarizeStudyMetacognition } from "../core/memory.ts";
+import { summarizeStudyMetacognition } from "../core/memory.ts";
 import {
 	clarifyColdAssessmentQuestion,
 	generateColdAssessmentQuestions,
 	gradeColdAssessmentSubmission,
 } from "../agent/subagents/cold-assessment.ts";
 import type { PiEngine } from "../agent/models.ts";
-import { courseNodeIds } from "./memory.ts";
+import { courseNodeIdsFromData, graphMemorySnapshot } from "./memory.ts";
 import { stores } from "./stores.ts";
+
+type OrganizationData = Pick<ReturnType<typeof stores.organizationV2Store.read>, "folders" | "placements">;
+
+export interface AssessmentScopeContext {
+	graph?: GraphSnapshot;
+	organization?: OrganizationData;
+	chatTitleById?: ReadonlyMap<string, string>;
+	lessonTitleByChatId?: ReadonlyMap<string, string>;
+	clusterByNodeId?: ReadonlyMap<string, { id: string; label: string }>;
+}
 
 export interface AssessmentScopeQuery {
 	courseId?: string;
@@ -52,40 +63,63 @@ function makeAssessmentId(): string {
 	return `assess_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`;
 }
 
-function resolveScopeCandidates(query: AssessmentScopeQuery): ResolvedScopeCandidates {
-	const { nodes, chains } = getGraph(stores.graphStore);
-	const observations = stores.memoryStore.readObservations();
-	const records = recomputeMemoryRecords(observations, nodes, chains);
-	const memoryById = evaluateGraphMemory(records, nodes, chains, Date.now());
-	const metacog = summarizeStudyMetacognition({
-		observations,
-		nodes,
-		inRange: () => true,
-	});
-	const openBlindSpotIds = new Set(
-		metacog.blindSpots.items.filter((item) => item.status === "open").map((item) => item.nodeId),
-	);
+function resolveScopeCandidates(
+	query: AssessmentScopeQuery,
+	options: { includeMemory?: boolean; context?: AssessmentScopeContext } = {},
+): ResolvedScopeCandidates {
+	const includeMemory = options.includeMemory ?? true;
+	const ctx = options.context;
+	const snap = ctx?.graph ?? graphSnapshot(stores);
+	const nodes = snap.propositions;
+	const chains = snap.chains;
 
-	const snap = graphSnapshot(stores);
-	const clusterByNodeId = new Map<string, { id: string; label: string }>();
-	for (const cluster of snap.clusters) {
-		const label = cluster.label?.trim() || "Topic cluster";
-		for (const memberId of cluster.members) {
-			clusterByNodeId.set(memberId, { id: cluster.id, label });
-		}
+	let memoryById: ReturnType<typeof graphMemorySnapshot> = {};
+	let openBlindSpotIds: ReadonlySet<string> = new Set();
+	if (includeMemory) {
+		const observations = stores.memoryStore.readObservations();
+		memoryById = snap.memory ?? graphMemorySnapshot(Date.now(), { nodes, chains });
+		const metacog = summarizeStudyMetacognition({
+			observations,
+			nodes,
+			inRange: () => true,
+		});
+		openBlindSpotIds = new Set(
+			metacog.blindSpots.items.filter((item) => item.status === "open").map((item) => item.nodeId),
+		);
 	}
 
-	const org = stores.organizationV2Store.read();
-	const lessonTitleByChatId = new Map<string, string>();
-	for (const folder of org.folders) {
-		if (folder.archivedAt || !folder.course) continue;
-		for (const lesson of folder.course.lessons) {
-			lessonTitleByChatId.set(lesson.chatId, lesson.title);
+	let clusterByNodeId = ctx?.clusterByNodeId;
+	if (!clusterByNodeId) {
+		const map = new Map<string, { id: string; label: string }>();
+		for (const cluster of snap.clusters) {
+			const label = cluster.label?.trim() || "Topic cluster";
+			for (const memberId of cluster.members) {
+				map.set(memberId, { id: cluster.id, label });
+			}
 		}
+		clusterByNodeId = map;
 	}
-	const chatTitleById = new Map<string, string>();
-	for (const summary of stores.chatStore.listChats()) {
-		chatTitleById.set(summary.id, summary.title);
+
+	const org = ctx?.organization ?? stores.organizationV2Store.read();
+	let lessonTitleByChatId = ctx?.lessonTitleByChatId;
+	if (!lessonTitleByChatId) {
+		const map = new Map<string, string>();
+		for (const folder of org.folders) {
+			if (folder.archivedAt || !folder.course) continue;
+			for (const lesson of folder.course.lessons) {
+				map.set(lesson.chatId, lesson.title);
+			}
+		}
+		lessonTitleByChatId = map;
+	}
+
+	let chatTitleById = ctx?.chatTitleById;
+	if (!chatTitleById) {
+		const map = new Map<string, string>();
+		for (const summary of stores.chatStore.listChats()) {
+			map.set(summary.id, summary.title);
+		}
+		chatTitleById = map;
 	}
 
 	let scopeKind: AssessmentScopeKind = "nodes";
@@ -96,7 +130,7 @@ function resolveScopeCandidates(query: AssessmentScopeQuery): ResolvedScopeCandi
 		scopeKind = "course";
 		const folder = org.folders.find((f) => f.id === query.courseId && !f.archivedAt);
 		scopeLabel = folder?.name ?? "Course";
-		allowedIds = courseNodeIds(query.courseId);
+		allowedIds = courseNodeIdsFromData(org, nodes, query.courseId);
 	} else if (query.clusterId) {
 		scopeKind = "cluster";
 		const cluster = snap.clusters.find((c) => c.id === query.clusterId);
@@ -165,12 +199,16 @@ function resolveScopeCandidates(query: AssessmentScopeQuery): ResolvedScopeCandi
 	};
 }
 
-export function checkAssessmentEligibility(query: AssessmentScopeQuery, all: readonly ColdAssessmentSummary[] = stores.assessmentStore.list()): {
+export function checkAssessmentEligibility(
+	query: AssessmentScopeQuery,
+	all: readonly ColdAssessmentSummary[] = stores.assessmentStore.list(),
+	context?: AssessmentScopeContext,
+): {
 	scopeLabel: string;
 	eligibility: AssessmentEligibility;
 	recent: ColdAssessmentSummary[];
 } {
-	const resolved = resolveScopeCandidates(query);
+	const resolved = resolveScopeCandidates(query, { includeMemory: false, context });
 	const eligibility = evaluateAssessmentEligibility({
 		scopeKind: resolved.scopeKind,
 		propositionCount: resolved.candidates.length,

@@ -363,24 +363,60 @@ export function useWidgetBoardState({
 		}
 	}
 
+	const dragCleanupRef = useRef<(() => void) | null>(null);
+
+	useEffect(() => {
+		return () => {
+			dragCleanupRef.current?.();
+			dragCleanupRef.current = null;
+		};
+	}, []);
+
 	function startDrag(id: string, event: ReactPointerEvent<HTMLDivElement>) {
 		if (!event.isPrimary || event.button !== 0) return;
+		dragCleanupRef.current?.();
 		const startX = event.clientX;
 		const startY = event.clientY;
 		let active = false;
 		let currentTarget: string | null = null;
+		let rafId: number | null = null;
+		let latestX = startX;
+		let latestY = startY;
+
+		const flushMove = () => {
+			rafId = null;
+			const under = document.elementFromPoint(latestX, latestY);
+			const targetCard = under?.closest<HTMLElement>("[data-dashboard-card]");
+			const targetId = targetCard?.dataset.dashboardCard ?? null;
+			const nextTarget = targetId && targetId !== id ? targetId : null;
+			if (nextTarget !== currentTarget) {
+				currentTarget = nextTarget;
+				setDropTargetId(currentTarget);
+			}
+		};
 
 		const onMove = (moveEvent: PointerEvent) => {
+			latestX = moveEvent.clientX;
+			latestY = moveEvent.clientY;
 			if (!active) {
-				if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) return;
+				if (Math.hypot(latestX - startX, latestY - startY) < 6) return;
 				active = true;
 				setDraggingId(id);
 			}
-			const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-			const targetCard = under?.closest<HTMLElement>("[data-dashboard-card]");
-			const targetId = targetCard?.dataset.dashboardCard ?? null;
-			currentTarget = targetId && targetId !== id ? targetId : null;
-			setDropTargetId(currentTarget);
+			if (rafId === null) {
+				rafId = window.requestAnimationFrame(flushMove);
+			}
+		};
+
+		const cleanup = () => {
+			if (rafId !== null) {
+				window.cancelAnimationFrame(rafId);
+				rafId = null;
+			}
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
+			if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
 		};
 
 		const onUp = () => {
@@ -389,11 +425,10 @@ export function useWidgetBoardState({
 			}
 			setDraggingId(null);
 			setDropTargetId(null);
-			window.removeEventListener("pointermove", onMove);
-			window.removeEventListener("pointerup", onUp);
-			window.removeEventListener("pointercancel", onUp);
+			cleanup();
 		};
 
+		dragCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
@@ -402,6 +437,7 @@ export function useWidgetBoardState({
 	function startCatalogDrag(id: string, event: ReactPointerEvent<HTMLDivElement>) {
 		if (!event.isPrimary || event.button !== 0) return;
 		event.preventDefault();
+		dragCleanupRef.current?.();
 		const rect = event.currentTarget.getBoundingClientRect();
 		const startX = event.clientX;
 		const startY = event.clientY;
@@ -410,28 +446,57 @@ export function useWidgetBoardState({
 		let active = false;
 		let currentTarget: string | null = null;
 		let overBoard = false;
+		let rafId: number | null = null;
+		let latestX = startX;
+		let latestY = startY;
 
-		const onMove = (moveEvent: PointerEvent) => {
-			if (!active) {
-				if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 5) return;
-				active = true;
-			}
+		const flushMove = () => {
+			rafId = null;
 			setCatalogDrag({
 				id,
-				x: moveEvent.clientX,
-				y: moveEvent.clientY,
+				x: latestX,
+				y: latestY,
 				width: rect.width,
 				offsetX,
 				offsetY,
 			});
-			const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+			const under = document.elementFromPoint(latestX, latestY);
 			const targetCard = under?.closest<HTMLElement>("[data-dashboard-card]");
 			const targetId = targetCard?.dataset.dashboardCard ?? null;
 			const inDropzone = Boolean(under?.closest("[data-widget-board-dropzone]"));
-			overBoard = Boolean(targetId || inDropzone);
-			currentTarget = targetId && targetId !== id ? targetId : null;
-			setDropTargetId(currentTarget);
-			setBoardDropActive(overBoard);
+			const nextOver = Boolean(targetId || inDropzone);
+			const nextTarget = targetId && targetId !== id ? targetId : null;
+			if (nextTarget !== currentTarget) {
+				currentTarget = nextTarget;
+				setDropTargetId(currentTarget);
+			}
+			if (nextOver !== overBoard) {
+				overBoard = nextOver;
+				setBoardDropActive(overBoard);
+			}
+		};
+
+		const onMove = (moveEvent: PointerEvent) => {
+			latestX = moveEvent.clientX;
+			latestY = moveEvent.clientY;
+			if (!active) {
+				if (Math.hypot(latestX - startX, latestY - startY) < 5) return;
+				active = true;
+			}
+			if (rafId === null) {
+				rafId = window.requestAnimationFrame(flushMove);
+			}
+		};
+
+		const cleanup = () => {
+			if (rafId !== null) {
+				window.cancelAnimationFrame(rafId);
+				rafId = null;
+			}
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
+			if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
 		};
 
 		const onUp = () => {
@@ -445,11 +510,10 @@ export function useWidgetBoardState({
 			setCatalogDrag(null);
 			setDropTargetId(null);
 			setBoardDropActive(false);
-			window.removeEventListener("pointermove", onMove);
-			window.removeEventListener("pointerup", onUp);
-			window.removeEventListener("pointercancel", onUp);
+			cleanup();
 		};
 
+		dragCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);

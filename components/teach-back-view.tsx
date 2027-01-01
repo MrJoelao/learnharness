@@ -26,6 +26,7 @@ import { SessionStarter } from "@/components/start-session";
 import { mountCopyAction } from "@/components/topic-split-chat/controls";
 import { createUserMessage, type UserMessage } from "@/components/topic-split-chat/user-message";
 import { Button } from "@/components/ui/button";
+import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { cn } from "@/lib/utils";
 
@@ -136,13 +137,6 @@ function TeachBackLearnerTurn(props: {
 	}, []);
 
 	return <div ref={hostRef} data-testid="teach-back-turn-learner" className="flex flex-col" />;
-}
-
-function formatElapsed(seconds: number): string {
-	const safe = Math.max(0, Math.floor(seconds));
-	const m = Math.floor(safe / 60);
-	const s = safe % 60;
-	return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function outcomeMeta(outcome: TeachBackPropositionOutcome): {
@@ -740,7 +734,6 @@ export function TeachBackView({
 	const [teachBack, setTeachBack] = useState<ClientTeachBack>(initialTeachBack);
 	const [monologue, setMonologue] = useState<string>(initialTeachBack.monologue);
 	const [replyText, setReplyText] = useState<string>("");
-	const [elapsedSeconds, setElapsedSeconds] = useState<number>(initialTeachBack.elapsedSeconds);
 	const [selfConfidence, setSelfConfidence] = useState<number | null>(initialTeachBack.selfConfidence);
 	const [busy, setBusy] = useState<boolean>(false);
 	const [staleEvaluating, setStaleEvaluating] = useState<boolean>(initialTeachBack.status === "evaluating");
@@ -751,8 +744,7 @@ export function TeachBackView({
 
 	const isClosedBook = teachBack.status !== "evaluated";
 	const busyRef = useRef(false);
-	const elapsedRef = useRef(elapsedSeconds);
-	elapsedRef.current = elapsedSeconds;
+	const elapsedRef = useRef(initialTeachBack.elapsedSeconds);
 	const monologueRef = useRef(monologue);
 	monologueRef.current = monologue;
 	const dialogueRef = useRef<HTMLDivElement>(null);
@@ -760,16 +752,6 @@ export function TeachBackView({
 		const dialogue = dialogueRef.current;
 		if (dialogue) dialogue.scrollTop = dialogue.scrollHeight;
 	}, [teachBack.probingTurns, busy]);
-
-	useEffect(() => {
-		if (!isClosedBook || teachBack.status === "evaluating") return;
-		const timer = setInterval(() => {
-			if (document.visibilityState === "visible") {
-				setElapsedSeconds((prev) => prev + 1);
-			}
-		}, 1000);
-		return () => clearInterval(timer);
-	}, [isClosedBook, teachBack.status]);
 
 	useEffect(() => {
 		if (teachBack.status !== "evaluating" || busyRef.current) return;
@@ -1085,7 +1067,11 @@ export function TeachBackView({
 				<div className="flex items-center gap-4">
 					<span className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground">
 						<ClockIcon className="size-3.5" aria-hidden="true" />
-						{formatElapsed(elapsedSeconds)}
+						<ElapsedClock
+							initialSeconds={teachBack.elapsedSeconds}
+							active={isClosedBook && teachBack.status !== "evaluating"}
+							elapsedRef={elapsedRef}
+						/>
 					</span>
 					{isProbing && (
 						<Button

@@ -110,10 +110,6 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 	const router = useRouter();
 	const { snapshot } = usePlugins();
 
-	useEffect(() => {
-		router.refresh();
-	}, [router]);
-
 	const pluginCards = useMemo(() => activePluginDashboardCards(snapshot.plugins), [snapshot.plugins]);
 	const pluginCardsById = useMemo(
 		() => new Map(pluginCards.map((card) => [`plugin:${card.key}`, card])),
