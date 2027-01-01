@@ -21,7 +21,7 @@ import type {
 	ColdAssessmentSummary,
 } from "../core/contracts/assessment.ts";
 import type { GraphNode, GraphSnapshot } from "../core/contracts/graph.ts";
-import type { StudyInterval } from "../core/contracts/study.ts";
+import { createAssessmentAttemptRunner, recordAssessmentStudyInterval } from "./assessment-attempt.ts";
 import { emit } from "../core/events.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
 import { summarizeStudyMetacognition } from "../core/memory.ts";
@@ -388,7 +388,7 @@ export function saveAssessmentDraft(
 	return toClientAssessmentView(updated);
 }
 
-const activeAttempts = new Map<string, Promise<ClientColdAssessment>>();
+const runAttempt = createAssessmentAttemptRunner<ClientColdAssessment>();
 
 export async function submitColdAssessment(
 	id: string,
@@ -398,16 +398,7 @@ export async function submitColdAssessment(
 	} = {},
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientColdAssessment> {
-	const active = activeAttempts.get(id);
-	if (active) return active;
-
-	const attempt = Promise.resolve().then(() => gradeAssessmentAttempt(id, input, deps));
-	activeAttempts.set(id, attempt);
-	try {
-		return await attempt;
-	} finally {
-		activeAttempts.delete(id);
-	}
+	return runAttempt(id, deps?.signal, (signal) => gradeAssessmentAttempt(id, input, { ...deps, signal }));
 }
 
 async function gradeAssessmentAttempt(
@@ -423,6 +414,7 @@ async function gradeAssessmentAttempt(
 	if (record.status === "graded") {
 		return toClientAssessmentView(record);
 	}
+	if (record.status === "grading" && record.report) return finalizeAttempt(record);
 
 	const validIds = new Set(record.questions.map((q) => q.id));
 	const nowIso = new Date().toISOString();
@@ -461,6 +453,9 @@ async function gradeAssessmentAttempt(
 			signal: deps?.signal,
 		});
 
+		deps?.signal?.throwIfAborted();
+		if (stores.assessmentStore.get(id)?.status !== "grading") throw new Error("Assessment not found.");
+
 		const gradedAt = new Date().toISOString();
 		const report = buildAssessmentReport({
 			questions: gradingRecord.questions,
@@ -470,45 +465,12 @@ async function gradeAssessmentAttempt(
 			gradedAt,
 		});
 
-		const gradedRecord: ColdAssessmentRecord = {
-			...gradingRecord,
-			status: "graded",
-			report,
-		};
-
-		stores.assessmentStore.save(gradedRecord);
-
-		// Integrate with Phase 2 (FIRe memory) and Phase 3 (Study Time metacognitive radar).
-		const memoryObservations = assessmentToMemoryObservations(gradedRecord);
-		if (memoryObservations.length > 0) {
-			const changed = stores.memoryStore.upsertObservations(memoryObservations);
-			if (changed) emit("memory-changed", {});
-		}
-
-		// Record the elapsed Cold Assessment duration in Study Time.
-		const durationSeconds = Math.max(0, gradedRecord.elapsedSeconds);
-		if (durationSeconds > 0) {
-			const endMs = Date.parse(gradedAt);
-			const startedMs = Date.parse(gradedRecord.startedAt);
-			const computedStartMs = Number.isFinite(startedMs)
-				? Math.max(startedMs, endMs - durationSeconds * 1000)
-				: endMs - durationSeconds * 1000;
-			if (Number.isFinite(endMs) && Number.isFinite(computedStartMs) && endMs > computedStartMs) {
-				const interval: StudyInterval = {
-					v: 1,
-					chatId: gradedRecord.id,
-					start: new Date(computedStartMs).toISOString(),
-					end: gradedAt,
-					endReason: "stop",
-				};
-				stores.studyStore.appendIntervals([interval]);
-			}
-		}
-		emit("assessments-changed", { assessmentId: id });
-
-		return toClientAssessmentView(gradedRecord);
+		const pending = { ...gradingRecord, report };
+		stores.assessmentStore.save(pending);
+		return finalizeAttempt(pending);
 	} catch (err) {
-		if (stores.assessmentStore.get(id)?.status !== "grading") throw err;
+		const current = stores.assessmentStore.get(id);
+		if (current?.status !== "grading" || current.report) throw err;
 		// Revert to in_progress on grading failure so the learner does not lose their answers.
 		const reverted: ColdAssessmentRecord = {
 			...gradingRecord,
@@ -519,6 +481,18 @@ async function gradeAssessmentAttempt(
 		emit("assessments-changed", { assessmentId: id });
 		throw err;
 	}
+}
+
+function finalizeAttempt(record: ColdAssessmentRecord): ClientColdAssessment {
+	const report = record.report;
+	if (!report) throw new Error("Missing assessment report.");
+	const completed: ColdAssessmentRecord = { ...record, status: "graded" };
+	const observations = assessmentToMemoryObservations(completed);
+	if (observations.length && stores.memoryStore.upsertObservations(observations)) emit("memory-changed", {});
+	recordAssessmentStudyInterval(record.id, record.startedAt, report.gradedAt, record.elapsedSeconds);
+	stores.assessmentStore.save(completed);
+	emit("assessments-changed", { assessmentId: record.id });
+	return toClientAssessmentView(completed);
 }
 
 export async function clarifyAssessmentQuestion(
