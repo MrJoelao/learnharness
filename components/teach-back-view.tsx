@@ -155,7 +155,7 @@ function outcomeMeta(outcome: TeachBackPropositionOutcome): {
 		case "prompted":
 			return { label: "Prompted", color: "var(--lh-warning)" };
 		case "omitted":
-			return { label: "Omitted", color: "var(--lh-muted-foreground)" };
+			return { label: "Omitted", color: "var(--muted-foreground)" };
 		case "inaccurate":
 			return { label: "Inaccurate", color: "var(--lh-error)" };
 	}
@@ -173,7 +173,7 @@ function chainStatusMeta(status: TeachBackChainDiagnosis["status"]): {
 		case "broken":
 			return { label: "Broken", color: "var(--lh-error)" };
 		case "omitted":
-			return { label: "Omitted", color: "var(--lh-muted-foreground)" };
+			return { label: "Omitted", color: "var(--muted-foreground)" };
 	}
 }
 
@@ -743,12 +743,14 @@ export function TeachBackView({
 	const [elapsedSeconds, setElapsedSeconds] = useState<number>(initialTeachBack.elapsedSeconds);
 	const [selfConfidence, setSelfConfidence] = useState<number | null>(initialTeachBack.selfConfidence);
 	const [busy, setBusy] = useState<boolean>(false);
+	const [staleEvaluating, setStaleEvaluating] = useState<boolean>(initialTeachBack.status === "evaluating");
 	const [error, setError] = useState<string | null>(null);
 	const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
 	const [structureGuideOpen, setStructureGuideOpen] = useState<boolean>(false);
 	const [draftSaved, setDraftSaved] = useState<boolean>(false);
 
 	const isClosedBook = teachBack.status !== "evaluated";
+	const busyRef = useRef(false);
 	const elapsedRef = useRef(elapsedSeconds);
 	elapsedRef.current = elapsedSeconds;
 	const monologueRef = useRef(monologue);
@@ -757,15 +759,42 @@ export function TeachBackView({
 	useEffect(() => {
 		const dialogue = dialogueRef.current;
 		if (dialogue) dialogue.scrollTop = dialogue.scrollHeight;
-	}, [teachBack.probingTurns]);
+	}, [teachBack.probingTurns, busy]);
 
 	useEffect(() => {
 		if (!isClosedBook || teachBack.status === "evaluating") return;
 		const timer = setInterval(() => {
-			setElapsedSeconds((prev) => prev + 1);
+			if (document.visibilityState === "visible") {
+				setElapsedSeconds((prev) => prev + 1);
+			}
 		}, 1000);
 		return () => clearInterval(timer);
 	}, [isClosedBook, teachBack.status]);
+
+	useEffect(() => {
+		if (teachBack.status !== "evaluating" || busyRef.current) return;
+		let cancelled = false;
+		const poll = async () => {
+			try {
+				const res = await fetch(`/api/teach-back/${encodeURIComponent(teachBack.id)}`, { cache: "no-store" });
+				if (!res.ok) return;
+				const data = (await res.json()) as { teachBack?: ClientTeachBack };
+				if (cancelled || !data.teachBack) return;
+				if (data.teachBack.status !== "evaluating") {
+					setTeachBack(data.teachBack);
+					setStaleEvaluating(false);
+				}
+			} catch {
+				// Retry on next poll tick.
+			}
+		};
+		void poll();
+		const interval = window.setInterval(() => void poll(), 2500);
+		return () => {
+			cancelled = true;
+			window.clearInterval(interval);
+		};
+	}, [teachBack.id, teachBack.status]);
 
 	const appendDictation = useCallback((spoken: string) => {
 		if (teachBack.status === "free_recall") {
@@ -781,12 +810,13 @@ export function TeachBackView({
 		disabled: busy || (teachBack.status !== "free_recall" && teachBack.status !== "probing"),
 	});
 
-	const flushDraft = useCallback(async () => {
+	const flushDraft = useCallback(async (keepalive = false) => {
 		if (teachBack.status !== "free_recall") return;
 		try {
 			const res = await fetch(`/api/teach-back/${teachBack.id}`, {
 				method: "PATCH",
 				headers: { "Content-Type": "application/json" },
+				keepalive,
 				body: JSON.stringify({
 					monologue: monologueRef.current,
 					elapsedSeconds: elapsedRef.current,
@@ -808,17 +838,36 @@ export function TeachBackView({
 		return () => clearTimeout(id);
 	}, [monologue, teachBack.status, flushDraft]);
 
+	useEffect(() => {
+		if (teachBack.status !== "free_recall") return;
+		const onLeave = () => {
+			if (monologueRef.current.trim().length > 0) {
+				void flushDraft(true);
+			}
+		};
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "hidden") onLeave();
+		};
+		window.addEventListener("pagehide", onLeave);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			window.removeEventListener("pagehide", onLeave);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
+	}, [teachBack.status, flushDraft]);
+
 	const handleSubmitMonologue = async () => {
-		if (busy) return;
-		await dictation.finish();
-		const text = monologueRef.current.trim();
-		if (!text) {
-			setError("Explain the topic in your own words before submitting.");
-			return;
-		}
+		if (busyRef.current) return;
+		busyRef.current = true;
 		setBusy(true);
 		setError(null);
 		try {
+			await dictation.finish();
+			const text = monologueRef.current.trim();
+			if (!text) {
+				setError("Explain the topic in your own words before submitting.");
+				return;
+			}
 			const res = await fetch(`/api/teach-back/${teachBack.id}/monologue`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -836,21 +885,23 @@ export function TeachBackView({
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not submit explanation.");
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
 
 	const handleReplyProbe = async (dontKnow = false) => {
-		if (busy) return;
-		await dictation.finish();
-		const text = dontKnow ? "I don't know." : replyText.trim();
-		if (!dontKnow && !text) {
-			setError("Write or dictate a reply, or choose “I don't know”.");
-			return;
-		}
+		if (busyRef.current) return;
+		busyRef.current = true;
 		setBusy(true);
 		setError(null);
 		try {
+			await dictation.finish();
+			const text = dontKnow ? "I don't know." : replyText.trim();
+			if (!dontKnow && !text) {
+				setError("Write or dictate a reply, or choose “I don't know”.");
+				return;
+			}
 			const res = await fetch(`/api/teach-back/${teachBack.id}/probe`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -869,18 +920,20 @@ export function TeachBackView({
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not send reply.");
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
 
 	const handleEditProbeTurn = async (turnId: string, nextText: string): Promise<string | null> => {
-		if (busy) return "Please wait for the current reply to finish.";
-		await dictation.finish();
-		const text = nextText.trim();
-		if (!text) return "Reply cannot be empty.";
+		if (busyRef.current) return "Please wait for the current reply to finish.";
+		busyRef.current = true;
 		setBusy(true);
 		setError(null);
 		try {
+			await dictation.finish();
+			const text = nextText.trim();
+			if (!text) return "Reply cannot be empty.";
 			const res = await fetch(`/api/teach-back/${teachBack.id}/probe`, {
 				method: "PATCH",
 				headers: { "Content-Type": "application/json" },
@@ -899,16 +952,18 @@ export function TeachBackView({
 		} catch (err) {
 			return err instanceof Error ? err.message : "Could not update reply.";
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
 
 	const handleDeleteProbeTurn = async (turnId: string): Promise<string | null> => {
-		if (busy) return "Please wait for the current reply to finish.";
-		await dictation.finish();
+		if (busyRef.current) return "Please wait for the current reply to finish.";
+		busyRef.current = true;
 		setBusy(true);
 		setError(null);
 		try {
+			await dictation.finish();
 			const res = await fetch(`/api/teach-back/${teachBack.id}/probe`, {
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
@@ -930,16 +985,18 @@ export function TeachBackView({
 			setError(msg);
 			return msg;
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
 
 	const handleFinishProbing = async () => {
-		if (busy) return;
-		await dictation.finish();
+		if (busyRef.current) return;
+		busyRef.current = true;
 		setBusy(true);
 		setError(null);
 		try {
+			await dictation.finish();
 			const res = await fetch(`/api/teach-back/${teachBack.id}/finish`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -956,13 +1013,16 @@ export function TeachBackView({
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not move to evaluation.");
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
 
 	const handleEvaluate = async (confidenceOverride?: number | null) => {
-		if (busy) return;
+		if (busyRef.current) return;
+		busyRef.current = true;
 		setBusy(true);
+		setStaleEvaluating(false);
 		setError(null);
 		const finalConfidence = confidenceOverride !== undefined ? confidenceOverride : selfConfidence;
 		setTeachBack((prev) => ({ ...prev, status: "evaluating", selfConfidence: finalConfidence }));
@@ -984,6 +1044,7 @@ export function TeachBackView({
 			setError(err instanceof Error ? err.message : "Could not evaluate teach-back.");
 			setTeachBack((prev) => ({ ...prev, status: "ready_to_evaluate" }));
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
@@ -1207,6 +1268,12 @@ export function TeachBackView({
 											/>
 										);
 									})}
+									{busy && (
+										<div data-testid="teach-back-peer-loading" className="flex items-center gap-2 text-xs text-muted-foreground">
+											<Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
+											<span>Skeptical peer is thinking…</span>
+										</div>
+									)}
 								</div>
 							</div>
 
@@ -1326,6 +1393,16 @@ export function TeachBackView({
 								/>
 
 								<div className="flex flex-wrap items-center justify-end gap-6 border-t border-border/60 pt-5">
+									{staleEvaluating && !busy && (
+										<button
+											type="button"
+											data-testid="retry-evaluate-teach-back-btn"
+											onClick={() => void handleEvaluate(selfConfidence ?? DEFAULT_SELF_CONFIDENCE)}
+											className="cursor-pointer rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+										>
+											Retry evaluation
+										</button>
+									)}
 									<button
 										type="button"
 										data-testid="skip-rating-evaluate-btn"

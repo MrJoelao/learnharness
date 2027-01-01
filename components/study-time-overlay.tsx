@@ -53,6 +53,8 @@ function groupPerChat(
 		const title = titles.get(c.chatId);
 		if (title !== undefined) {
 			rows.push({ key: `chat:${c.chatId}`, label: title, ms: c.ms });
+		} else if (c.chatId.startsWith("tb_")) {
+			rows.push({ key: `tb:${c.chatId}`, label: "Explain back session", ms: c.ms });
 		} else {
 			deletedMs += c.ms;
 			deletedCount++;
@@ -483,6 +485,7 @@ export function StudyTimeBody({
 	state,
 	onStartReview,
 	onClose,
+	onRetry,
 	activeTab = "all",
 	embeddedHeader = false,
 }: {
@@ -493,6 +496,7 @@ export function StudyTimeBody({
 	state: StudyTimeState;
 	onStartReview?: (targets: ReviewTarget[], title: string) => void;
 	onClose?: () => void;
+	onRetry?: () => void;
 	activeTab?: "all" | "time" | "mastery";
 	onTabChange?: (tab: "time" | "mastery") => void;
 	embeddedHeader?: boolean;
@@ -504,7 +508,20 @@ export function StudyTimeBody({
 
 	let content: React.ReactNode;
 	if (state === "error") {
-		content = <p className="text-sm text-muted-foreground">Could not load study time.</p>;
+		content = (
+			<div className="flex items-center gap-3 text-sm text-muted-foreground">
+				<span>Could not load study time.</span>
+				{onRetry && (
+					<button
+						type="button"
+						onClick={onRetry}
+						className="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+					>
+						Retry
+					</button>
+				)}
+			</div>
+		);
 	} else if (!summary) {
 		content = <p className="text-sm text-muted-foreground">Loading…</p>;
 	} else if (summary.cards.totalMs === 0) {
@@ -789,6 +806,8 @@ export function StudyTimeOverlay({
 	const [summary, setSummary] = useState<StudySummary | null>(null);
 	const [titles, setTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [state, setState] = useState<StudyTimeState>("loading");
+	const closeButtonRef = useRef<HTMLButtonElement>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
 
 	const fetchSummary = useCallback(async (key: StudyRangeKey): Promise<StudySummary> => {
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -797,33 +816,50 @@ export function StudyTimeOverlay({
 		return (await res.json()) as StudySummary;
 	}, []);
 
-	useEffect(() => {
-		if (!open) return;
-		let cancelled = false;
-		rangeRef.current = "week";
-		setRange("week");
-		setSummary(null);
+	const loadAll = useCallback((key: StudyRangeKey, cancelledRef?: { current: boolean }) => {
 		setState("loading");
 		Promise.all([
 			fetch("/api/chats").then(async (res) => {
 				if (!res.ok) throw new Error(`chats ${res.status}`);
 				return (await res.json()) as { chats: ChatSummary[] };
 			}),
-			fetchSummary("week"),
+			fetch("/api/teach-back")
+				.then(async (res) => (res.ok ? ((await res.json()) as { teachBacks?: { id: string; scopeLabel?: string }[] }) : { teachBacks: [] }))
+				.catch(() => ({ teachBacks: [] as { id: string; scopeLabel?: string }[] })),
+			fetchSummary(key),
 		])
-			.then(([chats, next]) => {
-				if (cancelled) return;
-				setTitles(new Map(chats.chats.map((c) => [c.id, c.title])));
+			.then(([chats, tbData, next]) => {
+				if (cancelledRef?.current || rangeRef.current !== key) return;
+				const nextTitles = new Map<string, string>(chats.chats.map((c) => [c.id, c.title]));
+				for (const tb of tbData.teachBacks ?? []) {
+					if (!nextTitles.has(tb.id)) {
+						nextTitles.set(tb.id, tb.scopeLabel ? `Explain back: ${tb.scopeLabel}` : "Explain back session");
+					}
+				}
+				setTitles(nextTitles);
 				setSummary(next);
 				setState("ready");
 			})
 			.catch(() => {
-				if (!cancelled) setState("error");
+				if (!cancelledRef?.current && rangeRef.current === key) setState("error");
 			});
+	}, [fetchSummary]);
+
+	useEffect(() => {
+		if (!open) return;
+		returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const cancelledRef = { current: false };
+		rangeRef.current = "week";
+		setRange("week");
+		setSummary(null);
+		loadAll("week", cancelledRef);
+		window.requestAnimationFrame(() => closeButtonRef.current?.focus());
 		return () => {
-			cancelled = true;
+			cancelledRef.current = true;
+			returnFocusRef.current?.focus();
+			returnFocusRef.current = null;
 		};
-	}, [open, fetchSummary]);
+	}, [open, loadAll]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -855,16 +891,31 @@ export function StudyTimeOverlay({
 			});
 	};
 
+	const onRetry = () => {
+		if (summary) {
+			onRange(rangeRef.current);
+		} else {
+			loadAll(rangeRef.current);
+		}
+	};
+
 	const showRangeControl = Boolean(summary && (summary.cards.totalMs > 0 || hasMetacognitionData(summary)));
 
 	return (
-		<div data-testid="study-time-overlay" className="absolute inset-0 z-40 flex flex-col bg-background">
+		<div
+			role="dialog"
+			aria-modal="false"
+			aria-label="Study time"
+			data-testid="study-time-overlay"
+			className="absolute inset-0 z-40 flex flex-col bg-background"
+		>
 			<div className="shrink-0 border-b border-border">
 				<TopBar>
 					<h2 className="lh-no-drag font-title text-lg font-medium text-foreground">Study time</h2>
 					<span className="min-w-0 flex-1" />
 					{showRangeControl && <RangeSwitch range={range} onRange={onRange} />}
 					<button
+						ref={closeButtonRef}
 						type="button"
 						data-testid="study-time-close"
 						onClick={onClose}
@@ -883,6 +934,7 @@ export function StudyTimeOverlay({
 					onRange={onRange}
 					state={state}
 					onStartReview={onStartReview}
+					onRetry={onRetry}
 					embeddedHeader
 				/>
 			</div>

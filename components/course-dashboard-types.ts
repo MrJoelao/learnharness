@@ -28,6 +28,7 @@ export interface CourseLessonRow {
 	status: LessonStatus;
 	dueCount: number;
 	nextReviewLabel: string;
+	nextReviewSortMs: number | null;
 	teachBackEligible: boolean;
 	pendingTeachBackId: string | null;
 	latestEvaluatedTeachBack: {

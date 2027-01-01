@@ -16,7 +16,6 @@ import {
 } from "react";
 import { ChatFromSeed } from "@/components/chat";
 import { parseSessionSeed } from "@/components/session-seed";
-import { useOptionalServerEvent } from "@/components/server-events";
 
 export type ChatFromSeedProps = ComponentProps<typeof ChatFromSeed>;
 
@@ -114,18 +113,7 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 	const routeChatId = chatIdFromPathname(pathname);
 	const optimisticChatId = optimistic && optimistic.fromPathname === pathname ? optimistic.chatId : null;
 	const activeChatId = optimisticChatId ?? routeChatId;
-	const activeChatIdRef = useRef(activeChatId);
-	activeChatIdRef.current = activeChatId;
 	const showingKeptChat = activeChatId !== null && entries.some((entry) => entry.chatId === activeChatId);
-
-	useOptionalServerEvent("chat-organization-changed", () => {
-		const keepId = activeChatIdRef.current;
-		setEntries((prev) => {
-			if (prev.length === 0) return prev;
-			const next = keepId ? prev.filter((entry) => entry.chatId === keepId) : [];
-			return next.length === prev.length ? prev : next;
-		});
-	});
 
 	const register = useCallback((props: ChatFromSeedProps) => {
 		// Decode once on registration and drop the raw seedJson string so kept
@@ -256,4 +244,23 @@ export function ChatRouteBridge(props: ChatFromSeedProps) {
 
 	if (inline) return <ChatFromSeed {...props} />;
 	return null;
+}
+
+/**
+ * Lesson view inside `/courses/[id]?lesson=X`. Evicts any kept `/chat/X` layer
+ * on mount and unmount so returning to `/chat/X` always reflects messages sent
+ * from the course workspace.
+ */
+export function ChatLessonSurface(props: ChatFromSeedProps) {
+	const actions = useChatKeepAliveActions();
+
+	useIsoLayoutEffect(() => {
+		if (!actions) return;
+		actions.evictChat(props.chatId);
+		return () => {
+			actions.evictChat(props.chatId);
+		};
+	}, [actions, props.chatId]);
+
+	return <ChatFromSeed {...props} />;
 }

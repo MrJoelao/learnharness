@@ -321,11 +321,18 @@ export async function submitTeachBackMonologue(
 	return toClientTeachBackView(updated);
 }
 
+const activeProbeReplies = new Set<string>();
+
 export async function replyTeachBackProbe(
 	id: string,
 	input: { text: string; dontKnow?: boolean; elapsedSeconds?: number },
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientTeachBack> {
+	if (activeProbeReplies.has(id)) {
+		throw new Error("A reply is already being processed for this explain-back session.");
+	}
+	activeProbeReplies.add(id);
+	try {
 	const record = stores.teachBackStore.get(id);
 	if (!record) throw new Error("Teach-back session not found.");
 	if (record.status !== "probing") {
@@ -393,6 +400,9 @@ export async function replyTeachBackProbe(
 	stores.teachBackStore.save(updated);
 	emit("teach-backs-changed", { teachBackId: id });
 	return toClientTeachBackView(updated);
+	} finally {
+		activeProbeReplies.delete(id);
+	}
 }
 
 export async function editTeachBackProbeTurn(

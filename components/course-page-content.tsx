@@ -49,7 +49,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { CourseDetailData, CourseLessonRow, LessonStatus } from "@/components/course-dashboard-types";
 
-const shortDates = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
+const shortDates = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
 
 export function formatShortDate(value: string): string {
 	const ts = Date.parse(value);
@@ -150,6 +150,8 @@ export function CoursePageContent({
 	const [pending, setPending] = useState<string | null>(null);
 	const [error, setError] = useState("");
 	const [questionCount, setQuestionCount] = useState(course.assessmentEligibility?.defaultCount ?? 5);
+	const [showAllExams, setShowAllExams] = useState(false);
+	const [showAllRecalls, setShowAllRecalls] = useState(false);
 
 	const pluginCards = useMemo(() => activePluginDashboardCards(snapshot.plugins), [snapshot.plugins]);
 	const pluginCardsById = useMemo(
@@ -200,7 +202,7 @@ export function CoursePageContent({
 		const exams = openAssessments.map((a) => ({
 			id: `exam:${a.id}`,
 			title: a.title,
-			kind: "Exam draft",
+			kind: a.status === "grading" ? "Grading exam" : "Exam draft",
 			date: a.createdAt,
 			href: `${base}?assessment=${encodeURIComponent(a.id)}`,
 		}));
@@ -303,6 +305,7 @@ export function CoursePageContent({
 			renderCell: (l) => (
 				<Link
 					href={`${base}?lesson=${encodeURIComponent(l.chatId)}`}
+					title={l.title}
 					onClick={(event) => {
 						if (editing) {
 							event.preventDefault();
@@ -310,7 +313,7 @@ export function CoursePageContent({
 						}
 						onClose?.();
 					}}
-					className="font-medium text-foreground hover:underline"
+					className="block truncate font-medium text-foreground hover:underline"
 				>
 					{l.title}
 				</Link>
@@ -332,6 +335,7 @@ export function CoursePageContent({
 			defaultVisible: false,
 			minWidth: 140,
 			defaultWidth: 220,
+			truncate: true,
 			searchText: (l) => l.goal,
 			renderCell: (l) => <span className="text-xs text-muted-foreground" title={l.goal}>{l.goal || "—"}</span>,
 		},
@@ -342,7 +346,7 @@ export function CoursePageContent({
 			defaultVisible: true,
 			minWidth: 96,
 			defaultWidth: 108,
-			sortValue: (l) => l.nextReviewLabel,
+			sortValue: (l) => l.nextReviewSortMs ?? Number.POSITIVE_INFINITY,
 			renderCell: (l) => (
 				<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
 			),
@@ -355,8 +359,18 @@ export function CoursePageContent({
 			id: "explainBack",
 			label: "Explain back",
 			defaultVisible: true,
-			minWidth: 110,
-			defaultWidth: 132,
+			minWidth: 132,
+			defaultWidth: 168,
+			renderCardMeta: (l) =>
+				l.pendingTeachBackId ? (
+					<span className="text-xs font-medium text-warning">Resume draft</span>
+				) : l.latestEvaluatedTeachBack ? (
+					<span className="font-mono text-xs text-muted-foreground">
+						{l.latestEvaluatedTeachBack.gapCount} gaps
+					</span>
+				) : l.teachBackEligible ? (
+					<span className="text-xs text-muted-foreground">Explain back ready</span>
+				) : null,
 			renderCell: (l) =>
 				l.pendingTeachBackId ? (
 					<Link
@@ -542,8 +556,10 @@ export function CoursePageContent({
 		}
 
 		if (id === "course:exams") {
-			const visibleOpen = openAssessments.slice(0, isPreview ? 3 : 6);
-			const visibleGraded = gradedAssessments.slice(0, isPreview ? 3 : 6);
+			const examLimit = isPreview ? 3 : showAllExams ? Number.POSITIVE_INFINITY : 6;
+			const visibleOpen = openAssessments.slice(0, examLimit);
+			const visibleGraded = gradedAssessments.slice(0, examLimit);
+			const hasMoreExams = !isPreview && (openAssessments.length > 6 || gradedAssessments.length > 6);
 			const showGroupHeaders = visibleOpen.length > 0 && visibleGraded.length > 0;
 			return (
 				<section aria-labelledby={`${headingPrefix}course-exams-${course.id}`} className="lh-surface-subtle flex flex-col rounded-xl border border-border p-4">
@@ -614,11 +630,11 @@ export function CoursePageContent({
 													<span className="min-w-0 flex-1">
 														<span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
 														<span className="mt-0.5 block font-mono text-[11px] tabular-nums text-muted-foreground">
-															Draft · {formatShortDate(item.createdAt)}
+															{item.status === "grading" ? "Grading…" : "Draft"} · {formatShortDate(item.createdAt)}
 														</span>
 													</span>
 													<span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-warning">
-														<span>Resume</span>
+														<span>{item.status === "grading" ? "View" : "Resume"}</span>
 														<ArrowUpRightIcon className="size-3.5 opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
 													</span>
 												</Link>
@@ -674,6 +690,15 @@ export function CoursePageContent({
 									</ul>
 								</div>
 							)}
+							{hasMoreExams && (
+								<button
+									type="button"
+									onClick={() => setShowAllExams((v) => !v)}
+									className="mt-2 self-start cursor-pointer text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+								>
+									{showAllExams ? "Show fewer" : `Show all (${course.assessments.length})`}
+								</button>
+							)}
 						</div>
 					) : (
 						<p className="text-xs text-muted-foreground">
@@ -706,8 +731,9 @@ export function CoursePageContent({
 					</div>
 
 					{openRecalls.length > 0 || evaluatedRecalls.length > 0 || course.practices.length > 0 ? (
-						<ul className={cn("divide-y divide-border", cardEditing && "pointer-events-none")}>
-							{openRecalls.slice(0, isPreview ? 2 : 5).map((item) => (
+						<div className={cn(cardEditing && "pointer-events-none")}>
+						<ul className="divide-y divide-border">
+							{openRecalls.slice(0, isPreview ? 2 : showAllRecalls ? openRecalls.length : 5).map((item) => (
 								<li key={item.id} className="py-2 first:pt-0">
 									<Link
 										href={`${lessonHref(item.chatId ?? "")}&recall=${encodeURIComponent(item.id)}`}
@@ -716,13 +742,15 @@ export function CoursePageContent({
 									>
 										<span className="min-w-0">
 											<span className="block truncate text-sm font-medium text-foreground">{item.scopeLabel}</span>
-											<span className="block text-xs text-warning">Explain back · Resume draft</span>
+											<span className="block text-xs text-warning">
+												{item.status === "evaluating" ? "Explain back · Evaluating…" : "Explain back · Resume draft"}
+											</span>
 										</span>
 										<ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
 									</Link>
 								</li>
 							))}
-							{evaluatedRecalls.slice(0, isPreview ? 2 : 5).map((item) => (
+							{evaluatedRecalls.slice(0, isPreview ? 2 : showAllRecalls ? evaluatedRecalls.length : 5).map((item) => (
 								<li key={item.id} className="py-2 first:pt-0">
 									<Link
 										href={`${lessonHref(item.chatId ?? "")}&recall=${encodeURIComponent(item.id)}`}
@@ -739,7 +767,7 @@ export function CoursePageContent({
 									</Link>
 								</li>
 							))}
-							{course.practices.slice(0, isPreview ? 1 : 3).map((item) => (
+							{course.practices.slice(0, isPreview ? 1 : showAllRecalls ? course.practices.length : 3).map((item) => (
 								<li key={item.id} className="py-2 first:pt-0">
 									<Link
 										href={`/chat/${encodeURIComponent(item.id)}`}
@@ -757,6 +785,18 @@ export function CoursePageContent({
 								</li>
 							))}
 						</ul>
+						{!isPreview && (openRecalls.length > 5 || evaluatedRecalls.length > 5 || course.practices.length > 3) && (
+							<button
+								type="button"
+								onClick={() => setShowAllRecalls((v) => !v)}
+								className="mt-2 cursor-pointer text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+							>
+								{showAllRecalls
+									? "Show fewer"
+									: `Show all (${openRecalls.length + evaluatedRecalls.length + course.practices.length})`}
+							</button>
+						)}
+						</div>
 					) : (
 						<p className="text-xs text-muted-foreground">
 							Explain-back sessions and review practices appear here.
@@ -827,11 +867,12 @@ export function CoursePageContent({
 						{nextLesson && (
 							<Link
 								href={lessonHref(nextLesson.chatId)}
+								title={nextLesson.title}
 								onClick={() => onClose?.()}
-								className={cn(buttonVariants({ variant: "default", size: "sm" }), "gap-1.5")}
+								className={cn(buttonVariants({ variant: "default", size: "sm" }), "max-w-full min-w-0 gap-1.5")}
 							>
-								<span>{nextLesson.started ? `Continue: ${nextLesson.title}` : `Start: ${nextLesson.title}`}</span>
-								<ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+								<span className="truncate">{nextLesson.started ? `Continue: ${nextLesson.title}` : `Start: ${nextLesson.title}`}</span>
+								<ArrowUpRightIcon className="size-3.5 shrink-0" aria-hidden="true" />
 							</Link>
 						)}
 
@@ -871,20 +912,28 @@ export function CoursePageContent({
 			const noteText = layout.notes?.[id] ?? "";
 			return (
 				<section aria-labelledby={`${headingPrefix}course-scratchpad-${course.id}`} className="lh-surface-subtle rounded-xl border border-border p-4">
-					<h2 id={`${headingPrefix}course-scratchpad-${course.id}`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-						<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-						<EditableCardTitle
-							id={id}
-							value={cardTitle}
-							defaultTitle={defaultTitle}
-							editing={cardEditing}
-							onRename={onRename}
-						/>
-					</h2>
+					<div className="flex items-center justify-between gap-2">
+						<h2 id={`${headingPrefix}course-scratchpad-${course.id}`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						{noteText.length >= 3600 && (
+							<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+								{noteText.length} / 4000
+							</span>
+						)}
+					</div>
 					<textarea
 						data-no-card-drag="true"
 						aria-label={cardTitle}
 						rows={4}
+						maxLength={4000}
 						value={noteText}
 						placeholder={`Notes, formulas, or exam dates for ${course.name}…`}
 						onPointerDown={(event) => event.stopPropagation()}
@@ -1006,7 +1055,7 @@ export function CoursePageContent({
 									aria-label="Edit course layout"
 									title="Edit layout"
 									onClick={() => setEditing(true)}
-									className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground/45 transition-all hover:bg-accent hover:text-foreground focus-visible:text-foreground focus-visible:opacity-100"
+									className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground"
 								>
 									<PencilIcon className="size-3.5" aria-hidden="true" />
 								</button>
@@ -1056,6 +1105,7 @@ export function CoursePageContent({
 					</div>
 
 					{error && <p role="alert" className="mt-4 text-sm text-destructive">{error}</p>}
+					{board.saveError && <p role="alert" className="mt-4 text-sm text-destructive">{board.saveError}</p>}
 
 					<div className="mt-6">
 						<WidgetBoardGrid

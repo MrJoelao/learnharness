@@ -101,7 +101,9 @@ export function DashboardCoverBanner({
 	const [draftPositionY, setDraftPositionY] = useState(cover?.positionY ?? 50);
 	const [linkInput, setLinkInput] = useState("");
 	const [linkError, setLinkError] = useState("");
+	const [applyingLink, setApplyingLink] = useState(false);
 	const [uploadError, setUploadError] = useState("");
+	const [brokenImageUrl, setBrokenImageUrl] = useState<string | null>(null);
 	const [photoQuery, setPhotoQuery] = useState("architecture");
 	const [photos, setPhotos] = useState<CoverPhotoResult[]>([]);
 	const [loadingPhotos, setLoadingPhotos] = useState(false);
@@ -110,6 +112,7 @@ export function DashboardCoverBanner({
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const photoRequest = useRef(0);
+	const linkRequest = useRef(0);
 	const photosInitialized = useRef(false);
 
 	useEffect(() => {
@@ -118,11 +121,14 @@ export function DashboardCoverBanner({
 			if (event.key === "Escape") {
 				setDraftPositionY(cover?.positionY ?? 50);
 				setRepositioning(false);
+			} else if (event.key === "Enter" && cover && cover.kind === "image") {
+				onChange({ ...cover, positionY: draftPositionY });
+				setRepositioning(false);
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [repositioning, cover?.positionY]);
+	}, [repositioning, cover, draftPositionY, onChange]);
 
 	useEffect(() => {
 		setDraftPositionY(cover?.positionY ?? 50);
@@ -165,6 +171,7 @@ export function DashboardCoverBanner({
 			}
 		} catch {
 			if (request !== photoRequest.current) return;
+			photosInitialized.current = false;
 			setPhotosError("Could not reach photo search. You can still use Gallery, Upload, or Link.");
 		} finally {
 			if (request === photoRequest.current) setLoadingPhotos(false);
@@ -180,23 +187,21 @@ export function DashboardCoverBanner({
 
 	function handleStartReposition(event: ReactPointerEvent<HTMLDivElement>) {
 		if (!repositioning || !cover || cover.kind !== "image") return;
+		if (!event.isPrimary || event.button !== 0) return;
 		if (popoverRef.current?.contains(event.target as Node)) return;
+		if ((event.target as HTMLElement | null)?.closest("button")) return;
 		event.preventDefault();
-		const activeCover = cover;
 		const startY = event.clientY;
 		const startPos = draftPositionY;
-		let latestPos = startPos;
 		const onMove = (moveEvent: PointerEvent) => {
 			const delta = moveEvent.clientY - startY;
-			latestPos = Math.max(0, Math.min(100, Math.round(startPos - delta * 0.45)));
+			const latestPos = Math.max(0, Math.min(100, Math.round(startPos - delta * 0.45)));
 			setDraftPositionY(latestPos);
 		};
 		const onUp = () => {
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
-			onChange({ ...activeCover, positionY: latestPos });
-			setRepositioning(false);
 		};
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
@@ -261,21 +266,38 @@ export function DashboardCoverBanner({
 				setLinkError("Use an http:// or https:// image URL.");
 				return;
 			}
+			const request = ++linkRequest.current;
+			setApplyingLink(true);
 			const image = new Image();
 			image.onload = () => {
+				if (request !== linkRequest.current) return;
+				setApplyingLink(false);
+				setBrokenImageUrl(null);
 				onChange({ kind: "image", value: parsed.toString(), positionY: 50 });
 				setLinkInput("");
 				setPickerOpen(false);
 			};
-			image.onerror = () => setLinkError("Could not load an image from this URL.");
+			image.onerror = () => {
+				if (request !== linkRequest.current) return;
+				setApplyingLink(false);
+				setLinkError("Could not load an image from this URL.");
+			};
 			image.src = parsed.toString();
 		} catch {
 			setLinkError("Enter a valid image URL.");
 		}
 	}
 
+	useEffect(() => {
+		if (!pickerOpen) {
+			linkRequest.current += 1;
+			setApplyingLink(false);
+		}
+	}, [pickerOpen]);
+
 	const activePositionY = repositioning ? draftPositionY : (cover?.positionY ?? 50);
 	const hasImage = cover?.kind === "image" && Boolean(cover.value);
+	const isBrokenImage = hasImage && brokenImageUrl === cover.value;
 	const hasGradient = cover?.kind === "gradient" && Boolean(cover.value);
 
 	const bannerStyle = hasImage
@@ -305,7 +327,64 @@ export function DashboardCoverBanner({
 			)}
 		>
 			{hasImage && (
-				<div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/25" />
+				<>
+					<img
+						src={cover.value}
+						alt=""
+						aria-hidden="true"
+						onLoad={() => {
+							if (brokenImageUrl === cover.value) setBrokenImageUrl(null);
+						}}
+						onError={() => setBrokenImageUrl(cover.value)}
+						className="hidden"
+					/>
+					<div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/25" />
+				</>
+			)}
+
+			{isBrokenImage && (
+				<div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+					<span className="lh-surface-floating rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground">
+						Cover image failed to load
+					</span>
+				</div>
+			)}
+
+			{repositioning && cover && cover.kind === "image" && (
+				<div
+					data-testid="cover-reposition-bar"
+					className="absolute top-3 z-30 flex items-center gap-2"
+					style={{ right: "calc(1.5rem + var(--lh-wco-right, 0px))" }}
+				>
+					<span className="lh-surface-floating rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground">
+						Drag vertically to reposition
+					</span>
+					<div className="lh-surface-floating inline-flex items-center overflow-hidden rounded-md border border-border text-xs">
+						<button
+							type="button"
+							data-testid="cover-reposition-save"
+							onClick={() => {
+								onChange({ ...cover, positionY: draftPositionY });
+								setRepositioning(false);
+							}}
+							className="cursor-pointer px-2.5 py-1 font-medium text-foreground transition-colors hover:bg-accent"
+						>
+							Save
+						</button>
+						<span className="h-3.5 w-px bg-border" aria-hidden="true" />
+						<button
+							type="button"
+							data-testid="cover-reposition-cancel"
+							onClick={() => {
+								setDraftPositionY(cover.positionY ?? 50);
+								setRepositioning(false);
+							}}
+							className="cursor-pointer px-2.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							Cancel
+						</button>
+					</div>
+				</div>
 			)}
 
 			{/* Notion-style cover toolbar — revealed only on hover over the cover (or while picker is open / keyboard focus-visible) */}
@@ -510,10 +589,11 @@ export function DashboardCoverBanner({
 											</div>
 											<button
 												type="button"
+												disabled={applyingLink}
 												onClick={applyLink}
-												className="h-8 cursor-pointer rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90"
+												className="h-8 cursor-pointer rounded-md bg-foreground px-3 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
 											>
-												Apply
+												{applyingLink ? "Checking…" : "Apply"}
 											</button>
 										</div>
 										{linkError && <p className="text-xs text-destructive">{linkError}</p>}
@@ -603,9 +683,18 @@ export function DashboardCoverBanner({
 												))}
 											</div>
 										) : (
-											<div className="flex flex-col items-center gap-1.5 py-6 text-center text-xs text-muted-foreground">
+											<div className="flex flex-col items-center gap-2 py-6 text-center text-xs text-muted-foreground">
 												<ImageIcon className="size-4 opacity-60" aria-hidden="true" />
 												<span>{photosError || "Search Creative Commons photos with no API key required."}</span>
+												{photosError && (
+													<button
+														type="button"
+														onClick={() => void fetchPhotos(photoQuery)}
+														className="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+													>
+														Retry
+													</button>
+												)}
 											</div>
 										)}
 

@@ -56,6 +56,13 @@ export function EditableCardTitle({
 	className?: string;
 	onRename: (next: string) => void;
 }) {
+	const [draft, setDraft] = useState(value);
+	const [focused, setFocused] = useState(false);
+
+	useEffect(() => {
+		if (!focused) setDraft(value);
+	}, [value, focused, editing]);
+
 	if (!editing) {
 		return <span className={className}>{value}</span>;
 	}
@@ -65,11 +72,26 @@ export function EditableCardTitle({
 			data-no-card-drag="true"
 			data-testid={`card-title-input-${id}`}
 			aria-label={`Rename ${defaultTitle} card`}
-			value={value}
+			value={draft}
 			placeholder={defaultTitle}
 			onPointerDown={(event) => event.stopPropagation()}
 			onClick={(event) => event.stopPropagation()}
-			onChange={(event) => onRename(event.target.value)}
+			onFocus={() => setFocused(true)}
+			onBlur={() => {
+				setFocused(false);
+				const cleaned = draft.trim();
+				if (!cleaned) {
+					setDraft(defaultTitle);
+					onRename("");
+				} else if (cleaned !== value) {
+					onRename(cleaned);
+				}
+			}}
+			onChange={(event) => {
+				const next = event.target.value;
+				setDraft(next);
+				if (next.trim()) onRename(next);
+			}}
 			className={cn(
 				"min-w-[80px] max-w-[240px] rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-foreground transition-colors hover:border-border focus:border-foreground/50 focus:bg-background focus:outline-none",
 				className,
@@ -159,9 +181,10 @@ export function DashboardCardShell({
 						<XIcon className="size-3.5" aria-hidden="true" />
 					</button>
 
-					<div className="lh-surface-raised absolute left-0 top-0 z-30 flex rounded-md border border-border">
-						<button type="button" data-no-card-drag="true" aria-label={`Move ${title} earlier`} onClick={() => onMove(-1)} className="px-2">←</button>
-						<button type="button" data-no-card-drag="true" aria-label={`Move ${title} later`} onClick={() => onMove(1)} className="px-2">→</button>
+					<div className="lh-surface-raised absolute -top-3 left-3 z-30 flex items-center overflow-hidden rounded-md border border-border shadow-sm">
+						<button type="button" data-no-card-drag="true" aria-label={`Move ${title} earlier`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onMove(-1)} className="cursor-pointer px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">←</button>
+						<span className="h-3 w-px bg-border" aria-hidden="true" />
+						<button type="button" data-no-card-drag="true" aria-label={`Move ${title} later`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onMove(1)} className="cursor-pointer px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">→</button>
 					</div>
 
 					{canResize && (
@@ -220,11 +243,23 @@ export function useWidgetBoardState({
 	const [dropTargetId, setDropTargetId] = useState<string | null>(null);
 	const [catalogDrag, setCatalogDrag] = useState<CatalogDragState | null>(null);
 	const [boardDropActive, setBoardDropActive] = useState(false);
+	const [saveError, setSaveError] = useState<string | null>(null);
 	const gridRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
 		setSavedLayout(readSavedDashboardLayout(storageKey));
 	}, [storageKey]);
+
+	useEffect(() => {
+		if (!editing || widgetCatalogOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape" && !event.defaultPrevented) {
+				setEditing(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [editing, widgetCatalogOpen]);
 
 	const layout = useMemo(
 		() => reconcileDashboardLayout(savedLayout, availableDescriptors),
@@ -258,16 +293,24 @@ export function useWidgetBoardState({
 		merged.notes = notes;
 		layoutRef.current = merged;
 		setSavedLayout(merged);
-		saveDashboardLayout(merged, storageKey);
+		setSaveError(null);
+		saveDashboardLayout(merged, storageKey, (message) => setSaveError(message));
 	}
 
 	function resetLayout() {
 		const current = readSavedDashboardLayout(storageKey) ?? layoutRef.current;
-		const next = { ...buildDefaultDashboardLayout(availableDescriptors), ...(current.notes ? { notes: current.notes } : {}), ...(current.cover ? { cover: current.cover } : {}) };
+		const next = {
+			...buildDefaultDashboardLayout(availableDescriptors),
+			...(current.title ? { title: current.title } : {}),
+			...(current.views ? { views: current.views } : {}),
+			...(current.notes ? { notes: current.notes } : {}),
+			...(current.cover ? { cover: current.cover } : {}),
+		};
 		commitLayout(next);
 	}
 
 	function startResize(id: string, allowedSizes: readonly PluginDashboardCardSize[], event: ReactPointerEvent<HTMLButtonElement>) {
+		if (!event.isPrimary || event.button !== 0) return;
 		event.preventDefault();
 		event.stopPropagation();
 		const grid = gridRef.current;
@@ -438,6 +481,7 @@ export function useWidgetBoardState({
 		dropTargetId,
 		catalogDrag,
 		boardDropActive,
+		saveError,
 		gridRef,
 		commitLayout,
 		resetLayout,
@@ -498,7 +542,7 @@ export function WidgetBoardGrid({
 								const target = board.visibleCards[index + delta];
 								if (target) board.commitLayout(reorderDashboardCard(board.layoutRef.current, entry.id, target.id));
 							}}
-							onHide={() => board.commitLayout(setDashboardCardHidden(board.layout, entry.id, true))}
+							onHide={() => board.commitLayout(setDashboardCardHidden(board.layoutRef.current, entry.id, true))}
 						>
 							{renderCard(entry.id, entry.size, entry.customTitle, desc.title)}
 						</DashboardCardShell>
@@ -537,7 +581,10 @@ export function WidgetCatalogDrawer({
 	useEffect(() => {
 		if (!open) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onClose();
+			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -554,7 +601,7 @@ export function WidgetCatalogDrawer({
 			<aside
 				aria-label="Add widget"
 				data-testid="widget-catalog-dialog"
-				className="flex min-h-0 w-[356px] shrink-0 flex-col border-l border-border bg-background"
+				className="lh-surface-floating fixed inset-y-0 right-0 z-40 flex min-h-0 w-[340px] max-w-[85vw] shrink-0 flex-col border-l border-border bg-background xl:static xl:z-auto xl:w-[356px] xl:shadow-none"
 			>
 				<div className="flex items-center justify-between border-b border-border px-5 py-3">
 					<div>

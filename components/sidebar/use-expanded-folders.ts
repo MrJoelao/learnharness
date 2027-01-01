@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { SidebarItem } from "@/components/use-sidebar-archive";
 import { getAncestorFolderIds, getChatFolderChain } from "@/components/chat-folder-tree";
 import type { ChatFolder, PluginPageDirectoryEntry } from "@/src/core";
@@ -86,6 +86,7 @@ export function useExpandedFolders({
 			? chats?.find((item): item is PluginPageDirectoryEntry => item.kind === "plugin-page" && item.pluginId === activePluginId)
 			: undefined)?.folderId;
 
+	const lastRevealedRef = useRef<string | null>(null);
 	const revealActiveFolder = useEffectEvent((folderId: string) => {
 		if (searchActive) return;
 		const chain = getChatFolderChain(folderId, folders);
@@ -93,7 +94,15 @@ export function useExpandedFolders({
 	});
 
 	useEffect(() => {
-		if (targetFolderId && folders.length > 0) revealActiveFolder(targetFolderId);
+		if (!targetFolderId) {
+			lastRevealedRef.current = null;
+			return;
+		}
+		if (folders.length === 0) return;
+		const key = `${targetId ?? ""}:${targetFolderId}:${activePluginId ?? ""}`;
+		if (lastRevealedRef.current === key) return;
+		lastRevealedRef.current = key;
+		revealActiveFolder(targetFolderId);
 	}, [targetId, targetFolderId, folders, activePluginId]);
 
 	return { expandedFolderIds, setExpandedFolderIds, toggleFolder };

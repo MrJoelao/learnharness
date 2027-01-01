@@ -39,6 +39,7 @@ export interface CollectionFieldDef<T> {
 	minWidth?: number;
 	defaultWidth?: number;
 	align?: "left" | "right";
+	truncate?: boolean;
 	renderCell: (item: T) => ReactNode;
 	renderCardMeta?: (item: T) => ReactNode;
 	sortValue?: (item: T) => string | number;
@@ -74,6 +75,7 @@ export function CollectionView<T>({
 	onItemClick,
 	getItemHref,
 	emptyMessage,
+	emptyAction,
 	maxRows,
 }: {
 	viewId: string;
@@ -93,6 +95,7 @@ export function CollectionView<T>({
 	onItemClick?: (item: T) => void;
 	getItemHref?: (item: T) => string;
 	emptyMessage: string;
+	emptyAction?: ReactNode;
 	maxRows?: number;
 }) {
 	const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -209,6 +212,7 @@ export function CollectionView<T>({
 	}
 
 	function startColumnResize(fieldId: string, event: ReactPointerEvent<HTMLButtonElement>) {
+		if (!event.isPrimary || event.button !== 0) return;
 		event.preventDefault();
 		event.stopPropagation();
 		const th = event.currentTarget.closest("th");
@@ -310,6 +314,10 @@ export function CollectionView<T>({
 
 	const fixedTableLayout = hasCustomWidths || editing;
 	const nonPrimaryFields = visibleFields.filter((f) => !f.required);
+	const orderedPropertyFields = useMemo(() => {
+		const hiddenFields = fields.filter((f) => !visibleFieldIds.includes(f.id));
+		return [...visibleFields, ...hiddenFields];
+	}, [fields, visibleFieldIds, visibleFields]);
 
 	function renderTableRows(groupItems: readonly T[]) {
 		return groupItems.map((item) => (
@@ -318,12 +326,20 @@ export function CollectionView<T>({
 					const isFirst = idx === 0;
 					const isLast = idx === visibleFields.length - 1;
 					const pad = cn(isFirst ? "pl-5 pr-3" : isLast ? "pl-3 pr-5" : "px-3", "py-2.5");
+					const hasExplicitWidth = Boolean(customWidths[field.id]);
+					const cellTruncate = fixedTableLayout
+						? (hasExplicitWidth || field.required || field.truncate ? "max-w-0 truncate" : "whitespace-nowrap")
+						: field.required
+							? "max-w-[240px] truncate"
+							: field.truncate
+								? "max-w-[150px] truncate"
+								: "whitespace-nowrap";
 					return (
 						<td
 							key={field.id}
 							className={cn(
 								pad,
-								fixedTableLayout ? "max-w-0 truncate" : "whitespace-nowrap",
+								cellTruncate,
 								field.align === "right" && "text-right",
 							)}
 						>
@@ -800,7 +816,7 @@ export function CollectionView<T>({
 
 							{settingsPanel === "properties" && (
 								<div className="space-y-0.5 p-0.5">
-									{fields.map((field) => {
+									{orderedPropertyFields.map((field) => {
 										const visibleIdx = visibleFieldIds.indexOf(field.id);
 										const visible = visibleIdx >= 0;
 										return (
@@ -948,9 +964,14 @@ export function CollectionView<T>({
 
 			{/* Content: Table or Gallery */}
 			{processedItems.length === 0 ? (
-				<p className="px-5 py-6 text-sm text-muted-foreground">
-					{searchQuery || activeFilter ? "No matching items." : emptyMessage}
-				</p>
+				<div className="px-5 py-6">
+					<p className="text-sm text-muted-foreground">
+						{searchQuery || activeFilter ? "No matching items." : emptyMessage}
+					</p>
+					{!searchQuery && !activeFilter && emptyAction && (
+						<div className="mt-3">{emptyAction}</div>
+					)}
+				</div>
 			) : layoutMode === "table" ? (
 				<div className="overflow-x-auto">
 					<table className={cn("w-full border-collapse text-left text-sm", fixedTableLayout && "table-fixed")}>

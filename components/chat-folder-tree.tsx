@@ -360,6 +360,7 @@ export function ChatFolderRow({
 				// second click (detail 2) is undone by onDoubleClick.
 				if (e.detail > 1) return;
 				if (onOpenCourse) {
+					onSelect?.();
 					onOpenCourse();
 					return;
 				}

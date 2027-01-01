@@ -39,16 +39,16 @@ const STATUS_PRIORITY: Record<LessonStatus, number> = {
 function computeLessonReview(
 	chatId: string,
 	started: boolean,
-	nodeIdsByChat: Map<string, string[]>,
+	nodeIdsByChat: Map<string, Set<string>>,
 	memoryById: Record<string, NodeMemoryView>,
 	nowMs: number,
-): { dueCount: number; nextReviewLabel: string } {
+): { dueCount: number; nextReviewLabel: string; nextReviewSortMs: number | null } {
 	if (!started) {
-		return { dueCount: 0, nextReviewLabel: "—" };
+		return { dueCount: 0, nextReviewLabel: "—", nextReviewSortMs: null };
 	}
-	const nodeIds = nodeIdsByChat.get(chatId) ?? [];
-	if (nodeIds.length === 0) {
-		return { dueCount: 0, nextReviewLabel: "—" };
+	const nodeIds = nodeIdsByChat.get(chatId);
+	if (!nodeIds || nodeIds.size === 0) {
+		return { dueCount: 0, nextReviewLabel: "—", nextReviewSortMs: null };
 	}
 	let dueCount = 0;
 	let soonestNextMs = Number.POSITIVE_INFINITY;
@@ -67,23 +67,29 @@ function computeLessonReview(
 	}
 
 	let nextReviewLabel = "—";
+	let nextReviewSortMs: number | null = null;
 	if (dueCount > 0) {
 		nextReviewLabel = "Today";
+		nextReviewSortMs = 0;
 	} else if (Number.isFinite(soonestNextMs)) {
 		const days = Math.max(1, Math.round((soonestNextMs - nowMs) / 86_400_000));
 		nextReviewLabel = `In ${days}d`;
+		nextReviewSortMs = soonestNextMs;
 	}
 
-	return { dueCount, nextReviewLabel };
+	return { dueCount, nextReviewLabel, nextReviewSortMs };
 }
 
-function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["nodes"]): Map<string, string[]> {
-	const map = new Map<string, string[]>();
+function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["nodes"]): Map<string, Set<string>> {
+	const map = new Map<string, Set<string>>();
 	for (const node of nodes) {
 		for (const prov of node.provenance) {
-			const list = map.get(prov.chatId);
-			if (list) list.push(node.id);
-			else map.set(prov.chatId, [node.id]);
+			let set = map.get(prov.chatId);
+			if (!set) {
+				set = new Set();
+				map.set(prov.chatId, set);
+			}
+			set.add(node.id);
 		}
 	}
 	return map;
@@ -149,6 +155,7 @@ export function buildCourseDetail(
 			status,
 			dueCount: review.dueCount,
 			nextReviewLabel: review.nextReviewLabel,
+			nextReviewSortMs: review.nextReviewSortMs,
 			teachBackEligible: eligibility.eligible,
 			pendingTeachBackId: pending?.id ?? null,
 			latestEvaluatedTeachBack: evaluated
@@ -198,7 +205,8 @@ export function buildCoursesDashboardData(): CoursesDashboardData {
 		});
 
 	const globalReviewQueue = reviewQueueSnapshot();
-	const study = studyHistory("UTC", "last7");
+	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+	const study = studyHistory(timeZone, "last7");
 
 	return {
 		courses,

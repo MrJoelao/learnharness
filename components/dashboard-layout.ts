@@ -228,9 +228,9 @@ export const CORE_DASHBOARD_CARDS: readonly DashboardCardDescriptor[] = [
 ];
 
 export const CARD_SIZE_CLASS: Record<PluginDashboardCardSize, string> = {
-	compact: "col-span-12 md:col-span-6 xl:col-span-4",
-	medium: "col-span-12 xl:col-span-6",
-	wide: "col-span-12 xl:col-span-8",
+	compact: "col-span-12 md:col-span-6 lg:col-span-4",
+	medium: "col-span-12 md:col-span-6 lg:col-span-6",
+	wide: "col-span-12 md:col-span-12 lg:col-span-8",
 	full: "col-span-12",
 };
 
@@ -357,10 +357,14 @@ export function buildDefaultDashboardLayout(available: readonly DashboardCardDes
 	};
 }
 
+const pendingElectronWrites = new Map<string, string>();
+
 export function readSavedDashboardLayout(storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY): DashboardLayoutState | null {
 	if (typeof window === "undefined") return null;
 	try {
-		const raw = (window.lh?.uiPreferences ? window.lh.uiPreferences.read(storageKey) : window.localStorage.getItem(storageKey));
+		const raw = window.lh?.uiPreferences
+			? (pendingElectronWrites.get(storageKey) ?? window.lh.uiPreferences.read(storageKey))
+			: window.localStorage.getItem(storageKey);
 		if (!raw) return null;
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== "object") return null;
@@ -410,19 +414,41 @@ export function readSavedDashboardLayout(storageKey: DashboardStorageKey = DEFAU
 	}
 }
 
-export function saveDashboardLayout(layout: DashboardLayoutState, storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY): void {
-	if (typeof window === "undefined") return;
+export function saveDashboardLayout(
+	layout: DashboardLayoutState,
+	storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY,
+	onError?: (message: string) => void,
+): boolean {
+	if (typeof window === "undefined") return false;
 	try {
 		const raw = JSON.stringify(layout);
-		if (window.lh?.uiPreferences) void window.lh.uiPreferences.write(storageKey, raw).catch(() => {});
-		else window.localStorage.setItem(storageKey, raw);
-	} catch {
-		/* Ignore storage quota or private mode errors */
+		if (window.lh?.uiPreferences) {
+			pendingElectronWrites.set(storageKey, raw);
+			void window.lh.uiPreferences.write(storageKey, raw)
+				.then(() => {
+					if (pendingElectronWrites.get(storageKey) === raw) {
+						pendingElectronWrites.delete(storageKey);
+					}
+				})
+				.catch((cause) => {
+					if (pendingElectronWrites.get(storageKey) === raw) {
+						pendingElectronWrites.delete(storageKey);
+					}
+					onError?.(cause instanceof Error ? cause.message : "Could not save dashboard layout.");
+				});
+		} else {
+			window.localStorage.setItem(storageKey, raw);
+		}
+		return true;
+	} catch (cause) {
+		onError?.(cause instanceof Error ? cause.message : "Could not save dashboard layout.");
+		return false;
 	}
 }
 
 export function clearSavedDashboardLayout(storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY): void {
 	if (typeof window === "undefined") return;
+	pendingElectronWrites.delete(storageKey);
 	try {
 		window.localStorage.removeItem(storageKey);
 	} catch {

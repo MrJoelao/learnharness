@@ -1,6 +1,5 @@
-import { ChatFromSeed } from "@/components/chat";
 import type { ReactNode } from "react";
-import { ChatRouteBridge } from "@/components/chat-keep-alive";
+import { ChatLessonSurface, ChatRouteBridge } from "@/components/chat-keep-alive";
 import { serializeSessionSeed } from "@/components/session-seed";
 import { slotsConfigured } from "@/src/core";
 import {
@@ -36,7 +35,7 @@ export function SessionSurface({ chat, isArchived = false, courseHref, prompt, l
 		modelDisplay: firstComposerModelBoot(record?.models, chat.settings),
 		turns: chat.turns,
 	});
-	const Surface = lesson ? ChatFromSeed : ChatRouteBridge;
+	const Surface = lesson ? ChatLessonSurface : ChatRouteBridge;
 	return (
 		<Surface
 			key={chat.id}

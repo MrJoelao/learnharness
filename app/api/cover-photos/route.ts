@@ -19,7 +19,7 @@ function isSafeHttpUrl(value: unknown): value is string {
 	}
 }
 
-async function searchOpenverse(query: string): Promise<CoverPhotoItem[]> {
+async function searchOpenverse(query: string): Promise<{ items: CoverPhotoItem[]; ok: boolean }> {
 	const params = new URLSearchParams({
 		q: query,
 		aspect_ratio: "wide",
@@ -31,9 +31,9 @@ async function searchOpenverse(query: string): Promise<CoverPhotoItem[]> {
 		signal: AbortSignal.timeout(5500),
 		cache: "no-store",
 	});
-	if (!res.ok) return [];
+	if (!res.ok) return { items: [], ok: false };
 	const data = (await res.json()) as { results?: unknown[] };
-	if (!Array.isArray(data.results)) return [];
+	if (!Array.isArray(data.results)) return { items: [], ok: true };
 	const items: CoverPhotoItem[] = [];
 	for (const raw of data.results) {
 		if (!raw || typeof raw !== "object") continue;
@@ -50,10 +50,10 @@ async function searchOpenverse(query: string): Promise<CoverPhotoItem[]> {
 			source: "openverse",
 		});
 	}
-	return items;
+	return { items, ok: true };
 }
 
-async function searchWikimedia(query: string): Promise<CoverPhotoItem[]> {
+async function searchWikimedia(query: string): Promise<{ items: CoverPhotoItem[]; ok: boolean }> {
 	const params = new URLSearchParams({
 		action: "query",
 		generator: "search",
@@ -70,10 +70,10 @@ async function searchWikimedia(query: string): Promise<CoverPhotoItem[]> {
 		signal: AbortSignal.timeout(5500),
 		cache: "no-store",
 	});
-	if (!res.ok) return [];
+	if (!res.ok) return { items: [], ok: false };
 	const data = (await res.json()) as { query?: { pages?: Record<string, unknown> } };
 	const pages = data.query?.pages;
-	if (!pages || typeof pages !== "object") return [];
+	if (!pages || typeof pages !== "object") return { items: [], ok: true };
 	const items: CoverPhotoItem[] = [];
 	for (const rawPage of Object.values(pages)) {
 		if (!rawPage || typeof rawPage !== "object") continue;
@@ -95,7 +95,7 @@ async function searchWikimedia(query: string): Promise<CoverPhotoItem[]> {
 			source: "wikimedia",
 		});
 	}
-	return items;
+	return { items, ok: true };
 }
 
 export async function GET(request: NextRequest) {
@@ -104,13 +104,16 @@ export async function GET(request: NextRequest) {
 		return NextResponse.json({ items: [] });
 	}
 	try {
-		const openverse = await searchOpenverse(q).catch(() => []);
-		if (openverse.length >= 4) {
-			return NextResponse.json({ items: openverse });
+		const openverse = await searchOpenverse(q).catch(() => ({ items: [], ok: false }));
+		if (openverse.items.length >= 4) {
+			return NextResponse.json({ items: openverse.items });
 		}
-		const wikimedia = await searchWikimedia(q).catch(() => []);
-		return NextResponse.json({ items: [...openverse, ...wikimedia].slice(0, 12) });
+		const wikimedia = await searchWikimedia(q).catch(() => ({ items: [], ok: false }));
+		if (!openverse.ok && !wikimedia.ok) {
+			return NextResponse.json({ items: [], error: "Photo search service unavailable." }, { status: 502 });
+		}
+		return NextResponse.json({ items: [...openverse.items, ...wikimedia.items].slice(0, 12) });
 	} catch {
-		return NextResponse.json({ items: [] });
+		return NextResponse.json({ items: [], error: "Photo search service unavailable." }, { status: 502 });
 	}
 }

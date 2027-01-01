@@ -129,7 +129,7 @@ export function SidebarFooter({
 							aria-label="Courses"
 							className={cn(
 								"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-foreground/85 transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-								pathname === "/courses" && "bg-accent text-foreground font-semibold",
+								pathname?.startsWith("/courses") && "bg-accent text-foreground font-semibold",
 							)}
 						>
 							<BookOpenIcon className="size-3" />

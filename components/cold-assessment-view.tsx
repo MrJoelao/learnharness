@@ -95,7 +95,7 @@ function emptyResponse(questionId: string): AssessmentResponse {
 function isResponseAnswered(resp: AssessmentResponse | undefined): boolean {
 	if (!resp) return false;
 	if (resp.dontKnow) return true;
-	return resp.answerText.trim().length > 0 || Boolean(resp.widgetAnswer) || resp.thinking.trim().length > 0;
+	return resp.answerText.trim().length > 0 || Boolean(resp.widgetAnswer);
 }
 
 function verdictMeta(verdict: AssessmentQuestionGrade["verdict"]): { label: string; color: string } {
@@ -207,12 +207,14 @@ export function ColdAssessmentView({
 	const [elapsedSeconds, setElapsedSeconds] = useState(initialAssessment.elapsedSeconds);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [submitting, setSubmitting] = useState(initialAssessment.status === "grading");
+	const [staleGrading, setStaleGrading] = useState(initialAssessment.status === "grading");
 	const [submitError, setSubmitError] = useState<string | null>(null);
 
 	const responsesRef = useRef(responses);
 	responsesRef.current = responses;
 	const elapsedRef = useRef(elapsedSeconds);
 	elapsedRef.current = elapsedSeconds;
+	const submittingRef = useRef(false);
 	const saveTimerRef = useRef<number | null>(null);
 	const dictationFieldRef = useRef<"answer" | "thinking">("answer");
 	const thinkingInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -226,17 +228,48 @@ export function ColdAssessmentView({
 	useEffect(() => {
 		if (!inProgress) return;
 		const interval = window.setInterval(() => {
-			setElapsedSeconds((s) => s + 1);
+			if (document.visibilityState === "visible") {
+				setElapsedSeconds((s) => s + 1);
+			}
 		}, 1000);
 		return () => window.clearInterval(interval);
 	}, [inProgress]);
 
-	const flushDraft = useCallback(async () => {
+	useEffect(() => {
+		if (assessment.status !== "grading" || submittingRef.current) return;
+		let cancelled = false;
+		const poll = async () => {
+			try {
+				const res = await fetch(`/api/assessments/${encodeURIComponent(assessment.id)}`, { cache: "no-store" });
+				if (!res.ok) return;
+				const data = (await res.json()) as { assessment?: ClientColdAssessment };
+				if (cancelled || !data.assessment) return;
+				if (data.assessment.status !== "grading") {
+					setAssessment(data.assessment);
+					setResponses(data.assessment.responses);
+					setElapsedSeconds(data.assessment.elapsedSeconds);
+					setSubmitting(false);
+					setStaleGrading(false);
+				}
+			} catch {
+				// Retry on next poll tick.
+			}
+		};
+		void poll();
+		const interval = window.setInterval(() => void poll(), 2500);
+		return () => {
+			cancelled = true;
+			window.clearInterval(interval);
+		};
+	}, [assessment.id, assessment.status]);
+
+	const flushDraft = useCallback(async (keepalive = false) => {
 		if (!inProgress) return;
 		try {
 			await fetch(`/api/assessments/${encodeURIComponent(assessment.id)}`, {
 				method: "PATCH",
 				headers: { "Content-Type": "application/json" },
+				keepalive,
 				body: JSON.stringify({
 					responses: responsesRef.current,
 					elapsedSeconds: elapsedRef.current,
@@ -257,10 +290,25 @@ export function ColdAssessmentView({
 	}, [flushDraft, inProgress]);
 
 	useEffect(() => {
+		if (!inProgress) return;
+		const flushPending = () => {
+			if (saveTimerRef.current !== null) {
+				window.clearTimeout(saveTimerRef.current);
+				saveTimerRef.current = null;
+				void flushDraft(true);
+			}
+		};
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "hidden") flushPending();
+		};
+		window.addEventListener("pagehide", flushPending);
+		document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
+			window.removeEventListener("pagehide", flushPending);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
 			if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
 		};
-	}, []);
+	}, [inProgress, flushDraft]);
 
 	const updateResponse = useCallback(
 		(questionId: string, patch: Partial<AssessmentResponse>) => {
@@ -330,16 +378,18 @@ export function ColdAssessmentView({
 	const unansweredCount = assessment.questions.length - answeredCount;
 
 	const doSubmit = async () => {
-		if (submitting) return;
-		await dictation.finish();
+		if (submittingRef.current) return;
+		submittingRef.current = true;
 		setConfirmOpen(false);
 		setSubmitting(true);
+		setStaleGrading(false);
 		setSubmitError(null);
 		if (saveTimerRef.current !== null) {
 			window.clearTimeout(saveTimerRef.current);
 			saveTimerRef.current = null;
 		}
 		try {
+			await dictation.finish();
 			const res = await fetch(`/api/assessments/${encodeURIComponent(assessment.id)}/submit`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -358,6 +408,7 @@ export function ColdAssessmentView({
 		} catch (err) {
 			setSubmitError(err instanceof Error ? err.message : "Could not grade assessment.");
 		} finally {
+			submittingRef.current = false;
 			setSubmitting(false);
 		}
 	};
@@ -517,8 +568,17 @@ export function ColdAssessmentView({
 						)}
 
 						{submitting && (
-							<div data-testid="cold-assessment-grading" className="mt-4 border-l-2 border-border pl-4 text-sm text-foreground">
-								Grading all {total} responses in one pass and updating your memory profile…
+							<div data-testid="cold-assessment-grading" className="mt-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-border pl-4 text-sm text-foreground">
+								<span>Grading all {total} responses in one pass and updating your memory profile…</span>
+								{staleGrading && (
+									<button
+										type="button"
+										onClick={() => void doSubmit()}
+										className="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+									>
+										Retry grading
+									</button>
+								)}
 							</div>
 						)}
 
@@ -790,6 +850,7 @@ function ColdAssessmentReportView({
 	const report = assessment.report!;
 	const starterRef = useRef(new SessionStarter());
 	const [launchingPractice, setLaunchingPractice] = useState(false);
+	const [practiceError, setPracticeError] = useState<string | null>(null);
 	const [filter, setFilter] = useState<DebriefFilter>("all");
 
 	const gradeByQuestionId = useMemo(
@@ -870,6 +931,7 @@ function ColdAssessmentReportView({
 	const launchPracticeOnMissed = async () => {
 		if (launchingPractice || failedTargets.length === 0) return;
 		setLaunchingPractice(true);
+		setPracticeError(null);
 		try {
 			const url = await starterRef.current.start(
 				{
@@ -881,7 +943,8 @@ function ColdAssessmentReportView({
 				fetch,
 			);
 			router.push(url);
-		} catch {
+		} catch (cause) {
+			setPracticeError(cause instanceof Error ? cause.message : "Could not start follow-up practice.");
 			setLaunchingPractice(false);
 		}
 	};
@@ -930,6 +993,11 @@ function ColdAssessmentReportView({
 					</div>
 
 					{/* Notion-style document header + quiet property strip */}
+					{practiceError && (
+						<p role="alert" className="mt-4 text-xs text-destructive">
+							{practiceError}
+						</p>
+					)}
 					<header data-testid="cold-report-summary" className="mt-6 space-y-5">
 						<div className="flex flex-wrap items-baseline gap-3">
 							<span className="font-mono text-3xl font-medium tabular-nums text-foreground">

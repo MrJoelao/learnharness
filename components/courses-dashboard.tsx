@@ -29,6 +29,7 @@ import type { PluginDashboardCardSize } from "@/src/core";
 import { SidebarToggle } from "@/components/sidebar";
 import { HostDialog } from "@/components/host-dialog";
 import { CourseIcon } from "@/components/sidebar/course-icon";
+import { CourseCreateWizard } from "@/components/sidebar/course-create-wizard";
 import { usePlugins } from "@/components/plugins";
 import { CoursePageContent, LessonStatusPill, formatShortDate } from "@/components/course-page-content";
 import { activePluginDashboardCards, PluginDashboardCardMount } from "@/components/plugin-dashboard-card";
@@ -126,9 +127,16 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 	} = board;
 
 	const [peekCourseId, setPeekCourseId] = useState<string | null>(null);
+	const [createCourseRequestId, setCreateCourseRequestId] = useState<string | null>(null);
 	const [startingReview, setStartingReview] = useState(false);
 	const [reviewError, setReviewError] = useState("");
 	const starter = useRef(new SessionStarter());
+	const [titleDraft, setTitleDraft] = useState(layout.title ?? "Dashboard");
+	const [titleFocused, setTitleFocused] = useState(false);
+
+	useEffect(() => {
+		if (!titleFocused) setTitleDraft(layout.title ?? "Dashboard");
+	}, [layout.title, editing, titleFocused]);
 
 	const peekCourse: CourseDetailData | null = peekCourseId
 		? data.courses.find((course) => course.id === peekCourseId) ?? null
@@ -178,7 +186,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					id: `exam:${a.id}`,
 					title: a.title,
 					courseName: course.name,
-					kind: "Exam draft",
+					kind: a.status === "grading" ? "Grading exam" : "Exam draft",
 					date: a.createdAt,
 					href: `${base}?assessment=${encodeURIComponent(a.id)}`,
 				}));
@@ -286,10 +294,11 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			renderCell: (l) => (
 				<Link
 					href={`/courses/${encodeURIComponent(l.courseId)}?lesson=${encodeURIComponent(l.chatId)}`}
+					title={l.title}
 					onClick={(event) => {
 						if (editing) event.preventDefault();
 					}}
-					className="font-medium text-foreground hover:underline"
+					className="block truncate font-medium text-foreground hover:underline"
 				>
 					{l.title}
 				</Link>
@@ -311,14 +320,16 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			defaultVisible: true,
 			minWidth: 110,
 			defaultWidth: 160,
+			truncate: true,
 			sortValue: (l) => l.courseName,
 			facetValue: (l) => ({ value: l.courseId, label: l.courseName }),
 			renderCell: (l) => (
 				<button
 					type="button"
 					disabled={editing}
+					title={l.courseName}
 					onClick={() => setPeekCourseId(l.courseId)}
-					className="cursor-pointer truncate text-xs text-muted-foreground hover:text-foreground hover:underline disabled:cursor-grab"
+					className="block max-w-full cursor-pointer truncate text-left text-xs text-muted-foreground hover:text-foreground hover:underline disabled:cursor-grab"
 				>
 					{l.courseName}
 				</button>
@@ -331,6 +342,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			defaultVisible: false,
 			minWidth: 140,
 			defaultWidth: 220,
+			truncate: true,
 			searchText: (l) => l.goal,
 			renderCell: (l) => <span className="text-xs text-muted-foreground" title={l.goal}>{l.goal || "—"}</span>,
 		},
@@ -356,7 +368,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			defaultVisible: true,
 			minWidth: 105,
 			defaultWidth: 120,
-			sortValue: (l) => l.nextReviewLabel,
+			sortValue: (l) => l.nextReviewSortMs ?? Number.POSITIVE_INFINITY,
 			renderCell: (l) => (
 				<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
 			),
@@ -455,14 +467,26 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 						</div>
 					)}
 					renderGalleryTitle={(course) => (
-						<div className="flex items-start gap-2">
+						<div className="flex min-w-0 items-start gap-2">
 							<CourseIcon icon={course.icon} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-							<span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+							<span title={course.name} className="min-w-0 flex-1 break-words line-clamp-2 text-sm font-medium leading-snug text-foreground">
 								{course.name}
 							</span>
 						</div>
 					)}
-					emptyMessage="No courses yet. Create a course from the sidebar to organize lessons, reviews, and exams here."
+					emptyMessage="No courses yet. Create a course to organize lessons, reviews, and exams here."
+					emptyAction={!isPreview && !cardEditing ? (
+						<Button
+							type="button"
+							size="sm"
+							variant="default"
+							data-testid="dashboard-create-course-btn"
+							onClick={() => setCreateCourseRequestId(crypto.randomUUID())}
+						>
+							<PlusIcon className="size-3.5" aria-hidden="true" />
+							<span>Create course</span>
+						</Button>
+					) : undefined}
 				/>
 			);
 		}
@@ -512,9 +536,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			const due = data.globalReviewQueue.totalDue;
 			const batch = data.globalReviewQueue.batch;
 			return (
-				<section aria-labelledby="dashboard-daily-review-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+				<section aria-labelledby={`${headingPrefix}dashboard-daily-review-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
 					<div className="flex items-center justify-between gap-2">
-						<h2 id="dashboard-daily-review-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<h2 id={`${headingPrefix}dashboard-daily-review-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 							<RotateCcwIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 							<EditableCardTitle
 								id={id}
@@ -566,9 +590,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:in-progress") {
 			return (
-				<section aria-labelledby="dashboard-open-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+				<section aria-labelledby={`${headingPrefix}dashboard-open-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
 					<div className="flex items-center justify-between gap-2">
-						<h2 id="dashboard-open-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<h2 id={`${headingPrefix}dashboard-open-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 							<ClipboardCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 							<EditableCardTitle
 								id={id}
@@ -611,8 +635,8 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:study-time") {
 			return (
-				<section aria-labelledby="dashboard-study-time-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
-					<h2 id="dashboard-study-time-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+				<section aria-labelledby={`${headingPrefix}dashboard-study-time-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
+					<h2 id={`${headingPrefix}dashboard-study-time-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 						<ClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 						<EditableCardTitle
 							id={id}
@@ -642,9 +666,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:exams") {
 			return (
-				<section aria-labelledby="dashboard-exams-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+				<section aria-labelledby={`${headingPrefix}dashboard-exams-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
 					<div className="flex items-center justify-between gap-2">
-						<h2 id="dashboard-exams-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<h2 id={`${headingPrefix}dashboard-exams-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 							<GraduationCapIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 							<EditableCardTitle
 								id={id}
@@ -679,7 +703,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 											</span>
 											<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
 												<span className={isGraded ? "font-medium text-foreground" : "text-warning"}>
-													{isGraded ? `${exam.accuracyPct}%` : "Resume"}
+													{isGraded ? `${exam.accuracyPct}%` : exam.status === "grading" ? "Grading…" : "Resume"}
 												</span>
 												<ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
 											</span>
@@ -699,9 +723,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:recalls") {
 			return (
-				<section aria-labelledby="dashboard-recalls-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+				<section aria-labelledby={`${headingPrefix}dashboard-recalls-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
 					<div className="flex items-center justify-between gap-2">
-						<h2 id="dashboard-recalls-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<h2 id={`${headingPrefix}dashboard-recalls-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 							<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 							<EditableCardTitle
 								id={id}
@@ -748,21 +772,29 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 		if (id === "core:scratchpad") {
 			const noteText = layout.notes?.[id] ?? "";
 			return (
-				<section aria-labelledby="dashboard-scratchpad-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
-					<h2 id="dashboard-scratchpad-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-						<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-						<EditableCardTitle
-							id={id}
-							value={cardTitle}
-							defaultTitle={defaultTitle}
-							editing={cardEditing}
-							onRename={onRename}
-						/>
-					</h2>
+				<section aria-labelledby={`${headingPrefix}dashboard-scratchpad-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id={`${headingPrefix}dashboard-scratchpad-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+							<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<EditableCardTitle
+								id={id}
+								value={cardTitle}
+								defaultTitle={defaultTitle}
+								editing={cardEditing}
+								onRename={onRename}
+							/>
+						</h2>
+						{noteText.length >= 3600 && (
+							<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+								{noteText.length} / 4000
+							</span>
+						)}
+					</div>
 					<textarea
 						data-no-card-drag="true"
 						aria-label={cardTitle}
 						rows={4}
+						maxLength={4000}
 						value={noteText}
 						placeholder="Jot down study goals, exam dates, or topics to revisit…"
 						onPointerDown={(event) => event.stopPropagation()}
@@ -775,9 +807,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:new-session") {
 			return (
-				<section aria-labelledby="dashboard-new-session-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+				<section aria-labelledby={`${headingPrefix}dashboard-new-session-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
 					<div className="flex items-center justify-between gap-2">
-						<h2 id="dashboard-new-session-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<h2 id={`${headingPrefix}dashboard-new-session-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 							<MessageSquarePlusIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 							<EditableCardTitle
 								id={id}
@@ -807,9 +839,9 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:activities") {
 			return (
-				<section aria-labelledby="dashboard-activities-heading" className="lh-surface-subtle rounded-xl border border-border p-4">
+				<section aria-labelledby={`${headingPrefix}dashboard-activities-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
 					<div className="flex items-center justify-between gap-2">
-						<h2 id="dashboard-activities-heading" className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+						<h2 id={`${headingPrefix}dashboard-activities-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
 							<SparklesIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 							<EditableCardTitle
 								id={id}
@@ -875,9 +907,24 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 									type="text"
 									data-testid="dashboard-title-input"
 									aria-label="Dashboard title"
-									value={dashboardTitle}
+									value={titleDraft}
 									placeholder="Dashboard"
-									onChange={(event) => commitLayout(setDashboardTitle(layoutRef.current, event.target.value))}
+									onFocus={() => setTitleFocused(true)}
+									onBlur={() => {
+										setTitleFocused(false);
+										const cleaned = titleDraft.trim();
+										if (!cleaned) {
+											setTitleDraft("Dashboard");
+											commitLayout(setDashboardTitle(layoutRef.current, ""));
+										} else {
+											commitLayout(setDashboardTitle(layoutRef.current, cleaned));
+										}
+									}}
+									onChange={(event) => {
+										const next = event.target.value;
+										setTitleDraft(next);
+										if (next.trim()) commitLayout(setDashboardTitle(layoutRef.current, next));
+									}}
 									className="-ml-2 w-full max-w-md rounded-lg border border-transparent bg-transparent px-2 font-title text-4xl leading-tight text-foreground transition-colors hover:border-border focus:border-foreground/50 focus:bg-background focus:outline-none xl:text-5xl"
 								/>
 							) : (
@@ -925,7 +972,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 									aria-label="Edit dashboard layout"
 									title="Edit layout"
 									onClick={() => setEditing(true)}
-									className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground/45 transition-all hover:bg-accent hover:text-foreground focus-visible:text-foreground focus-visible:opacity-100"
+									className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground"
 								>
 									<PencilIcon className="size-3.5" aria-hidden="true" />
 								</button>
@@ -934,6 +981,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					</header>
 
 					{reviewError && <p role="alert" className="mb-4 text-sm text-destructive">{reviewError}</p>}
+					{board.saveError && <p role="alert" className="mb-4 text-sm text-destructive">{board.saveError}</p>}
 
 					<WidgetBoardGrid
 						board={board}
@@ -973,6 +1021,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			>
 				{peekCourse && (
 					<CoursePageContent
+						key={peekCourse.id}
 						course={peekCourse}
 						mode="peek"
 						onClose={() => setPeekCourseId(null)}
@@ -980,6 +1029,18 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					/>
 				)}
 			</HostDialog>
+
+			{createCourseRequestId && (
+				<CourseCreateWizard
+					requestId={createCourseRequestId}
+					onClose={() => setCreateCourseRequestId(null)}
+					onChanged={async () => {
+						setCreateCourseRequestId(null);
+						window.dispatchEvent(new Event("chat-organization-changed"));
+						router.refresh();
+					}}
+				/>
+			)}
 		</div>
 	);
 }
