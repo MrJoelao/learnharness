@@ -88,6 +88,31 @@ export function courseNodeIdsFromData(org: OrganizationData, nodes: readonly Gra
 	return out;
 }
 
+export function indexCourseNodes(
+	org: OrganizationData,
+	nodes: readonly GraphNode[],
+	courseIds: readonly string[],
+): ReadonlyMap<string, readonly GraphNode[]> {
+	const coursesBySourceId = new Map<string, string[]>();
+	const nodesByCourse = new Map<string, GraphNode[]>();
+	for (const courseId of courseIds) {
+		nodesByCourse.set(courseId, []);
+		for (const sourceId of collectCourseSourceIdsFromOrg(org, courseId)) {
+			const courses = coursesBySourceId.get(sourceId);
+			if (courses) courses.push(courseId);
+			else coursesBySourceId.set(sourceId, [courseId]);
+		}
+	}
+	for (const node of nodes) {
+		const memberships = new Set<string>();
+		for (const { chatId } of node.provenance) {
+			for (const courseId of coursesBySourceId.get(chatId) ?? []) memberships.add(courseId);
+		}
+		for (const courseId of memberships) nodesByCourse.get(courseId)?.push(node);
+	}
+	return nodesByCourse;
+}
+
 export function courseNodeIds(courseId: string): Set<string> {
 	const org = stores.organizationV2Store.read();
 	const { nodes } = getGraph(stores.graphStore);
@@ -142,6 +167,8 @@ export function reviewQueueSnapshot(options: {
 	nowMs?: number;
 	graph?: GraphSnapshot;
 	organization?: OrganizationData;
+	courseNodes?: readonly GraphNode[];
+	prerequisiteIds?: ReadonlySet<string>;
 } = {}): ReviewQueueSummary {
 	const nowMs = options.nowMs ?? Date.now();
 	const { nodes, chains } = options.graph
@@ -152,7 +179,7 @@ export function reviewQueueSnapshot(options: {
 	let allowedNodeIds: Set<string> | undefined;
 	if (options.courseId) {
 		const org = options.organization ?? stores.organizationV2Store.read();
-		allowedNodeIds = courseNodeIdsFromData(org, nodes, options.courseId);
+		if (!options.courseNodes) allowedNodeIds = courseNodeIdsFromData(org, nodes, options.courseId);
 	} else if (options.clusterId) {
 		const snap = options.graph ?? graphSnapshot(stores);
 		const cluster = snap.clusters.find((c) => c.id === options.clusterId);
@@ -161,8 +188,9 @@ export function reviewQueueSnapshot(options: {
 		allowedNodeIds = new Set(options.nodeIds);
 	}
 
-	return buildReviewQueue(nodes, chains, memoryById, {
+	return buildReviewQueue(options.courseId ? options.courseNodes ?? nodes : nodes, chains, memoryById, {
 		allowedNodeIds,
+		prerequisiteIds: options.prerequisiteIds,
 		maxItems: options.maxItems ?? DEFAULT_REVIEW_BATCH_SIZE,
 	});
 }

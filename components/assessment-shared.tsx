@@ -28,21 +28,15 @@ export function useScopeEligibility<TEligibility, TSummary>(options: {
 	changeEvent: "assessments-changed" | "teach-backs-changed";
 }): ScopeEligibilityState<TEligibility, TSummary> {
 	const { url, fallbackLabel, errorMessage, changeEvent } = options;
-	const [state, setState] = useState<ScopeEligibilityState<TEligibility, TSummary>>({
-		loading: Boolean(url),
-		scopeLabel: fallbackLabel,
-		eligibility: null,
-		recent: [],
-		error: null,
-	});
+	const [result, setResult] = useState<(ScopeEligibilityState<TEligibility, TSummary> & { url: string }) | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 
 	const refresh = useCallback(() => {
-		if (!url) return;
 		abortRef.current?.abort();
+		setResult(null);
+		if (!url) return;
 		const controller = new AbortController();
 		abortRef.current = controller;
-		setState((prev) => ({ ...prev, loading: true, error: null }));
 		fetch(url, { signal: controller.signal })
 			.then(async (res) => {
 				if (!res.ok) throw new Error(errorMessage);
@@ -54,7 +48,8 @@ export function useScopeEligibility<TEligibility, TSummary>(options: {
 			})
 			.then((data) => {
 				if (controller.signal.aborted) return;
-				setState({
+				setResult({
+					url,
 					loading: false,
 					scopeLabel: data.scopeLabel ?? fallbackLabel,
 					eligibility: data.eligibility ?? null,
@@ -64,11 +59,14 @@ export function useScopeEligibility<TEligibility, TSummary>(options: {
 			})
 			.catch((err: unknown) => {
 				if (controller.signal.aborted) return;
-				setState((prev) => ({
-					...prev,
+				setResult({
+					url,
+					scopeLabel: fallbackLabel,
+					eligibility: null,
+					recent: [],
 					loading: false,
 					error: err instanceof Error ? err.message : errorMessage,
-				}));
+				});
 			});
 	}, [url, fallbackLabel, errorMessage]);
 
@@ -81,7 +79,13 @@ export function useScopeEligibility<TEligibility, TSummary>(options: {
 	useServerEvent("memory-changed", refresh);
 	useServerResync(refresh);
 
-	return state;
+	return result && result.url === url ? result : {
+		loading: Boolean(url),
+		scopeLabel: fallbackLabel,
+		eligibility: null,
+		recent: [],
+		error: null,
+	};
 }
 
 export function usePollUntilSettled<T>(options: {
@@ -129,6 +133,7 @@ export function AssessmentConfirmDialog({
 	confirmTestId,
 	confirmVariant = "default",
 	showCloseButton = false,
+	focusHeading = false,
 	maxWidthClass = "max-w-sm",
 	onCancel,
 	onConfirm,
@@ -140,18 +145,20 @@ export function AssessmentConfirmDialog({
 	confirmTestId: string;
 	confirmVariant?: "default" | "destructive";
 	showCloseButton?: boolean;
+	focusHeading?: boolean;
 	maxWidthClass?: string;
 	onCancel: () => void;
 	onConfirm: () => void;
 }) {
 	const headingId = useId();
+	const headingRef = useRef<HTMLHeadingElement>(null);
 	const cancelRef = useRef<HTMLButtonElement>(null);
 
 	return (
 		<HostDialog
 			open
 			aria-labelledby={headingId}
-			initialFocusRef={cancelRef}
+			initialFocusRef={focusHeading ? headingRef : cancelRef}
 			onClose={() => {
 				onCancel();
 				return "closed";
@@ -164,7 +171,7 @@ export function AssessmentConfirmDialog({
 					<XIcon className="size-4" />
 				</Button>
 			)}
-			<h2 id={headingId} className="mb-2 pr-8 font-title text-lg font-semibold text-foreground">
+			<h2 id={headingId} ref={headingRef} tabIndex={focusHeading ? -1 : undefined} className="mb-2 pr-8 font-title text-lg font-semibold text-foreground">
 				{title}
 			</h2>
 			<p className="mb-5 text-sm leading-relaxed text-muted-foreground">
@@ -187,18 +194,20 @@ export function AssessmentNotFound({
 	title,
 	description,
 	buttonContent = "Back to home",
+	embedded = false,
 }: {
 	icon: ReactNode;
 	title: string;
 	description: string;
 	buttonContent?: ReactNode;
+	embedded?: boolean;
 }) {
 	const router = useSafeRouter();
 	return (
-		<div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
+		<div className={`flex ${embedded ? "h-full flex-1" : "h-dvh"} flex-col items-center justify-center gap-3 p-6 text-center`}>
 			{icon}
-			<h1 className="font-title text-xl font-semibold text-foreground">{title}</h1>
-			<p className="max-w-sm text-sm text-muted-foreground">{description}</p>
+			<h1 className={`font-title ${embedded ? "text-lg font-medium" : "text-xl font-semibold"} text-foreground`}>{title}</h1>
+			<p className={`max-w-sm ${embedded ? "text-xs" : "text-sm"} text-muted-foreground`}>{description}</p>
 			<Button type="button" variant="outline" size="sm" onClick={() => router.push("/")}>
 				{buttonContent}
 			</Button>

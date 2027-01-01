@@ -544,9 +544,28 @@ export function finishTeachBackProbing(
 	return toClientTeachBackView(updated);
 }
 
+const activeAttempts = new Map<string, Promise<ClientTeachBack>>();
+
 export async function evaluateTeachBack(
 	id: string,
 	input: { selfConfidence?: number | null; elapsedSeconds?: number } = {},
+	deps?: { engine?: PiEngine; signal?: AbortSignal },
+): Promise<ClientTeachBack> {
+	const active = activeAttempts.get(id);
+	if (active) return active;
+
+	const attempt = Promise.resolve().then(() => evaluateTeachBackAttempt(id, input, deps));
+	activeAttempts.set(id, attempt);
+	try {
+		return await attempt;
+	} finally {
+		activeAttempts.delete(id);
+	}
+}
+
+async function evaluateTeachBackAttempt(
+	id: string,
+	input: { selfConfidence?: number | null; elapsedSeconds?: number },
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientTeachBack> {
 	const record = stores.teachBackStore.get(id);
@@ -573,10 +592,9 @@ export async function evaluateTeachBack(
 		selfConfidence,
 		elapsedSeconds,
 	};
-	stores.teachBackStore.save(evaluatingRecord);
-	emit("teach-backs-changed", { teachBackId: id });
-
 	try {
+		stores.teachBackStore.save(evaluatingRecord);
+		emit("teach-backs-changed", { teachBackId: id });
 		const rawEval = await evaluateTeachBackSession({
 			scopeLabel: evaluatingRecord.scope.label,
 			targetPropositions: evaluatingRecord.targetPropositions,
@@ -639,6 +657,7 @@ export async function evaluateTeachBack(
 		emit("teach-backs-changed", { teachBackId: id });
 		return toClientTeachBackView(evaluatedRecord);
 	} catch (err) {
+		if (stores.teachBackStore.get(id)?.status !== "evaluating") throw err;
 		const reverted: TeachBackRecord = {
 			...evaluatingRecord,
 			status: prevStatus === "evaluating" ? "ready_to_evaluate" : prevStatus,

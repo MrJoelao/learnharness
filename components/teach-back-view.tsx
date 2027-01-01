@@ -1373,6 +1373,7 @@ export function TeachBackView({
 export function TeachBackNotFound() {
 	return (
 		<AssessmentNotFound
+			embedded
 			icon={<XCircleIcon className="size-8 text-muted-foreground" aria-hidden="true" />}
 			title="Teach-back session not found"
 			description="This closed-book teach-back session may have been deleted or does not exist."

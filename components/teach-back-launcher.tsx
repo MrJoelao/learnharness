@@ -83,7 +83,7 @@ export function TeachBackLaunchDialog({
 	};
 
 	const startTeachBack = async () => {
-		if (launching || !eligibility?.eligible) return;
+		if (launching || loading || error || !eligibility?.eligible) return;
 		setLaunching(true);
 		setLaunchError(null);
 		try {
@@ -265,7 +265,7 @@ export function TeachBackLaunchDialog({
 					type="button"
 					size="sm"
 					data-testid="launch-teach-back-btn"
-					disabled={loading || launching || !eligibility?.eligible}
+					disabled={loading || launching || !!error || !eligibility?.eligible}
 					onClick={() => void startTeachBack()}
 				>
 					<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />

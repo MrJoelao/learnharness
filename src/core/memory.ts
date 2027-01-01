@@ -497,14 +497,12 @@ export function buildReviewQueue(
 	memoryById: Readonly<Record<string, NodeMemoryView>>,
 	options: {
 		allowedNodeIds?: ReadonlySet<string>;
+		prerequisiteIds?: ReadonlySet<string>;
 		maxItems?: number;
 	} = {},
 ): ReviewQueueSummary {
 	const maxItems = Math.max(1, options.maxItems ?? DEFAULT_REVIEW_BATCH_SIZE);
-	const prerequisiteIds = new Set<string>();
-	for (const chain of chains) {
-		for (const premise of chain.premises) prerequisiteIds.add(premise);
-	}
+	const prerequisiteIds = options.prerequisiteIds ?? new Set(chains.flatMap((chain) => chain.premises));
 
 	const items: ReviewQueueItem[] = [];
 	let fragileCount = 0;

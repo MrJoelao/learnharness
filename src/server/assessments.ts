@@ -20,7 +20,7 @@ import type {
 	ColdAssessmentRecord,
 	ColdAssessmentSummary,
 } from "../core/contracts/assessment.ts";
-import type { GraphSnapshot } from "../core/contracts/graph.ts";
+import type { GraphNode, GraphSnapshot } from "../core/contracts/graph.ts";
 import type { StudyInterval } from "../core/contracts/study.ts";
 import { emit } from "../core/events.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
@@ -38,6 +38,7 @@ type OrganizationData = Pick<ReturnType<typeof stores.organizationV2Store.read>,
 
 export interface AssessmentScopeContext {
 	graph?: GraphSnapshot;
+	courseNodes?: readonly GraphNode[];
 	organization?: OrganizationData;
 	chatTitleById?: ReadonlyMap<string, string>;
 	lessonTitleByChatId?: ReadonlyMap<string, string>;
@@ -124,13 +125,15 @@ function resolveScopeCandidates(
 
 	let scopeKind: AssessmentScopeKind = "nodes";
 	let scopeLabel = "Selected concepts";
-	let allowedIds: Set<string>;
+	let allowedIds: Set<string> | undefined;
+	let scopedNodes: readonly GraphNode[] = nodes;
 
 	if (query.courseId) {
 		scopeKind = "course";
 		const folder = org.folders.find((f) => f.id === query.courseId && !f.archivedAt);
 		scopeLabel = folder?.name ?? "Course";
-		allowedIds = courseNodeIdsFromData(org, nodes, query.courseId);
+		if (ctx?.courseNodes) scopedNodes = ctx.courseNodes;
+		else allowedIds = courseNodeIdsFromData(org, nodes, query.courseId);
 	} else if (query.clusterId) {
 		scopeKind = "cluster";
 		const cluster = snap.clusters.find((c) => c.id === query.clusterId);
@@ -144,8 +147,8 @@ function resolveScopeCandidates(
 	const candidates: InterleaveCandidate[] = [];
 	const topicKeys = new Set<string>();
 
-	for (const node of nodes) {
-		if (!allowedIds.has(node.id)) continue;
+	for (const node of scopedNodes) {
+		if (allowedIds && !allowedIds.has(node.id)) continue;
 
 		// Determine the most meaningful hidden topic/lesson label for interleaving & post-exam reveal.
 		let topicKey: string | null = null;
@@ -385,12 +388,34 @@ export function saveAssessmentDraft(
 	return toClientAssessmentView(updated);
 }
 
+const activeAttempts = new Map<string, Promise<ClientColdAssessment>>();
+
 export async function submitColdAssessment(
 	id: string,
 	input: {
 		responses?: Record<string, Partial<AssessmentResponse>>;
 		elapsedSeconds?: number;
 	} = {},
+	deps?: { engine?: PiEngine; signal?: AbortSignal },
+): Promise<ClientColdAssessment> {
+	const active = activeAttempts.get(id);
+	if (active) return active;
+
+	const attempt = Promise.resolve().then(() => gradeAssessmentAttempt(id, input, deps));
+	activeAttempts.set(id, attempt);
+	try {
+		return await attempt;
+	} finally {
+		activeAttempts.delete(id);
+	}
+}
+
+async function gradeAssessmentAttempt(
+	id: string,
+	input: {
+		responses?: Record<string, Partial<AssessmentResponse>>;
+		elapsedSeconds?: number;
+	},
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientColdAssessment> {
 	const record = stores.assessmentStore.get(id);
@@ -413,23 +438,22 @@ export async function submitColdAssessment(
 		elapsedSeconds,
 		responses: finalResponses,
 	};
-	stores.assessmentStore.save(gradingRecord);
-	emit("assessments-changed", { assessmentId: id });
-
-	// Snapshot currently open blind spots BEFORE recording this assessment's observations
-	// so we can accurately flag repaired blind spots in the diagnostic report.
-	const { nodes } = getGraph(stores.graphStore);
-	const priorObs = stores.memoryStore.readObservations();
-	const priorMetacog = summarizeStudyMetacognition({
-		observations: priorObs,
-		nodes,
-		inRange: () => true,
-	});
-	const openBlindSpotNodeIds = new Set(
-		priorMetacog.blindSpots.items.filter((item) => item.status === "open").map((item) => item.nodeId),
-	);
-
 	try {
+		stores.assessmentStore.save(gradingRecord);
+		emit("assessments-changed", { assessmentId: id });
+
+		// Snapshot currently open blind spots BEFORE recording this assessment's observations
+		// so we can accurately flag repaired blind spots in the diagnostic report.
+		const { nodes } = getGraph(stores.graphStore);
+		const priorObs = stores.memoryStore.readObservations();
+		const priorMetacog = summarizeStudyMetacognition({
+			observations: priorObs,
+			nodes,
+			inRange: () => true,
+		});
+		const openBlindSpotNodeIds = new Set(
+			priorMetacog.blindSpots.items.filter((item) => item.status === "open").map((item) => item.nodeId),
+		);
 		const rawGrades = await gradeColdAssessmentSubmission({
 			questions: gradingRecord.questions,
 			responses: gradingRecord.responses,
@@ -484,6 +508,7 @@ export async function submitColdAssessment(
 
 		return toClientAssessmentView(gradedRecord);
 	} catch (err) {
+		if (stores.assessmentStore.get(id)?.status !== "grading") throw err;
 		// Revert to in_progress on grading failure so the learner does not lose their answers.
 		const reverted: ColdAssessmentRecord = {
 			...gradingRecord,

@@ -63,7 +63,7 @@ export function ColdAssessmentLaunchDialog({
 	}, [eligibility]);
 
 	const startAssessment = async () => {
-		if (launching || !eligibility?.eligible) return;
+		if (launching || loading || error || !eligibility?.eligible) return;
 		setLaunching(true);
 		setLaunchError(null);
 		try {
@@ -188,7 +188,7 @@ export function ColdAssessmentLaunchDialog({
 							type="button"
 							size="sm"
 							data-testid="cold-assessment-start-btn"
-							disabled={launching}
+							disabled={launching || loading || !!error}
 							onClick={() => void startAssessment()}
 						>
 							<span>{launching ? "Preparing assessment…" : "Start assessment"}</span>

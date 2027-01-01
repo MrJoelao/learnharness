@@ -738,6 +738,7 @@ function SubmitConfirmDialog({
 			confirmLabel="Submit anyway"
 			confirmTestId="cold-confirm-submit-btn"
 			showCloseButton
+			focusHeading
 			onCancel={onCancel}
 			onConfirm={onConfirm}
 		/>

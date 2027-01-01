@@ -2,6 +2,7 @@ import {
 	chatDirectory,
 	checkAssessmentEligibility,
 	graphView,
+	indexCourseNodes,
 	listAssessments,
 	listTeachBacks,
 	reviewQueueSnapshot,
@@ -93,6 +94,8 @@ function buildNodeIdsByChat(nodes: ReturnType<typeof graphView>["propositions"])
 }
 
 interface SharedCourseIndexes {
+	courseNodes: ReturnType<typeof indexCourseNodes>;
+	prerequisiteIds: ReadonlySet<string>;
 	nowMs: number;
 	chatsById: Map<string, ReturnType<typeof chatDirectory.read>["chats"][number]>;
 	chatTitleById: Map<string, string>;
@@ -109,6 +112,7 @@ function buildSharedCourseIndexes(
 	graph: ReturnType<typeof graphView>,
 	allTeachBacks: ReturnType<typeof listTeachBacks>,
 	allAssessments: ReturnType<typeof listAssessments>,
+	courseIds: readonly string[],
 ): SharedCourseIndexes {
 	const chatsById = new Map<string, ReturnType<typeof chatDirectory.read>["chats"][number]>();
 	const chatTitleById = new Map<string, string>();
@@ -156,6 +160,8 @@ function buildSharedCourseIndexes(
 	}
 
 	return {
+		courseNodes: indexCourseNodes(directory.organization, graph.propositions, courseIds),
+		prerequisiteIds: new Set(graph.chains.flatMap((chain) => chain.premises)),
 		nowMs: Date.now(),
 		chatsById,
 		chatTitleById,
@@ -180,10 +186,12 @@ export function buildCourseDetail(
 	const folder = organization.folders.find((item) => item.id === courseId && !item.archivedAt);
 	if (!folder?.course) return null;
 
-	const idx = sharedIndexes ?? buildSharedCourseIndexes(directory, graph, allTeachBacks, allAssessments);
+	const idx = sharedIndexes ?? buildSharedCourseIndexes(directory, graph, allTeachBacks, allAssessments, [courseId]);
 	const { nowMs, chatsById, nodeIdsByChat, teachBacksByChatId } = idx;
 	const memoryById = graph.memory ?? {};
-	const reviewQueue = reviewQueueSnapshot({ courseId, graph, nowMs, organization });
+	const courseNodes = idx.courseNodes.get(courseId) ?? [];
+	const assessments = idx.assessmentsByCourseId.get(courseId) ?? [];
+	const reviewQueue = reviewQueueSnapshot({ courseId, graph, nowMs, organization, courseNodes, prerequisiteIds: idx.prerequisiteIds });
 
 	const rawLessons = folder.course.lessons.filter((entry) => {
 		const chat = chatsById.get(entry.chatId);
@@ -249,16 +257,17 @@ export function buildCourseDetail(
 		lessons,
 		assessmentEligibility: checkAssessmentEligibility(
 			{ courseId: folder.id },
-			allAssessments,
+			assessments,
 			{
 				graph,
+				courseNodes,
 				organization,
 				chatTitleById: idx.chatTitleById,
 				lessonTitleByChatId: idx.lessonTitleByChatId,
 				clusterByNodeId: idx.clusterByNodeId,
 			},
 		).eligibility,
-		assessments: idx.assessmentsByCourseId.get(folder.id) ?? [],
+		assessments,
 		recalls,
 		practices: idx.practicesByCourseId.get(folder.id) ?? [],
 		reviewQueue,
@@ -275,7 +284,9 @@ export function buildCoursesDashboardData(): CoursesDashboardData {
 	const sharedGraph = graphView();
 	const teachBacks = listTeachBacks();
 	const assessments = listAssessments();
-	const sharedIndexes = buildSharedCourseIndexes(directory, sharedGraph, teachBacks, assessments);
+	const sharedIndexes = buildSharedCourseIndexes(
+		directory, sharedGraph, teachBacks, assessments, courseFolders.map((folder) => folder.id),
+	);
 	const courses: CourseDetailData[] = [];
 	for (const folder of courseFolders) {
 		const detail = buildCourseDetail(folder.id, directory, sharedGraph, teachBacks, assessments, sharedIndexes);
@@ -290,7 +301,7 @@ export function buildCoursesDashboardData(): CoursesDashboardData {
 			return b.updatedAt.localeCompare(a.updatedAt);
 		});
 
-	const globalReviewQueue = reviewQueueSnapshot({ graph: sharedGraph });
+	const globalReviewQueue = reviewQueueSnapshot({ graph: sharedGraph, prerequisiteIds: sharedIndexes.prerequisiteIds });
 	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 	const study = studyHistory(timeZone, "last7");
 
