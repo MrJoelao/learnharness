@@ -20,57 +20,18 @@ import type {
 	TeachBackPropositionOutcome,
 } from "@/src/core";
 import { ConfidenceControl } from "@/components/confidence-rail";
-import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { joinDictation, useDictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { mountCopyAction } from "@/components/topic-split-chat/controls";
 import { createUserMessage, type UserMessage } from "@/components/topic-split-chat/user-message";
 import { Button } from "@/components/ui/button";
 import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
+import { ShellDeskDictationMeter } from "@/components/shell-desk-dictation-meter";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_SELF_CONFIDENCE = 60;
-const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
-
-function TeachBackDictationMeter({ dictation }: { dictation: Dictation }) {
-	const meterRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const meter = meterRef.current;
-		if (!meter) return;
-		const bars = Array.from(meter.querySelectorAll("span"));
-		const levels = new Uint8Array(bars.length).fill(2);
-		const id = window.setInterval(() => {
-			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
-			const next = 2 + Math.round(normalized * 14);
-			bars.forEach((bar, index) => {
-				const height = levels[index + 1] ?? next;
-				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
-				levels[index] = height;
-			});
-		}, 60);
-		return () => window.clearInterval(id);
-	}, [dictation.levelRef]);
-
-	return (
-		<div
-			role="status"
-			aria-label="Recording voice input"
-			className="lh-shelldesk-dictation-bar flex min-h-9 min-w-0 flex-1 items-center gap-2 py-2"
-		>
-			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
-			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
-				{SHELLDESK_METER_CELLS.map((index) => (
-					<span
-						key={index}
-						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
-						style={{ scale: "1 0.125", ["--i" as string]: index }}
-					/>
-				))}
-			</div>
-		</div>
-	);
-}
 
 function TeachBackPeerTurn({ text }: { text: string }) {
 	const hostRef = useRef<HTMLElement>(null);
@@ -1172,7 +1133,7 @@ export function TeachBackView({
 									{draftSaved ? " · Saved" : ""}
 								</span>
 
-								{dictation.active && <TeachBackDictationMeter dictation={dictation} />}
+								{dictation.active && <ShellDeskDictationMeter dictation={dictation} className="min-h-9 py-2" />}
 
 								<div className="flex shrink-0 items-center gap-4">
 									<button
@@ -1276,7 +1237,7 @@ export function TeachBackView({
 								{(error || dictation.error) && <p role="alert" className="px-4 text-xs text-destructive">{error || dictation.error}</p>}
 								<div className="copilot-composer-surface">
 									{dictation.active ? (
-										<TeachBackDictationMeter dictation={dictation} />
+										<ShellDeskDictationMeter dictation={dictation} className="min-h-9 py-2" />
 									) : (
 										<textarea
 											rows={1}

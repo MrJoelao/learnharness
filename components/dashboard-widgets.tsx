@@ -1,0 +1,297 @@
+"use client";
+
+import Link from "next/link";
+import {
+	ArrowRightIcon,
+	ArrowUpRightIcon,
+	ClipboardCheckIcon,
+	RotateCcwIcon,
+	StickyNoteIcon,
+} from "lucide-react";
+import type { PluginDashboardCardSize, ReviewQueueItem } from "@/src/core";
+import type { LessonStatus } from "@/components/course-dashboard-types";
+import type { DashboardCardDescriptor } from "@/components/dashboard-layout";
+import { activePluginDashboardCards, PluginDashboardCardMount } from "@/components/plugin-dashboard-card";
+
+type ActivePluginDashboardCard = ReturnType<typeof activePluginDashboardCards>[number];
+import { EditableCardTitle } from "@/components/widget-board";
+import { cn } from "@/lib/utils";
+
+export const LESSON_STATUS_LABEL: Record<LessonStatus, string> = {
+	probing: "Probing",
+	free_recall: "Explain back",
+	ready_to_evaluate: "Ready to evaluate",
+	evaluating: "Evaluating",
+	review_due: "Review due",
+	evaluated: "Explained",
+	in_progress: "In progress",
+	not_started: "Not started",
+};
+
+export const LESSON_STATUS_RANK: Record<LessonStatus, number> = {
+	probing: 0,
+	free_recall: 1,
+	ready_to_evaluate: 2,
+	evaluating: 2,
+	review_due: 3,
+	in_progress: 4,
+	evaluated: 5,
+	not_started: 6,
+};
+
+export function toPluginCardDescriptors(
+	pluginCards: readonly ActivePluginDashboardCard[],
+	options?: { defaultHidden?: boolean },
+): DashboardCardDescriptor[] {
+	return pluginCards.map((card) => ({
+		id: `plugin:${card.key}`,
+		title: card.title,
+		description: card.description,
+		icon: card.icon,
+		category: "plugins" as const,
+		isPlugin: true,
+		...(options?.defaultHidden ? { defaultHidden: true } : {}),
+		defaultSize: card.defaultSize,
+		allowedSizes: card.allowedSizes,
+	}));
+}
+
+export function DailyReviewWidget({
+	id,
+	headingId,
+	cardTitle,
+	defaultTitle,
+	size,
+	editing,
+	onRename,
+	dueCount,
+	batch,
+	disabled,
+	actionLabel,
+	emptyText,
+	onStart,
+}: {
+	id: string;
+	headingId: string;
+	cardTitle: string;
+	defaultTitle: string;
+	size: PluginDashboardCardSize;
+	editing: boolean;
+	onRename: (next: string) => void;
+	dueCount: number;
+	batch: readonly ReviewQueueItem[];
+	disabled: boolean;
+	actionLabel: string;
+	emptyText: string;
+	onStart: () => void;
+}) {
+	return (
+		<section aria-labelledby={headingId} className="lh-surface-subtle rounded-xl border border-border p-4">
+			<div className="flex items-center justify-between gap-2">
+				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+					<RotateCcwIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					<EditableCardTitle
+						id={id}
+						value={cardTitle}
+						defaultTitle={defaultTitle}
+						editing={editing}
+						onRename={onRename}
+					/>
+				</h2>
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">
+					{dueCount} due
+				</span>
+			</div>
+
+			{dueCount > 0 ? (
+				<div className={cn("mt-3 space-y-3", editing && "pointer-events-none")}>
+					<ul className={cn(size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2" : "space-y-1.5")}>
+						{batch.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((item) => (
+							<li key={item.id} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+								<span className="flex min-w-0 items-center gap-2">
+									<span
+										aria-hidden="true"
+										className="size-1.5 shrink-0 rounded-full"
+										style={{ backgroundColor: item.state === "fragile" ? "var(--primary)" : "color-mix(in oklab, var(--primary) 50%, var(--muted))" }}
+									/>
+									<span className="truncate text-foreground">{item.name}</span>
+								</span>
+								{size !== "compact" && (
+									<span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+										{item.state === "fragile" ? "Fragile" : "Due"}
+									</span>
+								)}
+							</li>
+						))}
+					</ul>
+					<button
+						type="button"
+						disabled={disabled}
+						onClick={onStart}
+						className="inline-flex w-fit cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50"
+					>
+						<span>{actionLabel}</span>
+						<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+					</button>
+				</div>
+			) : (
+				<p className="mt-2.5 text-xs text-muted-foreground">
+					{emptyText}
+				</p>
+			)}
+		</section>
+	);
+}
+
+export interface InProgressWidgetItem {
+	id: string;
+	title: string;
+	subtitle: string;
+	href: string;
+}
+
+export function InProgressWidget({
+	id,
+	headingId,
+	cardTitle,
+	defaultTitle,
+	size,
+	editing,
+	onRename,
+	items,
+	maxItems,
+	emptyText,
+	onItemClick,
+}: {
+	id: string;
+	headingId: string;
+	cardTitle: string;
+	defaultTitle: string;
+	size: PluginDashboardCardSize;
+	editing: boolean;
+	onRename: (next: string) => void;
+	items: readonly InProgressWidgetItem[];
+	maxItems: number;
+	emptyText: string;
+	onItemClick?: () => void;
+}) {
+	return (
+		<section aria-labelledby={headingId} className="lh-surface-subtle rounded-xl border border-border p-4">
+			<div className="flex items-center justify-between gap-2">
+				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+					<ClipboardCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					<EditableCardTitle
+						id={id}
+						value={cardTitle}
+						defaultTitle={defaultTitle}
+						editing={editing}
+						onRename={onRename}
+					/>
+				</h2>
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">{items.length}</span>
+			</div>
+
+			{items.length > 0 ? (
+				<ul className={cn("mt-3", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border", editing && "pointer-events-none")}>
+					{items.slice(0, maxItems).map((item) => (
+						<li key={item.id} className={cn(size === "wide" ? "py-1" : "py-2 first:pt-0")}>
+							<Link
+								href={item.href}
+								onClick={onItemClick}
+								className="flex items-start justify-between gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
+							>
+								<span className="min-w-0">
+									<span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
+									<span className="block text-xs text-muted-foreground">{item.subtitle}</span>
+								</span>
+								<ArrowUpRightIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+							</Link>
+						</li>
+					))}
+				</ul>
+			) : (
+				<p className="mt-2.5 text-xs text-muted-foreground">
+					{emptyText}
+				</p>
+			)}
+		</section>
+	);
+}
+
+export function ScratchpadWidget({
+	id,
+	headingId,
+	cardTitle,
+	defaultTitle,
+	size,
+	editing,
+	onRename,
+	value,
+	placeholder,
+	onChange,
+}: {
+	id: string;
+	headingId: string;
+	cardTitle: string;
+	defaultTitle: string;
+	size: PluginDashboardCardSize;
+	editing: boolean;
+	onRename: (next: string) => void;
+	value: string;
+	placeholder: string;
+	onChange: (next: string) => void;
+}) {
+	return (
+		<section aria-labelledby={headingId} className="lh-surface-subtle rounded-xl border border-border p-4">
+			<div className="flex items-center justify-between gap-2">
+				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+					<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					<EditableCardTitle
+						id={id}
+						value={cardTitle}
+						defaultTitle={defaultTitle}
+						editing={editing}
+						onRename={onRename}
+					/>
+				</h2>
+				{value.length >= 3600 && (
+					<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+						{value.length} / 4000
+					</span>
+				)}
+			</div>
+			<textarea
+				data-no-card-drag="true"
+				aria-label={cardTitle}
+				rows={size === "wide" ? 8 : size === "medium" ? 6 : 4}
+				maxLength={4000}
+				value={value}
+				placeholder={placeholder}
+				onPointerDown={(event) => event.stopPropagation()}
+				onChange={(event) => onChange(event.target.value)}
+				className="mt-2.5 w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-foreground/40 focus:outline-none"
+			/>
+		</section>
+	);
+}
+
+export function PluginWidgetCard({
+	card,
+	cardTitle,
+	size,
+	editing,
+}: {
+	card: ActivePluginDashboardCard;
+	cardTitle: string;
+	size: PluginDashboardCardSize;
+	editing: boolean;
+}) {
+	return (
+		<section
+			aria-label={cardTitle}
+			className={cn("lh-surface-subtle flex flex-col rounded-xl border border-border p-4 lg:p-5", editing && "pointer-events-none")}
+		>
+			<PluginDashboardCardMount card={card} size={size} />
+		</section>
+	);
+}

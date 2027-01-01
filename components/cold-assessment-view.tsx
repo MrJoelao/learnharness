@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
+import { ShellDeskDictationMeter } from "@/components/shell-desk-dictation-meter";
 import { useSafeRouter } from "@/components/use-safe-router";
 import {
 	ArrowLeftIcon,
@@ -26,54 +27,13 @@ import type {
 } from "@/src/core";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { ConfidenceControl } from "@/components/confidence-rail";
-import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { joinDictation, useDictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_CONFIDENCE = 50;
-const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
-
-function ExamDictationMeter({ dictation }: { dictation: Dictation }) {
-	const meterRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const meter = meterRef.current;
-		if (!meter) return;
-		const bars = Array.from(meter.querySelectorAll("span"));
-		const levels = new Uint8Array(bars.length).fill(2);
-		const id = window.setInterval(() => {
-			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
-			const next = 2 + Math.round(normalized * 14);
-			bars.forEach((bar, index) => {
-				const height = levels[index + 1] ?? next;
-				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
-				levels[index] = height;
-			});
-		}, 60);
-		return () => window.clearInterval(id);
-	}, [dictation.levelRef]);
-
-	return (
-		<div
-			role="status"
-			aria-label="Recording voice input"
-			data-testid="cold-dictation-bar"
-			className="lh-shelldesk-dictation-bar flex h-8 min-w-0 flex-1 items-center gap-2"
-		>
-			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
-			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
-				{SHELLDESK_METER_CELLS.map((index) => (
-					<span
-						key={index}
-						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
-						style={{ scale: "1 0.125", ["--i" as string]: index }}
-					/>
-				))}
-			</div>
-		</div>
-	);
-}
 
 function emptyResponse(questionId: string): AssessmentResponse {
 	return {
@@ -632,7 +592,7 @@ export function ColdAssessmentView({
 								<span>Your thinking (optional)</span>
 							</button>
 
-							{dictation.active && <ExamDictationMeter dictation={dictation} />}
+							{dictation.active && <ShellDeskDictationMeter dictation={dictation} testId="cold-dictation-bar" className="h-8" />}
 
 							<div className="flex shrink-0 items-center gap-3">
 								{(activeQuestion.kind !== "widget_check" || thinkingOpen) && (
