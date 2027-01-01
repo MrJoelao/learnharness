@@ -9,6 +9,7 @@ const MAX_EDIT_HEIGHT_PX = 240;
 
 export interface UserMessageDeps {
   signal: AbortSignal;
+  unlimitedEdit?: boolean;
   /** Replace this message and everything after it; resolves to an error, or null once sent. */
   edit(text: string): Promise<string | null>;
   /** Remove this message and everything after it; resolves to an error, or null when done. */
@@ -137,8 +138,8 @@ export function createUserMessage(initialText: string, deps: UserMessageDeps): U
     const input = document.createElement("textarea");
     input.className = "slp-assistant-edit-input lh-no-drag";
     input.value = text;
+    if (!deps.unlimitedEdit) input.maxLength = 2000;
     input.rows = 1;
-    input.maxLength = 2000;
     input.setAttribute("aria-label", "Edit message");
     const note = document.createElement("p");
     note.className = "slp-assistant-edit-note";

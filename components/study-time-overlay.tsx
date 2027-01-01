@@ -2,16 +2,19 @@
 
 /**
  * THE STUDY TIME OVERLAY: full-pane Studio Mosaic workspace for active study
- * time, 24h focus skyline, proportional chat treemap, 52-week consistency
- * mosaic, and metacognitive diagnostics (1-cell-per-check autonomy pips,
- * diverging calibration bias dial, and blind-spot practice queue).
+ * time, 24h focus skyline, proportional time-by-chat breakdown, 52-week
+ * consistency mosaic, and metacognitive diagnostics (proportional autonomy
+ * bar, diverging calibration bias scale with per-bucket sample counts and
+ * stated confidence vs. accuracy, and blind-spot practice queue).
  * StudyTimeBody is a pure render (props in, markup out) so the render suite
- * can pin it statically; StudyTimeOverlay owns the fetches and mounts as the
- * LAST child of its root (the drag-area DOM-order law).
+ * can pin it statically; StudyTimeOverlay owns the fetches, pins controls in
+ * TopBar (SidebarToggle + WCO clearance), and mounts as the LAST child of its
+ * root (the drag-area DOM-order law).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRightIcon, DumbbellIcon, XIcon } from "lucide-react";
 import type { ReviewTarget } from "@/components/review-today";
+import { TopBar } from "@/components/top-bar";
 import { cn } from "@/lib/utils";
 import {
 	DEFAULT_REVIEW_BATCH_SIZE,
@@ -183,18 +186,50 @@ function ContributionGrid({ grid }: { grid: StudySummary["grid"] }) {
 	);
 }
 
+function hasMetacognitionData(summary: StudySummary | null): boolean {
+	const meta = summary?.metacognition;
+	if (!meta) return false;
+	return (
+		meta.calibration.sampleCount > 0 ||
+		meta.autonomy.totalChecks > 0 ||
+		meta.blindSpots.totalCount > 0
+	);
+}
+
 function AutonomyMosaicCard({ autonomy }: { autonomy: AutonomySummary }) {
 	const hasChecks = autonomy.totalChecks > 0;
-	const pipScale = autonomy.totalChecks > 30 ? 30 / autonomy.totalChecks : 1;
-	const greenPips = Math.round(autonomy.autonomousCount * pipScale);
-	const amberPips = Math.round(autonomy.guidedCount * pipScale);
-	const redPips = Math.round(autonomy.hintDependentCount * pipScale);
+	const segments = [
+		{
+			key: "solo",
+			label: "solo",
+			count: autonomy.autonomousCount,
+			rate: autonomy.autonomousRate ?? Math.round((autonomy.autonomousCount / Math.max(1, autonomy.totalChecks)) * 100),
+			color: "var(--lh-success)",
+			testId: "study-autonomy-autonomous",
+		},
+		{
+			key: "guided",
+			label: "guided",
+			count: autonomy.guidedCount,
+			rate: autonomy.guidedRate ?? Math.round((autonomy.guidedCount / Math.max(1, autonomy.totalChecks)) * 100),
+			color: "var(--lh-warning)",
+			testId: "study-autonomy-guided",
+		},
+		{
+			key: "hints",
+			label: "hints",
+			count: autonomy.hintDependentCount,
+			rate: autonomy.hintDependentRate ?? Math.round((autonomy.hintDependentCount / Math.max(1, autonomy.totalChecks)) * 100),
+			color: "var(--lh-error)",
+			testId: "study-autonomy-dependent",
+		},
+	];
 
 	return (
 		<section data-testid="study-autonomy" className="lh-surface-subtle flex flex-col justify-between rounded-xl border border-border p-4">
 			<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
 				<h3 className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">Autonomy</h3>
-				{hasChecks && (
+				{hasChecks && autonomy.autonomousRate !== null && (
 					<span data-testid="study-autonomy-rate" className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums" style={{ color: "var(--lh-success)" }}>
 						{autonomy.autonomousRate}% autonomous
 					</span>
@@ -207,25 +242,37 @@ function AutonomyMosaicCard({ autonomy }: { autonomy: AutonomySummary }) {
 				</p>
 			) : (
 				<>
-					<div className="my-3 flex flex-wrap gap-1.5" aria-hidden="true">
-						{Array.from({ length: greenPips }, (_, i) => (
-							<span key={`g${i}`} className="h-7 w-2.5 rounded-xs" style={{ background: "var(--lh-success)" }} />
-						))}
-						{Array.from({ length: amberPips }, (_, i) => (
-							<span key={`a${i}`} className="h-7 w-2.5 rounded-xs" style={{ background: "var(--lh-warning)" }} />
-						))}
-						{Array.from({ length: redPips }, (_, i) => (
-							<span key={`r${i}`} className="h-7 w-2.5 rounded-xs" style={{ background: "var(--lh-error)" }} />
-						))}
+					<div
+						data-testid="study-autonomy-bar"
+						className="my-3 flex h-3 w-full overflow-hidden rounded-full bg-muted"
+						role="img"
+						aria-label={`${autonomy.autonomousCount} solo (${segments[0]!.rate}%), ${autonomy.guidedCount} guided (${segments[1]!.rate}%), ${autonomy.hintDependentCount} with hints (${segments[2]!.rate}%)`}
+					>
+						{segments.map((seg) =>
+							seg.count > 0 ? (
+								<div
+									key={seg.key}
+									title={`${seg.label}: ${seg.count} (${seg.rate}%)`}
+									className="h-full"
+									style={{
+										width: `${(seg.count / autonomy.totalChecks) * 100}%`,
+										background: seg.color,
+									}}
+								/>
+							) : null,
+						)}
 					</div>
 					<div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
 						<span>
 							{autonomy.totalChecks} {autonomy.totalChecks === 1 ? "check" : "checks"}
 						</span>
-						<span className="flex items-center gap-2">
-							<span data-testid="study-autonomy-autonomous">{autonomy.autonomousCount} solo</span>
-							<span data-testid="study-autonomy-guided">{autonomy.guidedCount} guided</span>
-							<span data-testid="study-autonomy-dependent">{autonomy.hintDependentCount} hints</span>
+						<span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+							{segments.map((seg) => (
+								<span key={seg.key} data-testid={seg.testId} className="inline-flex items-center gap-1 whitespace-nowrap">
+									<span className="size-1.5 shrink-0 rounded-full" style={{ background: seg.color }} aria-hidden="true" />
+									{seg.count} {seg.label} ({seg.rate}%)
+								</span>
+							))}
 						</span>
 					</div>
 				</>
@@ -238,8 +285,8 @@ function CalibrationMosaicCard({ calibration }: { calibration: CalibrationSummar
 	const meta = verdictMeta(calibration.verdict);
 	const hasCurve = calibration.verdict !== "insufficient_data";
 	const bias = calibration.calibrationBias ?? 0;
-	const clampedBias = Math.max(-30, Math.min(30, bias));
-	const markerLeftPct = 50 + (clampedBias / 30) * 50;
+	const biasScale = Math.max(30, Math.ceil(Math.abs(bias) / 10) * 10);
+	const markerLeftPct = 50 + (bias / biasScale) * 50;
 
 	return (
 		<section data-testid="study-calibration" className="lh-surface-subtle flex flex-col justify-between rounded-xl border border-border p-4">
@@ -255,12 +302,16 @@ function CalibrationMosaicCard({ calibration }: { calibration: CalibrationSummar
 			{hasCurve ? (
 				<div className="my-3 flex flex-col gap-3">
 					<div>
-						<div className="relative h-2.5 w-full rounded-full bg-muted">
+						<div
+							className="relative h-2.5 w-full rounded-full bg-muted"
+							role="img"
+							aria-label={`Calibration bias ${bias > 0 ? `+${bias}%` : `${bias}%`} on a -${biasScale}% to +${biasScale}% scale`}
+						>
 							<div className="absolute -top-1 -bottom-1 left-1/2 w-0.5 bg-foreground/50" />
 							<div
 								className="absolute top-0 bottom-0 rounded-full"
 								style={{
-									left: clampedBias >= 0 ? "50%" : `${markerLeftPct}%`,
+									left: bias >= 0 ? "50%" : `${markerLeftPct}%`,
 									width: `${Math.abs(markerLeftPct - 50)}%`,
 									background: meta.color,
 								}}
@@ -270,24 +321,46 @@ function CalibrationMosaicCard({ calibration }: { calibration: CalibrationSummar
 								style={{ left: `${markerLeftPct}%`, background: meta.color }}
 							/>
 						</div>
-						<div className="mt-1.5 flex justify-between font-mono text-[10px] text-muted-foreground">
-							<span>Under</span>
-							<span>Ideal</span>
-							<span>Over</span>
+						<div className="mt-1.5 flex justify-between font-mono text-[10px] tabular-nums text-muted-foreground">
+							<span>-{biasScale}%</span>
+							<span>0%</span>
+							<span>+{biasScale}%</span>
 						</div>
 					</div>
-					<div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+					<div className="flex flex-col gap-1.5 text-[11px]">
 						{calibration.buckets.map((b) => {
 							const hasData = b.count > 0 && b.accuracy !== null && b.avgConfidence !== null;
 							return (
-								<div key={b.id} data-testid={`study-cal-bucket-${b.id}`} className="flex items-center justify-between gap-1 text-muted-foreground">
-									<span className="truncate">{b.label.replace(/\s*\(.*\)$/, "")}</span>
+								<div
+									key={b.id}
+									data-testid={`study-cal-bucket-${b.id}`}
+									className="flex items-baseline justify-between gap-2 text-muted-foreground"
+									title={
+										hasData
+											? `${b.label}: ${Math.round(b.avgConfidence!)}% stated confidence vs ${Math.round(b.accuracy!)}% actual accuracy (n=${b.count})`
+											: `${b.label}: no samples`
+									}
+								>
+									<span className="min-w-0 truncate">{b.label}</span>
 									<span className="shrink-0 font-mono tabular-nums text-foreground">
-										{hasData ? `${Math.round(b.accuracy ?? 0)}%` : "—"}
+										{hasData ? (
+											<>
+												{Math.round(b.avgConfidence!)}% → {Math.round(b.accuracy!)}%
+												<span className="ml-1.5 text-muted-foreground">n={b.count}</span>
+											</>
+										) : (
+											<span className="text-muted-foreground">— · n=0</span>
+										)}
 									</span>
 								</div>
 							);
 						})}
+					</div>
+					<div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-muted-foreground">
+						<span data-testid="study-calibration-sample-count">n={calibration.sampleCount} rated checks</span>
+						{calibration.expectedCalibrationError !== null && (
+							<span>ECE {Math.round(calibration.expectedCalibrationError)}%</span>
+						)}
 					</div>
 				</div>
 			) : null}
@@ -355,6 +428,11 @@ function BlindSpotsMosaicCard({
 							</li>
 						))}
 					</ul>
+					{blindSpots.items.length > visibleItems.length && (
+						<p className="font-mono text-[10px] tabular-nums text-muted-foreground">
+							+{blindSpots.items.length - visibleItems.length} more recorded
+						</p>
+					)}
 					{openItems.length > 0 && onStartReview && (
 						<button
 							type="button"
@@ -406,6 +484,7 @@ export function StudyTimeBody({
 	onStartReview,
 	onClose,
 	activeTab = "all",
+	embeddedHeader = false,
 }: {
 	summary: StudySummary | null;
 	titles: ReadonlyMap<string, string>;
@@ -420,7 +499,8 @@ export function StudyTimeBody({
 }) {
 	const idle = summary ? minutesLabel(summary.idleMinutes) : "N minutes";
 	const explanation = `Counts time in a chat while its window is focused and you are typing, clicking, scrolling, moving the mouse, or dictating. Pauses after ${idle} without input.`;
-	const showRangeControl = Boolean(summary && summary.cards.totalMs > 0);
+	const hasMeta = hasMetacognitionData(summary);
+	const showRangeControl = Boolean(summary && (summary.cards.totalMs > 0 || hasMeta));
 
 	let content: React.ReactNode;
 	if (state === "error") {
@@ -428,13 +508,8 @@ export function StudyTimeBody({
 	} else if (!summary) {
 		content = <p className="text-sm text-muted-foreground">Loading…</p>;
 	} else if (summary.cards.totalMs === 0) {
-		const hasMeta =
-			summary.metacognition &&
-			(summary.metacognition.calibration.sampleCount > 0 ||
-				summary.metacognition.autonomy.totalChecks > 0 ||
-				summary.metacognition.blindSpots.totalCount > 0);
 		content = (
-			<div className="flex flex-col gap-5">
+			<div className={cn("flex flex-col gap-5 transition-opacity", state === "loading" && "opacity-50")}>
 				<div className="lh-surface-subtle rounded-xl border border-border p-6">
 					<p data-testid="study-empty" className="text-sm text-muted-foreground">
 						No study time yet. Time spent in a chat appears here after you leave the chat, switch windows, or go {idle} without input.
@@ -460,22 +535,13 @@ export function StudyTimeBody({
 
 		const top4 = perChat.slice(0, 4);
 		const overflowChats = perChat.slice(4);
+		const overflowMs = overflowChats.reduce((acc, c) => acc + c.ms, 0);
 		const pct = (ms: number) => (totalRangeMs > 0 ? Math.round((ms / totalRangeMs) * 100) : 0);
-
-		const tileLayout = (index: number, count: number): string => {
-			if (count === 1) return "col-span-12 row-span-2";
-			if (count === 2) return index === 0 ? "col-span-7 row-span-2" : "col-span-5 row-span-2";
-			if (count === 3) return index === 0 ? "col-span-6 row-span-2" : "col-span-6 row-span-1";
-			if (index === 0) return "col-span-5 row-span-2";
-			if (index === 1) return "col-span-4 row-span-2";
-			return "col-span-3 row-span-1";
-		};
-
-		const tileSurface = (index: number): string => {
-			if (index === 0) return "bg-primary text-primary-foreground";
-			if (index === 1) return "border border-border bg-accent text-foreground";
-			if (index === 2) return "border border-border bg-muted/70 text-foreground";
-			return "border border-border bg-muted/40 text-foreground";
+		const segmentColor = (index: number): string => {
+			if (index === 0) return "bg-primary";
+			if (index === 1) return "bg-primary/65";
+			if (index === 2) return "bg-primary/40";
+			return "bg-muted-foreground/45";
 		};
 
 		content = (
@@ -569,41 +635,56 @@ export function StudyTimeBody({
 									<p className="mt-4 text-sm text-muted-foreground">No study time in this period.</p>
 								) : (
 									<div data-testid="study-per-chat" className="mt-4 flex flex-col gap-3">
-										<div className="grid grid-cols-12 grid-rows-2 gap-2" style={{ height: "168px" }}>
+										{totalRangeMs > 0 && (
+											<div
+												data-testid="study-per-chat-distribution"
+												className="flex h-3 w-full overflow-hidden rounded-full bg-muted"
+												role="img"
+												aria-label={perChat.map((c) => `${c.label}: ${formatStudyDuration(c.ms)} (${pct(c.ms)}%)`).join(", ")}
+											>
+												{top4.map((c, index) =>
+													c.ms > 0 ? (
+														<div
+															key={c.key}
+															data-testid="study-per-chat-segment"
+															title={`${c.label} · ${formatStudyDuration(c.ms)} (${pct(c.ms)}%)`}
+															className={cn("h-full", segmentColor(index))}
+															style={{ width: `${(c.ms / totalRangeMs) * 100}%` }}
+														/>
+													) : null,
+												)}
+												{overflowMs > 0 && (
+													<div
+														data-testid="study-per-chat-segment"
+														title={`${overflowChats.length} other ${overflowChats.length === 1 ? "chat" : "chats"} · ${formatStudyDuration(overflowMs)} (${pct(overflowMs)}%)`}
+														className="h-full bg-muted-foreground/25"
+														style={{ width: `${(overflowMs / totalRangeMs) * 100}%` }}
+													/>
+												)}
+											</div>
+										)}
+
+										<div className="flex flex-col gap-2">
 											{top4.map((c, index) => {
 												const shareWidth = maxChat > 0 ? (c.ms / maxChat) * 100 : 0;
-												const isPrimary = index === 0;
 												return (
-													<div
-														key={c.key}
-														className={cn(
-															"flex min-w-0 flex-col justify-between rounded-lg p-3",
-															tileLayout(index, top4.length),
-															tileSurface(index),
-														)}
-													>
-														<span
-															className={cn("truncate font-semibold", index < 2 ? "text-sm" : "text-xs")}
-															title={c.label}
-														>
-															{c.label}
-														</span>
-														<div className="flex flex-col gap-1.5">
-															<span
-																className={cn(
-																	"font-mono tabular-nums",
-																	index < 2 ? "text-xs" : "text-[11px]",
-																	isPrimary ? "opacity-90" : "text-muted-foreground",
-																)}
-															>
+													<div key={c.key} data-testid="study-per-chat-row" className="flex flex-col gap-1">
+														<div className="flex items-baseline justify-between gap-3 text-xs">
+															<span className="flex min-w-0 items-center gap-2">
+																<span className={cn("size-2 shrink-0 rounded-full", segmentColor(index))} aria-hidden="true" />
+																<span className="truncate font-medium text-foreground" title={c.label}>
+																	{c.label}
+																</span>
+															</span>
+															<span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
 																{formatStudyDuration(c.ms)} · {pct(c.ms)}%
 															</span>
-															<div className={cn("h-1 w-full overflow-hidden rounded-full", isPrimary ? "bg-primary-foreground/20" : "bg-muted")}>
-																<div
-																	className={cn("h-full rounded-full", isPrimary ? "bg-primary-foreground" : "bg-primary")}
-																	style={{ width: `${shareWidth}%` }}
-																/>
-															</div>
+														</div>
+														<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+															<div
+																className={cn("h-full rounded-full", segmentColor(index))}
+																style={{ width: `${shareWidth}%` }}
+															/>
 														</div>
 													</div>
 												);
@@ -616,7 +697,7 @@ export function StudyTimeBody({
 													<div key={c.key} className="flex items-center justify-between gap-3 py-1.5 text-xs">
 														<span className="truncate text-foreground" title={c.label}>{c.label}</span>
 														<span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-															{formatStudyDuration(c.ms)}
+															{formatStudyDuration(c.ms)} · {pct(c.ms)}%
 														</span>
 													</div>
 												))}
@@ -665,24 +746,25 @@ export function StudyTimeBody({
 
 	return (
 		<div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-6 py-6 lg:px-10">
-			{/* Borderless inline canvas header — no top bar divider */}
-			<header className="flex flex-wrap items-center justify-between gap-3">
-				<h2 className="font-title text-2xl font-medium tracking-tight text-foreground">Study time</h2>
-				<div className="flex items-center gap-2.5">
-					{showRangeControl && <RangeSwitch range={range} onRange={onRange} />}
-					{onClose && (
-						<button
-							type="button"
-							data-testid="study-time-close"
-							onClick={onClose}
-							aria-label="Close study time"
-							className="lh-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-						>
-							<XIcon className="size-4" />
-						</button>
-					)}
-				</div>
-			</header>
+			{!embeddedHeader && (
+				<header className="flex flex-wrap items-center justify-between gap-3">
+					<h2 className="font-title text-2xl font-medium tracking-tight text-foreground">Study time</h2>
+					<div className="flex items-center gap-2.5">
+						{showRangeControl && <RangeSwitch range={range} onRange={onRange} />}
+						{onClose && (
+							<button
+								type="button"
+								data-testid="study-time-close"
+								onClick={onClose}
+								aria-label="Close study time"
+								className="lh-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<XIcon className="size-4" />
+							</button>
+						)}
+					</div>
+				</header>
+			)}
 
 			{content}
 
@@ -773,8 +855,26 @@ export function StudyTimeOverlay({
 			});
 	};
 
+	const showRangeControl = Boolean(summary && (summary.cards.totalMs > 0 || hasMetacognitionData(summary)));
+
 	return (
 		<div data-testid="study-time-overlay" className="absolute inset-0 z-40 flex flex-col bg-background">
+			<div className="shrink-0 border-b border-border">
+				<TopBar>
+					<h2 className="lh-no-drag font-title text-lg font-medium text-foreground">Study time</h2>
+					<span className="min-w-0 flex-1" />
+					{showRangeControl && <RangeSwitch range={range} onRange={onRange} />}
+					<button
+						type="button"
+						data-testid="study-time-close"
+						onClick={onClose}
+						aria-label="Close study time"
+						className="lh-no-drag flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border lh-surface-subtle text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<XIcon className="size-4" />
+					</button>
+				</TopBar>
+			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<StudyTimeBody
 					summary={summary}
@@ -783,7 +883,7 @@ export function StudyTimeOverlay({
 					onRange={onRange}
 					state={state}
 					onStartReview={onStartReview}
-					onClose={onClose}
+					embeddedHeader
 				/>
 			</div>
 		</div>

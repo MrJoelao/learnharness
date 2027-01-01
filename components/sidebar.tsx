@@ -438,11 +438,16 @@ export function SessionsSidebar({
 	}, []);
 
 	const refreshActiveOnly = useCallback(() => refresh({ includeArchived: false }), [refresh]);
+	const refreshOrganizationRoute = useCallback(() => {
+		if (pathname === "/courses" || pathname?.startsWith("/courses/") || pathname?.startsWith("/chat/")) {
+			router.refresh();
+		}
+	}, [pathname, router]);
 	useChatRestoredEvent(setArchivedChats, refresh);
 	const createFolder = useCreateFolder({ selectedFolderId, refresh, setExpandedFolderIds });
 	useRenameEvents(setChats);
 	useTurnStateSync(chats, setChats, refreshActiveOnly);
-	useServerRefresh(refresh, chats, setChats);
+	useServerRefresh(refresh, chats, setChats, refreshOrganizationRoute);
 
 	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -483,7 +488,14 @@ export function SessionsSidebar({
 
 	const { contextMenus, newSessionMenu, openContext, openWorkspaceContext, openFolderContext } = useSidebarMenus();
 
-	const executeAction = useExecuteAction({ refresh, setOrganization, setFolders, setChats, setFeedback });
+	const executeAction = useExecuteAction({
+		refresh,
+		setOrganization,
+		setFolders,
+		setChats,
+		setFeedback,
+		onOrganizationChanged: refreshOrganizationRoute,
+	});
 	const { handleDestinationMove, confirmDeleteFolder } = useMoveAndDeleteFolder({
 		movingTarget,
 		setMovingTarget,
@@ -711,6 +723,7 @@ export function SessionsSidebar({
 					onChanged={async (courseId) => {
 						setExpandedFolderIds((previous) => new Set([...previous, courseId]));
 						await refresh();
+						router.refresh();
 						if (courseDialog.kind === "create") setFeedback({ type: "success", message: "Course created." });
 					}}
 					onProposeTopics={(folder, files) => setAddDocsState({

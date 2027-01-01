@@ -80,9 +80,11 @@ describe("StudyTimeBody", () => {
 				},
 			}),
 		});
-		assert.equal(html.split("deleted chats").length - 1, 2, "title attribute and visible label for one combined row");
+		const rowsHtml = html.slice(html.indexOf('data-testid="study-per-chat-row"'));
+		assert.equal(rowsHtml.split('data-testid="study-per-chat-row"').length - 1, 2, "one combined deleted chats row plus one active chat row");
+		assert.equal(rowsHtml.split("deleted chats").length - 1, 2, "title attribute and visible label for one combined row");
 		assert.ok(html.includes("15m"), "sums deleted chat durations (8m + 7m + 0m)");
-		assert.ok(html.indexOf("deleted chats") < html.indexOf("Linear algebra"), "re-sorts combined row above smaller active chat");
+		assert.ok(rowsHtml.indexOf("deleted chats") < rowsHtml.indexOf("Linear algebra"), "re-sorts combined row above smaller active chat");
 		assert.ok(html.includes("width:100%"), "recomputes maxChat from aggregated total (15m = 100%)");
 	});
 
@@ -195,5 +197,131 @@ describe("StudyTimeBody", () => {
 		assert.ok(!html.includes("study-cal-bucket-"));
 		assert.ok(html.includes('data-testid="study-autonomy-empty"'));
 		assert.ok(html.includes('data-testid="study-blind-spots-empty"'));
+	});
+
+	it("keeps range switch visible when study time is zero but metacognition has data, and hides it when both are empty", () => {
+		const withMeta = render({
+			summary: summary({
+				cards: { todayMs: 0, weekMs: 0, totalMs: 0 },
+				range: { key: "week", perChat: [], hours: new Array(24).fill(0) },
+				metacognition: {
+					calibration: {
+						sampleCount: 2,
+						minSamplesRequired: 5,
+						dontKnowExcludedCount: 0,
+						calibrationBias: null,
+						expectedCalibrationError: null,
+						verdict: "insufficient_data",
+						summaryText: "Need more checks.",
+						buckets: [],
+					},
+					autonomy: {
+						totalChecks: 0,
+						autonomousCount: 0,
+						guidedCount: 0,
+						hintDependentCount: 0,
+						autonomousRate: null,
+						guidedRate: null,
+						hintDependentRate: null,
+					},
+					blindSpots: { totalCount: 0, repairedCount: 0, openCount: 0, items: [] },
+				},
+			}),
+		});
+		assert.ok(withMeta.includes('data-testid="study-range-switch"'), "range switch stays visible for metacognition-only data");
+		assert.ok(withMeta.includes('data-testid="study-metacognition"'));
+
+		const emptyAll = render({
+			summary: summary({
+				cards: { todayMs: 0, weekMs: 0, totalMs: 0 },
+				range: { key: "week", perChat: [], hours: new Array(24).fill(0) },
+				metacognition: undefined,
+			}),
+		});
+		assert.ok(!emptyAll.includes('data-testid="study-range-switch"'), "range switch hides when both time and metacognition are empty");
+	});
+
+	it("renders truly proportional time-by-chat segments based on session duration", () => {
+		const html = render({
+			titles: new Map([
+				["c1", "Heavy session"],
+				["c2", "Short check"],
+			]),
+			summary: summary({
+				range: {
+					key: "week",
+					perChat: [
+						{ chatId: "c1", ms: 90 * MIN },
+						{ chatId: "c2", ms: 10 * MIN },
+					],
+					hours: new Array(24).fill(0),
+				},
+			}),
+		});
+		assert.ok(html.includes('data-testid="study-per-chat-distribution"'));
+		assert.ok(html.includes("width:90%"), "dominant chat segment reflects 90% share");
+		assert.ok(html.includes("width:10%"), "small chat segment reflects 10% share");
+		assert.ok(html.includes("90%"), "dominant chat displays 90%");
+		assert.ok(html.includes("10%"), "small chat displays 10%");
+	});
+
+	it("renders proportional autonomy bar, calibration confidence/sample counts, un-clamped bias scale, and overflow blind-spot note", () => {
+		const html = render({
+			summary: summary({
+				metacognition: {
+					calibration: {
+						sampleCount: 8,
+						minSamplesRequired: 5,
+						dontKnowExcludedCount: 0,
+						calibrationBias: 45,
+						expectedCalibrationError: 22.4,
+						verdict: "overconfident",
+						summaryText: "Strongly overestimating certainty.",
+						buckets: [
+							{ id: "low", label: "Low (0–49%)", minConfidence: 0, maxConfidence: 49, count: 0, avgConfidence: null, accuracy: null },
+							{ id: "medium", label: "Medium (50–69%)", minConfidence: 50, maxConfidence: 69, count: 2, avgConfidence: 60, accuracy: 50 },
+							{ id: "high", label: "High (70–79%)", minConfidence: 70, maxConfidence: 79, count: 0, avgConfidence: null, accuracy: null },
+							{ id: "certain", label: "Very sure (80–100%)", minConfidence: 80, maxConfidence: 100, count: 6, avgConfidence: 95, accuracy: 50 },
+						],
+					},
+					autonomy: {
+						totalChecks: 10,
+						autonomousCount: 6,
+						guidedCount: 3,
+						hintDependentCount: 1,
+						autonomousRate: 60,
+						guidedRate: 30,
+						hintDependentRate: 10,
+					},
+					blindSpots: {
+						totalCount: 5,
+						repairedCount: 0,
+						openCount: 5,
+						items: Array.from({ length: 5 }, (_, i) => ({
+							nodeId: `n_${i + 1}`,
+							name: `Concept ${i + 1}`,
+							statement: `Statement ${i + 1}`,
+							occurredAt: "2026-10-01T12:00:00Z",
+							confidence: 90,
+							status: "open" as const,
+							repairedAt: null,
+						})),
+					},
+				},
+			}),
+		});
+		assert.ok(html.includes('data-testid="study-autonomy-bar"'));
+		assert.ok(html.includes("6 solo (60%)"));
+		assert.ok(html.includes("3 guided (30%)"));
+		assert.ok(html.includes("1 hints (10%)"));
+		assert.ok(html.includes("width:60%"));
+		assert.ok(html.includes("width:30%"));
+		assert.ok(html.includes("width:10%"));
+		assert.ok(html.includes("-50%") && html.includes("+50%"), "scale expands beyond ±30% for +45% bias");
+		assert.ok(html.includes("95% → 50%"), "shows stated confidence vs actual accuracy");
+		assert.ok(html.includes("n=6"), "shows sample count per bucket");
+		assert.ok(html.includes("n=8 rated checks"), "shows overall sample count");
+		assert.ok(html.includes("ECE 22%"), "shows expected calibration error");
+		assert.ok(html.includes("+1 more recorded"), "indicates hidden blind spots beyond top 4");
 	});
 });

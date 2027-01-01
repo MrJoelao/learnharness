@@ -15,7 +15,6 @@ import {
 	CARD_SIZE_CLASS,
 	CARD_SIZE_COLS,
 	buildDefaultDashboardLayout,
-	clearSavedDashboardLayout,
 	readSavedDashboardLayout,
 	reconcileDashboardLayout,
 	reorderDashboardCard,
@@ -25,6 +24,7 @@ import {
 	snapColsToAllowedSize,
 	type DashboardCardDescriptor,
 	type DashboardLayoutState,
+	type DashboardStorageKey,
 	type DashboardWidgetCategory,
 } from "@/components/dashboard-layout";
 import { cn } from "@/lib/utils";
@@ -91,6 +91,7 @@ export function DashboardCardShell({
 	onStepResize,
 	onStartDrag,
 	onHide,
+	onMove,
 	children,
 }: {
 	id: string;
@@ -105,6 +106,7 @@ export function DashboardCardShell({
 	onStepResize: (delta: -1 | 1) => void;
 	onStartDrag: (event: ReactPointerEvent<HTMLDivElement>) => void;
 	onHide: () => void;
+	onMove: (delta: -1 | 1) => void;
 	children: ReactNode;
 }) {
 	const canResize = allowedSizes.length > 1;
@@ -157,6 +159,11 @@ export function DashboardCardShell({
 						<XIcon className="size-3.5" aria-hidden="true" />
 					</button>
 
+					<div className="lh-surface-raised absolute left-0 top-0 z-30 flex rounded-md border border-border">
+						<button type="button" data-no-card-drag="true" aria-label={`Move ${title} earlier`} onClick={() => onMove(-1)} className="px-2">←</button>
+						<button type="button" data-no-card-drag="true" aria-label={`Move ${title} later`} onClick={() => onMove(1)} className="px-2">→</button>
+					</div>
+
 					{canResize && (
 						<button
 							type="button"
@@ -201,7 +208,7 @@ export function useWidgetBoardState({
 	storageKey,
 	availableDescriptors,
 }: {
-	storageKey?: string;
+	storageKey?: DashboardStorageKey;
 	availableDescriptors: readonly DashboardCardDescriptor[];
 }) {
 	const [savedLayout, setSavedLayout] = useState<DashboardLayoutState | null>(null);
@@ -233,13 +240,31 @@ export function useWidgetBoardState({
 	);
 
 	function commitLayout(next: DashboardLayoutState) {
-		setSavedLayout(next);
-		saveDashboardLayout(next, storageKey);
+		const base = layoutRef.current;
+		const latest = readSavedDashboardLayout(storageKey) ?? base;
+		const merged = { ...latest };
+		for (const key of ["title", "cover", "views", "cards"] as const) {
+			if (JSON.stringify(base[key]) !== JSON.stringify(next[key])) {
+				Object.assign(merged, { [key]: next[key] });
+			}
+		}
+		const notes = { ...latest.notes };
+		for (const id of new Set([...Object.keys(base.notes ?? {}), ...Object.keys(next.notes ?? {})])) {
+			if (base.notes?.[id] !== next.notes?.[id]) {
+				if (next.notes?.[id] === undefined) delete notes[id];
+				else notes[id] = next.notes[id];
+			}
+		}
+		merged.notes = notes;
+		layoutRef.current = merged;
+		setSavedLayout(merged);
+		saveDashboardLayout(merged, storageKey);
 	}
 
 	function resetLayout() {
-		clearSavedDashboardLayout(storageKey);
-		setSavedLayout(buildDefaultDashboardLayout(availableDescriptors));
+		const current = readSavedDashboardLayout(storageKey) ?? layoutRef.current;
+		const next = { ...buildDefaultDashboardLayout(availableDescriptors), ...(current.notes ? { notes: current.notes } : {}), ...(current.cover ? { cover: current.cover } : {}) };
+		commitLayout(next);
 	}
 
 	function startResize(id: string, allowedSizes: readonly PluginDashboardCardSize[], event: ReactPointerEvent<HTMLButtonElement>) {
@@ -468,6 +493,11 @@ export function WidgetBoardGrid({
 							onStartResize={(event) => board.startResize(entry.id, desc.allowedSizes, event)}
 							onStepResize={(delta) => board.stepResize(entry.id, desc.allowedSizes, delta)}
 							onStartDrag={(event) => board.startDrag(entry.id, event)}
+							onMove={(delta) => {
+								const index = board.visibleCards.findIndex((card) => card.id === entry.id);
+								const target = board.visibleCards[index + delta];
+								if (target) board.commitLayout(reorderDashboardCard(board.layoutRef.current, entry.id, target.id));
+							}}
 							onHide={() => board.commitLayout(setDashboardCardHidden(board.layout, entry.id, true))}
 						>
 							{renderCard(entry.id, entry.size, entry.customTitle, desc.title)}
@@ -581,23 +611,16 @@ export function WidgetCatalogDrawer({
 						return (
 							<div
 								key={desc.id}
-								role="button"
-								tabIndex={0}
-								data-testid={`widget-catalog-toggle-${desc.id}`}
-								aria-label={`Drag ${desc.title} onto the board`}
 								onPointerDown={(event) => board.startCatalogDrag(desc.id, event)}
-								onKeyDown={(event) => {
-									if (event.key === "Enter" || event.key === " ") {
-										event.preventDefault();
-										board.commitLayout(setDashboardCardHidden(board.layoutRef.current, desc.id, isVisible));
-									}
-								}}
 								className={cn(
 									"lh-widget-preview-shadow min-w-0 cursor-grab select-none rounded-xl text-left active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
 									isVisible && !isDraggingThis && "opacity-50 hover:opacity-80",
 									isDraggingThis && "opacity-30",
 								)}
 							>
+								<button type="button" data-testid={`widget-catalog-toggle-${desc.id}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => board.commitLayout(setDashboardCardHidden(board.layoutRef.current, desc.id, isVisible))} className="w-full px-3 py-2 text-left text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+									{isVisible ? "Hide" : "Add"} {desc.title}
+								</button>
 								<div aria-hidden="true" inert className="pointer-events-none select-none">
 									{renderPreview(desc, smallestSize)}
 								</div>

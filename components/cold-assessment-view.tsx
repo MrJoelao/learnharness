@@ -393,7 +393,7 @@ export function ColdAssessmentView({
 	const total = assessment.questions.length;
 	const isLast = activeIndex >= total - 1;
 	const thinkingOpen = activeQuestion
-		? Boolean(thinkingOpenById[activeQuestion.id] || activeResp?.thinking?.trim())
+		? Boolean(thinkingOpenById[activeQuestion.id])
 		: false;
 
 	const goToQuestion = (idx: number) => {
@@ -406,7 +406,7 @@ export function ColdAssessmentView({
 	return (
 		<div
 			data-testid="cold-assessment-exam"
-			className="fixed inset-0 z-40 flex flex-col overflow-hidden bg-background"
+			className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-background", courseHref ? "fixed inset-0 z-40" : "h-dvh")}
 		>
 			{/* Quiet single-focus top strip: back · thin clickable progress bar · timer */}
 			<header className="flex h-16 shrink-0 items-center justify-between gap-6 px-6 lg:px-10">
@@ -568,8 +568,12 @@ export function ColdAssessmentView({
 							<button
 								type="button"
 								disabled={activeResp.dontKnow || submitting}
-								onClick={() => {
+								onClick={async () => {
 									const nextOpen = !thinkingOpen;
+									if (!nextOpen) {
+										await dictation.finish();
+										dictationFieldRef.current = "answer";
+									}
 									setThinkingOpenById((prev) => ({
 										...prev,
 										[activeQuestion.id]: nextOpen,
@@ -965,15 +969,14 @@ function ColdAssessmentReportView({
 
 					{/* Filter bar + Expand/Collapse toggle */}
 					<div className="mt-9 flex flex-wrap items-center justify-between gap-4 pb-3">
-						<div role="tablist" aria-label="Filter graded questions" className="flex items-center gap-4 text-xs">
+						<div role="group" aria-label="Filter graded questions" className="flex items-center gap-4 text-xs">
 							{filterTabs.map((tab) => {
 								const active = filter === tab.id;
 								return (
 									<button
 										key={tab.id}
 										type="button"
-										role="tab"
-										aria-selected={active}
+										aria-pressed={active}
 										onClick={() => {
 											setFilter(tab.id);
 											const nextList =

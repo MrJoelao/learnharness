@@ -66,6 +66,7 @@ function formatDurationShort(seconds: number): string {
 const STATUS_LABEL: Record<LessonStatus, string> = {
 	probing: "Probing",
 	free_recall: "Explain back",
+	ready_to_evaluate: "Ready to evaluate",
 	evaluating: "Evaluating",
 	review_due: "Review due",
 	evaluated: "Explained",
@@ -76,6 +77,7 @@ const STATUS_LABEL: Record<LessonStatus, string> = {
 const STATUS_RANK: Record<LessonStatus, number> = {
 	probing: 0,
 	free_recall: 1,
+	ready_to_evaluate: 2,
 	evaluating: 2,
 	review_due: 3,
 	in_progress: 4,
@@ -859,7 +861,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 			</div>
 
 			<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-				<main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+				<div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
 				<DashboardCoverBanner
 					cover={layout.cover}
 					onChange={(next) => commitLayout(setDashboardCover(layoutRef.current, next))}
@@ -940,7 +942,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 						}
 					/>
 				</div>
-				</main>
+				</div>
 
 				<WidgetCatalogDrawer
 					open={widgetCatalogOpen}

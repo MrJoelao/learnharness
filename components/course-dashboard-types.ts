@@ -10,6 +10,7 @@ import type {
 export type LessonStatus =
 	| "probing"
 	| "free_recall"
+	| "ready_to_evaluate"
 	| "evaluating"
 	| "review_due"
 	| "in_progress"

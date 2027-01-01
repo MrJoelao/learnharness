@@ -28,6 +28,7 @@ export type {
 const STATUS_PRIORITY: Record<LessonStatus, number> = {
 	probing: 0,
 	free_recall: 1,
+	ready_to_evaluate: 2,
 	evaluating: 2,
 	review_due: 3,
 	in_progress: 4,
@@ -128,7 +129,7 @@ export function buildCourseDetail(
 				? "probing"
 				: pending.status === "free_recall"
 					? "free_recall"
-					: "evaluating"
+					: pending.status
 			: review.dueCount > 0
 				? "review_due"
 				: evaluated

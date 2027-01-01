@@ -61,7 +61,7 @@ function compressImageToDataUrl(file: File): Promise<string> {
 			img.onerror = () => reject(new Error("Unsupported image format."));
 			img.onload = () => {
 				const maxW = 1600;
-				const scale = img.width > maxW ? maxW / img.width : 1;
+				const scale = Math.min(1, maxW / img.width, 1600 / img.height);
 				const width = Math.max(1, Math.round(img.width * scale));
 				const height = Math.max(1, Math.round(img.height * scale));
 				const canvas = document.createElement("canvas");
@@ -73,7 +73,9 @@ function compressImageToDataUrl(file: File): Promise<string> {
 					return;
 				}
 				ctx.drawImage(img, 0, 0, width, height);
-				resolve(canvas.toDataURL("image/jpeg", 0.82));
+				const data = canvas.toDataURL("image/jpeg", 0.82);
+				if (data.length > 1024 * 1024) { reject(new Error("Image is too large. Try a smaller image.")); return; }
+				resolve(data);
 			};
 			img.src = String(reader.result);
 		};
@@ -107,6 +109,8 @@ export function DashboardCoverBanner({
 
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
+	const photoRequest = useRef(0);
+	const photosInitialized = useRef(false);
 
 	useEffect(() => {
 		if (!repositioning) return;
@@ -145,26 +149,31 @@ export function DashboardCoverBanner({
 	async function fetchPhotos(query: string) {
 		const trimmed = query.trim();
 		if (!trimmed) return;
+		const request = ++photoRequest.current;
 		setLoadingPhotos(true);
+		setPhotos([]);
 		setPhotosError("");
 		try {
 			const res = await fetch(`/api/cover-photos?q=${encodeURIComponent(trimmed)}`);
 			if (!res.ok) throw new Error("Photo search unavailable.");
 			const data = (await res.json()) as { items?: CoverPhotoResult[] };
+			if (request !== photoRequest.current) return;
 			const list = Array.isArray(data.items) ? data.items : [];
 			setPhotos(list);
 			if (list.length === 0) {
 				setPhotosError("No wide photos found. Try another keyword.");
 			}
 		} catch {
+			if (request !== photoRequest.current) return;
 			setPhotosError("Could not reach photo search. You can still use Gallery, Upload, or Link.");
 		} finally {
-			setLoadingPhotos(false);
+			if (request === photoRequest.current) setLoadingPhotos(false);
 		}
 	}
 
 	useEffect(() => {
-		if (pickerOpen && tab === "photos" && photos.length === 0 && !loadingPhotos) {
+		if (pickerOpen && tab === "photos" && !photosInitialized.current) {
+			photosInitialized.current = true;
 			void fetchPhotos(photoQuery);
 		}
 	}, [pickerOpen, tab, photos.length, loadingPhotos, photoQuery]);
@@ -252,9 +261,14 @@ export function DashboardCoverBanner({
 				setLinkError("Use an http:// or https:// image URL.");
 				return;
 			}
-			onChange({ kind: "image", value: parsed.toString(), positionY: 50 });
-			setLinkInput("");
-			setPickerOpen(false);
+			const image = new Image();
+			image.onload = () => {
+				onChange({ kind: "image", value: parsed.toString(), positionY: 50 });
+				setLinkInput("");
+				setPickerOpen(false);
+			};
+			image.onerror = () => setLinkError("Could not load an image from this URL.");
+			image.src = parsed.toString();
 		} catch {
 			setLinkError("Enter a valid image URL.");
 		}
@@ -296,7 +310,7 @@ export function DashboardCoverBanner({
 
 			{/* Notion-style cover toolbar — revealed only on hover over the cover (or while picker is open / keyboard focus-visible) */}
 			{!repositioning && (
-				<div ref={popoverRef} className="absolute right-6 top-3 z-30 flex flex-col items-end lg:right-10">
+				<div ref={popoverRef} className="absolute top-3 z-30 flex flex-col items-end" style={{ right: "calc(1.5rem + var(--lh-wco-right, 0px))" }}>
 					<div
 						data-testid="cover-toolbar"
 						className={cn(

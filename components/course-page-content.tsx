@@ -59,6 +59,7 @@ export function formatShortDate(value: string): string {
 const STATUS_LABEL: Record<LessonStatus, string> = {
 	probing: "Probing",
 	free_recall: "Explain back",
+	ready_to_evaluate: "Ready to evaluate",
 	evaluating: "Evaluating",
 	review_due: "Review due",
 	evaluated: "Explained",
@@ -69,6 +70,7 @@ const STATUS_LABEL: Record<LessonStatus, string> = {
 const STATUS_RANK: Record<LessonStatus, number> = {
 	probing: 0,
 	free_recall: 1,
+	ready_to_evaluate: 2,
 	evaluating: 2,
 	review_due: 3,
 	in_progress: 4,
@@ -85,6 +87,11 @@ export function LessonStatusPill({ status, dueCount = 0 }: { status: LessonStatu
 		},
 		free_recall: {
 			label: "Explain back",
+			dot: "bg-warning",
+			tone: "text-warning",
+		},
+		ready_to_evaluate: {
+			label: "Ready to evaluate",
 			dot: "bg-warning",
 			tone: "text-warning",
 		},

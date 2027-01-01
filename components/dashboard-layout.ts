@@ -51,10 +51,11 @@ export interface DashboardLayoutState {
 	cards: DashboardCardEntry[];
 }
 
-const DEFAULT_STORAGE_KEY = "lh:courses-dashboard-layout:v1";
+export const DEFAULT_STORAGE_KEY = "lh:courses-dashboard-layout:v1";
+export type DashboardStorageKey = typeof DEFAULT_STORAGE_KEY | `lh:course-layout:v1:${string}`;
 const VALID_SIZES: readonly PluginDashboardCardSize[] = ["compact", "medium", "wide", "full"];
 
-export function courseLayoutStorageKey(courseId: string): string {
+export function courseLayoutStorageKey(courseId: string): DashboardStorageKey {
 	return `lh:course-layout:v1:${courseId}`;
 }
 
@@ -356,10 +357,10 @@ export function buildDefaultDashboardLayout(available: readonly DashboardCardDes
 	};
 }
 
-export function readSavedDashboardLayout(storageKey = DEFAULT_STORAGE_KEY): DashboardLayoutState | null {
+export function readSavedDashboardLayout(storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY): DashboardLayoutState | null {
 	if (typeof window === "undefined") return null;
 	try {
-		const raw = window.localStorage.getItem(storageKey);
+		const raw = (window.lh?.uiPreferences ? window.lh.uiPreferences.read(storageKey) : window.localStorage.getItem(storageKey));
 		if (!raw) return null;
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== "object") return null;
@@ -409,16 +410,18 @@ export function readSavedDashboardLayout(storageKey = DEFAULT_STORAGE_KEY): Dash
 	}
 }
 
-export function saveDashboardLayout(layout: DashboardLayoutState, storageKey = DEFAULT_STORAGE_KEY): void {
+export function saveDashboardLayout(layout: DashboardLayoutState, storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY): void {
 	if (typeof window === "undefined") return;
 	try {
-		window.localStorage.setItem(storageKey, JSON.stringify(layout));
+		const raw = JSON.stringify(layout);
+		if (window.lh?.uiPreferences) void window.lh.uiPreferences.write(storageKey, raw).catch(() => {});
+		else window.localStorage.setItem(storageKey, raw);
 	} catch {
 		/* Ignore storage quota or private mode errors */
 	}
 }
 
-export function clearSavedDashboardLayout(storageKey = DEFAULT_STORAGE_KEY): void {
+export function clearSavedDashboardLayout(storageKey: DashboardStorageKey = DEFAULT_STORAGE_KEY): void {
 	if (typeof window === "undefined") return;
 	try {
 		window.localStorage.removeItem(storageKey);

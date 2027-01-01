@@ -5,7 +5,8 @@ const { createTrustedIpc } = require("./ipc-trust.cjs");
 const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
 const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel-layout-codec.cjs");
 
-const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const MAX_DASHBOARD_BYTES = 2 * 1024 * 1024;
 const codecs = new Map([
 	[RIGHT_PANEL_LAYOUT_KEY, raw => {
 		const views = typeof raw === "string" && readViews(raw);
@@ -14,6 +15,14 @@ const codecs = new Map([
 	}],
 ]);
 function codecFor(key) {
+	if (typeof key === "string" && (key === "lh:courses-dashboard-layout:v1" || /^lh:course-layout:v1:[A-Za-z0-9_-]{1,128}$/.test(key))) {
+		return raw => {
+			if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX_DASHBOARD_BYTES) throw new Error("Invalid UI preference value.");
+			const data = JSON.parse(raw);
+			if (!data || typeof data !== "object" || Array.isArray(data) || data.version !== 1 || !Array.isArray(data.cards) || Object.keys(data).some(k => !["version", "title", "cover", "views", "notes", "cards"].includes(k))) throw new Error("Invalid UI preference value.");
+			return JSON.stringify(data);
+		};
+	}
 	const codec = codecs.get(key);
 	if (!codec) throw new Error("Unknown UI preference key.");
 	return codec;

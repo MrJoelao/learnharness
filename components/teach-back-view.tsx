@@ -120,6 +120,7 @@ function TeachBackLearnerTurn(props: {
 		const scope = new AbortController();
 		const msg = createUserMessage(latestRef.current.text, {
 			signal: scope.signal,
+			unlimitedEdit: true,
 			hasFollowing: () => latestRef.current.hasFollowing,
 			edit: (nextText) => latestRef.current.onEdit(nextText),
 			remove: () => latestRef.current.onDelete(),
@@ -389,7 +390,8 @@ function TeachBackReportView({
 			if (!res.ok || !data.teachBack?.id) {
 				throw new Error(data.error || "Could not restart closed-book teach-back.");
 			}
-			router.push(courseHref ? `${courseHref}&recall=${encodeURIComponent(data.teachBack.id)}` : `/teach-back/${data.teachBack.id}`);
+			const lessonId = teachBack.scope.kind === "lesson" ? teachBack.scope.chatId : undefined;
+			router.push(courseHref && lessonId ? `${courseHref}?lesson=${encodeURIComponent(lessonId)}&recall=${encodeURIComponent(data.teachBack.id)}` : `/teach-back/${encodeURIComponent(data.teachBack.id)}`);
 		} catch (err) {
 			setActionError(err instanceof Error ? err.message : "Could not restart closed-book teach-back.");
 			setRetrying(false);
@@ -434,7 +436,7 @@ function TeachBackReportView({
 							className="flex cursor-pointer items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
 						>
 							<ArrowLeftIcon className="size-4" aria-hidden="true" />
-							<span>{teachBack.scope.chatId ? "Back to lesson" : "Home"}</span>
+							<span>{courseHref ? "Back to course" : teachBack.scope.chatId ? "Back to lesson" : "Home"}</span>
 						</button>
 
 						<div className="flex flex-wrap items-center gap-5">
@@ -509,15 +511,14 @@ function TeachBackReportView({
 
 					{/* Filter bar + Expand/Collapse toggle */}
 					<div className="mt-9 flex flex-wrap items-center justify-between gap-4 pb-3">
-						<div role="tablist" aria-label="Filter propositions" className="flex flex-wrap items-center gap-4 text-xs">
+						<div role="group" aria-label="Filter propositions" className="flex flex-wrap items-center gap-4 text-xs">
 							{filterTabs.map((tab) => {
 								const active = filter === tab.id;
 								return (
 									<button
 										key={tab.id}
 										type="button"
-										role="tab"
-										aria-selected={active}
+										aria-pressed={active}
 										onClick={() => setFilter(tab.id)}
 										className={cn(
 											"cursor-pointer transition-colors",
@@ -752,6 +753,11 @@ export function TeachBackView({
 	elapsedRef.current = elapsedSeconds;
 	const monologueRef = useRef(monologue);
 	monologueRef.current = monologue;
+	const dialogueRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const dialogue = dialogueRef.current;
+		if (dialogue) dialogue.scrollTop = dialogue.scrollHeight;
+	}, [teachBack.probingTurns]);
 
 	useEffect(() => {
 		if (!isClosedBook || teachBack.status === "evaluating") return;
@@ -1049,9 +1055,9 @@ export function TeachBackView({
 				{teachBack.status === "free_recall" && (
 					<section data-testid="teach-back-tempo-1" className="min-h-0 flex-1 overflow-y-auto px-6 pb-16 pt-6 lg:pt-12">
 						<div className="mx-auto flex max-w-[680px] flex-col">
-							{error && (
+							{(error || dictation.error) && (
 								<div role="alert" className="mb-6 border-l-2 border-destructive pl-4 text-xs text-destructive">
-									{error}
+									{error || dictation.error}
 								</div>
 							)}
 
@@ -1181,9 +1187,8 @@ export function TeachBackView({
 
 						{/* Right live dialogue — Shell Desk full-screen chat style (topic-split-chat) */}
 						<div className="topic-split-chat flex min-h-0 flex-col bg-background">
-							<div className="min-h-0 flex-1 overflow-y-auto px-6 py-8 lg:px-10">
+							<div ref={dialogueRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-8 lg:px-10">
 								<div className="mx-auto flex w-full max-w-[calc(46rem-32px)] flex-col gap-5">
-									{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
 									{teachBack.probingTurns.map((turn, idx) => {
 										const isPeer = turn.role === "student";
@@ -1215,6 +1220,7 @@ export function TeachBackView({
 									}
 								}}
 							>
+								{(error || dictation.error) && <p role="alert" className="px-4 text-xs text-destructive">{error || dictation.error}</p>}
 								<div className="copilot-composer-surface">
 									{dictation.active ? (
 										<TeachBackDictationMeter dictation={dictation} />
@@ -1292,6 +1298,7 @@ export function TeachBackView({
 				{(teachBack.status === "ready_to_evaluate" || teachBack.status === "evaluating") && (
 					<section data-testid="teach-back-tempo-3a" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-8 lg:px-12">
 						<div className="mx-auto my-auto w-full max-w-2xl space-y-6">
+							{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 							{teachBack.probingTurns.length > 0 && (
 								<div className="border-l-2 border-border pl-4 text-sm text-foreground">
 									<p className="text-xs font-medium text-muted-foreground">Skeptical peer</p>

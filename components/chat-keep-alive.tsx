@@ -16,6 +16,7 @@ import {
 } from "react";
 import { ChatFromSeed } from "@/components/chat";
 import { parseSessionSeed } from "@/components/session-seed";
+import { useOptionalServerEvent } from "@/components/server-events";
 
 export type ChatFromSeedProps = ComponentProps<typeof ChatFromSeed>;
 
@@ -63,6 +64,31 @@ export function useChatKeepAliveActions(): ChatKeepAliveActions | null {
 	return useContext(ChatKeepAliveActionsContext);
 }
 
+export function mergeKeptChatProps(
+	existing: ChatFromSeedProps,
+	incoming: ChatFromSeedProps,
+): { props: ChatFromSeedProps; changed: boolean } {
+	if (existing.initialPrompt !== incoming.initialPrompt) {
+		return { props: incoming, changed: true };
+	}
+	if (
+		existing.courseHref !== incoming.courseHref ||
+		existing.isArchived !== incoming.isArchived ||
+		existing.kind !== incoming.kind
+	) {
+		return {
+			props: {
+				...existing,
+				courseHref: incoming.courseHref,
+				isArchived: incoming.isArchived,
+				kind: incoming.kind,
+			},
+			changed: true,
+		};
+	}
+	return { props: existing, changed: false };
+}
+
 /** Reactive state — only for ChatKeepAliveHost, AppShellContent, and active-row highlighting. */
 export function useChatKeepAliveState(): ChatKeepAliveState | null {
 	return useContext(ChatKeepAliveStateContext);
@@ -88,7 +114,18 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 	const routeChatId = chatIdFromPathname(pathname);
 	const optimisticChatId = optimistic && optimistic.fromPathname === pathname ? optimistic.chatId : null;
 	const activeChatId = optimisticChatId ?? routeChatId;
+	const activeChatIdRef = useRef(activeChatId);
+	activeChatIdRef.current = activeChatId;
 	const showingKeptChat = activeChatId !== null && entries.some((entry) => entry.chatId === activeChatId);
+
+	useOptionalServerEvent("chat-organization-changed", () => {
+		const keepId = activeChatIdRef.current;
+		setEntries((prev) => {
+			if (prev.length === 0) return prev;
+			const next = keepId ? prev.filter((entry) => entry.chatId === keepId) : [];
+			return next.length === prev.length ? prev : next;
+		});
+	});
 
 	const register = useCallback((props: ChatFromSeedProps) => {
 		// Decode once on registration and drop the raw seedJson string so kept
@@ -100,9 +137,9 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 			const idx = prev.findIndex((entry) => entry.chatId === props.chatId);
 			if (idx !== -1) {
 				const existing = prev[idx]!;
-				const promptChanged = existing.props.initialPrompt !== props.initialPrompt;
-				if (idx === prev.length - 1 && !promptChanged) return prev;
-				const updated: KeptChatEntry = promptChanged ? { chatId: props.chatId, props: compactProps } : existing;
+				const merged = mergeKeptChatProps(existing.props, compactProps);
+				if (idx === prev.length - 1 && !merged.changed) return prev;
+				const updated: KeptChatEntry = merged.changed ? { chatId: props.chatId, props: merged.props } : existing;
 				const next = prev.slice();
 				next.splice(idx, 1);
 				next.push(updated);
@@ -215,7 +252,7 @@ export function ChatRouteBridge(props: ChatFromSeedProps) {
 	useIsoLayoutEffect(() => {
 		if (inline || !actions) return;
 		actions.register(propsRef.current);
-	}, [inline, actions, props.chatId, props.initialPrompt]);
+	}, [inline, actions, props.chatId, props.initialPrompt, props.courseHref, props.isArchived, props.kind]);
 
 	if (inline) return <ChatFromSeed {...props} />;
 	return null;
