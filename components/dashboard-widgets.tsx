@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 import {
 	ArrowRightIcon,
 	ArrowUpRightIcon,
+	CalendarIcon,
 	ClipboardCheckIcon,
 	RotateCcwIcon,
 	StickyNoteIcon,
 } from "lucide-react";
 import type { PluginDashboardCardSize, ReviewQueueItem } from "@/src/core";
-import type { LessonStatus } from "@/components/course-dashboard-types";
+import type { CollectionFieldDef } from "@/components/collection-view";
+import type { CourseLessonRow, LessonStatus } from "@/components/course-dashboard-types";
 import type { DashboardCardDescriptor } from "@/components/dashboard-layout";
 import { activePluginDashboardCards, PluginDashboardCardMount } from "@/components/plugin-dashboard-card";
 
@@ -56,6 +59,161 @@ export function toPluginCardDescriptors(
 	}));
 }
 
+export function WidgetCardFrame({
+	id,
+	headingId,
+	icon,
+	cardTitle,
+	defaultTitle,
+	editing,
+	onRename,
+	rightSlot,
+	headerClassName,
+	className,
+	children,
+}: {
+	id: string;
+	headingId: string;
+	icon: ReactNode;
+	cardTitle: string;
+	defaultTitle: string;
+	editing: boolean;
+	onRename: (next: string) => void;
+	rightSlot?: ReactNode;
+	headerClassName?: string;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<section aria-labelledby={headingId} className={cn("lh-surface-subtle rounded-xl border border-border p-4", className)}>
+			<div className={cn("flex items-center justify-between gap-2", headerClassName)}>
+				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+					{icon}
+					<EditableCardTitle
+						id={id}
+						value={cardTitle}
+						defaultTitle={defaultTitle}
+						editing={editing}
+						onRename={onRename}
+					/>
+				</h2>
+				{rightSlot}
+			</div>
+			{children}
+		</section>
+	);
+}
+
+export function buildCommonLessonFields(options: {
+	editing: boolean;
+	getLessonHref: (lesson: CourseLessonRow) => string;
+	renderStatusPill: (lesson: CourseLessonRow) => ReactNode;
+	formatDate: (value: string) => string;
+	includeCourseInSearch?: boolean;
+	compactWidths?: boolean;
+	lastStudiedDefaultVisible?: boolean;
+	onNavigate?: () => void;
+}): {
+	name: CollectionFieldDef<CourseLessonRow>;
+	status: CollectionFieldDef<CourseLessonRow>;
+	goal: CollectionFieldDef<CourseLessonRow>;
+	nextReview: CollectionFieldDef<CourseLessonRow>;
+	lastStudied: CollectionFieldDef<CourseLessonRow>;
+} {
+	const {
+		editing,
+		getLessonHref,
+		renderStatusPill,
+		formatDate,
+		includeCourseInSearch = false,
+		compactWidths = false,
+		lastStudiedDefaultVisible = true,
+		onNavigate,
+	} = options;
+	return {
+		name: {
+			id: "name",
+			label: "Name",
+			required: true,
+			defaultVisible: true,
+			minWidth: compactWidths ? 140 : 160,
+			defaultWidth: compactWidths ? 200 : 240,
+			sortValue: (l) => l.title,
+			searchText: (l) => (includeCourseInSearch ? `${l.title} ${l.goal} ${l.courseName}` : `${l.title} ${l.goal}`),
+			renderCell: (l) => (
+				<Link
+					href={getLessonHref(l)}
+					title={l.title}
+					onClick={(event) => {
+						if (editing) {
+							event.preventDefault();
+							return;
+						}
+						onNavigate?.();
+					}}
+					className="block truncate font-medium text-foreground hover:underline"
+				>
+					{l.title}
+				</Link>
+			),
+		},
+		status: {
+			id: "status",
+			label: "Status",
+			defaultVisible: true,
+			minWidth: compactWidths ? 96 : 105,
+			defaultWidth: compactWidths ? 112 : 130,
+			sortValue: (l) => LESSON_STATUS_RANK[l.status],
+			facetValue: (l) => ({ value: l.status, label: LESSON_STATUS_LABEL[l.status] }),
+			renderCell: (l) => renderStatusPill(l),
+		},
+		goal: {
+			id: "goal",
+			label: "Goal",
+			defaultVisible: false,
+			minWidth: 140,
+			defaultWidth: 220,
+			truncate: true,
+			searchText: (l) => l.goal,
+			renderCell: (l) => <span className="text-xs text-muted-foreground" title={l.goal}>{l.goal || "—"}</span>,
+		},
+		nextReview: {
+			id: "nextReview",
+			label: "Next review",
+			icon: <CalendarIcon className="size-3 shrink-0" aria-hidden="true" />,
+			defaultVisible: true,
+			minWidth: compactWidths ? 96 : 105,
+			defaultWidth: compactWidths ? 108 : 120,
+			sortValue: (l) => l.nextReviewSortMs ?? Number.POSITIVE_INFINITY,
+			renderCell: (l) => (
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
+			),
+			renderCardMeta: (l) =>
+				l.nextReviewLabel !== "—" ? (
+					<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
+				) : null,
+		},
+		lastStudied: {
+			id: "lastStudied",
+			label: "Last studied",
+			defaultVisible: lastStudiedDefaultVisible,
+			minWidth: compactWidths ? 96 : 105,
+			defaultWidth: compactWidths ? 108 : 120,
+			align: "right",
+			sortValue: (l) => (l.started ? Date.parse(l.updatedAt) || 0 : 0),
+			renderCell: (l) => (
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">
+					{l.started ? formatDate(l.updatedAt) : "—"}
+				</span>
+			),
+			renderCardMeta: (l) =>
+				l.started ? (
+					<span className="font-mono text-xs tabular-nums text-muted-foreground">{formatDate(l.updatedAt)}</span>
+				) : null,
+		},
+	};
+}
+
 export function DailyReviewWidget({
 	id,
 	headingId,
@@ -86,23 +244,16 @@ export function DailyReviewWidget({
 	onStart: () => void;
 }) {
 	return (
-		<section aria-labelledby={headingId} className="lh-surface-subtle rounded-xl border border-border p-4">
-			<div className="flex items-center justify-between gap-2">
-				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-					<RotateCcwIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-					<EditableCardTitle
-						id={id}
-						value={cardTitle}
-						defaultTitle={defaultTitle}
-						editing={editing}
-						onRename={onRename}
-					/>
-				</h2>
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">
-					{dueCount} due
-				</span>
-			</div>
-
+		<WidgetCardFrame
+			id={id}
+			headingId={headingId}
+			icon={<RotateCcwIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+			cardTitle={cardTitle}
+			defaultTitle={defaultTitle}
+			editing={editing}
+			onRename={onRename}
+			rightSlot={<span className="font-mono text-xs tabular-nums text-muted-foreground">{dueCount} due</span>}
+		>
 			{dueCount > 0 ? (
 				<div className={cn("mt-3 space-y-3", editing && "pointer-events-none")}>
 					<ul className={cn(size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2" : "space-y-1.5")}>
@@ -139,7 +290,7 @@ export function DailyReviewWidget({
 					{emptyText}
 				</p>
 			)}
-		</section>
+		</WidgetCardFrame>
 	);
 }
 
@@ -176,21 +327,16 @@ export function InProgressWidget({
 	onItemClick?: () => void;
 }) {
 	return (
-		<section aria-labelledby={headingId} className="lh-surface-subtle rounded-xl border border-border p-4">
-			<div className="flex items-center justify-between gap-2">
-				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-					<ClipboardCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-					<EditableCardTitle
-						id={id}
-						value={cardTitle}
-						defaultTitle={defaultTitle}
-						editing={editing}
-						onRename={onRename}
-					/>
-				</h2>
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">{items.length}</span>
-			</div>
-
+		<WidgetCardFrame
+			id={id}
+			headingId={headingId}
+			icon={<ClipboardCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+			cardTitle={cardTitle}
+			defaultTitle={defaultTitle}
+			editing={editing}
+			onRename={onRename}
+			rightSlot={<span className="font-mono text-xs tabular-nums text-muted-foreground">{items.length}</span>}
+		>
 			{items.length > 0 ? (
 				<ul className={cn("mt-3", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border", editing && "pointer-events-none")}>
 					{items.slice(0, maxItems).map((item) => (
@@ -214,7 +360,7 @@ export function InProgressWidget({
 					{emptyText}
 				</p>
 			)}
-		</section>
+		</WidgetCardFrame>
 	);
 }
 
@@ -242,24 +388,22 @@ export function ScratchpadWidget({
 	onChange: (next: string) => void;
 }) {
 	return (
-		<section aria-labelledby={headingId} className="lh-surface-subtle rounded-xl border border-border p-4">
-			<div className="flex items-center justify-between gap-2">
-				<h2 id={headingId} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-					<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-					<EditableCardTitle
-						id={id}
-						value={cardTitle}
-						defaultTitle={defaultTitle}
-						editing={editing}
-						onRename={onRename}
-					/>
-				</h2>
-				{value.length >= 3600 && (
+		<WidgetCardFrame
+			id={id}
+			headingId={headingId}
+			icon={<StickyNoteIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+			cardTitle={cardTitle}
+			defaultTitle={defaultTitle}
+			editing={editing}
+			onRename={onRename}
+			rightSlot={
+				value.length >= 3600 ? (
 					<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
 						{value.length} / 4000
 					</span>
-				)}
-			</div>
+				) : undefined
+			}
+		>
 			<textarea
 				data-no-card-drag="true"
 				aria-label={cardTitle}
@@ -271,7 +415,7 @@ export function ScratchpadWidget({
 				onChange={(event) => onChange(event.target.value)}
 				className="mt-2.5 w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-foreground/40 focus:outline-none"
 			/>
-		</section>
+		</WidgetCardFrame>
 	);
 }
 

@@ -1,27 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { ArrowRightIcon, ClipboardCheckIcon, XIcon } from "lucide-react";
 import type { AssessmentEligibility, ColdAssessmentSummary } from "@/src/core";
+import {
+	formatShortCalendarDate,
+	useScopeEligibility,
+	type ScopeEligibilityState,
+} from "@/components/assessment-shared";
 import { HostDialog } from "@/components/host-dialog";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useServerEvent, useServerResync } from "@/components/server-events";
 import { cn } from "@/lib/utils";
 
 export type ColdAssessmentTarget =
 	| { kind: "course"; courseId: string; label: string }
 	| { kind: "cluster"; clusterId: string; label: string }
 	| { kind: "nodes"; nodeIds: string[]; label: string };
-
-interface EligibilityState {
-	loading: boolean;
-	scopeLabel: string;
-	eligibility: AssessmentEligibility | null;
-	recent: ColdAssessmentSummary[];
-	error: string | null;
-}
 
 function targetQueryUrl(target: ColdAssessmentTarget): string {
 	const params = new URLSearchParams({ eligibility: "1" });
@@ -31,71 +27,16 @@ function targetQueryUrl(target: ColdAssessmentTarget): string {
 	return `/api/assessments?${params.toString()}`;
 }
 
-export function useAssessmentEligibility(target: ColdAssessmentTarget | null): EligibilityState {
-	const [state, setState] = useState<EligibilityState>({
-		loading: Boolean(target),
-		scopeLabel: target?.label ?? "",
-		eligibility: null,
-		recent: [],
-		error: null,
+export function useAssessmentEligibility(
+	target: ColdAssessmentTarget | null,
+): ScopeEligibilityState<AssessmentEligibility, ColdAssessmentSummary> {
+	const url = target ? targetQueryUrl(target) : null;
+	return useScopeEligibility<AssessmentEligibility, ColdAssessmentSummary>({
+		url,
+		fallbackLabel: target?.label ?? "",
+		errorMessage: "Could not check assessment readiness.",
+		changeEvent: "assessments-changed",
 	});
-
-	const kind = target?.kind ?? null;
-	const courseId = target?.kind === "course" ? target.courseId : "";
-	const clusterId = target?.kind === "cluster" ? target.clusterId : "";
-	const nodeIdsKey = target?.kind === "nodes" ? target.nodeIds.join(",") : "";
-	const label = target?.label ?? "";
-
-	const refresh = useCallback(() => {
-		if (!kind) return;
-		const resolvedTarget: ColdAssessmentTarget = kind === "course"
-			? { kind: "course", courseId, label }
-			: kind === "cluster"
-				? { kind: "cluster", clusterId, label }
-				: { kind: "nodes", nodeIds: nodeIdsKey ? nodeIdsKey.split(",") : [], label };
-		setState((prev) => ({ ...prev, loading: true, error: null }));
-		fetch(targetQueryUrl(resolvedTarget))
-			.then(async (res) => {
-				if (!res.ok) throw new Error("Could not check assessment readiness.");
-				return res.json() as Promise<{
-					scopeLabel?: string;
-					eligibility?: AssessmentEligibility;
-					recent?: ColdAssessmentSummary[];
-				}>;
-			})
-			.then((data) => {
-				setState({
-					loading: false,
-					scopeLabel: data.scopeLabel ?? label,
-					eligibility: data.eligibility ?? null,
-					recent: data.recent ?? [],
-					error: null,
-				});
-			})
-			.catch((err: unknown) => {
-				setState((prev) => ({
-					...prev,
-					loading: false,
-					error: err instanceof Error ? err.message : "Could not check assessment readiness.",
-				}));
-			});
-	}, [kind, courseId, clusterId, nodeIdsKey, label]);
-
-	useEffect(() => {
-		refresh();
-	}, [refresh]);
-
-	useServerEvent("assessments-changed", refresh);
-	useServerEvent("memory-changed", refresh);
-	useServerResync(refresh);
-
-	return state;
-}
-
-function formatDateShort(iso: string): string {
-	const ms = Date.parse(iso);
-	if (!Number.isFinite(ms)) return "";
-	return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(ms));
 }
 
 export function ColdAssessmentLaunchDialog({
@@ -274,7 +215,7 @@ export function ColdAssessmentLaunchDialog({
 									className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:bg-accent"
 								>
 									<span className="min-w-0 truncate font-medium text-foreground">
-										{formatDateShort(item.createdAt)} · {item.questionCount} questions
+										{formatShortCalendarDate(item.createdAt)} · {item.questionCount} questions
 									</span>
 									<span className="flex shrink-0 items-center gap-1.5">
 										{item.status === "graded" && item.correctCount !== null ? (

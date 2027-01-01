@@ -7,7 +7,6 @@ import {
 	ArrowUpRightIcon,
 	BookOpenCheckIcon,
 	BookOpenIcon,
-	CalendarIcon,
 	CheckCircle2Icon,
 	ClipboardCheckIcon,
 	FileTextIcon,
@@ -25,13 +24,13 @@ import { CourseIcon } from "@/components/sidebar/course-icon";
 import { usePlugins } from "@/components/plugins";
 import { activePluginDashboardCards } from "@/components/plugin-dashboard-card";
 import {
+	buildCommonLessonFields,
 	DailyReviewWidget,
 	InProgressWidget,
-	LESSON_STATUS_LABEL,
-	LESSON_STATUS_RANK,
 	PluginWidgetCard,
 	ScratchpadWidget,
 	toPluginCardDescriptors,
+	WidgetCardFrame,
 } from "@/components/dashboard-widgets";
 import { DashboardCoverBanner } from "@/components/dashboard-cover";
 import { CollectionView, type CollectionFieldDef } from "@/components/collection-view";
@@ -268,105 +267,41 @@ export function CoursePageContent({
 
 	const isPeek = mode === "peek";
 
-	const lessonFields = useMemo<readonly CollectionFieldDef<CourseLessonRow>[]>(() => [
-		{
-			id: "name",
-			label: "Name",
-			required: true,
-			defaultVisible: true,
-			minWidth: 140,
-			defaultWidth: 200,
-			sortValue: (l) => l.title,
-			searchText: (l) => `${l.title} ${l.goal}`,
-			renderCell: (l) => (
-				<Link
-					href={`${base}?lesson=${encodeURIComponent(l.chatId)}`}
-					title={l.title}
-					onClick={(event) => {
-						if (editing) {
-							event.preventDefault();
-							return;
-						}
-						onClose?.();
-					}}
-					className="block truncate font-medium text-foreground hover:underline"
-				>
-					{l.title}
-				</Link>
-			),
-		},
-		{
-			id: "status",
-			label: "Status",
-			defaultVisible: true,
-			minWidth: 96,
-			defaultWidth: 112,
-			sortValue: (l) => LESSON_STATUS_RANK[l.status],
-			facetValue: (l) => ({ value: l.status, label: LESSON_STATUS_LABEL[l.status] }),
-			renderCell: (l) => <LessonStatusPill status={l.status} dueCount={l.dueCount} />,
-		},
-		{
-			id: "goal",
-			label: "Goal",
-			defaultVisible: false,
-			minWidth: 140,
-			defaultWidth: 220,
-			truncate: true,
-			searchText: (l) => l.goal,
-			renderCell: (l) => <span className="text-xs text-muted-foreground" title={l.goal}>{l.goal || "—"}</span>,
-		},
-		{
-			id: "nextReview",
-			label: "Next review",
-			icon: <CalendarIcon className="size-3 shrink-0" aria-hidden="true" />,
-			defaultVisible: true,
-			minWidth: 96,
-			defaultWidth: 108,
-			sortValue: (l) => l.nextReviewSortMs ?? Number.POSITIVE_INFINITY,
-			renderCell: (l) => (
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
-			),
-			renderCardMeta: (l) =>
-				l.nextReviewLabel !== "—" ? (
-					<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
-				) : null,
-		},
-		{
-			id: "explainBack",
-			label: "Explain back",
-			defaultVisible: true,
-			minWidth: 132,
-			defaultWidth: 168,
-			renderCardMeta: (l) =>
-				l.pendingTeachBackId ? (
-					<span className="text-xs font-medium text-warning">Resume draft</span>
-				) : l.latestEvaluatedTeachBack ? (
-					<span className="font-mono text-xs text-muted-foreground">
-						{l.latestEvaluatedTeachBack.gapCount} gaps
-					</span>
-				) : l.teachBackEligible ? (
-					<span className="text-xs text-muted-foreground">Explain back ready</span>
-				) : null,
-			renderCell: (l) =>
-				l.pendingTeachBackId ? (
-					<Link
-						href={`${base}?lesson=${encodeURIComponent(l.chatId)}&recall=${encodeURIComponent(l.pendingTeachBackId)}`}
-						onClick={(event) => {
-							if (editing) {
-								event.preventDefault();
-								return;
-							}
-							onClose?.();
-						}}
-						className="inline-flex items-center gap-1 text-xs font-medium text-warning hover:underline"
-					>
-						<span>Resume draft</span>
-						<ArrowUpRightIcon className="size-3" aria-hidden="true" />
-					</Link>
-				) : l.latestEvaluatedTeachBack ? (
-					<div className="flex items-center gap-2">
+	const lessonFields = useMemo<readonly CollectionFieldDef<CourseLessonRow>[]>(() => {
+		const common = buildCommonLessonFields({
+			editing,
+			getLessonHref: (l) => `${base}?lesson=${encodeURIComponent(l.chatId)}`,
+			renderStatusPill: (l) => <LessonStatusPill status={l.status} dueCount={l.dueCount} />,
+			formatDate: formatShortDate,
+			compactWidths: true,
+			lastStudiedDefaultVisible: !isPeek,
+			onNavigate: () => onClose?.(),
+		});
+		return [
+			common.name,
+			common.status,
+			common.goal,
+			common.nextReview,
+			{
+				id: "explainBack",
+				label: "Explain back",
+				defaultVisible: true,
+				minWidth: 132,
+				defaultWidth: 168,
+				renderCardMeta: (l) =>
+					l.pendingTeachBackId ? (
+						<span className="text-xs font-medium text-warning">Resume draft</span>
+					) : l.latestEvaluatedTeachBack ? (
+						<span className="font-mono text-xs text-muted-foreground">
+							{l.latestEvaluatedTeachBack.gapCount} gaps
+						</span>
+					) : l.teachBackEligible ? (
+						<span className="text-xs text-muted-foreground">Explain back ready</span>
+					) : null,
+				renderCell: (l) =>
+					l.pendingTeachBackId ? (
 						<Link
-							href={`${base}?lesson=${encodeURIComponent(l.chatId)}&recall=${encodeURIComponent(l.latestEvaluatedTeachBack.id)}`}
+							href={`${base}?lesson=${encodeURIComponent(l.chatId)}&recall=${encodeURIComponent(l.pendingTeachBackId)}`}
 							onClick={(event) => {
 								if (editing) {
 									event.preventDefault();
@@ -374,55 +309,55 @@ export function CoursePageContent({
 								}
 								onClose?.();
 							}}
-							className="inline-flex items-center gap-1 font-mono text-xs text-foreground hover:underline"
+							className="inline-flex items-center gap-1 text-xs font-medium text-warning hover:underline"
 						>
-							<CheckCircle2Icon className="size-3 text-muted-foreground" aria-hidden="true" />
-							<span>{l.latestEvaluatedTeachBack.gapCount} gaps</span>
+							<span>Resume draft</span>
+							<ArrowUpRightIcon className="size-3" aria-hidden="true" />
 						</Link>
-						{l.teachBackEligible && (
-							<button
-								type="button"
-								disabled={pending !== null || editing}
-								onClick={() => void startLessonTeachBackRef.current(l)}
-								className="cursor-pointer text-xs text-muted-foreground hover:text-foreground hover:underline disabled:opacity-50"
+					) : l.latestEvaluatedTeachBack ? (
+						<div className="flex items-center gap-2">
+							<Link
+								href={`${base}?lesson=${encodeURIComponent(l.chatId)}&recall=${encodeURIComponent(l.latestEvaluatedTeachBack.id)}`}
+								onClick={(event) => {
+									if (editing) {
+										event.preventDefault();
+										return;
+									}
+									onClose?.();
+								}}
+								className="inline-flex items-center gap-1 font-mono text-xs text-foreground hover:underline"
 							>
-								{pending === `tb:${l.chatId}` ? "Opening…" : "Retake"}
-							</button>
-						)}
-					</div>
-				) : l.teachBackEligible ? (
-					<button
-						type="button"
-						disabled={pending !== null || editing}
-						onClick={() => void startLessonTeachBackRef.current(l)}
-						className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
-					>
-						<BookOpenCheckIcon className="size-3" aria-hidden="true" />
-						<span>{pending === `tb:${l.chatId}` ? "Opening…" : "Explain back"}</span>
-					</button>
-				) : (
-					<span className="text-xs text-muted-foreground">—</span>
-				),
-		},
-		{
-			id: "lastStudied",
-			label: "Last studied",
-			defaultVisible: !isPeek,
-			minWidth: 96,
-			defaultWidth: 108,
-			align: "right",
-			sortValue: (l) => (l.started ? Date.parse(l.updatedAt) || 0 : 0),
-			renderCell: (l) => (
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">
-					{l.started ? formatShortDate(l.updatedAt) : "—"}
-				</span>
-			),
-			renderCardMeta: (l) =>
-				l.started ? (
-					<span className="font-mono text-xs tabular-nums text-muted-foreground">{formatShortDate(l.updatedAt)}</span>
-				) : null,
-		},
-	], [editing, isPeek, pending, base, onClose]);
+								<CheckCircle2Icon className="size-3 text-muted-foreground" aria-hidden="true" />
+								<span>{l.latestEvaluatedTeachBack.gapCount} gaps</span>
+							</Link>
+							{l.teachBackEligible && (
+								<button
+									type="button"
+									disabled={pending !== null || editing}
+									onClick={() => void startLessonTeachBackRef.current(l)}
+									className="cursor-pointer text-xs text-muted-foreground hover:text-foreground hover:underline disabled:opacity-50"
+								>
+									{pending === `tb:${l.chatId}` ? "Opening…" : "Retake"}
+								</button>
+							)}
+						</div>
+					) : l.teachBackEligible ? (
+						<button
+							type="button"
+							disabled={pending !== null || editing}
+							onClick={() => void startLessonTeachBackRef.current(l)}
+							className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+						>
+							<BookOpenCheckIcon className="size-3" aria-hidden="true" />
+							<span>{pending === `tb:${l.chatId}` ? "Opening…" : "Explain back"}</span>
+						</button>
+					) : (
+						<span className="text-xs text-muted-foreground">—</span>
+					),
+			},
+			common.lastStudied,
+		];
+	}, [editing, isPeek, pending, base, onClose]);
 
 	function renderCardBody(
 		id: string,
@@ -655,23 +590,22 @@ export function CoursePageContent({
 
 		if (id === "course:recalls") {
 			return (
-				<section aria-labelledby={`${headingPrefix}course-recalls-${course.id}`} className="lh-surface-subtle flex flex-col rounded-xl border border-border p-4">
-					<div className="flex items-center justify-between gap-2 pb-3">
-						<h2 id={`${headingPrefix}course-recalls-${course.id}`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-							<BookOpenCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-							<EditableCardTitle
-								id={id}
-								value={cardTitle}
-								defaultTitle={defaultTitle}
-								editing={cardEditing}
-								onRename={onRename}
-							/>
-						</h2>
+				<WidgetCardFrame
+					id={id}
+					headingId={`${headingPrefix}course-recalls-${course.id}`}
+					icon={<BookOpenCheckIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+					cardTitle={cardTitle}
+					defaultTitle={defaultTitle}
+					editing={cardEditing}
+					onRename={onRename}
+					className="flex flex-col"
+					headerClassName="pb-3"
+					rightSlot={
 						<span className="font-mono text-xs tabular-nums text-muted-foreground">
 							{openRecalls.length + evaluatedRecalls.length + course.practices.length}
 						</span>
-					</div>
-
+					}
+				>
 					{openRecalls.length > 0 || evaluatedRecalls.length > 0 || course.practices.length > 0 ? (
 						<div className={cn(cardEditing && "pointer-events-none")}>
 						<ul className="divide-y divide-border">
@@ -744,7 +678,7 @@ export function CoursePageContent({
 							Explain-back sessions and review practices appear here.
 						</p>
 					)}
-				</section>
+				</WidgetCardFrame>
 			);
 		}
 

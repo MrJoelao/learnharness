@@ -26,6 +26,7 @@ import { SessionStarter } from "@/components/start-session";
 import { mountCopyAction } from "@/components/topic-split-chat/controls";
 import { createUserMessage, type UserMessage } from "@/components/topic-split-chat/user-message";
 import { Button } from "@/components/ui/button";
+import { AssessmentConfirmDialog, AssessmentNotFound, usePollUntilSettled } from "@/components/assessment-shared";
 import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
 import { ShellDeskDictationMeter } from "@/components/shell-desk-dictation-meter";
 import { useSafeRouter } from "@/components/use-safe-router";
@@ -139,36 +140,18 @@ function ExitConfirmDialog({
 	onCancel: () => void;
 	onConfirm: () => void;
 }) {
-	const headingId = useId();
-	const cancelRef = useRef<HTMLButtonElement>(null);
-
 	return (
-		<HostDialog
-			open
-			aria-labelledby={headingId}
-			initialFocusRef={cancelRef}
-			onClose={() => {
-				onCancel();
-				return "closed";
-			}}
-			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-4" }}
-			frame={<div className="w-full max-w-md rounded-xl border border-border lh-surface-raised p-5" />}
-		>
-			<h2 id={headingId} className="font-title text-lg font-medium text-foreground">
-				Leave closed-book teach-back?
-			</h2>
-			<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-				Leaving now exits the closed-book screen. Your draft stays saved, but you will not receive an evaluation until you finish without notes.
-			</p>
-			<div className="mt-5 flex items-center justify-end gap-2">
-				<Button ref={cancelRef} type="button" variant="ghost" size="sm" onClick={onCancel}>
-					Stay closed-book
-				</Button>
-				<Button type="button" variant="destructive" size="sm" data-testid="confirm-exit-teach-back" onClick={onConfirm}>
-					Exit session
-				</Button>
-			</div>
-		</HostDialog>
+		<AssessmentConfirmDialog
+			title="Leave closed-book teach-back?"
+			description="Leaving now exits the closed-book screen. Your draft stays saved, but you will not receive an evaluation until you finish without notes."
+			cancelLabel="Stay closed-book"
+			confirmLabel="Exit session"
+			confirmTestId="confirm-exit-teach-back"
+			confirmVariant="destructive"
+			maxWidthClass="max-w-md"
+			onCancel={onCancel}
+			onConfirm={onConfirm}
+		/>
 	);
 }
 
@@ -714,30 +697,18 @@ export function TeachBackView({
 		if (dialogue) dialogue.scrollTop = dialogue.scrollHeight;
 	}, [teachBack.probingTurns, busy]);
 
-	useEffect(() => {
-		if (teachBack.status !== "evaluating" || busyRef.current) return;
-		let cancelled = false;
-		const poll = async () => {
-			try {
-				const res = await fetch(`/api/teach-back/${encodeURIComponent(teachBack.id)}`, { cache: "no-store" });
-				if (!res.ok) return;
-				const data = (await res.json()) as { teachBack?: ClientTeachBack };
-				if (cancelled || !data.teachBack) return;
-				if (data.teachBack.status !== "evaluating") {
-					setTeachBack(data.teachBack);
-					setStaleEvaluating(false);
-				}
-			} catch {
-				// Retry on next poll tick.
-			}
-		};
-		void poll();
-		const interval = window.setInterval(() => void poll(), 2500);
-		return () => {
-			cancelled = true;
-			window.clearInterval(interval);
-		};
-	}, [teachBack.id, teachBack.status]);
+	usePollUntilSettled<ClientTeachBack>({
+		active: teachBack.status === "evaluating" && !busyRef.current,
+		url: `/api/teach-back/${encodeURIComponent(teachBack.id)}`,
+		extract: (raw) => {
+			const data = raw as { teachBack?: ClientTeachBack };
+			return data.teachBack && data.teachBack.status !== "evaluating" ? data.teachBack : null;
+		},
+		onSettled: (next) => {
+			setTeachBack(next);
+			setStaleEvaluating(false);
+		},
+	});
 
 	const appendDictation = useCallback((spoken: string) => {
 		if (teachBack.status === "free_recall") {
@@ -1400,18 +1371,17 @@ export function TeachBackView({
 }
 
 export function TeachBackNotFound() {
-	const router = useSafeRouter();
 	return (
-		<div className="flex h-full flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-			<XCircleIcon className="size-8 text-muted-foreground" aria-hidden="true" />
-			<h1 className="font-title text-lg font-medium text-foreground">Teach-back session not found</h1>
-			<p className="max-w-sm text-xs text-muted-foreground">
-				This closed-book teach-back session may have been deleted or does not exist.
-			</p>
-			<Button type="button" variant="outline" size="sm" onClick={() => router.push("/")}>
-				<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-				<span>Back to home</span>
-			</Button>
-		</div>
+		<AssessmentNotFound
+			icon={<XCircleIcon className="size-8 text-muted-foreground" aria-hidden="true" />}
+			title="Teach-back session not found"
+			description="This closed-book teach-back session may have been deleted or does not exist."
+			buttonContent={
+				<>
+					<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+					<span>Back to home</span>
+				</>
+			}
+		/>
 	);
 }

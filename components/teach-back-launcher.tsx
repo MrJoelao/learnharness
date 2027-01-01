@@ -1,10 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { ArrowRightIcon, BookOpenCheckIcon, XIcon } from "lucide-react";
 import type { TeachBackEligibility, TeachBackSummary } from "@/src/core";
+import {
+	formatShortCalendarDate,
+	useScopeEligibility,
+	type ScopeEligibilityState,
+} from "@/components/assessment-shared";
 import { HostDialog } from "@/components/host-dialog";
-import { useServerEvent, useServerResync } from "@/components/server-events";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useSafeRouter } from "@/components/use-safe-router";
@@ -20,14 +24,6 @@ export type TeachBackTarget =
 	| { kind: "course"; courseId: string; label: string; lessons?: CourseLessonOption[]; initialLessonChatIds?: string[] }
 	| { kind: "cluster"; clusterId: string; label: string }
 	| { kind: "nodes"; nodeIds: string[]; label: string };
-
-interface TeachBackEligibilityState {
-	loading: boolean;
-	scopeLabel: string;
-	eligibility: TeachBackEligibility | null;
-	recent: TeachBackSummary[];
-	error: string | null;
-}
 
 function targetQueryUrl(target: TeachBackTarget, selectedLessonChatIds: readonly string[]): string {
 	const params = new URLSearchParams({ eligibility: "1" });
@@ -49,77 +45,14 @@ function targetQueryUrl(target: TeachBackTarget, selectedLessonChatIds: readonly
 export function useTeachBackEligibility(
 	target: TeachBackTarget | null,
 	selectedLessonChatIds: readonly string[] = [],
-): TeachBackEligibilityState {
-	const [state, setState] = useState<TeachBackEligibilityState>({
-		loading: Boolean(target),
-		scopeLabel: target?.label ?? "",
-		eligibility: null,
-		recent: [],
-		error: null,
+): ScopeEligibilityState<TeachBackEligibility, TeachBackSummary> {
+	const url = target ? targetQueryUrl(target, selectedLessonChatIds) : null;
+	return useScopeEligibility<TeachBackEligibility, TeachBackSummary>({
+		url,
+		fallbackLabel: target?.label ?? "",
+		errorMessage: "Could not check teach-back readiness.",
+		changeEvent: "teach-backs-changed",
 	});
-
-	const kind = target?.kind ?? null;
-	const chatId = target?.kind === "lesson" ? target.chatId : "";
-	const courseId = target?.kind === "course" ? target.courseId : "";
-	const clusterId = target?.kind === "cluster" ? target.clusterId : "";
-	const nodeIdsKey = target?.kind === "nodes" ? target.nodeIds.join(",") : "";
-	const lessonsKey = selectedLessonChatIds.join(",");
-	const label = target?.label ?? "";
-
-	const refresh = useCallback(() => {
-		if (!kind) return;
-		const resolvedTarget: TeachBackTarget =
-			kind === "lesson"
-				? { kind: "lesson", chatId, label }
-				: kind === "course"
-					? { kind: "course", courseId, label }
-					: kind === "cluster"
-						? { kind: "cluster", clusterId, label }
-						: { kind: "nodes", nodeIds: nodeIdsKey ? nodeIdsKey.split(",") : [], label };
-		const chosenLessons = lessonsKey ? lessonsKey.split(",") : [];
-		setState((prev) => ({ ...prev, loading: true, error: null }));
-		fetch(targetQueryUrl(resolvedTarget, chosenLessons))
-			.then(async (res) => {
-				if (!res.ok) throw new Error("Could not check teach-back readiness.");
-				return res.json() as Promise<{
-					scopeLabel?: string;
-					eligibility?: TeachBackEligibility;
-					recent?: TeachBackSummary[];
-				}>;
-			})
-			.then((data) => {
-				setState({
-					loading: false,
-					scopeLabel: data.scopeLabel ?? label,
-					eligibility: data.eligibility ?? null,
-					recent: data.recent ?? [],
-					error: null,
-				});
-			})
-			.catch((err: unknown) => {
-				setState((prev) => ({
-					...prev,
-					loading: false,
-					error: err instanceof Error ? err.message : "Could not check teach-back readiness.",
-				}));
-			});
-	}, [kind, chatId, courseId, clusterId, nodeIdsKey, lessonsKey, label]);
-
-	useEffect(() => {
-		refresh();
-	}, [refresh]);
-
-	useServerEvent("teach-backs-changed", refresh);
-	useServerEvent("memory-changed", refresh);
-	useServerResync(refresh);
-
-	return state;
-}
-
-function formatDateShort(iso: string): string {
-	const ms = Date.parse(iso);
-	if (!Number.isFinite(ms)) return "";
-	return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(ms));
 }
 
 export function TeachBackLaunchDialog({
@@ -310,7 +243,7 @@ export function TeachBackLaunchDialog({
 									<div className="min-w-0">
 										<p className="truncate font-medium text-foreground">{item.scopeLabel}</p>
 										<p className="text-[11px] text-muted-foreground">
-											{formatDateShort(item.createdAt)}
+											{formatShortCalendarDate(item.createdAt)}
 											{item.status === "evaluated" && item.scorePct !== null
 												? ` · ${item.scorePct}% (${item.autonomousCount ?? 0} autonomous, ${item.gapCount ?? 0} gaps)`
 												: " · In progress"}

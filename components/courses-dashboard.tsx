@@ -13,7 +13,6 @@ import {
 	ArrowRightIcon,
 	ArrowUpRightIcon,
 	BookOpenIcon,
-	CalendarIcon,
 	ClockIcon,
 	FileTextIcon,
 	GraduationCapIcon,
@@ -38,13 +37,13 @@ import { usePlugins } from "@/components/plugins";
 import { CoursePageContent, LessonStatusPill, formatShortDate } from "@/components/course-page-content";
 import { activePluginDashboardCards } from "@/components/plugin-dashboard-card";
 import {
+	buildCommonLessonFields,
 	DailyReviewWidget,
 	InProgressWidget,
-	LESSON_STATUS_LABEL,
-	LESSON_STATUS_RANK,
 	PluginWidgetCard,
 	ScratchpadWidget,
 	toPluginCardDescriptors,
+	WidgetCardFrame,
 } from "@/components/dashboard-widgets";
 import { DashboardCoverBanner } from "@/components/dashboard-cover";
 import { CollectionView, type CollectionFieldDef } from "@/components/collection-view";
@@ -273,121 +272,59 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 	], [editing]);
 
 	// Reusable CollectionView field definitions for Lessons
-	const lessonFields = useMemo<readonly CollectionFieldDef<CourseLessonRow>[]>(() => [
-		{
-			id: "name",
-			label: "Name",
-			required: true,
-			defaultVisible: true,
-			minWidth: 160,
-			defaultWidth: 240,
-			sortValue: (l) => l.title,
-			searchText: (l) => `${l.title} ${l.goal} ${l.courseName}`,
-			renderCell: (l) => (
-				<Link
-					href={`/courses/${encodeURIComponent(l.courseId)}?lesson=${encodeURIComponent(l.chatId)}`}
-					title={l.title}
-					onClick={(event) => {
-						if (editing) event.preventDefault();
-					}}
-					className="block truncate font-medium text-foreground hover:underline"
-				>
-					{l.title}
-				</Link>
-			),
-		},
-		{
-			id: "status",
-			label: "Status",
-			defaultVisible: true,
-			minWidth: 105,
-			defaultWidth: 130,
-			sortValue: (l) => LESSON_STATUS_RANK[l.status],
-			facetValue: (l) => ({ value: l.status, label: LESSON_STATUS_LABEL[l.status] }),
-			renderCell: (l) => <LessonStatusPill status={l.status} dueCount={l.dueCount} />,
-		},
-		{
-			id: "course",
-			label: "Course",
-			defaultVisible: true,
-			minWidth: 110,
-			defaultWidth: 160,
-			truncate: true,
-			sortValue: (l) => l.courseName,
-			facetValue: (l) => ({ value: l.courseId, label: l.courseName }),
-			renderCell: (l) => (
-				<button
-					type="button"
-					disabled={editing}
-					title={l.courseName}
-					onClick={() => setPeekCourseId(l.courseId)}
-					className="block max-w-full cursor-pointer truncate text-left text-xs text-muted-foreground hover:text-foreground hover:underline disabled:cursor-grab"
-				>
-					{l.courseName}
-				</button>
-			),
-			renderCardMeta: (l) => <span className="text-xs text-muted-foreground">{l.courseName}</span>,
-		},
-		{
-			id: "goal",
-			label: "Goal",
-			defaultVisible: false,
-			minWidth: 140,
-			defaultWidth: 220,
-			truncate: true,
-			searchText: (l) => l.goal,
-			renderCell: (l) => <span className="text-xs text-muted-foreground" title={l.goal}>{l.goal || "—"}</span>,
-		},
-		{
-			id: "due",
-			label: "Due",
-			defaultVisible: false,
-			minWidth: 72,
-			defaultWidth: 84,
-			align: "right",
-			sortValue: (l) => l.dueCount,
-			renderCell: (l) =>
-				l.dueCount > 0 ? (
-					<span className="font-mono text-xs tabular-nums text-warning">{l.dueCount}</span>
-				) : (
-					<span className="font-mono text-xs text-muted-foreground">—</span>
+	const lessonFields = useMemo<readonly CollectionFieldDef<CourseLessonRow>[]>(() => {
+		const common = buildCommonLessonFields({
+			editing,
+			getLessonHref: (l) => `/courses/${encodeURIComponent(l.courseId)}?lesson=${encodeURIComponent(l.chatId)}`,
+			renderStatusPill: (l) => <LessonStatusPill status={l.status} dueCount={l.dueCount} />,
+			formatDate: formatShortDate,
+			includeCourseInSearch: true,
+		});
+		return [
+			common.name,
+			common.status,
+			{
+				id: "course",
+				label: "Course",
+				defaultVisible: true,
+				minWidth: 110,
+				defaultWidth: 160,
+				truncate: true,
+				sortValue: (l) => l.courseName,
+				facetValue: (l) => ({ value: l.courseId, label: l.courseName }),
+				renderCell: (l) => (
+					<button
+						type="button"
+						disabled={editing}
+						title={l.courseName}
+						onClick={() => setPeekCourseId(l.courseId)}
+						className="block max-w-full cursor-pointer truncate text-left text-xs text-muted-foreground hover:text-foreground hover:underline disabled:cursor-grab"
+					>
+						{l.courseName}
+					</button>
 				),
-		},
-		{
-			id: "nextReview",
-			label: "Next review",
-			icon: <CalendarIcon className="size-3 shrink-0" aria-hidden="true" />,
-			defaultVisible: true,
-			minWidth: 105,
-			defaultWidth: 120,
-			sortValue: (l) => l.nextReviewSortMs ?? Number.POSITIVE_INFINITY,
-			renderCell: (l) => (
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
-			),
-			renderCardMeta: (l) =>
-				l.nextReviewLabel !== "—" ? (
-					<span className="font-mono text-xs tabular-nums text-muted-foreground">{l.nextReviewLabel}</span>
-				) : null,
-		},
-		{
-			id: "lastStudied",
-			label: "Last studied",
-			defaultVisible: true,
-			minWidth: 105,
-			defaultWidth: 120,
-			align: "right",
-			sortValue: (l) => (l.started ? Date.parse(l.updatedAt) || 0 : 0),
-			renderCell: (l) => (
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">
-					{l.started ? formatShortDate(l.updatedAt) : "—"}
-				</span>
-			),
-			renderCardMeta: (l) =>
-				l.started ? (
-					<span className="font-mono text-xs tabular-nums text-muted-foreground">{formatShortDate(l.updatedAt)}</span>
-				) : null,
-		},
-	], [editing]);
+				renderCardMeta: (l) => <span className="text-xs text-muted-foreground">{l.courseName}</span>,
+			},
+			common.goal,
+			{
+				id: "due",
+				label: "Due",
+				defaultVisible: false,
+				minWidth: 72,
+				defaultWidth: 84,
+				align: "right",
+				sortValue: (l) => l.dueCount,
+				renderCell: (l) =>
+					l.dueCount > 0 ? (
+						<span className="font-mono text-xs tabular-nums text-warning">{l.dueCount}</span>
+					) : (
+						<span className="font-mono text-xs text-muted-foreground">—</span>
+					),
+			},
+			common.nextReview,
+			common.lastStudied,
+		];
+	}, [editing]);
 
 	async function startTargetedPractice(targets: ReviewTarget[], title: string) {
 		if (startingReview || targets.length === 0) return;
@@ -835,20 +772,16 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		if (id === "core:recalls") {
 			return (
-				<section aria-labelledby={`${headingPrefix}dashboard-recalls-heading`} className="lh-surface-subtle rounded-xl border border-border p-4">
-					<div className="flex items-center justify-between gap-2">
-						<h2 id={`${headingPrefix}dashboard-recalls-heading`} className="flex items-center gap-2 font-ui text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-							<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-							<EditableCardTitle
-								id={id}
-								value={cardTitle}
-								defaultTitle={defaultTitle}
-								editing={cardEditing}
-								onRename={onRename}
-							/>
-						</h2>
-						<span className="font-mono text-xs tabular-nums text-muted-foreground">{allRecalls.length}</span>
-					</div>
+				<WidgetCardFrame
+					id={id}
+					headingId={`${headingPrefix}dashboard-recalls-heading`}
+					icon={<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+					cardTitle={cardTitle}
+					defaultTitle={defaultTitle}
+					editing={cardEditing}
+					onRename={onRename}
+					rightSlot={<span className="font-mono text-xs tabular-nums text-muted-foreground">{allRecalls.length}</span>}
+				>
 					{allRecalls.length > 0 ? (
 						<ul className={cn("mt-3", size === "wide" ? "grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" : "divide-y divide-border", editing && "pointer-events-none")}>
 							{allRecalls.slice(0, size === "wide" ? 8 : size === "medium" ? 5 : 3).map((recall) => (
@@ -879,7 +812,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 							Explain-back sessions from your lessons appear here.
 						</p>
 					)}
-				</section>
+				</WidgetCardFrame>
 			);
 		}
 
