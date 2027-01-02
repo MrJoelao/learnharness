@@ -788,6 +788,9 @@ export function TeachBackView({
 		return () => {
 			window.removeEventListener("pagehide", onLeave);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
+			if (monologueRef.current !== lastSavedMonologueRef.current && monologueRef.current.trim().length > 0) {
+				void flushDraft(true);
+			}
 		};
 	}, [teachBack.status, flushDraft]);
 

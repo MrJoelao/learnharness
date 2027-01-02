@@ -72,6 +72,7 @@ export function isStateConflictMessage(message: string): boolean {
 		message.includes("already being processed")
 		|| message.includes("not currently in probing mode")
 		|| message.includes("already been submitted")
+		|| message.includes("already been evaluated")
 		|| message.includes("only available after")
 		|| message.includes("no longer editable")
 	);

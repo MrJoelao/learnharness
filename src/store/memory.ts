@@ -49,6 +49,8 @@ function observationChanged(prev: MemoryObservation, next: MemoryObservation): b
 	);
 }
 
+const EMPTY_OBSERVATIONS: MemoryObservation[] = [];
+
 export function createMemoryStore(filePath: string = MEMORY_FILES.observations): MemoryStore {
 	let cached: { mtimeMs: number; size: number; observations: MemoryObservation[] } | null = null;
 
@@ -67,7 +69,7 @@ export function createMemoryStore(filePath: string = MEMORY_FILES.observations):
 			return observations;
 		} catch {
 			cached = null;
-			return [];
+			return EMPTY_OBSERVATIONS;
 		}
 	};
 

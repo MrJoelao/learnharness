@@ -5,7 +5,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 	return withAdmittedWrite(async () => {
 		const { id } = await params;
 		const parsed = await readJsonObject(req, { allowEmpty: true });
-		const body = parsed.ok ? parsed.body : {};
+		if (!parsed.ok) return parsed.response;
+		const body = parsed.body;
 
 		const monologue = typeof body.monologue === "string" ? body.monologue.slice(0, 40_000) : undefined;
 		const elapsedSeconds = typeof body.elapsedSeconds === "number" && Number.isFinite(body.elapsedSeconds)

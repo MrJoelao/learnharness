@@ -227,12 +227,22 @@ function escapeCssUrl(value: string): string {
 		repositionCleanupRef.current?.();
 		const startY = event.clientY;
 		const startPos = draftPositionYRef.current;
+		let rafId: number | null = null;
+		let pendingPos = startPos;
 		const onMove = (moveEvent: PointerEvent) => {
 			const delta = moveEvent.clientY - startY;
-			const latestPos = Math.max(0, Math.min(100, Math.round(startPos - delta * 0.45)));
-			setDraftPositionY(latestPos);
+			pendingPos = Math.max(0, Math.min(100, Math.round(startPos - delta * 0.45)));
+			if (rafId !== null) return;
+			rafId = window.requestAnimationFrame(() => {
+				rafId = null;
+				setDraftPositionY(pendingPos);
+			});
 		};
 		const cleanup = () => {
+			if (rafId !== null) {
+				window.cancelAnimationFrame(rafId);
+				rafId = null;
+			}
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);

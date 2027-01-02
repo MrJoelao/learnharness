@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import "@/components/topic-split-chat/styles.css";
 import { CourseWorkspace } from "@/components/course-workspace";
 import { SessionSurface } from "../../chat/session-surface";
 import { getChatBoot } from "@/src/server/boot";
@@ -37,14 +38,28 @@ export default async function CoursePage({
 	if (assessmentId) {
 		const assessment = getAssessmentForClient(assessmentId);
 		if (lesson || !assessment || assessment.scope.courseId !== id) notFound();
-		return <CourseAttempt key={assessment.id} id={assessment.id} kind="assessment" courseHref={base} courseId={id} />;
+		return (
+			<CourseAttempt
+				key={assessment.id}
+				attempt={{ kind: "assessment", record: assessment }}
+				courseHref={base}
+				courseId={id}
+			/>
+		);
 	}
 
 	const lessonHref = lesson ? `${base}?lesson=${encodeURIComponent(lesson.chatId)}` : base;
 	if (recallId) {
 		const recall = getTeachBackForClient(recallId);
 		if (!lesson || !recall || recall.scope.chatId !== lesson.chatId) notFound();
-		return <CourseAttempt key={recall.id} id={recall.id} kind="recall" courseHref={base} courseId={id} />;
+		return (
+			<CourseAttempt
+				key={recall.id}
+				attempt={{ kind: "recall", record: recall }}
+				courseHref={base}
+				courseId={id}
+			/>
+		);
 	}
 
 	if (lesson) {

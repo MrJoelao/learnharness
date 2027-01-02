@@ -19,9 +19,24 @@ export function createJsonDirStore<
 	entityName: string;
 	isValidRecord: (value: unknown) => value is TRecord;
 	toSummary: (record: TRecord) => TSummary;
+	maxCacheEntries?: number;
 }): JsonDirStore<TRecord, TSummary> {
 	const { dirPath, entityName, isValidRecord, toSummary } = options;
+	const maxCacheEntries = Math.max(1, options.maxCacheEntries ?? 256);
 	const cache = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; ino: number; record: TRecord; summary: TSummary }>();
+
+	const setCache = (
+		id: string,
+		entry: { mtimeMs: number; ctimeMs: number; size: number; ino: number; record: TRecord; summary: TSummary },
+	): void => {
+		if (cache.has(id)) cache.delete(id);
+		cache.set(id, entry);
+		while (cache.size > maxCacheEntries) {
+			const oldest = cache.keys().next().value;
+			if (oldest === undefined) break;
+			cache.delete(oldest);
+		}
+	};
 
 	const fileFor = (id: string): string | null => {
 		if (!VALID_ENTITY_ID.test(id)) return null;
@@ -57,7 +72,7 @@ export function createJsonDirStore<
 				record: parsed,
 				summary: toSummary(parsed),
 			};
-			cache.set(id, entry);
+			setCache(id, entry);
 			return entry;
 		} catch {
 			cache.delete(id);
@@ -103,7 +118,7 @@ export function createJsonDirStore<
 		try {
 			const stat = fs.statSync(target);
 			const snapshot = structuredClone(record);
-			cache.set(record.id, {
+			setCache(record.id, {
 				mtimeMs: stat.mtimeMs,
 				ctimeMs: stat.ctimeMs,
 				size: stat.size,

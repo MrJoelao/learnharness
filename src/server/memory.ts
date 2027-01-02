@@ -23,7 +23,43 @@ let cachedRecords: {
 	records: Map<string, NodeMemoryRecord>;
 } | null = null;
 
-function getMemoryRecords(
+function sameProvenance(
+	a: readonly GraphNode["provenance"][number][],
+	b: readonly GraphNode["provenance"][number][],
+): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]!.chatId !== b[i]!.chatId || a[i]!.messageId !== b[i]!.messageId) return false;
+	}
+	return true;
+}
+
+function sameGraphTopology(
+	prevNodes: readonly GraphNode[],
+	nodes: readonly GraphNode[],
+	prevChains: readonly GraphChain[],
+	chains: readonly GraphChain[],
+): boolean {
+	if (prevNodes.length !== nodes.length || prevChains.length !== chains.length) return false;
+	for (let i = 0; i < nodes.length; i++) {
+		const prev = prevNodes[i]!;
+		const next = nodes[i]!;
+		if (prev.id !== next.id || !sameProvenance(prev.provenance, next.provenance)) return false;
+	}
+	for (let i = 0; i < chains.length; i++) {
+		const prev = prevChains[i]!;
+		const next = chains[i]!;
+		if (prev.id !== next.id || prev.conclusion !== next.conclusion || prev.premises.length !== next.premises.length) {
+			return false;
+		}
+		for (let j = 0; j < next.premises.length; j++) {
+			if (prev.premises[j] !== next.premises[j]) return false;
+		}
+	}
+	return true;
+}
+
+export function getMemoryRecords(
 	observations: readonly MemoryObservation[],
 	nodes: readonly GraphNode[],
 	chains: readonly GraphChain[],
@@ -31,8 +67,7 @@ function getMemoryRecords(
 	if (
 		cachedRecords &&
 		cachedRecords.observations === observations &&
-		cachedRecords.nodes === nodes &&
-		cachedRecords.chains === chains
+		sameGraphTopology(cachedRecords.nodes, nodes, cachedRecords.chains, chains)
 	) {
 		return cachedRecords.records;
 	}

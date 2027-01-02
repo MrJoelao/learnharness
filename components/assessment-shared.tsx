@@ -170,6 +170,7 @@ export function usePollUntilSettled<T>(options: {
 				if (cancelled) return;
 				const settled = extractRef.current(data);
 				if (settled !== null) {
+					cancelled = true;
 					onSettledRef.current(settled);
 					return;
 				}

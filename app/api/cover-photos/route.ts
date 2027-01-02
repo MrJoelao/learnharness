@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isSafeHttpsUrl } from "@/app/api/_shared/safe-url";
 
 export interface CoverPhotoItem {
 	id: string;
@@ -7,21 +8,6 @@ export interface CoverPhotoItem {
 	thumbUrl: string;
 	credit: string;
 	source: "openverse" | "wikimedia";
-}
-
-function isSafeHttpsUrl(value: unknown): value is string {
-	if (typeof value !== "string") return false;
-	try {
-		const parsed = new URL(value);
-		if (parsed.protocol !== "https:") return false;
-		const host = parsed.hostname.toLowerCase();
-		if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local")) {
-			return false;
-		}
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 const COVER_CACHE_TTL_MS = 5 * 60 * 1000;

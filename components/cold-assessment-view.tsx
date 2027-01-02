@@ -237,7 +237,7 @@ export function ColdAssessmentView({
 		return () => {
 			window.removeEventListener("pagehide", flushPending);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
-			if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+			flushPending();
 		};
 	}, [inProgress, flushDraft]);
 

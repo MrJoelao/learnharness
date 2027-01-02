@@ -520,6 +520,9 @@ export function deleteTeachBackProbeTurn(
 	id: string,
 	input: { turnId: string; elapsedSeconds?: number },
 ): ClientTeachBack {
+	if (activeTeachBackOps.has(id)) {
+		throw new Error("A reply is already being processed for this explain-back session.");
+	}
 	const record = stores.teachBackStore.get(id);
 	if (!record) throw new Error("Teach-back session not found.");
 	if (record.status !== "probing") {
