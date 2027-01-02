@@ -173,10 +173,20 @@ export function CollectionView<T>({
 		return map;
 	}, [facetFields, items]);
 
+	const [draftWidths, setDraftWidths] = useState<Record<string, number> | null>(null);
+	const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+	useEffect(() => {
+		return () => {
+			resizeCleanupRef.current?.();
+			resizeCleanupRef.current = null;
+		};
+	}, []);
+
 	const activeFilter = config?.filter ?? null;
 	const activeSort = config?.sort ?? null;
 	const activeGroupBy = config?.groupBy ?? null;
-	const customWidths = config?.widths ?? {};
+	const customWidths = draftWidths ?? config?.widths ?? {};
 	const hasCustomWidths = Object.keys(customWidths).length > 0;
 
 	function updateConfig(patch: Partial<CollectionViewConfig>) {
@@ -217,27 +227,49 @@ export function CollectionView<T>({
 		event.stopPropagation();
 		const th = event.currentTarget.closest("th");
 		if (!th) return;
+		resizeCleanupRef.current?.();
 		const def = fieldById.get(fieldId);
 		const minW = def?.minWidth ?? 80;
 		const startX = event.clientX;
 		const startW = th.getBoundingClientRect().width;
+		const baseWidths = config?.widths ?? {};
+		let latestWidths: Record<string, number> | null = null;
+		let rafId: number | null = null;
+		let latestClientX = startX;
 		setResizingFieldId(fieldId);
 
-		const onMove = (moveEvent: PointerEvent) => {
-			const clamped = Math.max(minW, Math.min(560, Math.round(startW + (moveEvent.clientX - startX))));
-			updateConfig({
-				widths: {
-					...(config?.widths ?? {}),
-					[fieldId]: clamped,
-				},
-			});
+		const flushWidth = () => {
+			rafId = null;
+			const clamped = Math.max(minW, Math.min(560, Math.round(startW + (latestClientX - startX))));
+			latestWidths = { ...baseWidths, [fieldId]: clamped };
+			setDraftWidths(latestWidths);
 		};
-		const onUp = () => {
-			setResizingFieldId(null);
+
+		const onMove = (moveEvent: PointerEvent) => {
+			latestClientX = moveEvent.clientX;
+			if (rafId === null) {
+				rafId = window.requestAnimationFrame(flushWidth);
+			}
+		};
+		const cleanup = () => {
+			if (rafId !== null) {
+				window.cancelAnimationFrame(rafId);
+				rafId = null;
+			}
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
+			if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
 		};
+		const onUp = () => {
+			cleanup();
+			setResizingFieldId(null);
+			setDraftWidths(null);
+			if (latestWidths) {
+				updateConfig({ widths: latestWidths });
+			}
+		};
+		resizeCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);

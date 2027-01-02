@@ -20,57 +20,19 @@ import type {
 	TeachBackPropositionOutcome,
 } from "@/src/core";
 import { ConfidenceControl } from "@/components/confidence-rail";
-import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { joinDictation, useDictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { mountCopyAction } from "@/components/topic-split-chat/controls";
 import { createUserMessage, type UserMessage } from "@/components/topic-split-chat/user-message";
 import { Button } from "@/components/ui/button";
+import { AssessmentConfirmDialog, AssessmentNotFound, usePollUntilSettled } from "@/components/assessment-shared";
 import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
+import { ShellDeskDictationMeter } from "@/components/shell-desk-dictation-meter";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_SELF_CONFIDENCE = 60;
-const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
-
-function TeachBackDictationMeter({ dictation }: { dictation: Dictation }) {
-	const meterRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const meter = meterRef.current;
-		if (!meter) return;
-		const bars = Array.from(meter.querySelectorAll("span"));
-		const levels = new Uint8Array(bars.length).fill(2);
-		const id = window.setInterval(() => {
-			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
-			const next = 2 + Math.round(normalized * 14);
-			bars.forEach((bar, index) => {
-				const height = levels[index + 1] ?? next;
-				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
-				levels[index] = height;
-			});
-		}, 60);
-		return () => window.clearInterval(id);
-	}, [dictation.levelRef]);
-
-	return (
-		<div
-			role="status"
-			aria-label="Recording voice input"
-			className="lh-shelldesk-dictation-bar flex min-h-9 min-w-0 flex-1 items-center gap-2 py-2"
-		>
-			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
-			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
-				{SHELLDESK_METER_CELLS.map((index) => (
-					<span
-						key={index}
-						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
-						style={{ scale: "1 0.125", ["--i" as string]: index }}
-					/>
-				))}
-			</div>
-		</div>
-	);
-}
 
 function TeachBackPeerTurn({ text }: { text: string }) {
 	const hostRef = useRef<HTMLElement>(null);
@@ -178,36 +140,18 @@ function ExitConfirmDialog({
 	onCancel: () => void;
 	onConfirm: () => void;
 }) {
-	const headingId = useId();
-	const cancelRef = useRef<HTMLButtonElement>(null);
-
 	return (
-		<HostDialog
-			open
-			aria-labelledby={headingId}
-			initialFocusRef={cancelRef}
-			onClose={() => {
-				onCancel();
-				return "closed";
-			}}
-			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-4" }}
-			frame={<div className="w-full max-w-md rounded-xl border border-border lh-surface-raised p-5" />}
-		>
-			<h2 id={headingId} className="font-title text-lg font-medium text-foreground">
-				Leave closed-book teach-back?
-			</h2>
-			<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-				Leaving now exits the closed-book screen. Your draft stays saved, but you will not receive an evaluation until you finish without notes.
-			</p>
-			<div className="mt-5 flex items-center justify-end gap-2">
-				<Button ref={cancelRef} type="button" variant="ghost" size="sm" onClick={onCancel}>
-					Stay closed-book
-				</Button>
-				<Button type="button" variant="destructive" size="sm" data-testid="confirm-exit-teach-back" onClick={onConfirm}>
-					Exit session
-				</Button>
-			</div>
-		</HostDialog>
+		<AssessmentConfirmDialog
+			title="Leave closed-book teach-back?"
+			description="Leaving now exits the closed-book screen. Your draft stays saved, but you will not receive an evaluation until you finish without notes."
+			cancelLabel="Stay closed-book"
+			confirmLabel="Exit session"
+			confirmTestId="confirm-exit-teach-back"
+			confirmVariant="destructive"
+			maxWidthClass="max-w-md"
+			onCancel={onCancel}
+			onConfirm={onConfirm}
+		/>
 	);
 }
 
@@ -747,42 +691,42 @@ export function TeachBackView({
 	const elapsedRef = useRef(initialTeachBack.elapsedSeconds);
 	const monologueRef = useRef(monologue);
 	monologueRef.current = monologue;
+	const replyTextRef = useRef(replyText);
+	replyTextRef.current = replyText;
+	const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const lastSavedMonologueRef = useRef(initialTeachBack.monologue);
 	const dialogueRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const dialogue = dialogueRef.current;
 		if (dialogue) dialogue.scrollTop = dialogue.scrollHeight;
 	}, [teachBack.probingTurns, busy]);
 
-	useEffect(() => {
-		if (teachBack.status !== "evaluating" || busyRef.current) return;
-		let cancelled = false;
-		const poll = async () => {
-			try {
-				const res = await fetch(`/api/teach-back/${encodeURIComponent(teachBack.id)}`, { cache: "no-store" });
-				if (!res.ok) return;
-				const data = (await res.json()) as { teachBack?: ClientTeachBack };
-				if (cancelled || !data.teachBack) return;
-				if (data.teachBack.status !== "evaluating") {
-					setTeachBack(data.teachBack);
-					setStaleEvaluating(false);
-				}
-			} catch {
-				// Retry on next poll tick.
-			}
-		};
-		void poll();
-		const interval = window.setInterval(() => void poll(), 2500);
-		return () => {
-			cancelled = true;
-			window.clearInterval(interval);
-		};
-	}, [teachBack.id, teachBack.status]);
+	usePollUntilSettled<ClientTeachBack>({
+		active: teachBack.status === "evaluating" && !busyRef.current,
+		url: `/api/teach-back/${encodeURIComponent(teachBack.id)}`,
+		extract: (raw) => {
+			const data = raw as { teachBack?: ClientTeachBack };
+			return data.teachBack && data.teachBack.status !== "evaluating" ? data.teachBack : null;
+		},
+		onSettled: (next) => {
+			setTeachBack(next);
+			setStaleEvaluating(false);
+		},
+	});
 
 	const appendDictation = useCallback((spoken: string) => {
 		if (teachBack.status === "free_recall") {
-			setMonologue((prev) => joinDictation(prev, spoken));
+			setMonologue((prev) => {
+				const next = joinDictation(prev, spoken);
+				monologueRef.current = next;
+				return next;
+			});
 		} else if (teachBack.status === "probing") {
-			setReplyText((prev) => joinDictation(prev, spoken));
+			setReplyText((prev) => {
+				const next = joinDictation(prev, spoken);
+				replyTextRef.current = next;
+				return next;
+			});
 		}
 	}, [teachBack.status]);
 
@@ -804,8 +748,11 @@ export function TeachBackView({
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
-			if (res.ok && monologueRef.current.trim().length > 0) {
-				setDraftSaved(true);
+			if (res.ok) {
+				lastSavedMonologueRef.current = monologueRef.current;
+				if (monologueRef.current.trim().length > 0) {
+					setDraftSaved(true);
+				}
 			}
 		} catch {
 			// Best-effort draft save.
@@ -814,10 +761,16 @@ export function TeachBackView({
 
 	useEffect(() => {
 		if (teachBack.status !== "free_recall") return;
+		if (monologue === lastSavedMonologueRef.current) return;
 		const id = setTimeout(() => {
+			saveTimerRef.current = null;
 			void flushDraft();
 		}, 2500);
-		return () => clearTimeout(id);
+		saveTimerRef.current = id;
+		return () => {
+			clearTimeout(id);
+			if (saveTimerRef.current === id) saveTimerRef.current = null;
+		};
 	}, [monologue, teachBack.status, flushDraft]);
 
 	useEffect(() => {
@@ -835,6 +788,9 @@ export function TeachBackView({
 		return () => {
 			window.removeEventListener("pagehide", onLeave);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
+			if (monologueRef.current !== lastSavedMonologueRef.current && monologueRef.current.trim().length > 0) {
+				void flushDraft(true);
+			}
 		};
 	}, [teachBack.status, flushDraft]);
 
@@ -843,8 +799,12 @@ export function TeachBackView({
 		busyRef.current = true;
 		setBusy(true);
 		setError(null);
+		if (saveTimerRef.current !== null) {
+			clearTimeout(saveTimerRef.current);
+			saveTimerRef.current = null;
+		}
 		try {
-			await dictation.finish();
+			await dictation.finish().catch(() => {});
 			const text = monologueRef.current.trim();
 			if (!text) {
 				setError("Explain the topic in your own words before submitting.");
@@ -864,6 +824,8 @@ export function TeachBackView({
 			}
 			setTeachBack(data.teachBack);
 			setMonologue(data.teachBack.monologue);
+			monologueRef.current = data.teachBack.monologue;
+			lastSavedMonologueRef.current = data.teachBack.monologue;
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not submit explanation.");
 		} finally {
@@ -878,8 +840,8 @@ export function TeachBackView({
 		setBusy(true);
 		setError(null);
 		try {
-			await dictation.finish();
-			const text = dontKnow ? "I don't know." : replyText.trim();
+			await dictation.finish().catch(() => {});
+			const text = dontKnow ? "I don't know." : replyTextRef.current.trim();
 			if (!dontKnow && !text) {
 				setError("Write or dictate a reply, or choose “I don't know”.");
 				return;
@@ -1172,7 +1134,7 @@ export function TeachBackView({
 									{draftSaved ? " · Saved" : ""}
 								</span>
 
-								{dictation.active && <TeachBackDictationMeter dictation={dictation} />}
+								{dictation.active && <ShellDeskDictationMeter dictation={dictation} className="min-h-9 py-2" />}
 
 								<div className="flex shrink-0 items-center gap-4">
 									<button
@@ -1276,7 +1238,7 @@ export function TeachBackView({
 								{(error || dictation.error) && <p role="alert" className="px-4 text-xs text-destructive">{error || dictation.error}</p>}
 								<div className="copilot-composer-surface">
 									{dictation.active ? (
-										<TeachBackDictationMeter dictation={dictation} />
+										<ShellDeskDictationMeter dictation={dictation} className="min-h-9 py-2" />
 									) : (
 										<textarea
 											rows={1}
@@ -1428,6 +1390,7 @@ export function TeachBackView({
 				<ExitConfirmDialog
 					onCancel={() => setExitConfirmOpen(false)}
 					onConfirm={async () => {
+						await dictation.finish().catch(() => {});
 						await flushDraft();
 						setExitConfirmOpen(false);
 						router.push(courseHref ?? (teachBack.scope.chatId ? `/chat/${teachBack.scope.chatId}` : "/"));
@@ -1439,18 +1402,18 @@ export function TeachBackView({
 }
 
 export function TeachBackNotFound() {
-	const router = useSafeRouter();
 	return (
-		<div className="flex h-full flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-			<XCircleIcon className="size-8 text-muted-foreground" aria-hidden="true" />
-			<h1 className="font-title text-lg font-medium text-foreground">Teach-back session not found</h1>
-			<p className="max-w-sm text-xs text-muted-foreground">
-				This closed-book teach-back session may have been deleted or does not exist.
-			</p>
-			<Button type="button" variant="outline" size="sm" onClick={() => router.push("/")}>
-				<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-				<span>Back to home</span>
-			</Button>
-		</div>
+		<AssessmentNotFound
+			embedded
+			icon={<XCircleIcon className="size-8 text-muted-foreground" aria-hidden="true" />}
+			title="Teach-back session not found"
+			description="This closed-book teach-back session may have been deleted or does not exist."
+			buttonContent={
+				<>
+					<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+					<span>Back to home</span>
+				</>
+			}
+		/>
 	);
 }

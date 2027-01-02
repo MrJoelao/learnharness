@@ -260,17 +260,35 @@ function isValidSize(value: unknown): value is PluginDashboardCardSize {
 	return typeof value === "string" && (VALID_SIZES as readonly string[]).includes(value);
 }
 
+function isSafeCoverImageValue(value: string): boolean {
+	if (!value || /[\r\n]/.test(value)) return false;
+	if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)) return true;
+	try {
+		const parsed = new URL(value);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+
+function isSafeCoverGradientValue(value: string): boolean {
+	if (!value || /[\r\n;]|url\s*\(/i.test(value)) return false;
+	return /(?:linear|radial|conic)-gradient\s*\(/i.test(value);
+}
+
 function parseSavedCover(raw: unknown): DashboardCover | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
 	const candidate = raw as { kind?: unknown; value?: unknown; positionY?: unknown; credit?: unknown };
 	if (candidate.kind !== "none" && candidate.kind !== "gradient" && candidate.kind !== "image") return undefined;
 	if (typeof candidate.value !== "string") return undefined;
+	if (candidate.kind === "image" && !isSafeCoverImageValue(candidate.value)) return undefined;
+	if (candidate.kind === "gradient" && !isSafeCoverGradientValue(candidate.value)) return undefined;
 	const pos = typeof candidate.positionY === "number" && Number.isFinite(candidate.positionY)
 		? Math.max(0, Math.min(100, Math.round(candidate.positionY)))
 		: 50;
 	return {
 		kind: candidate.kind,
-		value: candidate.value,
+		value: candidate.kind === "none" ? "" : candidate.value,
 		positionY: pos,
 		...(typeof candidate.credit === "string" && candidate.credit ? { credit: candidate.credit } : {}),
 	};

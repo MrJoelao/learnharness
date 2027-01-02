@@ -1,3 +1,4 @@
+import { readJsonObject, withAdmittedWrite } from "@/app/api/_shared/json-write";
 import {
 	checkAssessmentEligibility,
 	createColdAssessment,
@@ -23,44 +24,37 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-	let body: {
-		courseId?: unknown;
-		clusterId?: unknown;
-		nodeIds?: unknown;
-		questionCount?: unknown;
-		title?: unknown;
-	};
-	try {
-		body = await req.json() as typeof body;
-	} catch {
-		return Response.json({ error: "Invalid JSON body." }, { status: 400 });
-	}
+	return withAdmittedWrite(async () => {
+		const parsed = await readJsonObject(req);
+		if (!parsed.ok) return parsed.response;
+		const body = parsed.body;
 
-	const courseId = typeof body.courseId === "string" && body.courseId.trim() ? body.courseId.trim() : undefined;
-	const clusterId = typeof body.clusterId === "string" && body.clusterId.trim() ? body.clusterId.trim() : undefined;
-	const nodeIds = Array.isArray(body.nodeIds)
-		? body.nodeIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-		: undefined;
-	const questionCount = typeof body.questionCount === "number" && Number.isFinite(body.questionCount)
-		? body.questionCount
-		: undefined;
-	const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : undefined;
+		const courseId = typeof body.courseId === "string" && body.courseId.trim() ? body.courseId.trim() : undefined;
+		const clusterId = typeof body.clusterId === "string" && body.clusterId.trim() ? body.clusterId.trim() : undefined;
+		const nodeIds = Array.isArray(body.nodeIds)
+			? body.nodeIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 64)
+			: undefined;
+		const questionCount = typeof body.questionCount === "number" && Number.isFinite(body.questionCount)
+			? body.questionCount
+			: undefined;
+		const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 160) : undefined;
 
-	if (!courseId && !clusterId && (!nodeIds || nodeIds.length === 0)) {
-		return Response.json({ error: "Provide courseId, clusterId, or nodeIds." }, { status: 400 });
-	}
+		if (!courseId && !clusterId && (!nodeIds || nodeIds.length === 0)) {
+			return Response.json({ error: "Provide courseId, clusterId, or nodeIds." }, { status: 400 });
+		}
 
-	try {
-		const assessment = await createColdAssessment(
-			{ courseId, clusterId, nodeIds, questionCount, title },
-			{ signal: req.signal },
-		);
-		return Response.json({ assessment }, { status: 201 });
-	} catch (err) {
-		const message = err instanceof Error ? err.message : "Failed to create cold assessment.";
-		const status = message.includes("Need at least") || message.includes("Select at least") || message.includes("no covered concepts")
-			? 400
-			: 500;
-		return Response.json({ error: message }, { status });
-	}
+		try {
+			const assessment = await createColdAssessment(
+				{ courseId, clusterId, nodeIds, questionCount, title },
+				{ signal: req.signal },
+			);
+			return Response.json({ assessment }, { status: 201 });
+		} catch (err) {
+			const message = err instanceof Error ? err.message : "Failed to create cold assessment.";
+			const status = message.includes("Need at least") || message.includes("Select at least") || message.includes("no covered concepts")
+				? 400
+				: 500;
+			return Response.json({ error: message }, { status });
+		}
+	});
 }

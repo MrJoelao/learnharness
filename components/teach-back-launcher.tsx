@@ -1,10 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowRightIcon, BookOpenCheckIcon, XIcon } from "lucide-react";
 import type { TeachBackEligibility, TeachBackSummary } from "@/src/core";
+import {
+	formatShortCalendarDate,
+	useScopeEligibility,
+	type ScopeEligibilityState,
+} from "@/components/assessment-shared";
 import { HostDialog } from "@/components/host-dialog";
-import { useServerEvent, useServerResync } from "@/components/server-events";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useSafeRouter } from "@/components/use-safe-router";
@@ -20,14 +24,6 @@ export type TeachBackTarget =
 	| { kind: "course"; courseId: string; label: string; lessons?: CourseLessonOption[]; initialLessonChatIds?: string[] }
 	| { kind: "cluster"; clusterId: string; label: string }
 	| { kind: "nodes"; nodeIds: string[]; label: string };
-
-interface TeachBackEligibilityState {
-	loading: boolean;
-	scopeLabel: string;
-	eligibility: TeachBackEligibility | null;
-	recent: TeachBackSummary[];
-	error: string | null;
-}
 
 function targetQueryUrl(target: TeachBackTarget, selectedLessonChatIds: readonly string[]): string {
 	const params = new URLSearchParams({ eligibility: "1" });
@@ -49,77 +45,14 @@ function targetQueryUrl(target: TeachBackTarget, selectedLessonChatIds: readonly
 export function useTeachBackEligibility(
 	target: TeachBackTarget | null,
 	selectedLessonChatIds: readonly string[] = [],
-): TeachBackEligibilityState {
-	const [state, setState] = useState<TeachBackEligibilityState>({
-		loading: Boolean(target),
-		scopeLabel: target?.label ?? "",
-		eligibility: null,
-		recent: [],
-		error: null,
+): ScopeEligibilityState<TeachBackEligibility, TeachBackSummary> {
+	const url = target ? targetQueryUrl(target, selectedLessonChatIds) : null;
+	return useScopeEligibility<TeachBackEligibility, TeachBackSummary>({
+		url,
+		fallbackLabel: target?.label ?? "",
+		errorMessage: "Could not check teach-back readiness.",
+		changeEvent: "teach-backs-changed",
 	});
-
-	const kind = target?.kind ?? null;
-	const chatId = target?.kind === "lesson" ? target.chatId : "";
-	const courseId = target?.kind === "course" ? target.courseId : "";
-	const clusterId = target?.kind === "cluster" ? target.clusterId : "";
-	const nodeIdsKey = target?.kind === "nodes" ? target.nodeIds.join(",") : "";
-	const lessonsKey = selectedLessonChatIds.join(",");
-	const label = target?.label ?? "";
-
-	const refresh = useCallback(() => {
-		if (!kind) return;
-		const resolvedTarget: TeachBackTarget =
-			kind === "lesson"
-				? { kind: "lesson", chatId, label }
-				: kind === "course"
-					? { kind: "course", courseId, label }
-					: kind === "cluster"
-						? { kind: "cluster", clusterId, label }
-						: { kind: "nodes", nodeIds: nodeIdsKey ? nodeIdsKey.split(",") : [], label };
-		const chosenLessons = lessonsKey ? lessonsKey.split(",") : [];
-		setState((prev) => ({ ...prev, loading: true, error: null }));
-		fetch(targetQueryUrl(resolvedTarget, chosenLessons))
-			.then(async (res) => {
-				if (!res.ok) throw new Error("Could not check teach-back readiness.");
-				return res.json() as Promise<{
-					scopeLabel?: string;
-					eligibility?: TeachBackEligibility;
-					recent?: TeachBackSummary[];
-				}>;
-			})
-			.then((data) => {
-				setState({
-					loading: false,
-					scopeLabel: data.scopeLabel ?? label,
-					eligibility: data.eligibility ?? null,
-					recent: data.recent ?? [],
-					error: null,
-				});
-			})
-			.catch((err: unknown) => {
-				setState((prev) => ({
-					...prev,
-					loading: false,
-					error: err instanceof Error ? err.message : "Could not check teach-back readiness.",
-				}));
-			});
-	}, [kind, chatId, courseId, clusterId, nodeIdsKey, lessonsKey, label]);
-
-	useEffect(() => {
-		refresh();
-	}, [refresh]);
-
-	useServerEvent("teach-backs-changed", refresh);
-	useServerEvent("memory-changed", refresh);
-	useServerResync(refresh);
-
-	return state;
-}
-
-function formatDateShort(iso: string): string {
-	const ms = Date.parse(iso);
-	if (!Number.isFinite(ms)) return "";
-	return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(ms));
 }
 
 export function TeachBackLaunchDialog({
@@ -142,6 +75,13 @@ export function TeachBackLaunchDialog({
 	const { loading, scopeLabel, eligibility, recent, error } = useTeachBackEligibility(target, selectedLessonIds);
 	const [launching, setLaunching] = useState(false);
 	const [launchError, setLaunchError] = useState<string | null>(null);
+	const launchAbortRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		return () => {
+			launchAbortRef.current?.abort();
+		};
+	}, []);
 
 	const toggleLesson = (chatId: string) => {
 		setSelectedLessonIds((prev) =>
@@ -150,7 +90,10 @@ export function TeachBackLaunchDialog({
 	};
 
 	const startTeachBack = async () => {
-		if (launching || !eligibility?.eligible) return;
+		if (launching || loading || error || !eligibility?.eligible) return;
+		launchAbortRef.current?.abort();
+		const controller = new AbortController();
+		launchAbortRef.current = controller;
 		setLaunching(true);
 		setLaunchError(null);
 		try {
@@ -170,14 +113,17 @@ export function TeachBackLaunchDialog({
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
+				signal: controller.signal,
 			});
 			const data = await res.json().catch(() => ({})) as { teachBack?: { id: string }; error?: string };
+			if (controller.signal.aborted) return;
 			if (!res.ok || !data.teachBack?.id) {
 				throw new Error(data.error || "Could not start teach-back session.");
 			}
 			onClose();
 			router.push(`/teach-back/${data.teachBack.id}`);
 		} catch (err) {
+			if (controller.signal.aborted) return;
 			setLaunchError(err instanceof Error ? err.message : "Could not start teach-back session.");
 			setLaunching(false);
 		}
@@ -310,7 +256,7 @@ export function TeachBackLaunchDialog({
 									<div className="min-w-0">
 										<p className="truncate font-medium text-foreground">{item.scopeLabel}</p>
 										<p className="text-[11px] text-muted-foreground">
-											{formatDateShort(item.createdAt)}
+											{formatShortCalendarDate(item.createdAt)}
 											{item.status === "evaluated" && item.scorePct !== null
 												? ` · ${item.scorePct}% (${item.autonomousCount ?? 0} autonomous, ${item.gapCount ?? 0} gaps)`
 												: " · In progress"}
@@ -332,7 +278,7 @@ export function TeachBackLaunchDialog({
 					type="button"
 					size="sm"
 					data-testid="launch-teach-back-btn"
-					disabled={loading || launching || !eligibility?.eligible}
+					disabled={loading || launching || !!error || !eligibility?.eligible}
 					onClick={() => void startTeachBack()}
 				>
 					<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />
@@ -340,67 +286,5 @@ export function TeachBackLaunchDialog({
 				</Button>
 			</div>
 		</HostDialog>
-	);
-}
-
-export function CourseTeachBackBanner({
-	courseId,
-	courseName,
-	lessons,
-	onLaunched,
-}: {
-	courseId: string;
-	courseName: string;
-	lessons?: CourseLessonOption[];
-	onLaunched?: () => void;
-}) {
-	const [dialogOpen, setDialogOpen] = useState(false);
-	const target = useMemo<TeachBackTarget>(
-		() => ({ kind: "course", courseId, label: courseName, lessons }),
-		[courseId, courseName, lessons],
-	);
-	const { loading, eligibility, recent } = useTeachBackEligibility(target);
-
-	return (
-		<>
-			<div
-				data-testid="course-teach-back-banner"
-				className="lh-surface-subtle flex flex-wrap items-center justify-between gap-3 rounded-[var(--lh-radius-md)] border border-border px-3.5 py-2.5"
-			>
-				<div className="min-w-0 flex-1">
-					<p className="text-xs font-medium text-foreground">Closed-book teach-back</p>
-					<p className="mt-0.5 text-xs text-muted-foreground">
-						{loading
-							? "Checking graph readiness…"
-							: eligibility?.eligible
-								? recent.length > 0
-									? `Explain a lesson or block from memory · ${recent.length} past ${recent.length === 1 ? "session" : "sessions"}`
-									: "Explain a lesson or topic block from scratch with notes closed."
-								: (eligibility?.reason ?? "Complete at least one lesson first.")}
-					</p>
-				</div>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					data-testid="course-teach-back-open-btn"
-					disabled={loading || !eligibility?.eligible}
-					onClick={() => setDialogOpen(true)}
-				>
-					<BookOpenCheckIcon className="size-3.5" aria-hidden="true" />
-					<span>Teach-back</span>
-				</Button>
-			</div>
-
-			{dialogOpen && (
-				<TeachBackLaunchDialog
-					target={target}
-					onClose={() => {
-						setDialogOpen(false);
-						onLaunched?.();
-					}}
-				/>
-			)}
-		</>
 	);
 }

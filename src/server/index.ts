@@ -138,6 +138,7 @@ export {
 	reviewQueueSnapshot,
 	courseReviewCounts,
 	courseNodeIds,
+	indexCourseNodes,
 } from "./memory.ts";
 export {
 	checkAssessmentEligibility,

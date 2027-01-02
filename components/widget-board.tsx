@@ -245,6 +245,27 @@ export function useWidgetBoardState({
 	const [boardDropActive, setBoardDropActive] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const gridRef = useRef<HTMLDivElement>(null);
+	const catalogGhostRef = useRef<HTMLDivElement>(null);
+	const persistTimerRef = useRef<number | null>(null);
+	const pendingPersistRef = useRef<DashboardLayoutState | null>(null);
+
+	useEffect(() => {
+		const flush = () => {
+			if (persistTimerRef.current !== null) {
+				window.clearTimeout(persistTimerRef.current);
+				persistTimerRef.current = null;
+			}
+			const pending = pendingPersistRef.current;
+			if (!pending) return;
+			pendingPersistRef.current = null;
+			saveDashboardLayout(pending, storageKey, (message) => setSaveError(message));
+		};
+		window.addEventListener("pagehide", flush);
+		return () => {
+			window.removeEventListener("pagehide", flush);
+			flush();
+		};
+	}, [storageKey]);
 
 	useEffect(() => {
 		setSavedLayout(readSavedDashboardLayout(storageKey));
@@ -274,26 +295,48 @@ export function useWidgetBoardState({
 		[availableDescriptors],
 	);
 
-	function commitLayout(next: DashboardLayoutState) {
+	function commitLayout(next: DashboardLayoutState, options?: { deferPersist?: boolean }) {
 		const base = layoutRef.current;
-		const latest = readSavedDashboardLayout(storageKey) ?? base;
+		const latest = pendingPersistRef.current ?? readSavedDashboardLayout(storageKey) ?? base;
 		const merged = { ...latest };
 		for (const key of ["title", "cover", "views", "cards"] as const) {
-			if (JSON.stringify(base[key]) !== JSON.stringify(next[key])) {
+			if (base[key] !== next[key] && JSON.stringify(base[key]) !== JSON.stringify(next[key])) {
 				Object.assign(merged, { [key]: next[key] });
 			}
 		}
-		const notes = { ...latest.notes };
-		for (const id of new Set([...Object.keys(base.notes ?? {}), ...Object.keys(next.notes ?? {})])) {
-			if (base.notes?.[id] !== next.notes?.[id]) {
-				if (next.notes?.[id] === undefined) delete notes[id];
-				else notes[id] = next.notes[id];
+		if (base.notes !== next.notes) {
+			const notes = { ...latest.notes };
+			for (const id of new Set([...Object.keys(base.notes ?? {}), ...Object.keys(next.notes ?? {})])) {
+				if (base.notes?.[id] !== next.notes?.[id]) {
+					if (next.notes?.[id] === undefined) delete notes[id];
+					else notes[id] = next.notes[id];
+				}
 			}
+			merged.notes = notes;
 		}
-		merged.notes = notes;
 		layoutRef.current = merged;
 		setSavedLayout(merged);
 		setSaveError(null);
+		if (options?.deferPersist) {
+			pendingPersistRef.current = merged;
+			if (persistTimerRef.current !== null) {
+				window.clearTimeout(persistTimerRef.current);
+			}
+			persistTimerRef.current = window.setTimeout(() => {
+				persistTimerRef.current = null;
+				const toWrite = pendingPersistRef.current;
+				pendingPersistRef.current = null;
+				if (toWrite) {
+					saveDashboardLayout(toWrite, storageKey, (message) => setSaveError(message));
+				}
+			}, 300);
+			return;
+		}
+		if (persistTimerRef.current !== null) {
+			window.clearTimeout(persistTimerRef.current);
+			persistTimerRef.current = null;
+		}
+		pendingPersistRef.current = null;
 		saveDashboardLayout(merged, storageKey, (message) => setSaveError(message));
 	}
 
@@ -328,6 +371,7 @@ export function useWidgetBoardState({
 		};
 
 		const initialEntry = layoutRef.current.cards.find((c) => c.id === id);
+		dragCleanupRef.current?.();
 		setResizingId(id);
 		setSnapLineX(initialEntry ? snapXFor(initialEntry.size) : null);
 		const onMove = (moveEvent: PointerEvent) => {
@@ -340,13 +384,18 @@ export function useWidgetBoardState({
 				commitLayout(resizeDashboardCard(layoutRef.current, id, snapped));
 			}
 		};
-		const onUp = () => {
-			setResizingId(null);
-			setSnapLineX(null);
+		const cleanup = () => {
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
+			if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
 		};
+		const onUp = () => {
+			setResizingId(null);
+			setSnapLineX(null);
+			cleanup();
+		};
+		dragCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
@@ -452,14 +501,10 @@ export function useWidgetBoardState({
 
 		const flushMove = () => {
 			rafId = null;
-			setCatalogDrag({
-				id,
-				x: latestX,
-				y: latestY,
-				width: rect.width,
-				offsetX,
-				offsetY,
-			});
+			const ghost = catalogGhostRef.current;
+			if (ghost) {
+				ghost.style.transform = `translate3d(${latestX - offsetX}px, ${latestY - offsetY}px, 0)`;
+			}
 			const under = document.elementFromPoint(latestX, latestY);
 			const targetCard = under?.closest<HTMLElement>("[data-dashboard-card]");
 			const targetId = targetCard?.dataset.dashboardCard ?? null;
@@ -482,6 +527,14 @@ export function useWidgetBoardState({
 			if (!active) {
 				if (Math.hypot(latestX - startX, latestY - startY) < 5) return;
 				active = true;
+				setCatalogDrag({
+					id,
+					x: latestX,
+					y: latestY,
+					width: rect.width,
+					offsetX,
+					offsetY,
+				});
 			}
 			if (rafId === null) {
 				rafId = window.requestAnimationFrame(flushMove);
@@ -547,6 +600,7 @@ export function useWidgetBoardState({
 		boardDropActive,
 		saveError,
 		gridRef,
+		catalogGhostRef,
 		commitLayout,
 		resetLayout,
 		startResize,
@@ -743,13 +797,15 @@ export function WidgetCatalogDrawer({
 
 			{board.catalogDrag && draggedDesc && (
 				<div
+					ref={board.catalogGhostRef}
 					aria-hidden="true"
 					style={{
-						left: `${board.catalogDrag.x - board.catalogDrag.offsetX}px`,
-						top: `${board.catalogDrag.y - board.catalogDrag.offsetY}px`,
+						left: 0,
+						top: 0,
+						transform: `translate3d(${board.catalogDrag.x - board.catalogDrag.offsetX}px, ${board.catalogDrag.y - board.catalogDrag.offsetY}px, 0)`,
 						width: `${board.catalogDrag.width}px`,
 					}}
-					className="lh-widget-drag-shadow pointer-events-none fixed z-50 scale-[1.02] rounded-xl bg-background"
+					className="lh-widget-drag-shadow pointer-events-none fixed z-50 rounded-xl bg-background will-change-transform"
 				>
 					<div inert className="pointer-events-none select-none">
 						{renderPreview(draggedDesc, draggedDesc.allowedSizes[0] ?? "compact")}

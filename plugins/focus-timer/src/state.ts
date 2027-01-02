@@ -119,6 +119,15 @@ function playGentleChime(): void {
     const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
+    const closeTimer = window.setTimeout(() => {
+      if (ctx.state !== "closed") void ctx.close().catch(() => {});
+    }, 1500);
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {
+        window.clearTimeout(closeTimer);
+        void ctx.close().catch(() => {});
+      });
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
@@ -130,7 +139,10 @@ function playGentleChime(): void {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.7);
-    osc.onended = () => { void ctx.close().catch(() => {}); };
+    osc.onended = () => {
+      window.clearTimeout(closeTimer);
+      void ctx.close().catch(() => {});
+    };
   } catch {
     /* Audio is best-effort and never required. */
   }
@@ -207,12 +219,19 @@ export function createFocusTimerStore(options?: {
     return true;
   };
 
+  let lastEmittedRemaining = computeSnapshot(state, now()).remainingSeconds;
+
   const ensureTicking = () => {
     if (disposed || !state.running || intervalId !== null) return;
+    lastEmittedRemaining = computeSnapshot(state, now()).remainingSeconds;
     intervalId = setInterval(() => {
       const ts = now();
-      checkCompletion(ts);
-      emit();
+      const completed = checkCompletion(ts);
+      const nextRemaining = computeSnapshot(state, ts).remainingSeconds;
+      if (completed || nextRemaining !== lastEmittedRemaining) {
+        lastEmittedRemaining = nextRemaining;
+        emit();
+      }
     }, 500);
   };
 
@@ -223,6 +242,7 @@ export function createFocusTimerStore(options?: {
   const onStorage = (event: StorageEvent) => {
     if (event.key !== STORAGE_KEY) return;
     state = parsePersistedState(event.newValue, now());
+    checkCompletion(now());
     if (state.running) ensureTicking();
     else stopTicking();
     emit();

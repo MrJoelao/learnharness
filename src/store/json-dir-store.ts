@@ -19,9 +19,24 @@ export function createJsonDirStore<
 	entityName: string;
 	isValidRecord: (value: unknown) => value is TRecord;
 	toSummary: (record: TRecord) => TSummary;
+	maxCacheEntries?: number;
 }): JsonDirStore<TRecord, TSummary> {
 	const { dirPath, entityName, isValidRecord, toSummary } = options;
-	const cache = new Map<string, { mtimeMs: number; size: number; record: TRecord; summary: TSummary }>();
+	const maxCacheEntries = Math.max(1, options.maxCacheEntries ?? 256);
+	const cache = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; ino: number; record: TRecord; summary: TSummary }>();
+
+	const setCache = (
+		id: string,
+		entry: { mtimeMs: number; ctimeMs: number; size: number; ino: number; record: TRecord; summary: TSummary },
+	): void => {
+		if (cache.has(id)) cache.delete(id);
+		cache.set(id, entry);
+		while (cache.size > maxCacheEntries) {
+			const oldest = cache.keys().next().value;
+			if (oldest === undefined) break;
+			cache.delete(oldest);
+		}
+	};
 
 	const fileFor = (id: string): string | null => {
 		if (!VALID_ENTITY_ID.test(id)) return null;
@@ -34,7 +49,13 @@ export function createJsonDirStore<
 		try {
 			const stat = fs.statSync(target);
 			const hit = cache.get(id);
-			if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+			if (
+				hit
+				&& hit.mtimeMs === stat.mtimeMs
+				&& hit.ctimeMs === stat.ctimeMs
+				&& hit.size === stat.size
+				&& hit.ino === stat.ino
+			) {
 				return hit;
 			}
 			const raw = fs.readFileSync(target, "utf8");
@@ -45,11 +66,13 @@ export function createJsonDirStore<
 			}
 			const entry = {
 				mtimeMs: stat.mtimeMs,
+				ctimeMs: stat.ctimeMs,
 				size: stat.size,
+				ino: stat.ino,
 				record: parsed,
 				summary: toSummary(parsed),
 			};
-			cache.set(id, entry);
+			setCache(id, entry);
 			return entry;
 		} catch {
 			cache.delete(id);
@@ -57,7 +80,10 @@ export function createJsonDirStore<
 		}
 	};
 
-	const get = (id: string): TRecord | null => readEntry(id)?.record ?? null;
+	const get = (id: string): TRecord | null => {
+		const hit = readEntry(id);
+		return hit ? structuredClone(hit.record) : null;
+	};
 
 	const list = (): TSummary[] => {
 		let entries: string[];
@@ -91,11 +117,14 @@ export function createJsonDirStore<
 		writeFileAtomicSync(target, JSON.stringify(record, null, 2));
 		try {
 			const stat = fs.statSync(target);
-			cache.set(record.id, {
+			const snapshot = structuredClone(record);
+			setCache(record.id, {
 				mtimeMs: stat.mtimeMs,
+				ctimeMs: stat.ctimeMs,
 				size: stat.size,
-				record,
-				summary: toSummary(record),
+				ino: stat.ino,
+				record: snapshot,
+				summary: toSummary(snapshot),
 			});
 		} catch {
 			cache.delete(record.id);

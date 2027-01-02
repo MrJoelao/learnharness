@@ -11,7 +11,7 @@
  * TopBar (SidebarToggle + WCO clearance), and mounts as the LAST child of its
  * root (the drag-area DOM-order law).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRightIcon, XIcon } from "lucide-react";
 import type { ReviewTarget } from "@/components/review-today";
 import { TopBar } from "@/components/top-bar";
@@ -135,52 +135,67 @@ function RangeSwitch({
 
 function ContributionGrid({ grid }: { grid: StudySummary["grid"] }) {
 	const columns = Math.ceil(grid.days.length / 7);
+	const { monthHeaders, weekdayHeaders, cells } = useMemo(() => {
+		const months: { col: number; label: string }[] = [];
+		for (let c = 0; c < columns; c++) {
+			const first = grid.days[c * 7];
+			const prev = c > 0 ? grid.days[(c - 1) * 7] : undefined;
+			if (!first || (prev && prev.date.slice(5, 7) === first.date.slice(5, 7))) continue;
+			months.push({ col: c, label: monthLabel.format(utcDate(first.date)) });
+		}
+		const weekdays: { row: number; label: string }[] = [];
+		for (let r = 0; r < 7; r++) {
+			const day = grid.days[r];
+			if (!day || (r !== 0 && r !== 2 && r !== 4)) continue;
+			weekdays.push({ row: r, label: weekdayLabel.format(utcDate(day.date)) });
+		}
+		const nextCells = grid.days.map((d, i) => ({
+			date: d.date,
+			level: d.level,
+			title: `${dayLabel.format(utcDate(d.date))} · ${formatStudyDuration(d.ms)}`,
+			row: (i % 7) + 2,
+			col: Math.floor(i / 7) + 2,
+		}));
+		return { monthHeaders: months, weekdayHeaders: weekdays, cells: nextCells };
+	}, [grid.days, columns]);
+
 	return (
 		<div
 			data-testid="study-grid"
 			className="grid w-full gap-1"
 			style={{ gridTemplateColumns: `auto repeat(${columns}, minmax(0, 1fr))` }}
 		>
-			{Array.from({ length: columns }, (_, c) => {
-				const first = grid.days[c * 7];
-				const prev = c > 0 ? grid.days[(c - 1) * 7] : undefined;
-				if (!first || (prev && prev.date.slice(5, 7) === first.date.slice(5, 7))) return null;
-				return (
-					<span
-						key={`m${c}`}
-						className="whitespace-nowrap font-mono text-[11px] tabular-nums leading-4 text-muted-foreground"
-						style={{ gridRow: 1, gridColumn: c + 2 }}
-					>
-						{monthLabel.format(utcDate(first.date))}
-					</span>
-				);
-			})}
-			{Array.from({ length: 7 }, (_, r) => {
-				const day = grid.days[r];
-				if (!day || (r !== 0 && r !== 2 && r !== 4)) return null;
-				return (
-					<span
-						key={`w${r}`}
-						className="pr-1.5 font-mono text-[11px] leading-none text-muted-foreground"
-						style={{ gridRow: r + 2, gridColumn: 1, alignSelf: "center" }}
-					>
-						{weekdayLabel.format(utcDate(day.date))}
-					</span>
-				);
-			})}
-			{grid.days.map((d, i) => (
+			{monthHeaders.map((m) => (
+				<span
+					key={`m${m.col}`}
+					className="whitespace-nowrap font-mono text-[11px] tabular-nums leading-4 text-muted-foreground"
+					style={{ gridRow: 1, gridColumn: m.col + 2 }}
+				>
+					{m.label}
+				</span>
+			))}
+			{weekdayHeaders.map((w) => (
+				<span
+					key={`w${w.row}`}
+					className="pr-1.5 font-mono text-[11px] leading-none text-muted-foreground"
+					style={{ gridRow: w.row + 2, gridColumn: 1, alignSelf: "center" }}
+				>
+					{w.label}
+				</span>
+			))}
+			{cells.map((cell) => (
 				<div
-					key={d.date}
+					key={cell.date}
 					data-testid="study-grid-cell"
-					data-level={d.level}
-					title={`${dayLabel.format(utcDate(d.date))} · ${formatStudyDuration(d.ms)}`}
+					data-level={cell.level}
+					title={cell.title}
 					className="aspect-square min-w-0 rounded-xs"
 					style={{
-						gridRow: (i % 7) + 2,
-						gridColumn: Math.floor(i / 7) + 2,
-						...(d.level === 0
+						gridRow: cell.row,
+						gridColumn: cell.col,
+						...(cell.level === 0
 							? { background: "var(--muted)" }
-							: { background: "var(--primary)", opacity: d.level * 0.25 }),
+							: { background: "var(--primary)", opacity: cell.level * 0.25 }),
 					}}
 				/>
 			))}
@@ -926,28 +941,32 @@ export function StudyTimeOverlay({
 	const [state, setState] = useState<StudyTimeState>("loading");
 	const closeButtonRef = useRef<HTMLButtonElement>(null);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
+	const abortRef = useRef<AbortController | null>(null);
 
-	const fetchSummary = useCallback(async (key: StudyRangeKey): Promise<StudySummary> => {
+	const fetchSummary = useCallback(async (key: StudyRangeKey, signal?: AbortSignal): Promise<StudySummary> => {
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		const res = await fetch(`/api/study?tz=${encodeURIComponent(tz)}&range=${key}`, { cache: "no-store" });
+		const res = await fetch(`/api/study?tz=${encodeURIComponent(tz)}&range=${key}`, { cache: "no-store", signal });
 		if (!res.ok) throw new Error(`study ${res.status}`);
 		return (await res.json()) as StudySummary;
 	}, []);
 
-	const loadAll = useCallback((key: StudyRangeKey, cancelledRef?: { current: boolean }) => {
+	const loadAll = useCallback((key: StudyRangeKey) => {
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
 		setState("loading");
 		Promise.all([
-			fetch("/api/chats").then(async (res) => {
+			fetch("/api/chats", { signal: controller.signal }).then(async (res) => {
 				if (!res.ok) throw new Error(`chats ${res.status}`);
 				return (await res.json()) as { chats: ChatSummary[] };
 			}),
-			fetch("/api/teach-back")
+			fetch("/api/teach-back", { signal: controller.signal })
 				.then(async (res) => (res.ok ? ((await res.json()) as { teachBacks?: { id: string; scopeLabel?: string }[] }) : { teachBacks: [] }))
 				.catch(() => ({ teachBacks: [] as { id: string; scopeLabel?: string }[] })),
-			fetchSummary(key),
+			fetchSummary(key, controller.signal),
 		])
 			.then(([chats, tbData, next]) => {
-				if (cancelledRef?.current || rangeRef.current !== key) return;
+				if (controller.signal.aborted || rangeRef.current !== key) return;
 				const nextTitles = new Map<string, string>(chats.chats.map((c) => [c.id, c.title]));
 				for (const tb of tbData.teachBacks ?? []) {
 					if (!nextTitles.has(tb.id)) {
@@ -959,21 +978,22 @@ export function StudyTimeOverlay({
 				setState("ready");
 			})
 			.catch(() => {
-				if (!cancelledRef?.current && rangeRef.current === key) setState("error");
+				if (!controller.signal.aborted && rangeRef.current === key) setState("error");
 			});
 	}, [fetchSummary]);
 
 	useEffect(() => {
 		if (!open) return;
 		returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		const cancelledRef = { current: false };
 		rangeRef.current = "week";
 		setRange("week");
 		setSummary(null);
-		loadAll("week", cancelledRef);
-		window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+		loadAll("week");
+		const rafId = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
 		return () => {
-			cancelledRef.current = true;
+			window.cancelAnimationFrame(rafId);
+			abortRef.current?.abort();
+			abortRef.current = null;
 			returnFocusRef.current?.focus();
 			returnFocusRef.current = null;
 		};
@@ -995,17 +1015,20 @@ export function StudyTimeOverlay({
 	if (!open) return null;
 
 	const onRange = (key: StudyRangeKey) => {
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
 		rangeRef.current = key;
 		setRange(key);
 		setState("loading");
-		fetchSummary(key)
+		fetchSummary(key, controller.signal)
 			.then((next) => {
-				if (rangeRef.current !== key) return;
+				if (controller.signal.aborted || rangeRef.current !== key) return;
 				setSummary(next);
 				setState("ready");
 			})
 			.catch(() => {
-				if (rangeRef.current === key) setState("error");
+				if (!controller.signal.aborted && rangeRef.current === key) setState("error");
 			});
 	};
 

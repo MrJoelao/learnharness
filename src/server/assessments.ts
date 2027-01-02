@@ -20,8 +20,8 @@ import type {
 	ColdAssessmentRecord,
 	ColdAssessmentSummary,
 } from "../core/contracts/assessment.ts";
-import type { GraphSnapshot } from "../core/contracts/graph.ts";
-import type { StudyInterval } from "../core/contracts/study.ts";
+import type { GraphNode, GraphSnapshot } from "../core/contracts/graph.ts";
+import { createAssessmentAttemptRunner, recordAssessmentStudyInterval } from "./assessment-attempt.ts";
 import { emit } from "../core/events.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
 import { summarizeStudyMetacognition } from "../core/memory.ts";
@@ -38,6 +38,7 @@ type OrganizationData = Pick<ReturnType<typeof stores.organizationV2Store.read>,
 
 export interface AssessmentScopeContext {
 	graph?: GraphSnapshot;
+	courseNodes?: readonly GraphNode[];
 	organization?: OrganizationData;
 	chatTitleById?: ReadonlyMap<string, string>;
 	lessonTitleByChatId?: ReadonlyMap<string, string>;
@@ -124,13 +125,15 @@ function resolveScopeCandidates(
 
 	let scopeKind: AssessmentScopeKind = "nodes";
 	let scopeLabel = "Selected concepts";
-	let allowedIds: Set<string>;
+	let allowedIds: Set<string> | undefined;
+	let scopedNodes: readonly GraphNode[] = nodes;
 
 	if (query.courseId) {
 		scopeKind = "course";
 		const folder = org.folders.find((f) => f.id === query.courseId && !f.archivedAt);
 		scopeLabel = folder?.name ?? "Course";
-		allowedIds = courseNodeIdsFromData(org, nodes, query.courseId);
+		if (ctx?.courseNodes) scopedNodes = ctx.courseNodes;
+		else allowedIds = courseNodeIdsFromData(org, nodes, query.courseId);
 	} else if (query.clusterId) {
 		scopeKind = "cluster";
 		const cluster = snap.clusters.find((c) => c.id === query.clusterId);
@@ -144,8 +147,8 @@ function resolveScopeCandidates(
 	const candidates: InterleaveCandidate[] = [];
 	const topicKeys = new Set<string>();
 
-	for (const node of nodes) {
-		if (!allowedIds.has(node.id)) continue;
+	for (const node of scopedNodes) {
+		if (allowedIds && !allowedIds.has(node.id)) continue;
 
 		// Determine the most meaningful hidden topic/lesson label for interleaving & post-exam reveal.
 		let topicKey: string | null = null;
@@ -385,6 +388,8 @@ export function saveAssessmentDraft(
 	return toClientAssessmentView(updated);
 }
 
+const runAttempt = createAssessmentAttemptRunner<ClientColdAssessment>();
+
 export async function submitColdAssessment(
 	id: string,
 	input: {
@@ -393,11 +398,23 @@ export async function submitColdAssessment(
 	} = {},
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientColdAssessment> {
+	return runAttempt(id, deps?.signal, (signal) => gradeAssessmentAttempt(id, input, { ...deps, signal }));
+}
+
+async function gradeAssessmentAttempt(
+	id: string,
+	input: {
+		responses?: Record<string, Partial<AssessmentResponse>>;
+		elapsedSeconds?: number;
+	},
+	deps?: { engine?: PiEngine; signal?: AbortSignal },
+): Promise<ClientColdAssessment> {
 	const record = stores.assessmentStore.get(id);
 	if (!record) throw new Error("Assessment not found.");
 	if (record.status === "graded") {
 		return toClientAssessmentView(record);
 	}
+	if (record.status === "grading" && record.report) return finalizeAttempt(record);
 
 	const validIds = new Set(record.questions.map((q) => q.id));
 	const nowIso = new Date().toISOString();
@@ -413,29 +430,31 @@ export async function submitColdAssessment(
 		elapsedSeconds,
 		responses: finalResponses,
 	};
-	stores.assessmentStore.save(gradingRecord);
-	emit("assessments-changed", { assessmentId: id });
-
-	// Snapshot currently open blind spots BEFORE recording this assessment's observations
-	// so we can accurately flag repaired blind spots in the diagnostic report.
-	const { nodes } = getGraph(stores.graphStore);
-	const priorObs = stores.memoryStore.readObservations();
-	const priorMetacog = summarizeStudyMetacognition({
-		observations: priorObs,
-		nodes,
-		inRange: () => true,
-	});
-	const openBlindSpotNodeIds = new Set(
-		priorMetacog.blindSpots.items.filter((item) => item.status === "open").map((item) => item.nodeId),
-	);
-
 	try {
+		stores.assessmentStore.save(gradingRecord);
+		emit("assessments-changed", { assessmentId: id });
+
+		// Snapshot currently open blind spots BEFORE recording this assessment's observations
+		// so we can accurately flag repaired blind spots in the diagnostic report.
+		const { nodes } = getGraph(stores.graphStore);
+		const priorObs = stores.memoryStore.readObservations();
+		const priorMetacog = summarizeStudyMetacognition({
+			observations: priorObs,
+			nodes,
+			inRange: () => true,
+		});
+		const openBlindSpotNodeIds = new Set(
+			priorMetacog.blindSpots.items.filter((item) => item.status === "open").map((item) => item.nodeId),
+		);
 		const rawGrades = await gradeColdAssessmentSubmission({
 			questions: gradingRecord.questions,
 			responses: gradingRecord.responses,
 			engine: deps?.engine,
 			signal: deps?.signal,
 		});
+
+		deps?.signal?.throwIfAborted();
+		if (stores.assessmentStore.get(id)?.status !== "grading") throw new Error("Assessment not found.");
 
 		const gradedAt = new Date().toISOString();
 		const report = buildAssessmentReport({
@@ -446,44 +465,12 @@ export async function submitColdAssessment(
 			gradedAt,
 		});
 
-		const gradedRecord: ColdAssessmentRecord = {
-			...gradingRecord,
-			status: "graded",
-			report,
-		};
-
-		stores.assessmentStore.save(gradedRecord);
-
-		// Integrate with Phase 2 (FIRe memory) and Phase 3 (Study Time metacognitive radar).
-		const memoryObservations = assessmentToMemoryObservations(gradedRecord);
-		if (memoryObservations.length > 0) {
-			const changed = stores.memoryStore.upsertObservations(memoryObservations);
-			if (changed) emit("memory-changed", {});
-		}
-
-		// Record the elapsed Cold Assessment duration in Study Time.
-		const durationSeconds = Math.max(0, gradedRecord.elapsedSeconds);
-		if (durationSeconds > 0) {
-			const endMs = Date.parse(gradedAt);
-			const startedMs = Date.parse(gradedRecord.startedAt);
-			const computedStartMs = Number.isFinite(startedMs)
-				? Math.max(startedMs, endMs - durationSeconds * 1000)
-				: endMs - durationSeconds * 1000;
-			if (Number.isFinite(endMs) && Number.isFinite(computedStartMs) && endMs > computedStartMs) {
-				const interval: StudyInterval = {
-					v: 1,
-					chatId: gradedRecord.id,
-					start: new Date(computedStartMs).toISOString(),
-					end: gradedAt,
-					endReason: "stop",
-				};
-				stores.studyStore.appendIntervals([interval]);
-			}
-		}
-		emit("assessments-changed", { assessmentId: id });
-
-		return toClientAssessmentView(gradedRecord);
+		const pending = { ...gradingRecord, report };
+		stores.assessmentStore.save(pending);
+		return finalizeAttempt(pending);
 	} catch (err) {
+		const current = stores.assessmentStore.get(id);
+		if (current?.status !== "grading" || current.report) throw err;
 		// Revert to in_progress on grading failure so the learner does not lose their answers.
 		const reverted: ColdAssessmentRecord = {
 			...gradingRecord,
@@ -494,6 +481,18 @@ export async function submitColdAssessment(
 		emit("assessments-changed", { assessmentId: id });
 		throw err;
 	}
+}
+
+function finalizeAttempt(record: ColdAssessmentRecord): ClientColdAssessment {
+	const report = record.report;
+	if (!report) throw new Error("Missing assessment report.");
+	const completed: ColdAssessmentRecord = { ...record, status: "graded" };
+	const observations = assessmentToMemoryObservations(completed);
+	if (observations.length && stores.memoryStore.upsertObservations(observations)) emit("memory-changed", {});
+	recordAssessmentStudyInterval(record.id, record.startedAt, report.gradedAt, record.elapsedSeconds);
+	stores.assessmentStore.save(completed);
+	emit("assessments-changed", { assessmentId: record.id });
+	return toClientAssessmentView(completed);
 }
 
 export async function clarifyAssessmentQuestion(
@@ -527,17 +526,24 @@ export async function clarifyAssessmentQuestion(
 		signal: deps?.signal,
 	});
 
+	const latest = stores.assessmentStore.get(id);
+	if (!latest) throw new Error("Assessment not found.");
+	if (latest.status !== "graded") {
+		throw new Error("Clarifications are only available after the assessment has been submitted and graded.");
+	}
+
 	const now = new Date().toISOString();
+	const latestThread = latest.clarifications?.[questionId] ?? [];
 	const updatedThread: AssessmentClarificationMessage[] = [
-		...existing,
+		...latestThread,
 		{ role: "user", text: trimmed, at: now },
 		{ role: "assistant", text: reply, at: new Date().toISOString() },
 	];
 
 	const updatedRecord: ColdAssessmentRecord = {
-		...record,
+		...latest,
 		clarifications: {
-			...(record.clarifications ?? {}),
+			...(latest.clarifications ?? {}),
 			[questionId]: updatedThread,
 		},
 	};

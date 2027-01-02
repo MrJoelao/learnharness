@@ -15,6 +15,7 @@ import {
 	createStudyRangeMatcher,
 	summarizeStudy,
 } from "../core/study-time.ts";
+import { getGraph } from "../core/graph.ts";
 import { summarizeStudyMetacognition } from "../core/memory.ts";
 import type { OpenStudyTimers, StudyInput, StudyInterval, StudyRangeKey, StudyResult, StudySummary } from "../core/contracts/study.ts";
 import { isRestoreBlocked } from "../core/restore-gate.ts";
@@ -86,7 +87,7 @@ export function studyHistory(tz: string, range: StudyRangeKey, now = new Date())
 	const inRange = createStudyRangeMatcher({ tz, weekStart, range, now });
 	const metacognition = summarizeStudyMetacognition({
 		observations: stores.memoryStore.readObservations(),
-		nodes: stores.graphStore.readNodes(),
+		nodes: getGraph(stores.graphStore).nodes,
 		inRange,
 	});
 	return { ...summary, metacognition };

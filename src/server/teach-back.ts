@@ -4,7 +4,7 @@ import {
 	evaluateTeachBackSession,
 	generateSkepticalProbe,
 } from "../agent/subagents/teach-back.ts";
-import type { StudyInterval } from "../core/contracts/study.ts";
+import { createAssessmentAttemptRunner, recordAssessmentStudyInterval } from "./assessment-attempt.ts";
 import type {
 	ClientTeachBack,
 	TeachBackEligibility,
@@ -269,139 +269,159 @@ export function saveTeachBackDraft(
 	return toClientTeachBackView(updated);
 }
 
+const activeTeachBackOps = new Set<string>();
+
 export async function submitTeachBackMonologue(
 	id: string,
 	input: { monologue: string; elapsedSeconds?: number },
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientTeachBack> {
-	const record = stores.teachBackStore.get(id);
-	if (!record) throw new Error("Teach-back session not found.");
-	if (record.status !== "free_recall") {
-		throw new Error("Initial explanation has already been submitted.");
+	if (activeTeachBackOps.has(id)) {
+		throw new Error("A reply is already being processed for this explain-back session.");
 	}
+	activeTeachBackOps.add(id);
+	try {
+		const record = stores.teachBackStore.get(id);
+		if (!record) throw new Error("Teach-back session not found.");
+		if (record.status !== "free_recall") {
+			throw new Error("Initial explanation has already been submitted.");
+		}
 
-	const monologue = input.monologue.trim();
-	if (!monologue) {
-		throw new Error("Explanation cannot be empty.");
+		const monologue = input.monologue.trim();
+		if (!monologue) {
+			throw new Error("Explanation cannot be empty.");
+		}
+
+		const elapsedSeconds = typeof input.elapsedSeconds === "number" && Number.isFinite(input.elapsedSeconds)
+			? Math.max(record.elapsedSeconds, Math.round(input.elapsedSeconds))
+			: record.elapsedSeconds;
+
+		const probe = await generateSkepticalProbe({
+			scopeLabel: record.scope.label,
+			targetPropositions: record.targetPropositions,
+			targetChains: record.targetChains,
+			monologue,
+			probingTurns: [],
+			maxProbingTurns: record.maxProbingTurns,
+			engine: deps?.engine,
+			signal: deps?.signal,
+		});
+
+		const latest = stores.teachBackStore.get(id);
+		if (!latest) throw new Error("Teach-back session not found.");
+		if (latest.status !== "free_recall") {
+			throw new Error("Initial explanation has already been submitted.");
+		}
+
+		const now = new Date().toISOString();
+		const studentTurn: TeachBackTurn = {
+			id: makeTurnId(),
+			role: "student",
+			text: probe.message,
+			at: now,
+		};
+
+		const updated: TeachBackRecord = {
+			...latest,
+			status: probe.done ? "ready_to_evaluate" : "probing",
+			monologue,
+			elapsedSeconds: Math.max(latest.elapsedSeconds, elapsedSeconds),
+			probingTurns: [studentTurn],
+		};
+
+		stores.teachBackStore.save(updated);
+		emit("teach-backs-changed", { teachBackId: id });
+		return toClientTeachBackView(updated);
+	} finally {
+		activeTeachBackOps.delete(id);
 	}
-
-	const elapsedSeconds = typeof input.elapsedSeconds === "number" && Number.isFinite(input.elapsedSeconds)
-		? Math.max(record.elapsedSeconds, Math.round(input.elapsedSeconds))
-		: record.elapsedSeconds;
-
-	const probe = await generateSkepticalProbe({
-		scopeLabel: record.scope.label,
-		targetPropositions: record.targetPropositions,
-		targetChains: record.targetChains,
-		monologue,
-		probingTurns: [],
-		maxProbingTurns: record.maxProbingTurns,
-		engine: deps?.engine,
-		signal: deps?.signal,
-	});
-
-	const now = new Date().toISOString();
-	const studentTurn: TeachBackTurn = {
-		id: makeTurnId(),
-		role: "student",
-		text: probe.message,
-		at: now,
-	};
-
-	const updated: TeachBackRecord = {
-		...record,
-		status: probe.done ? "ready_to_evaluate" : "probing",
-		monologue,
-		elapsedSeconds,
-		probingTurns: [studentTurn],
-	};
-
-	stores.teachBackStore.save(updated);
-	emit("teach-backs-changed", { teachBackId: id });
-	return toClientTeachBackView(updated);
 }
-
-const activeProbeReplies = new Set<string>();
 
 export async function replyTeachBackProbe(
 	id: string,
 	input: { text: string; dontKnow?: boolean; elapsedSeconds?: number },
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientTeachBack> {
-	if (activeProbeReplies.has(id)) {
+	if (activeTeachBackOps.has(id)) {
 		throw new Error("A reply is already being processed for this explain-back session.");
 	}
-	activeProbeReplies.add(id);
+	activeTeachBackOps.add(id);
 	try {
-	const record = stores.teachBackStore.get(id);
-	if (!record) throw new Error("Teach-back session not found.");
-	if (record.status !== "probing") {
-		throw new Error("This teach-back session is not currently in probing mode.");
-	}
+		const record = stores.teachBackStore.get(id);
+		if (!record) throw new Error("Teach-back session not found.");
+		if (record.status !== "probing") {
+			throw new Error("This teach-back session is not currently in probing mode.");
+		}
 
-	const dontKnow = input.dontKnow === true;
-	const text = dontKnow ? (input.text?.trim() || "I don't know.") : input.text.trim();
-	if (!text) {
-		throw new Error("Reply cannot be empty.");
-	}
+		const dontKnow = input.dontKnow === true;
+		const text = dontKnow ? (input.text?.trim() || "I don't know.") : input.text.trim();
+		if (!text) {
+			throw new Error("Reply cannot be empty.");
+		}
 
-	const elapsedSeconds = typeof input.elapsedSeconds === "number" && Number.isFinite(input.elapsedSeconds)
-		? Math.max(record.elapsedSeconds, Math.round(input.elapsedSeconds))
-		: record.elapsedSeconds;
+		const elapsedSeconds = typeof input.elapsedSeconds === "number" && Number.isFinite(input.elapsedSeconds)
+			? Math.max(record.elapsedSeconds, Math.round(input.elapsedSeconds))
+			: record.elapsedSeconds;
 
-	const learnerTurn: TeachBackTurn = {
-		id: makeTurnId(),
-		role: "learner",
-		text,
-		...(dontKnow ? { dontKnow: true } : {}),
-		at: new Date().toISOString(),
-	};
-
-	const turnsWithLearner = [...record.probingTurns, learnerTurn];
-	const probesAsked = countSkepticalProbes({ probingTurns: turnsWithLearner });
-
-	if (probesAsked >= record.maxProbingTurns) {
-		const updated: TeachBackRecord = {
-			...record,
-			status: "ready_to_evaluate",
-			elapsedSeconds,
-			probingTurns: turnsWithLearner,
+		const learnerTurn: TeachBackTurn = {
+			id: makeTurnId(),
+			role: "learner",
+			text,
+			...(dontKnow ? { dontKnow: true } : {}),
+			at: new Date().toISOString(),
 		};
+
+		const turnsWithLearner = [...record.probingTurns, learnerTurn];
+		const probesAsked = countSkepticalProbes({ probingTurns: turnsWithLearner });
+
+		if (probesAsked >= record.maxProbingTurns) {
+			const updated: TeachBackRecord = {
+				...record,
+				status: "ready_to_evaluate",
+				elapsedSeconds,
+				probingTurns: turnsWithLearner,
+			};
+			stores.teachBackStore.save(updated);
+			emit("teach-backs-changed", { teachBackId: id });
+			return toClientTeachBackView(updated);
+		}
+
+		const nextProbe = await generateSkepticalProbe({
+			scopeLabel: record.scope.label,
+			targetPropositions: record.targetPropositions,
+			targetChains: record.targetChains,
+			monologue: record.monologue,
+			probingTurns: turnsWithLearner,
+			maxProbingTurns: record.maxProbingTurns,
+			engine: deps?.engine,
+			signal: deps?.signal,
+		});
+
+		const latest = stores.teachBackStore.get(id);
+		if (!latest) throw new Error("Teach-back session not found.");
+		if (latest.status !== "probing") {
+			throw new Error("This teach-back session is not currently in probing mode.");
+		}
+
+		const studentTurn: TeachBackTurn = {
+			id: makeTurnId(),
+			role: "student",
+			text: nextProbe.message,
+			at: new Date().toISOString(),
+		};
+
+		const updated: TeachBackRecord = {
+			...latest,
+			status: nextProbe.done ? "ready_to_evaluate" : "probing",
+			elapsedSeconds: Math.max(latest.elapsedSeconds, elapsedSeconds),
+			probingTurns: [...turnsWithLearner, studentTurn],
+		};
+
 		stores.teachBackStore.save(updated);
 		emit("teach-backs-changed", { teachBackId: id });
 		return toClientTeachBackView(updated);
-	}
-
-	const nextProbe = await generateSkepticalProbe({
-		scopeLabel: record.scope.label,
-		targetPropositions: record.targetPropositions,
-		targetChains: record.targetChains,
-		monologue: record.monologue,
-		probingTurns: turnsWithLearner,
-		maxProbingTurns: record.maxProbingTurns,
-		engine: deps?.engine,
-		signal: deps?.signal,
-	});
-
-	const studentTurn: TeachBackTurn = {
-		id: makeTurnId(),
-		role: "student",
-		text: nextProbe.message,
-		at: new Date().toISOString(),
-	};
-
-	const updated: TeachBackRecord = {
-		...record,
-		status: nextProbe.done ? "ready_to_evaluate" : "probing",
-		elapsedSeconds,
-		probingTurns: [...turnsWithLearner, studentTurn],
-	};
-
-	stores.teachBackStore.save(updated);
-	emit("teach-backs-changed", { teachBackId: id });
-	return toClientTeachBackView(updated);
 	} finally {
-		activeProbeReplies.delete(id);
+		activeTeachBackOps.delete(id);
 	}
 }
 
@@ -410,82 +430,99 @@ export async function editTeachBackProbeTurn(
 	input: { turnId: string; text: string; elapsedSeconds?: number },
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientTeachBack> {
-	const record = stores.teachBackStore.get(id);
-	if (!record) throw new Error("Teach-back session not found.");
-	if (record.status !== "probing") {
-		throw new Error("This teach-back session is not currently in probing mode.");
+	if (activeTeachBackOps.has(id)) {
+		throw new Error("A reply is already being processed for this explain-back session.");
 	}
+	activeTeachBackOps.add(id);
+	try {
+		const record = stores.teachBackStore.get(id);
+		if (!record) throw new Error("Teach-back session not found.");
+		if (record.status !== "probing") {
+			throw new Error("This teach-back session is not currently in probing mode.");
+		}
 
-	const text = input.text.trim();
-	if (!text) {
-		throw new Error("Reply cannot be empty.");
-	}
+		const text = input.text.trim();
+		if (!text) {
+			throw new Error("Reply cannot be empty.");
+		}
 
-	const turnIdx = record.probingTurns.findIndex((t) => t.id === input.turnId && t.role === "learner");
-	if (turnIdx < 0) {
-		throw new Error("Reply turn not found.");
-	}
+		const turnIdx = record.probingTurns.findIndex((t) => t.id === input.turnId && t.role === "learner");
+		if (turnIdx < 0) {
+			throw new Error("Reply turn not found.");
+		}
 
-	const elapsedSeconds = typeof input.elapsedSeconds === "number" && Number.isFinite(input.elapsedSeconds)
-		? Math.max(record.elapsedSeconds, Math.round(input.elapsedSeconds))
-		: record.elapsedSeconds;
+		const elapsedSeconds = typeof input.elapsedSeconds === "number" && Number.isFinite(input.elapsedSeconds)
+			? Math.max(record.elapsedSeconds, Math.round(input.elapsedSeconds))
+			: record.elapsedSeconds;
 
-	const editedTurn: TeachBackTurn = {
-		id: input.turnId,
-		role: "learner",
-		text,
-		at: new Date().toISOString(),
-	};
-
-	const turnsWithLearner = [...record.probingTurns.slice(0, turnIdx), editedTurn];
-	const probesAsked = countSkepticalProbes({ probingTurns: turnsWithLearner });
-
-	if (probesAsked >= record.maxProbingTurns) {
-		const updated: TeachBackRecord = {
-			...record,
-			status: "ready_to_evaluate",
-			elapsedSeconds,
-			probingTurns: turnsWithLearner,
+		const editedTurn: TeachBackTurn = {
+			id: input.turnId,
+			role: "learner",
+			text,
+			at: new Date().toISOString(),
 		};
+
+		const turnsWithLearner = [...record.probingTurns.slice(0, turnIdx), editedTurn];
+		const probesAsked = countSkepticalProbes({ probingTurns: turnsWithLearner });
+
+		if (probesAsked >= record.maxProbingTurns) {
+			const updated: TeachBackRecord = {
+				...record,
+				status: "ready_to_evaluate",
+				elapsedSeconds,
+				probingTurns: turnsWithLearner,
+			};
+			stores.teachBackStore.save(updated);
+			emit("teach-backs-changed", { teachBackId: id });
+			return toClientTeachBackView(updated);
+		}
+
+		const nextProbe = await generateSkepticalProbe({
+			scopeLabel: record.scope.label,
+			targetPropositions: record.targetPropositions,
+			targetChains: record.targetChains,
+			monologue: record.monologue,
+			probingTurns: turnsWithLearner,
+			maxProbingTurns: record.maxProbingTurns,
+			engine: deps?.engine,
+			signal: deps?.signal,
+		});
+
+		const latest = stores.teachBackStore.get(id);
+		if (!latest) throw new Error("Teach-back session not found.");
+		if (latest.status !== "probing") {
+			throw new Error("This teach-back session is not currently in probing mode.");
+		}
+
+		const studentTurn: TeachBackTurn = {
+			id: makeTurnId(),
+			role: "student",
+			text: nextProbe.message,
+			at: new Date().toISOString(),
+		};
+
+		const updated: TeachBackRecord = {
+			...latest,
+			status: nextProbe.done ? "ready_to_evaluate" : "probing",
+			elapsedSeconds: Math.max(latest.elapsedSeconds, elapsedSeconds),
+			probingTurns: [...turnsWithLearner, studentTurn],
+		};
+
 		stores.teachBackStore.save(updated);
 		emit("teach-backs-changed", { teachBackId: id });
 		return toClientTeachBackView(updated);
+	} finally {
+		activeTeachBackOps.delete(id);
 	}
-
-	const nextProbe = await generateSkepticalProbe({
-		scopeLabel: record.scope.label,
-		targetPropositions: record.targetPropositions,
-		targetChains: record.targetChains,
-		monologue: record.monologue,
-		probingTurns: turnsWithLearner,
-		maxProbingTurns: record.maxProbingTurns,
-		engine: deps?.engine,
-		signal: deps?.signal,
-	});
-
-	const studentTurn: TeachBackTurn = {
-		id: makeTurnId(),
-		role: "student",
-		text: nextProbe.message,
-		at: new Date().toISOString(),
-	};
-
-	const updated: TeachBackRecord = {
-		...record,
-		status: nextProbe.done ? "ready_to_evaluate" : "probing",
-		elapsedSeconds,
-		probingTurns: [...turnsWithLearner, studentTurn],
-	};
-
-	stores.teachBackStore.save(updated);
-	emit("teach-backs-changed", { teachBackId: id });
-	return toClientTeachBackView(updated);
 }
 
 export function deleteTeachBackProbeTurn(
 	id: string,
 	input: { turnId: string; elapsedSeconds?: number },
 ): ClientTeachBack {
+	if (activeTeachBackOps.has(id)) {
+		throw new Error("A reply is already being processed for this explain-back session.");
+	}
 	const record = stores.teachBackStore.get(id);
 	if (!record) throw new Error("Teach-back session not found.");
 	if (record.status !== "probing") {
@@ -544,9 +581,19 @@ export function finishTeachBackProbing(
 	return toClientTeachBackView(updated);
 }
 
+const runAttempt = createAssessmentAttemptRunner<ClientTeachBack>();
+
 export async function evaluateTeachBack(
 	id: string,
 	input: { selfConfidence?: number | null; elapsedSeconds?: number } = {},
+	deps?: { engine?: PiEngine; signal?: AbortSignal },
+): Promise<ClientTeachBack> {
+	return runAttempt(id, deps?.signal, (signal) => evaluateTeachBackAttempt(id, input, { ...deps, signal }));
+}
+
+async function evaluateTeachBackAttempt(
+	id: string,
+	input: { selfConfidence?: number | null; elapsedSeconds?: number },
 	deps?: { engine?: PiEngine; signal?: AbortSignal },
 ): Promise<ClientTeachBack> {
 	const record = stores.teachBackStore.get(id);
@@ -554,6 +601,7 @@ export async function evaluateTeachBack(
 	if (record.status === "evaluated") {
 		return toClientTeachBackView(record);
 	}
+	if (record.status === "evaluating" && record.report) return finalizeAttempt(record);
 	if (!record.monologue.trim()) {
 		throw new Error("Explanation cannot be empty before evaluation.");
 	}
@@ -573,10 +621,9 @@ export async function evaluateTeachBack(
 		selfConfidence,
 		elapsedSeconds,
 	};
-	stores.teachBackStore.save(evaluatingRecord);
-	emit("teach-backs-changed", { teachBackId: id });
-
 	try {
+		stores.teachBackStore.save(evaluatingRecord);
+		emit("teach-backs-changed", { teachBackId: id });
 		const rawEval = await evaluateTeachBackSession({
 			scopeLabel: evaluatingRecord.scope.label,
 			targetPropositions: evaluatingRecord.targetPropositions,
@@ -586,6 +633,9 @@ export async function evaluateTeachBack(
 			engine: deps?.engine,
 			signal: deps?.signal,
 		});
+
+		deps?.signal?.throwIfAborted();
+		if (stores.teachBackStore.get(id)?.status !== "evaluating") throw new Error("Teach-back session not found.");
 
 		const evaluatedAt = new Date().toISOString();
 		const report = buildTeachBackReport({
@@ -600,45 +650,12 @@ export async function evaluateTeachBack(
 			evaluatedAt,
 		});
 
-		const evaluatedRecord: TeachBackRecord = {
-			...evaluatingRecord,
-			status: "evaluated",
-			completedAt: evaluatedAt,
-			report,
-		};
-
-		stores.teachBackStore.save(evaluatedRecord);
-
-		// Integrate with Phase 2 (FIRe memory) & Phase 3 (metacognitive calibration / blind spots).
-		const memoryObservations = teachBackToMemoryObservations(evaluatedRecord);
-		if (memoryObservations.length > 0) {
-			const changed = stores.memoryStore.upsertObservations(memoryObservations);
-			if (changed) emit("memory-changed", {});
-		}
-
-		// Integrate with Phase 3 Study Time: record the elapsed Teach-Back interval.
-		const durationSeconds = Math.max(0, evaluatedRecord.elapsedSeconds);
-		if (durationSeconds > 0) {
-			const endMs = Date.parse(evaluatedAt);
-			const startedMs = Date.parse(evaluatedRecord.startedAt);
-			const computedStartMs = Number.isFinite(startedMs)
-				? Math.max(startedMs, endMs - durationSeconds * 1000)
-				: endMs - durationSeconds * 1000;
-			if (Number.isFinite(endMs) && Number.isFinite(computedStartMs) && endMs > computedStartMs) {
-				const interval: StudyInterval = {
-					v: 1,
-					chatId: evaluatedRecord.scope.chatId ?? evaluatedRecord.id,
-					start: new Date(computedStartMs).toISOString(),
-					end: evaluatedAt,
-					endReason: "stop",
-				};
-				stores.studyStore.appendIntervals([interval]);
-			}
-		}
-
-		emit("teach-backs-changed", { teachBackId: id });
-		return toClientTeachBackView(evaluatedRecord);
+		const pending = { ...evaluatingRecord, report };
+		stores.teachBackStore.save(pending);
+		return finalizeAttempt(pending);
 	} catch (err) {
+		const current = stores.teachBackStore.get(id);
+		if (current?.status !== "evaluating" || current.report) throw err;
 		const reverted: TeachBackRecord = {
 			...evaluatingRecord,
 			status: prevStatus === "evaluating" ? "ready_to_evaluate" : prevStatus,
@@ -647,4 +664,16 @@ export async function evaluateTeachBack(
 		emit("teach-backs-changed", { teachBackId: id });
 		throw err;
 	}
+}
+
+function finalizeAttempt(record: TeachBackRecord): ClientTeachBack {
+	const report = record.report;
+	if (!report) throw new Error("Missing assessment report.");
+	const completed: TeachBackRecord = { ...record, status: "evaluated", completedAt: report.evaluatedAt };
+	const observations = teachBackToMemoryObservations(completed);
+	if (observations.length && stores.memoryStore.upsertObservations(observations)) emit("memory-changed", {});
+	recordAssessmentStudyInterval(record.scope.chatId ?? record.id, record.startedAt, report.evaluatedAt, record.elapsedSeconds);
+	stores.teachBackStore.save(completed);
+	emit("teach-backs-changed", { teachBackId: record.id });
+	return toClientTeachBackView(completed);
 }

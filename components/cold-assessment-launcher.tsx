@@ -1,27 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useSafeRouter } from "@/components/use-safe-router";
 import { ArrowRightIcon, ClipboardCheckIcon, XIcon } from "lucide-react";
 import type { AssessmentEligibility, ColdAssessmentSummary } from "@/src/core";
+import {
+	formatShortCalendarDate,
+	useScopeEligibility,
+	type ScopeEligibilityState,
+} from "@/components/assessment-shared";
 import { HostDialog } from "@/components/host-dialog";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useServerEvent, useServerResync } from "@/components/server-events";
 import { cn } from "@/lib/utils";
 
 export type ColdAssessmentTarget =
 	| { kind: "course"; courseId: string; label: string }
 	| { kind: "cluster"; clusterId: string; label: string }
 	| { kind: "nodes"; nodeIds: string[]; label: string };
-
-interface EligibilityState {
-	loading: boolean;
-	scopeLabel: string;
-	eligibility: AssessmentEligibility | null;
-	recent: ColdAssessmentSummary[];
-	error: string | null;
-}
 
 function targetQueryUrl(target: ColdAssessmentTarget): string {
 	const params = new URLSearchParams({ eligibility: "1" });
@@ -31,71 +27,16 @@ function targetQueryUrl(target: ColdAssessmentTarget): string {
 	return `/api/assessments?${params.toString()}`;
 }
 
-export function useAssessmentEligibility(target: ColdAssessmentTarget | null): EligibilityState {
-	const [state, setState] = useState<EligibilityState>({
-		loading: Boolean(target),
-		scopeLabel: target?.label ?? "",
-		eligibility: null,
-		recent: [],
-		error: null,
+export function useAssessmentEligibility(
+	target: ColdAssessmentTarget | null,
+): ScopeEligibilityState<AssessmentEligibility, ColdAssessmentSummary> {
+	const url = target ? targetQueryUrl(target) : null;
+	return useScopeEligibility<AssessmentEligibility, ColdAssessmentSummary>({
+		url,
+		fallbackLabel: target?.label ?? "",
+		errorMessage: "Could not check assessment readiness.",
+		changeEvent: "assessments-changed",
 	});
-
-	const kind = target?.kind ?? null;
-	const courseId = target?.kind === "course" ? target.courseId : "";
-	const clusterId = target?.kind === "cluster" ? target.clusterId : "";
-	const nodeIdsKey = target?.kind === "nodes" ? target.nodeIds.join(",") : "";
-	const label = target?.label ?? "";
-
-	const refresh = useCallback(() => {
-		if (!kind) return;
-		const resolvedTarget: ColdAssessmentTarget = kind === "course"
-			? { kind: "course", courseId, label }
-			: kind === "cluster"
-				? { kind: "cluster", clusterId, label }
-				: { kind: "nodes", nodeIds: nodeIdsKey ? nodeIdsKey.split(",") : [], label };
-		setState((prev) => ({ ...prev, loading: true, error: null }));
-		fetch(targetQueryUrl(resolvedTarget))
-			.then(async (res) => {
-				if (!res.ok) throw new Error("Could not check assessment readiness.");
-				return res.json() as Promise<{
-					scopeLabel?: string;
-					eligibility?: AssessmentEligibility;
-					recent?: ColdAssessmentSummary[];
-				}>;
-			})
-			.then((data) => {
-				setState({
-					loading: false,
-					scopeLabel: data.scopeLabel ?? label,
-					eligibility: data.eligibility ?? null,
-					recent: data.recent ?? [],
-					error: null,
-				});
-			})
-			.catch((err: unknown) => {
-				setState((prev) => ({
-					...prev,
-					loading: false,
-					error: err instanceof Error ? err.message : "Could not check assessment readiness.",
-				}));
-			});
-	}, [kind, courseId, clusterId, nodeIdsKey, label]);
-
-	useEffect(() => {
-		refresh();
-	}, [refresh]);
-
-	useServerEvent("assessments-changed", refresh);
-	useServerEvent("memory-changed", refresh);
-	useServerResync(refresh);
-
-	return state;
-}
-
-function formatDateShort(iso: string): string {
-	const ms = Date.parse(iso);
-	if (!Number.isFinite(ms)) return "";
-	return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(ms));
 }
 
 export function ColdAssessmentLaunchDialog({
@@ -112,6 +53,13 @@ export function ColdAssessmentLaunchDialog({
 	const [selectedCount, setSelectedCount] = useState<number>(5);
 	const [launching, setLaunching] = useState(false);
 	const [launchError, setLaunchError] = useState<string | null>(null);
+	const launchAbortRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		return () => {
+			launchAbortRef.current?.abort();
+		};
+	}, []);
 
 	useEffect(() => {
 		if (eligibility && eligibility.suggestedCounts.length > 0) {
@@ -122,7 +70,10 @@ export function ColdAssessmentLaunchDialog({
 	}, [eligibility]);
 
 	const startAssessment = async () => {
-		if (launching || !eligibility?.eligible) return;
+		if (launching || loading || error || !eligibility?.eligible) return;
+		launchAbortRef.current?.abort();
+		const controller = new AbortController();
+		launchAbortRef.current = controller;
 		setLaunching(true);
 		setLaunchError(null);
 		try {
@@ -136,14 +87,17 @@ export function ColdAssessmentLaunchDialog({
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
+				signal: controller.signal,
 			});
 			const data = await res.json().catch(() => ({})) as { assessment?: { id: string }; error?: string };
+			if (controller.signal.aborted) return;
 			if (!res.ok || !data.assessment?.id) {
 				throw new Error(data.error || "Could not start cold assessment.");
 			}
 			onClose();
 			router.push(`/assessments/${data.assessment.id}`);
 		} catch (err) {
+			if (controller.signal.aborted) return;
 			setLaunchError(err instanceof Error ? err.message : "Could not start cold assessment.");
 			setLaunching(false);
 		}
@@ -247,7 +201,7 @@ export function ColdAssessmentLaunchDialog({
 							type="button"
 							size="sm"
 							data-testid="cold-assessment-start-btn"
-							disabled={launching}
+							disabled={launching || loading || !!error}
 							onClick={() => void startAssessment()}
 						>
 							<span>{launching ? "Preparing assessment…" : "Start assessment"}</span>
@@ -274,7 +228,7 @@ export function ColdAssessmentLaunchDialog({
 									className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:bg-accent"
 								>
 									<span className="min-w-0 truncate font-medium text-foreground">
-										{formatDateShort(item.createdAt)} · {item.questionCount} questions
+										{formatShortCalendarDate(item.createdAt)} · {item.questionCount} questions
 									</span>
 									<span className="flex shrink-0 items-center gap-1.5">
 										{item.status === "graded" && item.correctCount !== null ? (
@@ -293,128 +247,5 @@ export function ColdAssessmentLaunchDialog({
 				</div>
 			)}
 		</HostDialog>
-	);
-}
-
-export function CourseAssessmentBanner({
-	courseId,
-	courseName,
-	onLaunched,
-}: {
-	courseId: string;
-	courseName: string;
-	onLaunched?: () => void;
-}) {
-	const router = useSafeRouter();
-	const target: ColdAssessmentTarget = { kind: "course", courseId, label: courseName };
-	const { loading, eligibility, recent } = useAssessmentEligibility(target);
-	const [selectedCount, setSelectedCount] = useState<number>(5);
-	const [busy, setBusy] = useState(false);
-	const [err, setErr] = useState<string | null>(null);
-
-	useEffect(() => {
-		if (eligibility && eligibility.suggestedCounts.length > 0) {
-			setSelectedCount((cur) =>
-				eligibility.suggestedCounts.includes(cur) ? cur : eligibility.defaultCount,
-			);
-		}
-	}, [eligibility]);
-
-	const launch = async () => {
-		if (busy || !eligibility?.eligible) return;
-		setBusy(true);
-		setErr(null);
-		try {
-			const res = await fetch("/api/assessments", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ courseId, questionCount: selectedCount }),
-			});
-			const data = await res.json().catch(() => ({})) as { assessment?: { id: string }; error?: string };
-			if (!res.ok || !data.assessment?.id) {
-				throw new Error(data.error || "Could not start cold assessment.");
-			}
-			onLaunched?.();
-			router.push(`/assessments/${data.assessment.id}`);
-		} catch (e) {
-			setErr(e instanceof Error ? e.message : "Could not start cold assessment.");
-			setBusy(false);
-		}
-	};
-
-	if (loading && !eligibility) return null;
-
-	return (
-		<div
-			data-testid="course-cold-assessment-banner"
-			className="grid gap-2 rounded-lg border border-border lh-surface-subtle px-3 py-2.5 text-xs"
-		>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<div className="flex min-w-0 items-center gap-2">
-					<ClipboardCheckIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-					<span className="font-medium text-foreground">Cold assessment</span>
-				</div>
-				{eligibility?.eligible && (
-					<div className="flex items-center gap-1.5">
-						{eligibility.suggestedCounts.map((n) => (
-							<button
-								key={n}
-								type="button"
-								disabled={busy}
-								onClick={() => setSelectedCount(n)}
-								className={cn(
-									"cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] tabular-nums transition-colors",
-									selectedCount === n
-										? "border-primary bg-accent text-foreground"
-										: "border-border bg-card text-muted-foreground hover:text-foreground",
-								)}
-							>
-								{n}Q
-							</button>
-						))}
-						<button
-							type="button"
-							data-testid="course-cold-assessment-start-btn"
-							disabled={busy}
-							onClick={() => void launch()}
-							className="flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
-						>
-							<span>{busy ? "Preparing…" : "Start"}</span>
-							{!busy && <ArrowRightIcon className="size-3" aria-hidden="true" />}
-						</button>
-					</div>
-				)}
-			</div>
-
-			{eligibility && !eligibility.eligible && (
-				<p data-testid="course-cold-assessment-reason" className="text-muted-foreground">
-					{eligibility.reason}
-				</p>
-			)}
-
-			{err && <p role="alert" className="text-destructive">{err}</p>}
-
-			{recent.length > 0 && (
-				<div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
-					<span className="text-[11px] text-muted-foreground">Recent:</span>
-					{recent.slice(0, 3).map((item) => (
-						<button
-							key={item.id}
-							type="button"
-							onClick={() => {
-								onLaunched?.();
-								router.push(`/assessments/${item.id}`);
-							}}
-							className="lh-pill cursor-pointer border border-border bg-card text-[11px] text-foreground transition-colors hover:bg-accent"
-						>
-							{formatDateShort(item.createdAt)}
-							{item.status === "graded" && item.correctCount !== null
-								? ` · ${item.correctCount}/${item.questionCount}`
-								: " · resume"}
-						</button>
-					))}
-				</div>
-			)}
-		</div>
 	);
 }

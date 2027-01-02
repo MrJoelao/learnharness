@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AssessmentConfirmDialog, AssessmentNotFound, usePollUntilSettled } from "@/components/assessment-shared";
 import { ElapsedClock, formatElapsed } from "@/components/elapsed-clock";
+import { ShellDeskDictationMeter } from "@/components/shell-desk-dictation-meter";
 import { useSafeRouter } from "@/components/use-safe-router";
 import {
 	ArrowLeftIcon,
@@ -26,54 +28,13 @@ import type {
 } from "@/src/core";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { ConfidenceControl } from "@/components/confidence-rail";
-import { joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { joinDictation, useDictation } from "@/components/dictation";
 import { HostDialog } from "@/components/host-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_CONFIDENCE = 50;
-const SHELLDESK_METER_CELLS = Array.from({ length: 40 }, (_, index) => index);
-
-function ExamDictationMeter({ dictation }: { dictation: Dictation }) {
-	const meterRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		const meter = meterRef.current;
-		if (!meter) return;
-		const bars = Array.from(meter.querySelectorAll("span"));
-		const levels = new Uint8Array(bars.length).fill(2);
-		const id = window.setInterval(() => {
-			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
-			const next = 2 + Math.round(normalized * 14);
-			bars.forEach((bar, index) => {
-				const height = levels[index + 1] ?? next;
-				if (levels[index] !== height) bar.style.scale = `1 ${height / 16}`;
-				levels[index] = height;
-			});
-		}, 60);
-		return () => window.clearInterval(id);
-	}, [dictation.levelRef]);
-
-	return (
-		<div
-			role="status"
-			aria-label="Recording voice input"
-			data-testid="cold-dictation-bar"
-			className="lh-shelldesk-dictation-bar flex h-8 min-w-0 flex-1 items-center gap-2"
-		>
-			<span aria-hidden="true" className="lh-shelldesk-dictation-dot size-1.5 shrink-0 rounded-full bg-destructive" />
-			<div ref={meterRef} aria-hidden="true" className="lh-shelldesk-dictation-meter flex h-4 min-w-0 flex-1 items-center gap-[2px]">
-				{SHELLDESK_METER_CELLS.map((index) => (
-					<span
-						key={index}
-						className="h-full min-w-0 flex-1 rounded-full bg-destructive/70"
-						style={{ scale: "1 0.125", ["--i" as string]: index }}
-					/>
-				))}
-			</div>
-		</div>
-	);
-}
 
 function emptyResponse(questionId: string): AssessmentResponse {
 	return {
@@ -217,33 +178,21 @@ export function ColdAssessmentView({
 	currentQuestionRef.current = currentQuestion;
 	const currentResp = currentQuestion ? (responses[currentQuestion.id] ?? emptyResponse(currentQuestion.id)) : null;
 
-	useEffect(() => {
-		if (assessment.status !== "grading" || submittingRef.current) return;
-		let cancelled = false;
-		const poll = async () => {
-			try {
-				const res = await fetch(`/api/assessments/${encodeURIComponent(assessment.id)}`, { cache: "no-store" });
-				if (!res.ok) return;
-				const data = (await res.json()) as { assessment?: ClientColdAssessment };
-				if (cancelled || !data.assessment) return;
-				if (data.assessment.status !== "grading") {
-					setAssessment(data.assessment);
-					setResponses(data.assessment.responses);
-					elapsedRef.current = data.assessment.elapsedSeconds;
-					setSubmitting(false);
-					setStaleGrading(false);
-				}
-			} catch {
-				// Retry on next poll tick.
-			}
-		};
-		void poll();
-		const interval = window.setInterval(() => void poll(), 2500);
-		return () => {
-			cancelled = true;
-			window.clearInterval(interval);
-		};
-	}, [assessment.id, assessment.status]);
+	usePollUntilSettled<ClientColdAssessment>({
+		active: assessment.status === "grading" && !submittingRef.current,
+		url: `/api/assessments/${encodeURIComponent(assessment.id)}`,
+		extract: (raw) => {
+			const data = raw as { assessment?: ClientColdAssessment };
+			return data.assessment && data.assessment.status !== "grading" ? data.assessment : null;
+		},
+		onSettled: (next) => {
+			setAssessment(next);
+			setResponses(next.responses);
+			elapsedRef.current = next.elapsedSeconds;
+			setSubmitting(false);
+			setStaleGrading(false);
+		},
+	});
 
 	const flushDraft = useCallback(async (keepalive = false) => {
 		if (!inProgress) return;
@@ -288,7 +237,7 @@ export function ColdAssessmentView({
 		return () => {
 			window.removeEventListener("pagehide", flushPending);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
-			if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+			flushPending();
 		};
 	}, [inProgress, flushDraft]);
 
@@ -318,26 +267,22 @@ export function ColdAssessmentView({
 				q.kind === "widget_check" ? "thinking" : dictationFieldRef.current;
 			setResponses((prev) => {
 				const current = prev[q.id] ?? emptyResponse(q.id);
-				if (targetField === "thinking") {
-					return {
-						...prev,
-						[q.id]: {
-							...current,
-							thinking: joinDictation(current.thinking, spoken),
-							dontKnow: false,
-							updatedAt: new Date().toISOString(),
-						},
-					};
-				}
-				return {
-					...prev,
-					[q.id]: {
+				const updated = targetField === "thinking"
+					? {
+						...current,
+						thinking: joinDictation(current.thinking, spoken),
+						dontKnow: false,
+						updatedAt: new Date().toISOString(),
+					}
+					: {
 						...current,
 						answerText: joinDictation(current.answerText, spoken),
 						dontKnow: false,
 						updatedAt: new Date().toISOString(),
-					},
-				};
+					};
+				const next = { ...prev, [q.id]: updated };
+				responsesRef.current = next;
+				return next;
 			});
 			if (targetField === "thinking") {
 				setThinkingOpenById((prev) => ({ ...prev, [q.id]: true }));
@@ -429,8 +374,8 @@ export function ColdAssessmentView({
 		? Boolean(thinkingOpenById[activeQuestion.id])
 		: false;
 
-	const goToQuestion = (idx: number) => {
-		void dictation.finish();
+	const goToQuestion = async (idx: number) => {
+		await dictation.finish().catch(() => {});
 		void flushDraft();
 		dictationFieldRef.current = "answer";
 		setActiveIndex(idx);
@@ -613,7 +558,7 @@ export function ColdAssessmentView({
 								onClick={async () => {
 									const nextOpen = !thinkingOpen;
 									if (!nextOpen) {
-										await dictation.finish();
+										await dictation.finish().catch(() => {});
 										dictationFieldRef.current = "answer";
 									}
 									setThinkingOpenById((prev) => ({
@@ -632,7 +577,7 @@ export function ColdAssessmentView({
 								<span>Your thinking (optional)</span>
 							</button>
 
-							{dictation.active && <ExamDictationMeter dictation={dictation} />}
+							{dictation.active && <ShellDeskDictationMeter dictation={dictation} testId="cold-dictation-bar" className="h-8" />}
 
 							<div className="flex shrink-0 items-center gap-3">
 								{(activeQuestion.kind !== "widget_check" || thinkingOpen) && (
@@ -662,11 +607,14 @@ export function ColdAssessmentView({
 									data-testid="cold-dont-know-btn"
 									aria-pressed={activeResp.dontKnow}
 									disabled={submitting}
-									onClick={() => {
-										if (!activeResp.dontKnow) void dictation.finish();
+									onClick={async () => {
+										const markingDontKnow = !activeResp.dontKnow;
+										if (markingDontKnow) {
+											await dictation.finish().catch(() => {});
+										}
 										updateResponse(activeQuestion.id, {
-											dontKnow: !activeResp.dontKnow,
-											confidence: activeResp.dontKnow ? DEFAULT_CONFIDENCE : null,
+											dontKnow: markingDontKnow,
+											confidence: markingDontKnow ? null : DEFAULT_CONFIDENCE,
 										});
 									}}
 									className={cn(
@@ -781,39 +729,18 @@ function SubmitConfirmDialog({
 	onCancel: () => void;
 	onConfirm: () => void;
 }) {
-	const headingId = useId();
-	const focusRef = useRef<HTMLHeadingElement>(null);
-
 	return (
-		<HostDialog
-			open
-			aria-labelledby={headingId}
-			initialFocusRef={focusRef}
-			onClose={() => {
-				onCancel();
-				return "closed";
-			}}
-			backdropProps={{ className: "fixed inset-0 flex items-center justify-center lh-scrim p-4" }}
-			frame={<div className="relative w-full max-w-sm rounded-xl border lh-surface-raised p-5" />}
-		>
-			<Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={onCancel} className="absolute right-2 top-2 size-8">
-				<XIcon className="size-4" />
-			</Button>
-			<h2 id={headingId} ref={focusRef} tabIndex={-1} className="mb-2 pr-8 font-title text-lg font-semibold">
-				Submit with unanswered questions?
-			</h2>
-			<p className="mb-4 text-sm text-muted-foreground">
-				You still have {unansweredCount} unanswered {unansweredCount === 1 ? "question" : "questions"}. Blank answers will be graded as “I don&apos;t know”.
-			</p>
-			<div className="flex justify-end gap-2">
-				<Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-					Keep working
-				</Button>
-				<Button type="button" size="sm" data-testid="cold-confirm-submit-btn" onClick={onConfirm}>
-					Submit anyway
-				</Button>
-			</div>
-		</HostDialog>
+		<AssessmentConfirmDialog
+			title="Submit with unanswered questions?"
+			description={`You still have ${unansweredCount} unanswered ${unansweredCount === 1 ? "question" : "questions"}. Blank answers will be graded as “I don't know”.`}
+			cancelLabel="Keep working"
+			confirmLabel="Submit anyway"
+			confirmTestId="cold-confirm-submit-btn"
+			showCloseButton
+			focusHeading
+			onCancel={onCancel}
+			onConfirm={onConfirm}
+		/>
 	);
 }
 
@@ -1371,17 +1298,11 @@ function ReportQuestionRow({
 }
 
 export function ColdAssessmentNotFound() {
-	const router = useSafeRouter();
 	return (
-		<div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
-			<ClipboardCheckIcon className="size-8 text-muted-foreground" aria-hidden="true" />
-			<h1 className="font-title text-xl font-semibold">Assessment not found</h1>
-			<p className="max-w-sm text-sm text-muted-foreground">
-				This cold assessment may have been deleted or does not exist.
-			</p>
-			<Button type="button" variant="outline" size="sm" onClick={() => router.push("/")}>
-				Back to home
-			</Button>
-		</div>
+		<AssessmentNotFound
+			icon={<ClipboardCheckIcon className="size-8 text-muted-foreground" aria-hidden="true" />}
+			title="Assessment not found"
+			description="This cold assessment may have been deleted or does not exist."
+		/>
 	);
 }

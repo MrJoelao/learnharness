@@ -23,7 +23,43 @@ let cachedRecords: {
 	records: Map<string, NodeMemoryRecord>;
 } | null = null;
 
-function getMemoryRecords(
+function sameProvenance(
+	a: readonly GraphNode["provenance"][number][],
+	b: readonly GraphNode["provenance"][number][],
+): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]!.chatId !== b[i]!.chatId || a[i]!.messageId !== b[i]!.messageId) return false;
+	}
+	return true;
+}
+
+function sameGraphTopology(
+	prevNodes: readonly GraphNode[],
+	nodes: readonly GraphNode[],
+	prevChains: readonly GraphChain[],
+	chains: readonly GraphChain[],
+): boolean {
+	if (prevNodes.length !== nodes.length || prevChains.length !== chains.length) return false;
+	for (let i = 0; i < nodes.length; i++) {
+		const prev = prevNodes[i]!;
+		const next = nodes[i]!;
+		if (prev.id !== next.id || !sameProvenance(prev.provenance, next.provenance)) return false;
+	}
+	for (let i = 0; i < chains.length; i++) {
+		const prev = prevChains[i]!;
+		const next = chains[i]!;
+		if (prev.id !== next.id || prev.conclusion !== next.conclusion || prev.premises.length !== next.premises.length) {
+			return false;
+		}
+		for (let j = 0; j < next.premises.length; j++) {
+			if (prev.premises[j] !== next.premises[j]) return false;
+		}
+	}
+	return true;
+}
+
+export function getMemoryRecords(
 	observations: readonly MemoryObservation[],
 	nodes: readonly GraphNode[],
 	chains: readonly GraphChain[],
@@ -31,8 +67,7 @@ function getMemoryRecords(
 	if (
 		cachedRecords &&
 		cachedRecords.observations === observations &&
-		cachedRecords.nodes === nodes &&
-		cachedRecords.chains === chains
+		sameGraphTopology(cachedRecords.nodes, nodes, cachedRecords.chains, chains)
 	) {
 		return cachedRecords.records;
 	}
@@ -86,6 +121,87 @@ export function courseNodeIdsFromData(org: OrganizationData, nodes: readonly Gra
 		}
 	}
 	return out;
+}
+
+export function indexCourseNodes(
+	org: OrganizationData,
+	nodes: readonly GraphNode[],
+	courseIds: readonly string[],
+): ReadonlyMap<string, readonly GraphNode[]> {
+	const folderById = new Map<string, (typeof org.folders)[number]>();
+	const childrenByParent = new Map<string, string[]>();
+	for (const folder of org.folders) {
+		if (folder.archivedAt) continue;
+		folderById.set(folder.id, folder);
+		if (folder.parentId) {
+			const list = childrenByParent.get(folder.parentId);
+			if (list) list.push(folder.id);
+			else childrenByParent.set(folder.parentId, [folder.id]);
+		}
+	}
+
+	const chatsByFolder = new Map<string, string[]>();
+	for (const [key, placement] of Object.entries(org.placements)) {
+		if (placement.archivedAt || !placement.folderId) continue;
+		const chatId = key.startsWith("chat:") ? key.slice("chat:".length) : !key.includes(":") ? key : null;
+		if (!chatId) continue;
+		const list = chatsByFolder.get(placement.folderId);
+		if (list) list.push(chatId);
+		else chatsByFolder.set(placement.folderId, [chatId]);
+	}
+
+	const coursesBySourceId = new Map<string, string[]>();
+	const nodesByCourse = new Map<string, GraphNode[]>();
+	const linkSource = (sourceId: string, courseId: string) => {
+		const courses = coursesBySourceId.get(sourceId);
+		if (courses) courses.push(courseId);
+		else coursesBySourceId.set(sourceId, [courseId]);
+	};
+
+	for (const courseId of courseIds) {
+		nodesByCourse.set(courseId, []);
+		const root = folderById.get(courseId);
+		if (!root || !root.course) continue;
+		const seenSources = new Set<string>();
+		for (const lesson of root.course.lessons) {
+			if (!seenSources.has(lesson.chatId)) {
+				seenSources.add(lesson.chatId);
+				linkSource(lesson.chatId, courseId);
+			}
+		}
+		for (const source of root.course.sources) {
+			if (!seenSources.has(source.sourceId)) {
+				seenSources.add(source.sourceId);
+				linkSource(source.sourceId, courseId);
+			}
+		}
+		const queue = [courseId];
+		const visitedFolders = new Set<string>([courseId]);
+		for (let i = 0; i < queue.length; i++) {
+			const fid = queue[i]!;
+			for (const chatId of chatsByFolder.get(fid) ?? []) {
+				if (!seenSources.has(chatId)) {
+					seenSources.add(chatId);
+					linkSource(chatId, courseId);
+				}
+			}
+			for (const childId of childrenByParent.get(fid) ?? []) {
+				if (!visitedFolders.has(childId)) {
+					visitedFolders.add(childId);
+					queue.push(childId);
+				}
+			}
+		}
+	}
+
+	for (const node of nodes) {
+		const memberships = new Set<string>();
+		for (const { chatId } of node.provenance) {
+			for (const courseId of coursesBySourceId.get(chatId) ?? []) memberships.add(courseId);
+		}
+		for (const courseId of memberships) nodesByCourse.get(courseId)?.push(node);
+	}
+	return nodesByCourse;
 }
 
 export function courseNodeIds(courseId: string): Set<string> {
@@ -142,6 +258,8 @@ export function reviewQueueSnapshot(options: {
 	nowMs?: number;
 	graph?: GraphSnapshot;
 	organization?: OrganizationData;
+	courseNodes?: readonly GraphNode[];
+	prerequisiteIds?: ReadonlySet<string>;
 } = {}): ReviewQueueSummary {
 	const nowMs = options.nowMs ?? Date.now();
 	const { nodes, chains } = options.graph
@@ -152,7 +270,7 @@ export function reviewQueueSnapshot(options: {
 	let allowedNodeIds: Set<string> | undefined;
 	if (options.courseId) {
 		const org = options.organization ?? stores.organizationV2Store.read();
-		allowedNodeIds = courseNodeIdsFromData(org, nodes, options.courseId);
+		if (!options.courseNodes) allowedNodeIds = courseNodeIdsFromData(org, nodes, options.courseId);
 	} else if (options.clusterId) {
 		const snap = options.graph ?? graphSnapshot(stores);
 		const cluster = snap.clusters.find((c) => c.id === options.clusterId);
@@ -161,8 +279,9 @@ export function reviewQueueSnapshot(options: {
 		allowedNodeIds = new Set(options.nodeIds);
 	}
 
-	return buildReviewQueue(nodes, chains, memoryById, {
+	return buildReviewQueue(options.courseId ? options.courseNodes ?? nodes : nodes, chains, memoryById, {
 		allowedNodeIds,
+		prerequisiteIds: options.prerequisiteIds,
 		maxItems: options.maxItems ?? DEFAULT_REVIEW_BATCH_SIZE,
 	});
 }
@@ -177,9 +296,12 @@ export function courseReviewCounts(nowMs: number = Date.now()): CourseReviewCoun
 	const records = getMemoryRecords(observations, nodes, chains);
 	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
 
+	const nodesByCourse = indexCourseNodes(org, nodes, courses.map((c) => c.id));
+	const prerequisiteIds = new Set(chains.flatMap((c) => c.premises));
+
 	return courses.map((courseFolder) => {
-		const allowed = courseNodeIdsFromData(org, nodes, courseFolder.id);
-		const summary = buildReviewQueue(nodes, chains, memoryById, { allowedNodeIds: allowed });
+		const courseNodes = nodesByCourse.get(courseFolder.id) ?? [];
+		const summary = buildReviewQueue(courseNodes, chains, memoryById, { prerequisiteIds });
 		return {
 			courseId: courseFolder.id,
 			totalDue: summary.totalDue,
