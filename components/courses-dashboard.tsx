@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
@@ -828,7 +829,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 					onRename={onRename}
 					value={layout.notes?.[id] ?? ""}
 					placeholder="Jot down study goals, exam dates, or topics to revisit…"
-					onChange={(next) => commitLayout(setDashboardNote(layoutRef.current, id, next))}
+					onChange={(next) => commitLayout(setDashboardNote(layoutRef.current, id, next), { deferPersist: true })}
 				/>
 			);
 		}
@@ -899,11 +900,13 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 
 		const pluginCard = pluginCardsById.get(id);
 		if (pluginCard) {
-			return <PluginWidgetCard card={pluginCard} cardTitle={cardTitle} size={size} editing={editing} />;
+			return <PluginWidgetCard card={pluginCard} cardTitle={cardTitle} size={size} editing={cardEditing} preview={isPreview} />;
 		}
 
 		return null;
 	}
+
+	const closePeek = useCallback(() => setPeekCourseId(null), []);
 
 	return (
 		<div data-testid="courses-dashboard" className="relative flex h-dvh min-w-0 flex-col overflow-hidden bg-background font-prose">
@@ -944,7 +947,7 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 									onChange={(event) => {
 										const next = event.target.value;
 										setTitleDraft(next);
-										if (next.trim()) commitLayout(setDashboardTitle(layoutRef.current, next));
+										if (next.trim()) commitLayout(setDashboardTitle(layoutRef.current, next), { deferPersist: true });
 									}}
 									className="-ml-2 w-full max-w-md rounded-lg border border-transparent bg-transparent px-2 font-title text-4xl leading-tight text-foreground transition-colors hover:border-border focus:border-foreground/50 focus:bg-background focus:outline-none xl:text-5xl"
 								/>
@@ -1045,8 +1048,8 @@ export function CoursesDashboard({ data }: { data: CoursesDashboardData }) {
 						key={peekCourse.id}
 						course={peekCourse}
 						mode="peek"
-						onClose={() => setPeekCourseId(null)}
-						onExpand={() => setPeekCourseId(null)}
+						onClose={closePeek}
+						onExpand={closePeek}
 					/>
 				)}
 			</HostDialog>

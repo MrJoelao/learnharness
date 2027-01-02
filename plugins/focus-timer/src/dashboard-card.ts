@@ -109,6 +109,8 @@ export function registerFocusTimerDashboardCard(ctx: PluginFrontendContext, stor
       root.append(layout);
       container.append(root);
 
+      let lastToggleKey = "";
+
       const render = () => {
         const snap = store.getSnapshot();
         root.dataset.running = String(snap.running);
@@ -128,8 +130,13 @@ export function registerFocusTimerDashboardCard(ctx: PluginFrontendContext, stor
           statusText.textContent = PRESET_LABELS[snap.preset].full;
         }
 
-        toggleBtn.innerHTML = `${snap.running ? PAUSE_SVG : PLAY_SVG}<span>${snap.running ? "Pause" : snap.progress > 0 && !snap.finished ? "Resume" : "Start"}</span>`;
-        toggleBtn.setAttribute("aria-label", snap.running ? "Pause timer" : "Start timer");
+        const toggleLabel = snap.running ? "Pause" : snap.progress > 0 && !snap.finished ? "Resume" : "Start";
+        const toggleKey = `${snap.running ? "1" : "0"}:${toggleLabel}`;
+        if (toggleKey !== lastToggleKey) {
+          lastToggleKey = toggleKey;
+          toggleBtn.innerHTML = `${snap.running ? PAUSE_SVG : PLAY_SVG}<span>${toggleLabel}</span>`;
+          toggleBtn.setAttribute("aria-label", snap.running ? "Pause timer" : "Start timer");
+        }
 
         for (const [preset, btn] of presetButtons) {
           btn.setAttribute("aria-pressed", String(preset === snap.preset));

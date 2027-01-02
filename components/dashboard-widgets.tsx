@@ -424,18 +424,27 @@ export function PluginWidgetCard({
 	cardTitle,
 	size,
 	editing,
+	preview = false,
 }: {
 	card: ActivePluginDashboardCard;
 	cardTitle: string;
 	size: PluginDashboardCardSize;
 	editing: boolean;
+	preview?: boolean;
 }) {
 	return (
 		<section
 			aria-label={cardTitle}
 			className={cn("lh-surface-subtle flex flex-col rounded-xl border border-border p-4 lg:p-5", editing && "pointer-events-none")}
 		>
-			<PluginDashboardCardMount card={card} size={size} />
+			{preview ? (
+				<div className="space-y-1">
+					<p className="font-ui text-sm font-semibold text-foreground">{cardTitle}</p>
+					<p className="text-xs text-muted-foreground">{card.description ?? "Plugin widget"}</p>
+				</div>
+			) : (
+				<PluginDashboardCardMount card={card} size={size} />
+			)}
 		</section>
 	);
 }

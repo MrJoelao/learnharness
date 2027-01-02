@@ -56,7 +56,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { CourseDetailData, CourseLessonRow, LessonStatus } from "@/components/course-dashboard-types";
 
-const shortDates = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
+const shortDates = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
 export function formatShortDate(value: string): string {
 	const ts = Date.parse(value);
@@ -164,12 +164,27 @@ export function CoursePageContent({
 		resetLayout,
 	} = board;
 
-	const startedLessons = course.lessons.filter((entry) => entry.started);
-	const nextLesson = [...startedLessons].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? course.lessons[0];
-	const openAssessments = course.assessments.filter((item) => item.status !== "graded");
-	const gradedAssessments = course.assessments.filter((item) => item.status === "graded");
-	const openRecalls = course.recalls.filter((item) => item.status !== "evaluated");
-	const evaluatedRecalls = course.recalls.filter((item) => item.status === "evaluated");
+	const startedLessons = useMemo(() => course.lessons.filter((entry) => entry.started), [course.lessons]);
+	const nextLesson = useMemo(
+		() => [...startedLessons].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? course.lessons[0],
+		[startedLessons, course.lessons],
+	);
+	const openAssessments = useMemo(
+		() => course.assessments.filter((item) => item.status !== "graded"),
+		[course.assessments],
+	);
+	const gradedAssessments = useMemo(
+		() => course.assessments.filter((item) => item.status === "graded"),
+		[course.assessments],
+	);
+	const openRecalls = useMemo(
+		() => course.recalls.filter((item) => item.status !== "evaluated" && Boolean(item.chatId)),
+		[course.recalls],
+	);
+	const evaluatedRecalls = useMemo(
+		() => course.recalls.filter((item) => item.status === "evaluated" && Boolean(item.chatId)),
+		[course.recalls],
+	);
 	const dueCount = queue?.totalDue ?? course.reviewQueue.totalDue;
 	const dueBatch = queue?.batch ?? course.reviewQueue.batch;
 
@@ -775,14 +790,14 @@ export function CoursePageContent({
 					onRename={onRename}
 					value={layout.notes?.[id] ?? ""}
 					placeholder={`Notes, formulas, or exam dates for ${course.name}…`}
-					onChange={(next) => commitLayout(setDashboardNote(layoutRef.current, id, next))}
+					onChange={(next) => commitLayout(setDashboardNote(layoutRef.current, id, next), { deferPersist: true })}
 				/>
 			);
 		}
 
 		const pluginCard = pluginCardsById.get(id);
 		if (pluginCard) {
-			return <PluginWidgetCard card={pluginCard} cardTitle={cardTitle} size={size} editing={cardEditing} />;
+			return <PluginWidgetCard card={pluginCard} cardTitle={cardTitle} size={size} editing={cardEditing} preview={isPreview} />;
 		}
 
 		return null;

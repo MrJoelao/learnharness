@@ -19,11 +19,11 @@ export function PluginDashboardCardMount({
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const sizeRef = useRef<PluginDashboardCardSize>(size);
+	sizeRef.current = size;
 	const listenersRef = useRef(new Set<(next: PluginDashboardCardSize) => void>());
 	const [error, setError] = useState<string>();
 
 	useEffect(() => {
-		sizeRef.current = size;
 		for (const listener of [...listenersRef.current]) listener(size);
 	}, [size]);
 

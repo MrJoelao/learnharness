@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowRightIcon, BookOpenCheckIcon, XIcon } from "lucide-react";
 import type { TeachBackEligibility, TeachBackSummary } from "@/src/core";
 import {
@@ -75,6 +75,13 @@ export function TeachBackLaunchDialog({
 	const { loading, scopeLabel, eligibility, recent, error } = useTeachBackEligibility(target, selectedLessonIds);
 	const [launching, setLaunching] = useState(false);
 	const [launchError, setLaunchError] = useState<string | null>(null);
+	const launchAbortRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		return () => {
+			launchAbortRef.current?.abort();
+		};
+	}, []);
 
 	const toggleLesson = (chatId: string) => {
 		setSelectedLessonIds((prev) =>
@@ -84,6 +91,9 @@ export function TeachBackLaunchDialog({
 
 	const startTeachBack = async () => {
 		if (launching || loading || error || !eligibility?.eligible) return;
+		launchAbortRef.current?.abort();
+		const controller = new AbortController();
+		launchAbortRef.current = controller;
 		setLaunching(true);
 		setLaunchError(null);
 		try {
@@ -103,14 +113,17 @@ export function TeachBackLaunchDialog({
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
+				signal: controller.signal,
 			});
 			const data = await res.json().catch(() => ({})) as { teachBack?: { id: string }; error?: string };
+			if (controller.signal.aborted) return;
 			if (!res.ok || !data.teachBack?.id) {
 				throw new Error(data.error || "Could not start teach-back session.");
 			}
 			onClose();
 			router.push(`/teach-back/${data.teachBack.id}`);
 		} catch (err) {
+			if (controller.signal.aborted) return;
 			setLaunchError(err instanceof Error ? err.message : "Could not start teach-back session.");
 			setLaunching(false);
 		}

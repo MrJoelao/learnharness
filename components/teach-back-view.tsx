@@ -691,6 +691,10 @@ export function TeachBackView({
 	const elapsedRef = useRef(initialTeachBack.elapsedSeconds);
 	const monologueRef = useRef(monologue);
 	monologueRef.current = monologue;
+	const replyTextRef = useRef(replyText);
+	replyTextRef.current = replyText;
+	const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const lastSavedMonologueRef = useRef(initialTeachBack.monologue);
 	const dialogueRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const dialogue = dialogueRef.current;
@@ -712,9 +716,17 @@ export function TeachBackView({
 
 	const appendDictation = useCallback((spoken: string) => {
 		if (teachBack.status === "free_recall") {
-			setMonologue((prev) => joinDictation(prev, spoken));
+			setMonologue((prev) => {
+				const next = joinDictation(prev, spoken);
+				monologueRef.current = next;
+				return next;
+			});
 		} else if (teachBack.status === "probing") {
-			setReplyText((prev) => joinDictation(prev, spoken));
+			setReplyText((prev) => {
+				const next = joinDictation(prev, spoken);
+				replyTextRef.current = next;
+				return next;
+			});
 		}
 	}, [teachBack.status]);
 
@@ -736,8 +748,11 @@ export function TeachBackView({
 					elapsedSeconds: elapsedRef.current,
 				}),
 			});
-			if (res.ok && monologueRef.current.trim().length > 0) {
-				setDraftSaved(true);
+			if (res.ok) {
+				lastSavedMonologueRef.current = monologueRef.current;
+				if (monologueRef.current.trim().length > 0) {
+					setDraftSaved(true);
+				}
 			}
 		} catch {
 			// Best-effort draft save.
@@ -746,10 +761,16 @@ export function TeachBackView({
 
 	useEffect(() => {
 		if (teachBack.status !== "free_recall") return;
+		if (monologue === lastSavedMonologueRef.current) return;
 		const id = setTimeout(() => {
+			saveTimerRef.current = null;
 			void flushDraft();
 		}, 2500);
-		return () => clearTimeout(id);
+		saveTimerRef.current = id;
+		return () => {
+			clearTimeout(id);
+			if (saveTimerRef.current === id) saveTimerRef.current = null;
+		};
 	}, [monologue, teachBack.status, flushDraft]);
 
 	useEffect(() => {
@@ -775,8 +796,12 @@ export function TeachBackView({
 		busyRef.current = true;
 		setBusy(true);
 		setError(null);
+		if (saveTimerRef.current !== null) {
+			clearTimeout(saveTimerRef.current);
+			saveTimerRef.current = null;
+		}
 		try {
-			await dictation.finish();
+			await dictation.finish().catch(() => {});
 			const text = monologueRef.current.trim();
 			if (!text) {
 				setError("Explain the topic in your own words before submitting.");
@@ -796,6 +821,8 @@ export function TeachBackView({
 			}
 			setTeachBack(data.teachBack);
 			setMonologue(data.teachBack.monologue);
+			monologueRef.current = data.teachBack.monologue;
+			lastSavedMonologueRef.current = data.teachBack.monologue;
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not submit explanation.");
 		} finally {
@@ -810,8 +837,8 @@ export function TeachBackView({
 		setBusy(true);
 		setError(null);
 		try {
-			await dictation.finish();
-			const text = dontKnow ? "I don't know." : replyText.trim();
+			await dictation.finish().catch(() => {});
+			const text = dontKnow ? "I don't know." : replyTextRef.current.trim();
 			if (!dontKnow && !text) {
 				setError("Write or dictate a reply, or choose “I don't know”.");
 				return;
@@ -1360,6 +1387,7 @@ export function TeachBackView({
 				<ExitConfirmDialog
 					onCancel={() => setExitConfirmOpen(false)}
 					onConfirm={async () => {
+						await dictation.finish().catch(() => {});
 						await flushDraft();
 						setExitConfirmOpen(false);
 						router.push(courseHref ?? (teachBack.scope.chatId ? `/chat/${teachBack.scope.chatId}` : "/"));

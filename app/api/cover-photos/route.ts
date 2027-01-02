@@ -9,14 +9,41 @@ export interface CoverPhotoItem {
 	source: "openverse" | "wikimedia";
 }
 
-function isSafeHttpUrl(value: unknown): value is string {
+function isSafeHttpsUrl(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	try {
 		const parsed = new URL(value);
-		return parsed.protocol === "https:" || parsed.protocol === "http:";
+		if (parsed.protocol !== "https:") return false;
+		const host = parsed.hostname.toLowerCase();
+		if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local")) {
+			return false;
+		}
+		return true;
 	} catch {
 		return false;
 	}
+}
+
+const COVER_CACHE_TTL_MS = 5 * 60 * 1000;
+const COVER_CACHE_MAX = 64;
+const coverPhotoCache = new Map<string, { expiresAt: number; items: CoverPhotoItem[] }>();
+
+function readCachedPhotos(key: string): CoverPhotoItem[] | null {
+	const hit = coverPhotoCache.get(key);
+	if (!hit) return null;
+	if (Date.now() > hit.expiresAt) {
+		coverPhotoCache.delete(key);
+		return null;
+	}
+	return hit.items;
+}
+
+function writeCachedPhotos(key: string, items: CoverPhotoItem[]): void {
+	if (coverPhotoCache.size >= COVER_CACHE_MAX) {
+		const oldest = coverPhotoCache.keys().next().value;
+		if (oldest !== undefined) coverPhotoCache.delete(oldest);
+	}
+	coverPhotoCache.set(key, { expiresAt: Date.now() + COVER_CACHE_TTL_MS, items });
 }
 
 async function searchOpenverse(query: string): Promise<{ items: CoverPhotoItem[]; ok: boolean }> {
@@ -38,8 +65,8 @@ async function searchOpenverse(query: string): Promise<{ items: CoverPhotoItem[]
 	for (const raw of data.results) {
 		if (!raw || typeof raw !== "object") continue;
 		const row = raw as Record<string, unknown>;
-		const url = isSafeHttpUrl(row.url) ? row.url : null;
-		const thumb = isSafeHttpUrl(row.thumbnail) ? row.thumbnail : url;
+		const url = isSafeHttpsUrl(row.url) ? row.url : null;
+		const thumb = isSafeHttpsUrl(row.thumbnail) ? row.thumbnail : url;
 		if (!url || !thumb) continue;
 		items.push({
 			id: typeof row.id === "string" ? row.id : url,
@@ -54,11 +81,12 @@ async function searchOpenverse(query: string): Promise<{ items: CoverPhotoItem[]
 }
 
 async function searchWikimedia(query: string): Promise<{ items: CoverPhotoItem[]; ok: boolean }> {
+	const safeTerms = query.replace(/["\\:*?~^()[\]{}]/g, " ").replace(/\s+/g, " ").trim();
 	const params = new URLSearchParams({
 		action: "query",
 		generator: "search",
 		gsrnamespace: "6",
-		gsrsearch: `${query} filetype:bitmap`,
+		gsrsearch: `${safeTerms || query} filetype:bitmap`,
 		gsrlimit: "12",
 		prop: "imageinfo",
 		iiprop: "url|size|extmetadata",
@@ -83,7 +111,7 @@ async function searchWikimedia(query: string): Promise<{ items: CoverPhotoItem[]
 		const width = typeof info.width === "number" ? info.width : 0;
 		const height = typeof info.height === "number" ? info.height : 0;
 		if (width > 0 && height > 0 && width < height) continue; // prefer landscape covers
-		const url = isSafeHttpUrl(info.thumburl) ? info.thumburl : isSafeHttpUrl(info.url) ? info.url : null;
+		const url = isSafeHttpsUrl(info.thumburl) ? info.thumburl : isSafeHttpsUrl(info.url) ? info.url : null;
 		if (!url) continue;
 		const cleanTitle = (page.title ?? query).replace(/^File:/i, "").replace(/\.[a-z0-9]+$/i, "");
 		items.push({
@@ -103,16 +131,24 @@ export async function GET(request: NextRequest) {
 	if (!q) {
 		return NextResponse.json({ items: [] });
 	}
+	const cacheKey = q.toLowerCase();
+	const cached = readCachedPhotos(cacheKey);
+	if (cached) {
+		return NextResponse.json({ items: cached });
+	}
 	try {
 		const openverse = await searchOpenverse(q).catch(() => ({ items: [], ok: false }));
 		if (openverse.items.length >= 4) {
+			writeCachedPhotos(cacheKey, openverse.items);
 			return NextResponse.json({ items: openverse.items });
 		}
 		const wikimedia = await searchWikimedia(q).catch(() => ({ items: [], ok: false }));
 		if (!openverse.ok && !wikimedia.ok) {
 			return NextResponse.json({ items: [], error: "Photo search service unavailable." }, { status: 502 });
 		}
-		return NextResponse.json({ items: [...openverse.items, ...wikimedia.items].slice(0, 12) });
+		const merged = [...openverse.items, ...wikimedia.items].slice(0, 12);
+		writeCachedPhotos(cacheKey, merged);
+		return NextResponse.json({ items: merged });
 	} catch {
 		return NextResponse.json({ items: [], error: "Photo search service unavailable." }, { status: 502 });
 	}

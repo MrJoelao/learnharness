@@ -52,12 +52,17 @@ export function registerFocusTimerTopBarItem(ctx: PluginFrontendContext, store: 
       root.append(toggleBtn, modeBtn, resetBtn);
       slot.append(root);
 
+      let lastRunning: boolean | null = null;
+
       const render = () => {
         const snap = store.getSnapshot();
         root.dataset.running = String(snap.running);
         root.dataset.preset = snap.preset;
         clock.textContent = formatClock(snap.remainingSeconds);
-        playIcon.innerHTML = snap.running ? PAUSE_SM : PLAY_SM;
+        if (snap.running !== lastRunning) {
+          lastRunning = snap.running;
+          playIcon.innerHTML = snap.running ? PAUSE_SM : PLAY_SM;
+        }
         toggleBtn.setAttribute(
           "aria-label",
           `${snap.running ? "Pause" : "Start"} ${PRESET_LABELS[snap.preset].short} timer (${formatClock(snap.remainingSeconds)})`,

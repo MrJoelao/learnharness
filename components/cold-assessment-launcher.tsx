@@ -53,6 +53,13 @@ export function ColdAssessmentLaunchDialog({
 	const [selectedCount, setSelectedCount] = useState<number>(5);
 	const [launching, setLaunching] = useState(false);
 	const [launchError, setLaunchError] = useState<string | null>(null);
+	const launchAbortRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		return () => {
+			launchAbortRef.current?.abort();
+		};
+	}, []);
 
 	useEffect(() => {
 		if (eligibility && eligibility.suggestedCounts.length > 0) {
@@ -64,6 +71,9 @@ export function ColdAssessmentLaunchDialog({
 
 	const startAssessment = async () => {
 		if (launching || loading || error || !eligibility?.eligible) return;
+		launchAbortRef.current?.abort();
+		const controller = new AbortController();
+		launchAbortRef.current = controller;
 		setLaunching(true);
 		setLaunchError(null);
 		try {
@@ -77,14 +87,17 @@ export function ColdAssessmentLaunchDialog({
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(payload),
+				signal: controller.signal,
 			});
 			const data = await res.json().catch(() => ({})) as { assessment?: { id: string }; error?: string };
+			if (controller.signal.aborted) return;
 			if (!res.ok || !data.assessment?.id) {
 				throw new Error(data.error || "Could not start cold assessment.");
 			}
 			onClose();
 			router.push(`/assessments/${data.assessment.id}`);
 		} catch (err) {
+			if (controller.signal.aborted) return;
 			setLaunchError(err instanceof Error ? err.message : "Could not start cold assessment.");
 			setLaunching(false);
 		}

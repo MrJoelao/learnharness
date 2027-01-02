@@ -14,9 +14,14 @@ export type ReviewTarget = {
 const REVIEW_SSE_DEBOUNCE_MS = 300;
 
 export function useReviewQueue(courseId?: string, initialQueue: ReviewQueueSummary | null = null) {
-	const [queue, setQueue] = useState<ReviewQueueSummary | null>(initialQueue);
+	const [queueState, setQueueState] = useState<{ courseId: string | undefined; queue: ReviewQueueSummary | null }>(() => ({
+		courseId,
+		queue: initialQueue,
+	}));
 	const abortRef = useRef<AbortController | null>(null);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const initialQueueRef = useRef(initialQueue);
+	initialQueueRef.current = initialQueue;
 
 	const refresh = useCallback(() => {
 		abortRef.current?.abort();
@@ -28,7 +33,9 @@ export function useReviewQueue(courseId?: string, initialQueue: ReviewQueueSumma
 		fetch(url, { signal: controller.signal })
 			.then((res) => (res.ok ? (res.json() as Promise<{ queue: ReviewQueueSummary }>) : null))
 			.then((data) => {
-				if (!controller.signal.aborted && data?.queue) setQueue(data.queue);
+				if (!controller.signal.aborted && data?.queue) {
+					setQueueState({ courseId, queue: data.queue });
+				}
 			})
 			.catch(() => {});
 	}, [courseId]);
@@ -42,18 +49,23 @@ export function useReviewQueue(courseId?: string, initialQueue: ReviewQueueSumma
 	}, [refresh]);
 
 	useEffect(() => {
-		refresh();
+		if (initialQueueRef.current) {
+			setQueueState({ courseId, queue: initialQueueRef.current });
+		} else {
+			refresh();
+		}
 		return () => {
 			if (timerRef.current) clearTimeout(timerRef.current);
 			abortRef.current?.abort();
 		};
-	}, [refresh]);
+	}, [courseId, refresh]);
 
 	useServerEvent("memory-changed", scheduleRefresh);
 	useServerEvent("topics-changed", scheduleRefresh);
 	useServerEvent("chats-changed", scheduleRefresh);
 	useServerResync(scheduleRefresh);
 
+	const queue = queueState.courseId === courseId ? queueState.queue : initialQueue;
 	return { queue, refresh };
 }
 

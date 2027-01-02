@@ -25,9 +25,12 @@ export function ElapsedClock({
 	const [seconds, setSeconds] = useState(initialSeconds);
 
 	useEffect(() => {
-		setSeconds(initialSeconds);
-		elapsedRef.current = initialSeconds;
-	}, [initialSeconds, elapsedRef]);
+		setSeconds((prev) => {
+			const next = active ? Math.max(prev, initialSeconds) : initialSeconds;
+			elapsedRef.current = next;
+			return next;
+		});
+	}, [initialSeconds, active, elapsedRef]);
 
 	useEffect(() => {
 		if (!active) return;

@@ -22,6 +22,7 @@ export function ShellDeskDictationMeter({
 		const bars = Array.from(meter.querySelectorAll("span"));
 		const levels = new Uint8Array(bars.length).fill(2);
 		const id = window.setInterval(() => {
+			if (document.visibilityState !== "visible") return;
 			const normalized = Math.min(1, Math.max(0, dictation.levelRef.current * 3.5));
 			const next = 2 + Math.round(normalized * 14);
 			bars.forEach((bar, index) => {

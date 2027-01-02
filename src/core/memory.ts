@@ -960,6 +960,7 @@ function summarizeBlindSpots(
 		return a.id.localeCompare(b.id);
 	});
 
+	const nodeIndex = buildNodeResolutionIndex(nodes);
 	const byNode = new Map<
 		string,
 		{ occurredAt: string; occurredMs: number; confidence: number | null; repairedAt: string | null }
@@ -968,7 +969,7 @@ function summarizeBlindSpots(
 
 	for (const obs of sorted) {
 		const signal = classifyObservationSignal(obs);
-		const resolved = resolveObservationNodeIds(obs, nodes);
+		const resolved = resolveObservationNodeIds(obs, nodes, nodeIndex);
 		const obsMs = Date.parse(obs.at);
 
 		if (signal === "high_confidence_error") {

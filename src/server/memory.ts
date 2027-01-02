@@ -93,16 +93,72 @@ export function indexCourseNodes(
 	nodes: readonly GraphNode[],
 	courseIds: readonly string[],
 ): ReadonlyMap<string, readonly GraphNode[]> {
-	const coursesBySourceId = new Map<string, string[]>();
-	const nodesByCourse = new Map<string, GraphNode[]>();
-	for (const courseId of courseIds) {
-		nodesByCourse.set(courseId, []);
-		for (const sourceId of collectCourseSourceIdsFromOrg(org, courseId)) {
-			const courses = coursesBySourceId.get(sourceId);
-			if (courses) courses.push(courseId);
-			else coursesBySourceId.set(sourceId, [courseId]);
+	const folderById = new Map<string, (typeof org.folders)[number]>();
+	const childrenByParent = new Map<string, string[]>();
+	for (const folder of org.folders) {
+		if (folder.archivedAt) continue;
+		folderById.set(folder.id, folder);
+		if (folder.parentId) {
+			const list = childrenByParent.get(folder.parentId);
+			if (list) list.push(folder.id);
+			else childrenByParent.set(folder.parentId, [folder.id]);
 		}
 	}
+
+	const chatsByFolder = new Map<string, string[]>();
+	for (const [key, placement] of Object.entries(org.placements)) {
+		if (placement.archivedAt || !placement.folderId) continue;
+		const chatId = key.startsWith("chat:") ? key.slice("chat:".length) : !key.includes(":") ? key : null;
+		if (!chatId) continue;
+		const list = chatsByFolder.get(placement.folderId);
+		if (list) list.push(chatId);
+		else chatsByFolder.set(placement.folderId, [chatId]);
+	}
+
+	const coursesBySourceId = new Map<string, string[]>();
+	const nodesByCourse = new Map<string, GraphNode[]>();
+	const linkSource = (sourceId: string, courseId: string) => {
+		const courses = coursesBySourceId.get(sourceId);
+		if (courses) courses.push(courseId);
+		else coursesBySourceId.set(sourceId, [courseId]);
+	};
+
+	for (const courseId of courseIds) {
+		nodesByCourse.set(courseId, []);
+		const root = folderById.get(courseId);
+		if (!root || !root.course) continue;
+		const seenSources = new Set<string>();
+		for (const lesson of root.course.lessons) {
+			if (!seenSources.has(lesson.chatId)) {
+				seenSources.add(lesson.chatId);
+				linkSource(lesson.chatId, courseId);
+			}
+		}
+		for (const source of root.course.sources) {
+			if (!seenSources.has(source.sourceId)) {
+				seenSources.add(source.sourceId);
+				linkSource(source.sourceId, courseId);
+			}
+		}
+		const queue = [courseId];
+		const visitedFolders = new Set<string>([courseId]);
+		for (let i = 0; i < queue.length; i++) {
+			const fid = queue[i]!;
+			for (const chatId of chatsByFolder.get(fid) ?? []) {
+				if (!seenSources.has(chatId)) {
+					seenSources.add(chatId);
+					linkSource(chatId, courseId);
+				}
+			}
+			for (const childId of childrenByParent.get(fid) ?? []) {
+				if (!visitedFolders.has(childId)) {
+					visitedFolders.add(childId);
+					queue.push(childId);
+				}
+			}
+		}
+	}
+
 	for (const node of nodes) {
 		const memberships = new Set<string>();
 		for (const { chatId } of node.provenance) {
@@ -205,9 +261,12 @@ export function courseReviewCounts(nowMs: number = Date.now()): CourseReviewCoun
 	const records = getMemoryRecords(observations, nodes, chains);
 	const memoryById = evaluateGraphMemory(records, nodes, chains, nowMs);
 
+	const nodesByCourse = indexCourseNodes(org, nodes, courses.map((c) => c.id));
+	const prerequisiteIds = new Set(chains.flatMap((c) => c.premises));
+
 	return courses.map((courseFolder) => {
-		const allowed = courseNodeIdsFromData(org, nodes, courseFolder.id);
-		const summary = buildReviewQueue(nodes, chains, memoryById, { allowedNodeIds: allowed });
+		const courseNodes = nodesByCourse.get(courseFolder.id) ?? [];
+		const summary = buildReviewQueue(courseNodes, chains, memoryById, { prerequisiteIds });
 		return {
 			courseId: courseFolder.id,
 			totalDue: summary.totalDue,

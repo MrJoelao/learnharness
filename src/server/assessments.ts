@@ -526,17 +526,24 @@ export async function clarifyAssessmentQuestion(
 		signal: deps?.signal,
 	});
 
+	const latest = stores.assessmentStore.get(id);
+	if (!latest) throw new Error("Assessment not found.");
+	if (latest.status !== "graded") {
+		throw new Error("Clarifications are only available after the assessment has been submitted and graded.");
+	}
+
 	const now = new Date().toISOString();
+	const latestThread = latest.clarifications?.[questionId] ?? [];
 	const updatedThread: AssessmentClarificationMessage[] = [
-		...existing,
+		...latestThread,
 		{ role: "user", text: trimmed, at: now },
 		{ role: "assistant", text: reply, at: new Date().toISOString() },
 	];
 
 	const updatedRecord: ColdAssessmentRecord = {
-		...record,
+		...latest,
 		clarifications: {
-			...(record.clarifications ?? {}),
+			...(latest.clarifications ?? {}),
 			[questionId]: updatedThread,
 		},
 	};

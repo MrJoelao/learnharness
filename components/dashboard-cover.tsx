@@ -109,11 +109,39 @@ export function DashboardCoverBanner({
 	const [loadingPhotos, setLoadingPhotos] = useState(false);
 	const [photosError, setPhotosError] = useState("");
 
+function isSafeCoverImageUrl(value: string): boolean {
+	if (!value || /[\r\n]/.test(value)) return false;
+	if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)) return true;
+	try {
+		const parsed = new URL(value);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+
+function escapeCssUrl(value: string): string {
+	return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, "");
+}
+
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const photoRequest = useRef(0);
 	const linkRequest = useRef(0);
 	const photosInitialized = useRef(false);
+	const draftPositionYRef = useRef(draftPositionY);
+	draftPositionYRef.current = draftPositionY;
+	const photoQueryRef = useRef(photoQuery);
+	photoQueryRef.current = photoQuery;
+	const fetchPhotosRef = useRef<(query: string) => Promise<void>>(async () => {});
+	const repositionCleanupRef = useRef<(() => void) | null>(null);
+
+	useEffect(() => {
+		return () => {
+			repositionCleanupRef.current?.();
+			repositionCleanupRef.current = null;
+		};
+	}, []);
 
 	useEffect(() => {
 		if (!repositioning) return;
@@ -122,13 +150,13 @@ export function DashboardCoverBanner({
 				setDraftPositionY(cover?.positionY ?? 50);
 				setRepositioning(false);
 			} else if (event.key === "Enter" && cover && cover.kind === "image") {
-				onChange({ ...cover, positionY: draftPositionY });
+				onChange({ ...cover, positionY: draftPositionYRef.current });
 				setRepositioning(false);
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [repositioning, cover, draftPositionY, onChange]);
+	}, [repositioning, cover, onChange]);
 
 	useEffect(() => {
 		setDraftPositionY(cover?.positionY ?? 50);
@@ -171,19 +199,24 @@ export function DashboardCoverBanner({
 			}
 		} catch {
 			if (request !== photoRequest.current) return;
-			photosInitialized.current = false;
 			setPhotosError("Could not reach photo search. You can still use Gallery, Upload, or Link.");
 		} finally {
 			if (request === photoRequest.current) setLoadingPhotos(false);
 		}
 	}
 
+	fetchPhotosRef.current = fetchPhotos;
+
 	useEffect(() => {
-		if (pickerOpen && tab === "photos" && !photosInitialized.current) {
-			photosInitialized.current = true;
-			void fetchPhotos(photoQuery);
+		if (!pickerOpen) {
+			photosInitialized.current = false;
+			return;
 		}
-	}, [pickerOpen, tab, photos.length, loadingPhotos, photoQuery]);
+		if (tab === "photos" && !photosInitialized.current) {
+			photosInitialized.current = true;
+			void fetchPhotosRef.current(photoQueryRef.current);
+		}
+	}, [pickerOpen, tab]);
 
 	function handleStartReposition(event: ReactPointerEvent<HTMLDivElement>) {
 		if (!repositioning || !cover || cover.kind !== "image") return;
@@ -191,25 +224,31 @@ export function DashboardCoverBanner({
 		if (popoverRef.current?.contains(event.target as Node)) return;
 		if ((event.target as HTMLElement | null)?.closest("button")) return;
 		event.preventDefault();
+		repositionCleanupRef.current?.();
 		const startY = event.clientY;
-		const startPos = draftPositionY;
+		const startPos = draftPositionYRef.current;
 		const onMove = (moveEvent: PointerEvent) => {
 			const delta = moveEvent.clientY - startY;
 			const latestPos = Math.max(0, Math.min(100, Math.round(startPos - delta * 0.45)));
 			setDraftPositionY(latestPos);
 		};
-		const onUp = () => {
+		const cleanup = () => {
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
+			if (repositionCleanupRef.current === cleanup) repositionCleanupRef.current = null;
 		};
+		const onUp = () => {
+			cleanup();
+		};
+		repositionCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
 	}
 
 	async function handleDownloadCover() {
-		if (!cover || cover.kind !== "image" || !cover.value) return;
+		if (!cover || cover.kind !== "image" || !isSafeCoverImageUrl(cover.value)) return;
 		const filename = "cover-image.jpg";
 		const trigger = (href: string) => {
 			const link = document.createElement("a");
@@ -232,6 +271,7 @@ export function DashboardCoverBanner({
 			trigger(objectUrl);
 			window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 		} catch {
+			if (!isSafeCoverImageUrl(cover.value)) return;
 			const link = document.createElement("a");
 			link.href = cover.value;
 			link.target = "_blank";
@@ -296,13 +336,13 @@ export function DashboardCoverBanner({
 	}, [pickerOpen]);
 
 	const activePositionY = repositioning ? draftPositionY : (cover?.positionY ?? 50);
-	const hasImage = cover?.kind === "image" && Boolean(cover.value);
+	const hasImage = cover?.kind === "image" && isSafeCoverImageUrl(cover.value);
 	const isBrokenImage = hasImage && brokenImageUrl === cover.value;
 	const hasGradient = cover?.kind === "gradient" && Boolean(cover.value);
 
 	const bannerStyle = hasImage
 		? {
-			backgroundImage: `url("${cover.value.replace(/"/g, '\\"')}")`,
+			backgroundImage: `url("${escapeCssUrl(cover.value)}")`,
 			backgroundSize: "cover",
 			backgroundPosition: `50% ${activePositionY}%`,
 		}
@@ -663,6 +703,7 @@ export function DashboardCoverBanner({
 														type="button"
 														title={`${photo.title} · ${photo.credit}`}
 														onClick={() => {
+															if (!isSafeCoverImageUrl(photo.url)) return;
 															onChange({
 																kind: "image",
 																value: photo.url,
@@ -672,7 +713,9 @@ export function DashboardCoverBanner({
 															setPickerOpen(false);
 														}}
 														style={{
-															backgroundImage: `url("${photo.thumbUrl.replace(/"/g, '\\"')}")`,
+															backgroundImage: isSafeCoverImageUrl(photo.thumbUrl)
+																? `url("${escapeCssUrl(photo.thumbUrl)}")`
+																: undefined,
 															backgroundSize: "cover",
 															backgroundPosition: "center",
 														}}

@@ -116,15 +116,13 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 	const showingKeptChat = activeChatId !== null && entries.some((entry) => entry.chatId === activeChatId);
 
 	const register = useCallback((props: ChatFromSeedProps) => {
-		// Decode once on registration and drop the raw seedJson string so kept
-		// chat layers do not pin megabytes of duplicate serialized JSON in RAM.
-		const compactProps: ChatFromSeedProps = props.seedJson
-			? { ...props, seedJson: undefined, parsedSeed: props.parsedSeed ?? parseSessionSeed(props.seedJson) }
-			: props;
 		setEntries((prev) => {
 			const idx = prev.findIndex((entry) => entry.chatId === props.chatId);
 			if (idx !== -1) {
 				const existing = prev[idx]!;
+				const compactProps: ChatFromSeedProps = props.seedJson
+					? { ...props, seedJson: undefined, parsedSeed: props.parsedSeed ?? existing.props.parsedSeed }
+					: props;
 				const merged = mergeKeptChatProps(existing.props, compactProps);
 				if (idx === prev.length - 1 && !merged.changed) return prev;
 				const updated: KeptChatEntry = merged.changed ? { chatId: props.chatId, props: merged.props } : existing;
@@ -133,6 +131,11 @@ export function ChatKeepAliveProvider({ pathname, children }: { pathname: string
 				next.push(updated);
 				return next;
 			}
+			// Decode once on first registration and drop the raw seedJson string so kept
+			// chat layers do not pin megabytes of duplicate serialized JSON in RAM.
+			const compactProps: ChatFromSeedProps = props.seedJson
+				? { ...props, seedJson: undefined, parsedSeed: props.parsedSeed ?? parseSessionSeed(props.seedJson) }
+				: props;
 			const next = [...prev, { chatId: props.chatId, props: compactProps }];
 			if (next.length <= MAX_KEPT_CHATS) return next;
 			return next.slice(next.length - MAX_KEPT_CHATS);

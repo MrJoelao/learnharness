@@ -1,3 +1,4 @@
+import { readJsonObject, withAdmittedWrite } from "@/app/api/_shared/json-write";
 import {
 	checkTeachBackEligibility,
 	createTeachBack,
@@ -29,43 +30,35 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-	let body: {
-		chatId?: unknown;
-		courseId?: unknown;
-		lessonChatIds?: unknown;
-		clusterId?: unknown;
-		nodeIds?: unknown;
-		title?: unknown;
-	};
-	try {
-		body = await req.json() as typeof body;
-	} catch {
-		return Response.json({ error: "Invalid JSON body." }, { status: 400 });
-	}
+	return withAdmittedWrite(async () => {
+		const parsed = await readJsonObject(req);
+		if (!parsed.ok) return parsed.response;
+		const body = parsed.body;
 
-	const chatId = typeof body.chatId === "string" && body.chatId.trim() ? body.chatId.trim() : undefined;
-	const courseId = typeof body.courseId === "string" && body.courseId.trim() ? body.courseId.trim() : undefined;
-	const lessonChatIds = Array.isArray(body.lessonChatIds)
-		? body.lessonChatIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-		: undefined;
-	const clusterId = typeof body.clusterId === "string" && body.clusterId.trim() ? body.clusterId.trim() : undefined;
-	const nodeIds = Array.isArray(body.nodeIds)
-		? body.nodeIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-		: undefined;
-	const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : undefined;
+		const chatId = typeof body.chatId === "string" && body.chatId.trim() ? body.chatId.trim() : undefined;
+		const courseId = typeof body.courseId === "string" && body.courseId.trim() ? body.courseId.trim() : undefined;
+		const lessonChatIds = Array.isArray(body.lessonChatIds)
+			? body.lessonChatIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 64)
+			: undefined;
+		const clusterId = typeof body.clusterId === "string" && body.clusterId.trim() ? body.clusterId.trim() : undefined;
+		const nodeIds = Array.isArray(body.nodeIds)
+			? body.nodeIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 64)
+			: undefined;
+		const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 160) : undefined;
 
-	if (!chatId && !courseId && !clusterId && (!nodeIds || nodeIds.length === 0)) {
-		return Response.json({ error: "Provide chatId, courseId, clusterId, or nodeIds." }, { status: 400 });
-	}
+		if (!chatId && !courseId && !clusterId && (!nodeIds || nodeIds.length === 0)) {
+			return Response.json({ error: "Provide chatId, courseId, clusterId, or nodeIds." }, { status: 400 });
+		}
 
-	try {
-		const teachBack = createTeachBack({ chatId, courseId, lessonChatIds, clusterId, nodeIds, title });
-		return Response.json({ teachBack }, { status: 201 });
-	} catch (err) {
-		const message = err instanceof Error ? err.message : "Failed to create teach-back session.";
-		const status = message.includes("does not have extracted") || message.includes("no extracted") || message.includes("no concepts") || message.includes("Select at least")
-			? 400
-			: 500;
-		return Response.json({ error: message }, { status });
-	}
+		try {
+			const teachBack = createTeachBack({ chatId, courseId, lessonChatIds, clusterId, nodeIds, title });
+			return Response.json({ teachBack }, { status: 201 });
+		} catch (err) {
+			const message = err instanceof Error ? err.message : "Failed to create teach-back session.";
+			const status = message.includes("does not have extracted") || message.includes("no extracted") || message.includes("no concepts") || message.includes("Select at least")
+				? 400
+				: 500;
+			return Response.json({ error: message }, { status });
+		}
+	});
 }

@@ -1125,21 +1125,22 @@ export function GraphView({
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
 	useEffect(() => {
-		let cancelled = false;
-		fetch("/api/graph")
+		const controller = new AbortController();
+		fetch("/api/graph", { signal: controller.signal })
 			.then((res) => {
 				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
 				return res.json() as Promise<GraphSnapshot>;
 			})
 			.then((data) => {
-				if (!cancelled) { setSnapshot(data); setLoadFailed(false); }
+				if (!controller.signal.aborted) { setSnapshot(data); setLoadFailed(false); }
 			})
 			.catch((err) => {
+				if (controller.signal.aborted) return;
 				console.error("[graph] fetch failed:", err);
-				if (!cancelled) setLoadFailed(true);
+				setLoadFailed(true);
 			});
 		return () => {
-			cancelled = true;
+			controller.abort();
 		};
 	}, [refreshTick]);
 
@@ -1201,25 +1202,38 @@ export function GraphView({
 			readPipelineStatus();
 		}, 250);
 	});
+	const refreshDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const scheduleGraphRefresh = useCallback(() => {
+		if (refreshDebounceRef.current) clearTimeout(refreshDebounceRef.current);
+		refreshDebounceRef.current = setTimeout(() => {
+			refreshDebounceRef.current = undefined;
+			setRefreshTick((t) => t + 1);
+		}, 250);
+	}, []);
 	useServerResync(() => readPipelineStatus());
-	useServerEvent("topics-changed", () => {
-		setRefreshTick((t) => t + 1);
-	});
-	useServerEvent("sources-changed", () => {
-		setRefreshTick((t) => t + 1);
-	});
-	useServerEvent("chats-changed", () => {
-		setRefreshTick((t) => t + 1);
-	});
-	useServerEvent("memory-changed", () => {
-		setRefreshTick((t) => t + 1);
-	});
+	useServerEvent("topics-changed", scheduleGraphRefresh);
+	useServerEvent("sources-changed", scheduleGraphRefresh);
+	useServerEvent("chats-changed", scheduleGraphRefresh);
+	useServerEvent("memory-changed", scheduleGraphRefresh);
 	useEffect(() => {
 		readPipelineStatus();
 		return () => {
 			if (statusDebounceRef.current) clearTimeout(statusDebounceRef.current);
+			if (refreshDebounceRef.current) clearTimeout(refreshDebounceRef.current);
 		};
 	}, [readPipelineStatus]);
+
+	const selectedNodeId = selected?.node.id ?? null;
+	const selectedCluster = useMemo(() => {
+		if (!selectedNodeId || !snapshot) return undefined;
+		return snapshot.clusters.find((c) => c.members.includes(selectedNodeId));
+	}, [selectedNodeId, snapshot]);
+	const selectedClusterQueue = useMemo(() => {
+		if (!selectedCluster || !snapshot?.memory) return null;
+		return buildReviewQueue(snapshot.propositions, snapshot.chains, snapshot.memory, {
+			allowedNodeIds: new Set(selectedCluster.members),
+		});
+	}, [selectedCluster, snapshot]);
 
 	// Graph pipeline costs (2026-09 cost metrics wave): the cumulative fold
 	// of the usage channels (chat + notes extraction runs; the dead namer's
@@ -1806,12 +1820,8 @@ export function GraphView({
 							fragile: { label: "Fragile", color: "var(--lh-error)" },
 						};
 						const info = meta[state];
-						const cluster = snapshot?.clusters.find((c) => c.members.includes(selected.node.id));
-						const clusterQueue = cluster && snapshot?.memory
-							? buildReviewQueue(snapshot.propositions, snapshot.chains, snapshot.memory, {
-								allowedNodeIds: new Set(cluster.members),
-							})
-							: null;
+						const cluster = selectedCluster;
+						const clusterQueue = selectedClusterQueue;
 						const clusterHasMultipleWeak = Boolean(cluster && clusterQueue && clusterQueue.totalDue > 1);
 						return (
 							<>
@@ -1883,7 +1893,7 @@ export function GraphView({
 						);
 					})()}
 					{(() => {
-						const cluster = snapshot?.clusters.find((c) => c.members.includes(selected.node.id));
+						const cluster = selectedCluster;
 						return (
 							<div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5 text-xs">
 								<div className="flex items-center gap-1.5 truncate">

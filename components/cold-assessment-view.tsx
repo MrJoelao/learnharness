@@ -267,26 +267,22 @@ export function ColdAssessmentView({
 				q.kind === "widget_check" ? "thinking" : dictationFieldRef.current;
 			setResponses((prev) => {
 				const current = prev[q.id] ?? emptyResponse(q.id);
-				if (targetField === "thinking") {
-					return {
-						...prev,
-						[q.id]: {
-							...current,
-							thinking: joinDictation(current.thinking, spoken),
-							dontKnow: false,
-							updatedAt: new Date().toISOString(),
-						},
-					};
-				}
-				return {
-					...prev,
-					[q.id]: {
+				const updated = targetField === "thinking"
+					? {
+						...current,
+						thinking: joinDictation(current.thinking, spoken),
+						dontKnow: false,
+						updatedAt: new Date().toISOString(),
+					}
+					: {
 						...current,
 						answerText: joinDictation(current.answerText, spoken),
 						dontKnow: false,
 						updatedAt: new Date().toISOString(),
-					},
-				};
+					};
+				const next = { ...prev, [q.id]: updated };
+				responsesRef.current = next;
+				return next;
 			});
 			if (targetField === "thinking") {
 				setThinkingOpenById((prev) => ({ ...prev, [q.id]: true }));
@@ -378,8 +374,8 @@ export function ColdAssessmentView({
 		? Boolean(thinkingOpenById[activeQuestion.id])
 		: false;
 
-	const goToQuestion = (idx: number) => {
-		void dictation.finish();
+	const goToQuestion = async (idx: number) => {
+		await dictation.finish().catch(() => {});
 		void flushDraft();
 		dictationFieldRef.current = "answer";
 		setActiveIndex(idx);
@@ -562,7 +558,7 @@ export function ColdAssessmentView({
 								onClick={async () => {
 									const nextOpen = !thinkingOpen;
 									if (!nextOpen) {
-										await dictation.finish();
+										await dictation.finish().catch(() => {});
 										dictationFieldRef.current = "answer";
 									}
 									setThinkingOpenById((prev) => ({
@@ -611,11 +607,14 @@ export function ColdAssessmentView({
 									data-testid="cold-dont-know-btn"
 									aria-pressed={activeResp.dontKnow}
 									disabled={submitting}
-									onClick={() => {
-										if (!activeResp.dontKnow) void dictation.finish();
+									onClick={async () => {
+										const markingDontKnow = !activeResp.dontKnow;
+										if (markingDontKnow) {
+											await dictation.finish().catch(() => {});
+										}
 										updateResponse(activeQuestion.id, {
-											dontKnow: !activeResp.dontKnow,
-											confidence: activeResp.dontKnow ? DEFAULT_CONFIDENCE : null,
+											dontKnow: markingDontKnow,
+											confidence: markingDontKnow ? null : DEFAULT_CONFIDENCE,
 										});
 									}}
 									className={cn(

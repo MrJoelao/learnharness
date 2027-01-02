@@ -30,11 +30,17 @@ export function useScopeEligibility<TEligibility, TSummary>(options: {
 	const { url, fallbackLabel, errorMessage, changeEvent } = options;
 	const [result, setResult] = useState<(ScopeEligibilityState<TEligibility, TSummary> & { url: string }) | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
+	const debounceRef = useRef<number | null>(null);
 
-	const refresh = useCallback(() => {
+	const refresh = useCallback((background = false) => {
 		abortRef.current?.abort();
-		setResult(null);
-		if (!url) return;
+		if (!url) {
+			setResult(null);
+			return;
+		}
+		if (!background) {
+			setResult((prev) => (prev && prev.url === url ? prev : null));
+		}
 		const controller = new AbortController();
 		abortRef.current = controller;
 		fetch(url, { signal: controller.signal })
@@ -70,14 +76,39 @@ export function useScopeEligibility<TEligibility, TSummary>(options: {
 			});
 	}, [url, fallbackLabel, errorMessage]);
 
+	const scheduleBackgroundRefresh = useCallback(() => {
+		if (!url) return;
+		if (debounceRef.current !== null) {
+			window.clearTimeout(debounceRef.current);
+		}
+		debounceRef.current = window.setTimeout(() => {
+			debounceRef.current = null;
+			refresh(true);
+		}, 200);
+	}, [url, refresh]);
+
 	useEffect(() => {
-		refresh();
-		return () => abortRef.current?.abort();
+		refresh(false);
+		return () => {
+			abortRef.current?.abort();
+			if (debounceRef.current !== null) {
+				window.clearTimeout(debounceRef.current);
+				debounceRef.current = null;
+			}
+		};
 	}, [refresh]);
 
-	useServerEvent(changeEvent, refresh);
-	useServerEvent("memory-changed", refresh);
-	useServerResync(refresh);
+	const handleResync = useCallback(() => {
+		if (debounceRef.current !== null) {
+			window.clearTimeout(debounceRef.current);
+			debounceRef.current = null;
+		}
+		refresh(true);
+	}, [refresh]);
+
+	useServerEvent(changeEvent, scheduleBackgroundRefresh);
+	useServerEvent("memory-changed", scheduleBackgroundRefresh);
+	useServerResync(handleResync);
 
 	return result && result.url === url ? result : {
 		loading: Boolean(url),
@@ -104,23 +135,70 @@ export function usePollUntilSettled<T>(options: {
 	useEffect(() => {
 		if (!active) return;
 		let cancelled = false;
+		let inFlight = false;
+		let controller: AbortController | null = null;
+		let timer: number | null = null;
+		let consecutiveErrors = 0;
+
+		const scheduleNext = () => {
+			if (cancelled) return;
+			const delay = consecutiveErrors > 0
+				? Math.min(intervalMs * Math.pow(2, consecutiveErrors), 15_000)
+				: intervalMs;
+			timer = window.setTimeout(() => {
+				timer = null;
+				void poll();
+			}, delay);
+		};
+
 		const poll = async () => {
+			if (cancelled || inFlight) return;
+			if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+				scheduleNext();
+				return;
+			}
+			inFlight = true;
+			controller = new AbortController();
 			try {
-				const res = await fetch(url, { cache: "no-store" });
-				if (!res.ok) return;
+				const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+				if (!res.ok) {
+					consecutiveErrors += 1;
+					return;
+				}
+				consecutiveErrors = 0;
 				const data: unknown = await res.json();
 				if (cancelled) return;
 				const settled = extractRef.current(data);
-				if (settled !== null) onSettledRef.current(settled);
+				if (settled !== null) {
+					onSettledRef.current(settled);
+					return;
+				}
 			} catch {
-				// Retry on next poll tick.
+				if (!cancelled) consecutiveErrors += 1;
+			} finally {
+				inFlight = false;
+				controller = null;
+				if (!cancelled) scheduleNext();
 			}
 		};
+
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "visible" && !inFlight && !cancelled) {
+				if (timer !== null) {
+					window.clearTimeout(timer);
+					timer = null;
+				}
+				void poll();
+			}
+		};
+
+		document.addEventListener("visibilitychange", onVisibilityChange);
 		void poll();
-		const interval = window.setInterval(() => void poll(), intervalMs);
 		return () => {
 			cancelled = true;
-			window.clearInterval(interval);
+			controller?.abort();
+			if (timer !== null) window.clearTimeout(timer);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
 		};
 	}, [active, url, intervalMs]);
 }
